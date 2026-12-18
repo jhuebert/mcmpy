@@ -1,0 +1,218 @@
+/*
+ * mcmpy — MeshCore MicroPython kernel
+ *
+ * Portable C kernel: owns radio-facing packet handling, dedup, forwarding,
+ * contacts, channels, key/value storage, timers and the event queue that
+ * feeds MicroPython apps. No Arduino, no dynamic allocation in hot paths.
+ */
+#ifndef MCMPY_H
+#define MCMPY_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MCMPY_VERSION "0.1.0"
+#define MCMPY_API_VERSION 1
+
+/* Wire / memory limits (MeshCore compatible sizes). */
+#define MCMPY_MAX_FRAME 256
+#define MCMPY_MAX_PAYLOAD 184
+#define MCMPY_MAX_PATH 64
+#define MCMPY_MAX_HASH 8
+#define MCMPY_PUBKEY_SIZE 32
+#define MCMPY_NAME_SIZE 32
+#define MCMPY_MAX_CONTACTS 32
+#define MCMPY_MAX_CHANNELS 8
+#define MCMPY_MAX_KV 24
+#define MCMPY_KV_KEY_SIZE 24
+#define MCMPY_KV_VALUE_SIZE 64
+#define MCMPY_MAX_EVENTS 32
+#define MCMPY_MAX_OUTBOUND 16
+#define MCMPY_MAX_TIMERS 32
+#define MCMPY_DEDUP_SLOTS 160
+
+/* MeshCore wire constants. */
+#define MCMPY_ROUTE_TRANSPORT_FLOOD 0x00
+#define MCMPY_ROUTE_FLOOD 0x01
+#define MCMPY_ROUTE_DIRECT 0x02
+#define MCMPY_ROUTE_TRANSPORT_DIRECT 0x03
+
+#define MCMPY_PAYLOAD_REQ 0x00
+#define MCMPY_PAYLOAD_RESPONSE 0x01
+#define MCMPY_PAYLOAD_TXT_MSG 0x02
+#define MCMPY_PAYLOAD_ACK 0x03
+#define MCMPY_PAYLOAD_ADVERT 0x04
+#define MCMPY_PAYLOAD_GRP_TXT 0x05
+#define MCMPY_PAYLOAD_GRP_DATA 0x06
+#define MCMPY_PAYLOAD_ANON_REQ 0x07
+#define MCMPY_PAYLOAD_PATH 0x08
+#define MCMPY_PAYLOAD_TRACE 0x09
+#define MCMPY_PAYLOAD_MULTIPART 0x0A
+#define MCMPY_PAYLOAD_CONTROL 0x0B
+#define MCMPY_PAYLOAD_RAW_CUSTOM 0x0F
+
+#define MCMPY_PH_ROUTE_MASK 0x03
+#define MCMPY_PH_TYPE_SHIFT 2
+#define MCMPY_PH_TYPE_MASK 0x0F
+#define MCMPY_PH_VER_SHIFT 6
+#define MCMPY_PH_VER_MASK 0x03
+
+/* Event types. */
+#define MCMPY_EVENT_RX 1
+#define MCMPY_EVENT_TX 2
+#define MCMPY_EVENT_TIMER 3
+
+/* RX event flags. */
+#define MCMPY_RX_FLAG_FORWARDED 0x01
+#define MCMPY_RX_FLAG_DROPPED_GATE 0x02
+#define MCMPY_RX_FLAG_LOCAL 0x04
+#define MCMPY_RX_FLAG_DIRECT_FORWARDED 0x08
+#define MCMPY_RX_FLAG_DUPLICATE 0x10
+
+/* Gate actions. */
+#define MCMPY_ACTION_DROP 0
+#define MCMPY_ACTION_PASS 1
+
+/* RX status codes. */
+#define MCMPY_RX_INVALID -2
+#define MCMPY_RX_DUPLICATE -1
+#define MCMPY_RX_DROPPED_GATE 0
+#define MCMPY_RX_OK 1
+#define MCMPY_RX_LOCAL 2
+#define MCMPY_RX_QUEUE_FULL -3
+
+typedef struct {
+    uint8_t header;
+    uint16_t payload_len;
+    uint8_t path_len; /* encoded: top 2 bits = hash size - 1, low 6 bits = count */
+    uint16_t transport_codes[2];
+    uint8_t path[MCMPY_MAX_PATH];
+    uint8_t payload[MCMPY_MAX_PAYLOAD];
+} mcmpy_packet_t;
+
+typedef struct {
+    uint8_t type;
+    uint8_t flags;
+    uint8_t route;
+    uint8_t payload_type;
+    int16_t snr_q4; /* SNR in quarter-dB units, same convention as MeshCore */
+    int16_t rssi;
+    uint16_t raw_len;
+    uint32_t timestamp_ms;
+    uint32_t detail; /* RX: scheduled delay ms, TX: airtime ms, TIMER: timer id */
+    uint8_t raw[MCMPY_MAX_FRAME];
+} mcmpy_event_t;
+
+typedef struct {
+    uint8_t pubkey[MCMPY_PUBKEY_SIZE];
+    char name[MCMPY_NAME_SIZE];
+    uint8_t type;
+    uint8_t flags;
+    uint32_t last_seen;
+} mcmpy_contact_t;
+
+typedef struct {
+    char name[MCMPY_NAME_SIZE];
+    uint8_t hash;
+} mcmpy_channel_t;
+
+typedef struct {
+    uint32_t rx_total;
+    uint32_t rx_valid;
+    uint32_t rx_dup;
+    uint32_t rx_dropped_gate;
+    uint32_t rx_forwarded;
+    uint32_t rx_direct_forwarded;
+    uint32_t rx_local;
+    uint32_t tx_total;
+    uint32_t tx_bytes;
+    uint32_t tx_airtime_ms;
+    uint32_t events_dropped;
+    uint32_t timers_fired;
+    uint32_t gate_calls;
+    uint32_t gate_drops;
+    uint32_t tx_queue_drops;
+} mcmpy_stats_t;
+
+typedef struct mcmpy_kernel mcmpy_kernel_t;
+
+typedef void (*mcmpy_tx_fn)(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms);
+typedef int (*mcmpy_gate_fn)(void *ctx, const uint8_t *frame, size_t len,
+                             int16_t snr_q4, int16_t rssi,
+                             uint8_t route, uint8_t payload_type, uint32_t timestamp_ms);
+
+/* Kernel lifecycle. init() lets embedded callers supply storage (e.g. m_malloc). */
+size_t mcmpy_kernel_size(void);
+mcmpy_kernel_t *mcmpy_kernel_init(void *mem, size_t size);
+mcmpy_kernel_t *mcmpy_kernel_create(void);
+void mcmpy_kernel_destroy(mcmpy_kernel_t *k);
+
+void mcmpy_kernel_set_identity(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE], const char *name);
+void mcmpy_kernel_set_radio(mcmpy_kernel_t *k, uint32_t freq_khz, uint32_t bw_hz, uint8_t sf, uint8_t cr);
+void mcmpy_kernel_set_tx_cb(mcmpy_kernel_t *k, mcmpy_tx_fn fn, void *ctx);
+void mcmpy_kernel_set_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx);
+
+/* Time is supplied by the caller; no hidden clock in the kernel. */
+int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *frame, size_t len,
+                          int16_t snr_q4, int16_t rssi);
+void mcmpy_kernel_tick(mcmpy_kernel_t *k, uint32_t now_ms);
+int mcmpy_kernel_send_raw(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *frame, size_t len,
+                          uint32_t delay_ms, uint8_t priority);
+int mcmpy_kernel_send_packet(mcmpy_kernel_t *k, uint32_t now_ms, uint8_t route, uint8_t payload_type,
+                             const uint8_t *payload, size_t payload_len,
+                             const uint8_t *path, size_t path_bytes, uint8_t path_hash_size,
+                             uint32_t delay_ms);
+
+int mcmpy_kernel_pop_event(mcmpy_kernel_t *k, mcmpy_event_t *out);
+
+uint32_t mcmpy_kernel_timer_add(mcmpy_kernel_t *k, uint32_t now_ms, uint32_t delay_ms, uint32_t period_ms);
+void mcmpy_kernel_timer_cancel(mcmpy_kernel_t *k, uint32_t timer_id);
+
+/* Core-owned state. */
+int mcmpy_kernel_contact_add(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE], const char *name,
+                             uint8_t type, uint8_t flags, uint32_t now_ms);
+int mcmpy_kernel_contact_count(mcmpy_kernel_t *k);
+int mcmpy_kernel_contact_get(mcmpy_kernel_t *k, int idx, mcmpy_contact_t *out);
+int mcmpy_kernel_contact_find_prefix(mcmpy_kernel_t *k, const uint8_t *prefix, size_t prefix_len,
+                                     mcmpy_contact_t *out);
+int mcmpy_kernel_contact_remove(mcmpy_kernel_t *k, const uint8_t *prefix, size_t prefix_len);
+
+int mcmpy_kernel_channel_add(mcmpy_kernel_t *k, const char *name, uint8_t hash, const uint8_t *psk, size_t psk_len);
+int mcmpy_kernel_channel_count(mcmpy_kernel_t *k);
+int mcmpy_kernel_channel_get(mcmpy_kernel_t *k, int idx, mcmpy_channel_t *out);
+int mcmpy_kernel_channel_find(mcmpy_kernel_t *k, const char *name, mcmpy_channel_t *out);
+int mcmpy_kernel_channel_remove(mcmpy_kernel_t *k, const char *name);
+
+int mcmpy_kernel_kv_set(mcmpy_kernel_t *k, const char *key, const uint8_t *val, size_t len);
+int mcmpy_kernel_kv_get(mcmpy_kernel_t *k, const char *key, uint8_t *out, size_t cap);
+int mcmpy_kernel_kv_del(mcmpy_kernel_t *k, const char *key);
+int mcmpy_kernel_kv_count(mcmpy_kernel_t *k);
+int mcmpy_kernel_kv_key_at(mcmpy_kernel_t *k, int idx, char *out, size_t cap);
+
+void mcmpy_kernel_stats(mcmpy_kernel_t *k, mcmpy_stats_t *out);
+void mcmpy_kernel_reset_stats(mcmpy_kernel_t *k);
+
+/* Packet helpers (exposed for SDK and tests). */
+int mcmpy_packet_parse(const uint8_t *raw, size_t len, mcmpy_packet_t *out);
+int mcmpy_packet_write(const mcmpy_packet_t *pkt, uint8_t *out, size_t cap);
+int mcmpy_packet_hash(const mcmpy_packet_t *pkt, uint8_t out[MCMPY_MAX_HASH]);
+uint8_t mcmpy_packet_route(const mcmpy_packet_t *pkt);
+uint8_t mcmpy_packet_payload_type(const mcmpy_packet_t *pkt);
+uint8_t mcmpy_packet_path_hash_size(const mcmpy_packet_t *pkt);
+uint8_t mcmpy_packet_path_hash_count(const mcmpy_packet_t *pkt);
+uint16_t mcmpy_packet_path_bytes(const mcmpy_packet_t *pkt);
+int mcmpy_packet_append_path_hash(mcmpy_packet_t *pkt, const uint8_t *hash, uint8_t hash_size);
+int mcmpy_packet_consume_path_hash(mcmpy_packet_t *pkt, const uint8_t *hash, uint8_t hash_size);
+
+/* LoRa airtime estimate (ms) for the configured modem parameters. */
+uint32_t mcmpy_lora_airtime_ms(uint32_t bw_hz, uint8_t sf, uint8_t cr, size_t payload_len);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* MCMPY_H */

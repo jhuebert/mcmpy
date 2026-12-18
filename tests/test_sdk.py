@@ -1,0 +1,310 @@
+import asyncio
+import os
+import sys
+import time
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(ROOT, "sdk"))
+
+import mcmpy as mesh  # noqa: E402
+from mcmpy._backend import CtypesBackend  # noqa: E402
+from mcmpy._model import build_packet, parse_packet  # noqa: E402
+from mcmpy.sim import VirtualMesh  # noqa: E402
+
+LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
+
+
+def make_rt(name, **kwargs):
+    return mesh.Runtime(name=name, lib_path=LIB, **kwargs)
+
+
+class PacketModelTests(unittest.TestCase):
+    def test_roundtrip(self):
+        raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"hello", path=b"\x01\x02", path_hash_size=1)
+        p = parse_packet(raw)
+        self.assertEqual(p["route"], mesh.FLOOD)
+        self.assertEqual(p["payload_type"], mesh.RAW_CUSTOM)
+        self.assertEqual(p["payload"], b"hello")
+        self.assertEqual(p["path"], b"\x01\x02")
+        self.assertEqual(p["path_hash_count"], 2)
+
+    def test_invalid(self):
+        with self.assertRaises(ValueError):
+            parse_packet(b"\x01")
+        with self.assertRaises(ValueError):
+            parse_packet(b"\x01\xc0\x00")  # reserved hash size
+        with self.assertRaises(ValueError):
+            build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"x", path=b"\x01", path_hash_size=2)
+
+    def test_channel_hash(self):
+        raw = build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x42rest")
+        p = mesh.Packet(raw)
+        self.assertEqual(p.channel_hash, 0x42)
+        self.assertIsNone(mesh.Packet(build_packet(mesh.FLOOD, mesh.TXT, b"x")).channel_hash)
+
+
+class BackendTests(unittest.TestCase):
+    def test_state_and_stats(self):
+        rt = make_rt("backend")
+        self.assertEqual(rt.add_channel("home", psk=b"secret"), mesh.Channel("home", 0x2B))
+        self.assertEqual(rt.channel("home").hash, 0x2B)
+        self.assertIsNone(rt.channel("missing"))
+        self.assertEqual(rt.add_contact(b"\x01" * 32, "alice", 1, 0), 0)
+        self.assertEqual(rt.contacts()[0].name, "alice")
+        self.assertEqual(rt.contact_find(b"\x01\x01").name, "alice")
+        self.assertTrue(rt.remove_contact(b"\x01\x01"))
+        self.assertEqual(rt.contacts(), [])
+        self.assertTrue(rt.kv_set("a", b"123"))
+        self.assertEqual(rt.kv_get("a"), b"123")
+        self.assertEqual(rt.kv_list(), ["a"])
+        self.assertTrue(rt.kv_del("a"))
+        self.assertIsNone(rt.kv_get("a"))
+        self.assertEqual(rt.stats()["tx_total"], 0)
+
+    def test_gate_and_forward(self):
+        rt = make_rt("node")
+        tx = []
+        rt.set_tx_hook(lambda frame, airtime: tx.append((frame, airtime)))
+        decisions = []
+
+        @rt.gate("rx", types=mesh.RAW_CUSTOM, budget_ms=50)
+        def gate(pkt):
+            decisions.append(pkt.payload)
+            return mesh.DROP if pkt.payload == b"drop" else mesh.PASS
+
+        rt.start()
+        raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"drop")
+        self.assertEqual(rt.backend.inject_rx(raw, -40, -50, 100), mesh.RX_DROPPED_GATE)
+        rt.step(100)
+        self.assertEqual(len(decisions), 1)
+        self.assertEqual(len(tx), 0)
+        self.assertEqual(rt.stats()["rx_dropped_gate"], 1)
+
+        raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"keep")
+        self.assertEqual(rt.backend.inject_rx(raw, -40, -50, 200), mesh.RX_OK)
+        rt.step(200)
+        ev = rt.backend.pop_event()
+        # step already drained events, so just confirm forwarding was scheduled.
+        self.assertIsNone(ev)
+        self.assertEqual(rt.stats()["rx_forwarded"], 1)
+        rt.step(200 + 1000)
+        self.assertEqual(len(tx), 1)
+        self.assertTrue(tx[0][1] > 0)
+
+    def test_gate_budget_and_exception(self):
+        rt = make_rt("node2")
+        calls = []
+
+        @rt.gate("rx", budget_ms=1)
+        def slow(pkt):
+            calls.append(1)
+            time.sleep(0.01)
+            return mesh.PASS
+
+        @rt.gate("rx")
+        def broken(pkt):
+            raise RuntimeError("boom")
+
+        rt.start()
+        raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"x")
+        rt.backend.inject_rx(raw, 0, -50, 0)
+        raw2 = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"y")
+        rt.backend.inject_rx(raw2, 0, -50, 10)
+        self.assertEqual(len(calls), 1)  # slow gate disabled after first overrun
+        self.assertTrue(any(e[0] == "gate_budget" for e in rt.errors()))
+        self.assertTrue(any(e[0] == "gate" for e in rt.errors()))
+
+    def test_timers(self):
+        rt = make_rt("timer")
+        hits = []
+
+        @rt.every(seconds=0.1)
+        def every_tick():
+            hits.append("every")
+
+        @rt.after(seconds=0.25)
+        def once():
+            hits.append("once")
+
+        rt.start(0)
+        for t in range(0, 351, 10):
+            rt.step(t)
+        self.assertEqual(hits.count("every"), 3)
+        self.assertEqual(hits.count("once"), 1)
+
+
+class RuntimeTests(unittest.TestCase):
+    def test_commands_and_config(self):
+        rt = make_rt("cfg")
+        with rt:
+            cfg = mesh.Config(
+                "mqtt",
+                topic=mesh.Str("meshcore/home"),
+                enabled=mesh.Bool(True),
+                interval=mesh.Int(30, min=1, max=3600),
+            )
+
+        @rt.command("ping")
+        def ping(args):
+            return "pong " + args
+
+        @rt.command("secret", admin=True)
+        def secret(args):
+            return "ok"
+
+        rt.start()
+        self.assertIn("mqtt.topic", rt.run_command("apps"))
+        self.assertEqual(rt.run_command("get mqtt.topic"), "meshcore/home")
+        self.assertEqual(rt.run_command("set mqtt.topic home/mesh"), "ok mqtt.topic = home/mesh")
+        self.assertEqual(cfg.topic, "home/mesh")
+        self.assertEqual(rt.kv_get("mqtt.topic"), b"home/mesh")
+        self.assertTrue(rt.run_command("set mqtt.interval nope").startswith("error:"))
+        self.assertEqual(rt.run_command("set mqtt.interval 60"), "ok mqtt.interval = 60")
+        self.assertEqual(rt.run_command("ping hi"), "pong hi")
+        self.assertEqual(rt.run_command("secret"), "error: admin required")
+        self.assertEqual(rt.run_command("secret", admin=True), "ok")
+        self.assertIn("stats", rt.run_command("help"))
+
+        # New Config on same runtime picks up persisted values.
+        with rt:
+            cfg2 = mesh.Config("mqtt", topic=mesh.Str("default"), interval=mesh.Int(5))
+        self.assertEqual(cfg2.topic, "home/mesh")
+        self.assertEqual(cfg2.interval, 60)
+
+    def test_channel_filter(self):
+        rt = make_rt("filter")
+        rt.add_channel("home", psk=b"secret")
+        home = mesh.Channel("home")
+        seen = []
+
+        @rt.on("rx", types=mesh.GRP_TXT, channel=home)
+        def on_home(pkt):
+            seen.append(pkt.payload)
+
+        rt.start()
+        rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x2bhi"), 0, -50, 0)
+        rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x99no"), 0, -50, 1)
+        rt.step(1)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0], b"\x2bhi")
+        self.assertEqual(home.hash, 0x2B)
+
+    def test_missing_channel_fails_start(self):
+        rt = make_rt("missing")
+        with rt:
+            @rt.on("rx", channel="nope")
+            def handler(pkt):
+                pass
+
+        with self.assertRaises(ValueError):
+            rt.start()
+
+    def test_sim_forwarding_and_dedup(self):
+        sim = VirtualMesh()
+        a = sim.add_node("alice")
+        b = sim.add_node("bob")
+        c = sim.add_node("carol")
+        seen = {"b": [], "c": []}
+
+        with b:
+            @mesh.on("rx", types=mesh.RAW_CUSTOM)
+            def on_b(pkt):
+                seen["b"].append(pkt)
+
+        with c:
+            @mesh.on("rx", types=mesh.RAW_CUSTOM)
+            def on_c(pkt):
+                seen["c"].append(pkt)
+
+        a.send(b"hello", payload_type=mesh.RAW_CUSTOM)
+        sim.run_for(3000, step_ms=10)
+        self.assertEqual(len(seen["b"]), 1)
+        self.assertEqual(len(seen["c"]), 1)
+        self.assertEqual(seen["b"][0].payload, b"hello")
+        self.assertEqual(len(sim.transmissions), 3)
+        self.assertEqual(a.stats()["rx_dup"], 2)
+        self.assertEqual(b.stats()["rx_forwarded"], 1)
+        self.assertEqual(c.stats()["rx_forwarded"], 1)
+
+    def test_sim_gate_blocks(self):
+        sim = VirtualMesh()
+        a = sim.add_node("alice")
+        b = sim.add_node("bob")
+        c = sim.add_node("carol")
+        sim.disconnect("alice", "carol")
+        seen = []
+
+        with b:
+            @mesh.gate("rx", types=mesh.RAW_CUSTOM, budget_ms=5)
+            def gate(pkt):
+                return mesh.DROP if pkt.payload == b"spam" else mesh.PASS
+
+        with c:
+            @mesh.on("rx", types=mesh.RAW_CUSTOM)
+            def on_c(pkt):
+                seen.append(pkt.payload)
+
+        a.send(b"spam", payload_type=mesh.RAW_CUSTOM)
+        a.send(b"good", payload_type=mesh.RAW_CUSTOM)
+        sim.run_for(3000, step_ms=10)
+        self.assertEqual(seen, [b"good"])
+        self.assertEqual(b.stats()["rx_dropped_gate"], 1)
+        self.assertEqual(b.stats()["rx_forwarded"], 1)
+
+    def test_async_handler_and_reply(self):
+        sim = VirtualMesh()
+        a = sim.add_node("alice")
+        b = sim.add_node("bob")
+        replies = []
+
+        with b:
+            @mesh.on("rx", types=mesh.RAW_CUSTOM)
+            async def bot(pkt):
+                await asyncio.sleep(0)
+                mesh.reply(pkt, b"re:" + pkt.payload)
+
+        with a:
+            @mesh.on("rx", types=mesh.RAW_CUSTOM)
+            def on_reply(pkt):
+                replies.append(pkt.payload)
+
+        a.send(b"ping", payload_type=mesh.RAW_CUSTOM)
+        asyncio.run(sim.run_for_async(3000, step_ms=10))
+        self.assertEqual(replies, [b"re:ping"])
+
+    def test_direct_reply_path(self):
+        rt = make_rt("direct")
+        tx = []
+        rt.set_tx_hook(lambda frame, airtime: tx.append(frame))
+        rt.start()
+        raw = build_packet(mesh.DIRECT, mesh.RAW_CUSTOM, b"hi", path=b"\x01\x02\x03", path_hash_size=1)
+        pkt = mesh.Packet(raw)
+        rt.reply(pkt, b"yo")
+        rt.step(0)
+        self.assertEqual(len(tx), 1)
+        out = parse_packet(tx[0])
+        self.assertEqual(out["route"], mesh.DIRECT)
+        self.assertEqual(out["path"], b"\x03\x02\x01")
+        self.assertEqual(out["payload"], b"yo")
+
+    def test_sim_timer(self):
+        sim = VirtualMesh()
+        rt = sim.add_node("ticker")
+        hits = []
+
+        @rt.every(seconds=0.1)
+        def tick():
+            hits.append(sim.now_ms)
+
+        @rt.after(seconds=0.25)
+        def once():
+            hits.append(("once", sim.now_ms))
+
+        sim.run_for(500, step_ms=5)
+        self.assertEqual(len([h for h in hits if isinstance(h, int)]), 5)
+        self.assertEqual(len([h for h in hits if isinstance(h, tuple)]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

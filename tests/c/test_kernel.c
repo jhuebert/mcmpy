@@ -1,0 +1,358 @@
+#include "mcmpy.h"
+#include "mcmpy_sha256.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int failures = 0;
+#define CHECK(cond)                                                               \
+    do {                                                                          \
+        if (!(cond)) {                                                            \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);       \
+            failures++;                                                           \
+        }                                                                         \
+    } while (0)
+
+typedef struct {
+    int count;
+    uint8_t last[MCMPY_MAX_FRAME];
+    size_t last_len;
+    uint32_t last_airtime;
+} tx_capture_t;
+
+static void tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms) {
+    tx_capture_t *cap = (tx_capture_t *)ctx;
+    cap->count++;
+    cap->last_len = len;
+    cap->last_airtime = airtime_ms;
+    memcpy(cap->last, frame, len);
+}
+
+static int drop_gate(void *ctx, const uint8_t *frame, size_t len, int16_t snr_q4, int16_t rssi,
+                     uint8_t route, uint8_t payload_type, uint32_t timestamp_ms) {
+    (void)frame;
+    (void)len;
+    (void)snr_q4;
+    (void)rssi;
+    (void)route;
+    (void)payload_type;
+    (void)timestamp_ms;
+    (*(int *)ctx)++;
+    return MCMPY_ACTION_DROP;
+}
+
+static size_t build_packet(uint8_t *out, uint8_t route, uint8_t payload_type, const uint8_t *path,
+                           size_t path_bytes, uint8_t hash_size, const uint8_t *payload, size_t payload_len) {
+    mcmpy_packet_t pkt;
+    memset(&pkt, 0, sizeof(pkt));
+    pkt.header = (uint8_t)((route & 3) | ((payload_type & 0x0F) << 2));
+    pkt.payload_len = (uint16_t)payload_len;
+    memcpy(pkt.payload, payload, payload_len);
+    if (path_bytes) {
+        pkt.path_len = (uint8_t)(((hash_size - 1) << 6) | (path_bytes / hash_size));
+        memcpy(pkt.path, path, path_bytes);
+    }
+    int len = mcmpy_packet_write(&pkt, out, MCMPY_MAX_FRAME);
+    return len < 0 ? 0 : (size_t)len;
+}
+
+static void test_sha256(void) {
+    uint8_t out[32];
+    mcmpy_sha256((const uint8_t *)"abc", 3, out);
+    const uint8_t expect[32] = {0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde,
+                                0x5d, 0xae, 0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
+                                0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad};
+    CHECK(memcmp(out, expect, 32) == 0);
+}
+
+static void test_packet(void) {
+    uint8_t raw[MCMPY_MAX_FRAME];
+    uint8_t path[3] = {0x11, 0x22, 0x33};
+    uint8_t payload[4] = {0xDE, 0xAD, 0xBE, 0xEF};
+    size_t len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, path, 3, 1, payload, 4);
+    CHECK(len == 1 + 1 + 3 + 4);
+    mcmpy_packet_t pkt;
+    CHECK(mcmpy_packet_parse(raw, len, &pkt) == 0);
+    CHECK(mcmpy_packet_route(&pkt) == MCMPY_ROUTE_FLOOD);
+    CHECK(mcmpy_packet_payload_type(&pkt) == MCMPY_PAYLOAD_RAW_CUSTOM);
+    CHECK(mcmpy_packet_path_hash_size(&pkt) == 1);
+    CHECK(mcmpy_packet_path_hash_count(&pkt) == 3);
+    CHECK(mcmpy_packet_path_bytes(&pkt) == 3);
+    CHECK(pkt.payload_len == 4 && memcmp(pkt.payload, payload, 4) == 0);
+
+    /* 2-byte path hashes */
+    uint8_t path2[4] = {0xAA, 0xBB, 0xCC, 0xDD};
+    len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_TXT_MSG, path2, 4, 2, payload, 4);
+    CHECK(len == 1 + 1 + 4 + 4);
+    CHECK(mcmpy_packet_parse(raw, len, &pkt) == 0);
+    CHECK(mcmpy_packet_path_hash_size(&pkt) == 2);
+    CHECK(mcmpy_packet_path_hash_count(&pkt) == 2);
+
+    /* transport codes */
+    memset(&pkt, 0, sizeof(pkt));
+    pkt.header = (uint8_t)(MCMPY_ROUTE_TRANSPORT_FLOOD | (MCMPY_PAYLOAD_RAW_CUSTOM << 2));
+    pkt.transport_codes[0] = 0x1234;
+    pkt.transport_codes[1] = 0xABCD;
+    pkt.payload_len = 1;
+    pkt.payload[0] = 0x42;
+    len = (size_t)mcmpy_packet_write(&pkt, raw, sizeof(raw));
+    CHECK(len == 1 + 4 + 1 + 1);
+    CHECK(mcmpy_packet_parse(raw, len, &pkt) == 0);
+    CHECK(pkt.transport_codes[0] == 0x1234 && pkt.transport_codes[1] == 0xABCD);
+    CHECK(pkt.payload_len == 1 && pkt.payload[0] == 0x42);
+
+    /* invalid: empty / truncated / bad hash size */
+    CHECK(mcmpy_packet_parse(raw, 0, &pkt) != 0);
+    CHECK(mcmpy_packet_parse(raw, 3, &pkt) != 0);
+    uint8_t bad[3] = {MCMPY_ROUTE_FLOOD, 0xC0, 0x01}; /* hash size 4 is reserved */
+    CHECK(mcmpy_packet_parse(bad, sizeof(bad), &pkt) != 0);
+
+    /* hash is deterministic and matches payload type + payload */
+    uint8_t h1[MCMPY_MAX_HASH], h2[MCMPY_MAX_HASH];
+    mcmpy_packet_t p1;
+    memset(&p1, 0, sizeof(p1));
+    p1.header = (uint8_t)(MCMPY_ROUTE_FLOOD | (MCMPY_PAYLOAD_RAW_CUSTOM << 2));
+    p1.payload_len = 2;
+    p1.payload[0] = 1;
+    p1.payload[1] = 2;
+    mcmpy_packet_hash(&p1, h1);
+    p1.path_len = 1; /* path does not affect packet hash for non-TRACE */
+    mcmpy_packet_hash(&p1, h2);
+    CHECK(memcmp(h1, h2, MCMPY_MAX_HASH) == 0);
+}
+
+static void test_path_ops(void) {
+    mcmpy_packet_t pkt;
+    memset(&pkt, 0, sizeof(pkt));
+    uint8_t h1[1] = {0xA1};
+    uint8_t h2[1] = {0xA2};
+    CHECK(mcmpy_packet_append_path_hash(&pkt, h1, 1) == 1);
+    CHECK(mcmpy_packet_append_path_hash(&pkt, h2, 1) == 1);
+    CHECK(mcmpy_packet_path_hash_count(&pkt) == 2);
+    CHECK(pkt.path[0] == 0xA1 && pkt.path[1] == 0xA2);
+    CHECK(mcmpy_packet_consume_path_hash(&pkt, h1, 1) == 1);
+    CHECK(mcmpy_packet_path_hash_count(&pkt) == 1);
+    CHECK(pkt.path[0] == 0xA2);
+    CHECK(mcmpy_packet_consume_path_hash(&pkt, h1, 1) == 0);
+
+    memset(&pkt, 0, sizeof(pkt));
+    pkt.path_len = (2 << 6); /* 3-byte hashes */
+    uint8_t h3[3] = {1, 2, 3};
+    CHECK(mcmpy_packet_append_path_hash(&pkt, h3, 3) == 1);
+    CHECK(mcmpy_packet_append_path_hash(&pkt, h3, 1) == 0);
+    CHECK(mcmpy_packet_path_hash_count(&pkt) == 1);
+}
+
+static void test_airtime(void) {
+    uint32_t t = mcmpy_lora_airtime_ms(62500, 8, 5, 50);
+    CHECK(t > 200 && t < 500);
+    CHECK(mcmpy_lora_airtime_ms(0, 8, 5, 50) == 0);
+    CHECK(mcmpy_lora_airtime_ms(250000, 7, 5, 50) < mcmpy_lora_airtime_ms(62500, 8, 5, 50));
+}
+
+static void test_kernel_forwarding(void) {
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    CHECK(k != NULL);
+    uint8_t pub[32];
+    memset(pub, 0xAA, sizeof(pub));
+    mcmpy_kernel_set_identity(k, pub, "node-a");
+    mcmpy_kernel_set_radio(k, 869618, 62500, 8, 5);
+
+    tx_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    mcmpy_kernel_set_tx_cb(k, tx_cb, &cap);
+
+    uint8_t raw[MCMPY_MAX_FRAME];
+    uint8_t payload[5] = {'h', 'e', 'l', 'l', 'o'};
+    size_t len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1, payload, 5);
+    int status = mcmpy_kernel_rx_frame(k, 1000, raw, len, -40, -50);
+    CHECK(status == MCMPY_RX_OK);
+
+    mcmpy_event_t ev;
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    CHECK(ev.type == MCMPY_EVENT_RX);
+    CHECK(ev.flags == MCMPY_RX_FLAG_FORWARDED);
+    CHECK(ev.route == MCMPY_ROUTE_FLOOD);
+    CHECK(ev.payload_type == MCMPY_PAYLOAD_RAW_CUSTOM);
+    CHECK(ev.raw_len == len);
+    uint32_t delay = ev.detail;
+    CHECK(delay > 0);
+
+    mcmpy_kernel_tick(k, 1000 + delay - 1);
+    CHECK(cap.count == 0);
+    mcmpy_kernel_tick(k, 1000 + delay);
+    CHECK(cap.count == 1);
+    CHECK(cap.last_len == len + 1);
+    mcmpy_packet_t forwarded;
+    CHECK(mcmpy_packet_parse(cap.last, cap.last_len, &forwarded) == 0);
+    CHECK(mcmpy_packet_path_hash_count(&forwarded) == 1);
+    CHECK(forwarded.path[0] == 0xAA);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    CHECK(ev.type == MCMPY_EVENT_TX);
+    CHECK(ev.detail == cap.last_airtime);
+
+    /* duplicate is dropped silently */
+    status = mcmpy_kernel_rx_frame(k, 2000, raw, len, -40, -50);
+    CHECK(status == MCMPY_RX_DUPLICATE);
+    mcmpy_kernel_tick(k, 40000);
+    CHECK(cap.count == 1);
+
+    mcmpy_stats_t st;
+    mcmpy_kernel_stats(k, &st);
+    CHECK(st.rx_total == 2);
+    CHECK(st.rx_valid == 1);
+    CHECK(st.rx_dup == 1);
+    CHECK(st.rx_forwarded == 1);
+    CHECK(st.tx_total == 1);
+
+    /* gate drop */
+    int gate_calls = 0;
+    mcmpy_kernel_set_gate_cb(k, drop_gate, &gate_calls);
+    uint8_t payload2[3] = {1, 2, 3};
+    len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1, payload2, 3);
+    status = mcmpy_kernel_rx_frame(k, 5000, raw, len, 0, -50);
+    CHECK(status == MCMPY_RX_DROPPED_GATE);
+    CHECK(gate_calls == 1);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    CHECK(ev.type == MCMPY_EVENT_RX && ev.flags == MCMPY_RX_FLAG_DROPPED_GATE);
+    mcmpy_kernel_tick(k, 60000);
+    CHECK(cap.count == 1);
+
+    mcmpy_kernel_destroy(k);
+}
+
+static void test_kernel_direct_and_limits(void) {
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    uint8_t pub[32];
+    memset(pub, 0xBB, sizeof(pub));
+    mcmpy_kernel_set_identity(k, pub, "node-b");
+    tx_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    mcmpy_kernel_set_tx_cb(k, tx_cb, &cap);
+
+    uint8_t raw[MCMPY_MAX_FRAME];
+    uint8_t path[2] = {0xBB, 0xCC};
+    uint8_t payload[3] = {9, 8, 7};
+    size_t len = build_packet(raw, MCMPY_ROUTE_DIRECT, MCMPY_PAYLOAD_TXT_MSG, path, 2, 1, payload, 3);
+    int status = mcmpy_kernel_rx_frame(k, 100, raw, len, 0, -40);
+    CHECK(status == MCMPY_RX_OK);
+    mcmpy_event_t ev;
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    CHECK(ev.flags & MCMPY_RX_FLAG_DIRECT_FORWARDED);
+    mcmpy_kernel_tick(k, 100);
+    CHECK(cap.count == 1);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    CHECK(ev.type == MCMPY_EVENT_TX);
+    mcmpy_packet_t fwd;
+    CHECK(mcmpy_packet_parse(cap.last, cap.last_len, &fwd) == 0);
+    CHECK(mcmpy_packet_path_hash_count(&fwd) == 1 && fwd.path[0] == 0xCC);
+
+    /* direct not addressed to us */
+    uint8_t path_other[2] = {0xDD, 0xEE};
+    uint8_t payload_other[3] = {6, 5, 4};
+    len = build_packet(raw, MCMPY_ROUTE_DIRECT, MCMPY_PAYLOAD_TXT_MSG, path_other, 2, 1, payload_other, 3);
+    status = mcmpy_kernel_rx_frame(k, 200, raw, len, 0, -40);
+    CHECK(status == MCMPY_RX_LOCAL);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    CHECK(ev.flags == MCMPY_RX_FLAG_LOCAL);
+    mcmpy_kernel_tick(k, 300);
+    CHECK(cap.count == 1);
+
+    /* send_packet queues and transmits */
+    CHECK(mcmpy_kernel_send_packet(k, 400, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 3, NULL, 0, 1, 10) == 0);
+    mcmpy_kernel_tick(k, 405);
+    CHECK(cap.count == 1);
+    mcmpy_kernel_tick(k, 410);
+    CHECK(cap.count == 2);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    CHECK(ev.type == MCMPY_EVENT_TX);
+
+    /* invalid frame */
+    uint8_t junk[2] = {0, 0};
+    CHECK(mcmpy_kernel_rx_frame(k, 500, junk, sizeof(junk), 0, 0) == MCMPY_RX_INVALID);
+    mcmpy_kernel_destroy(k);
+}
+
+static void test_timers_and_state(void) {
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    uint8_t pub[32];
+    memset(pub, 0xCC, sizeof(pub));
+    mcmpy_kernel_set_identity(k, pub, "node-c");
+
+    uint32_t t1 = mcmpy_kernel_timer_add(k, 1000, 100, 0);
+    uint32_t t2 = mcmpy_kernel_timer_add(k, 1000, 50, 200);
+    CHECK(t1 != 0 && t2 != 0 && t1 != t2);
+    mcmpy_event_t ev;
+    mcmpy_kernel_tick(k, 1049);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+    mcmpy_kernel_tick(k, 1050);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    CHECK(ev.type == MCMPY_EVENT_TIMER && ev.detail == t2);
+    mcmpy_kernel_tick(k, 1100);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    CHECK(ev.detail == t1);
+    mcmpy_kernel_tick(k, 1250);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    CHECK(ev.detail == t2);
+    mcmpy_kernel_timer_cancel(k, t2);
+    mcmpy_kernel_tick(k, 1500);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+
+    /* contacts */
+    uint8_t cpub[32];
+    memset(cpub, 0x12, sizeof(cpub));
+    CHECK(mcmpy_kernel_contact_add(k, cpub, "alice", 1, 0, 100) == 0);
+    CHECK(mcmpy_kernel_contact_count(k) == 1);
+    mcmpy_contact_t c;
+    CHECK(mcmpy_kernel_contact_get(k, 0, &c) == 0);
+    CHECK(strcmp(c.name, "alice") == 0 && c.pubkey[0] == 0x12);
+    uint8_t prefix[3] = {0x12, 0x12, 0x12};
+    CHECK(mcmpy_kernel_contact_find_prefix(k, prefix, 3, &c) == 0);
+    CHECK(strcmp(c.name, "alice") == 0);
+    CHECK(mcmpy_kernel_contact_add(k, cpub, "alice2", 2, 1, 200) == 0);
+    CHECK(mcmpy_kernel_contact_count(k) == 1);
+    CHECK(mcmpy_kernel_contact_get(k, 0, &c) == 0 && strcmp(c.name, "alice2") == 0);
+    CHECK(mcmpy_kernel_contact_remove(k, prefix, 3) == 0);
+    CHECK(mcmpy_kernel_contact_count(k) == 0);
+
+    /* channels */
+    uint8_t psk[16];
+    memset(psk, 0x55, sizeof(psk));
+    CHECK(mcmpy_kernel_channel_add(k, "home", 0x42, psk, sizeof(psk)) == 0);
+    CHECK(mcmpy_kernel_channel_count(k) == 1);
+    mcmpy_channel_t ch;
+    CHECK(mcmpy_kernel_channel_find(k, "home", &ch) == 0);
+    CHECK(ch.hash == 0x42 && strcmp(ch.name, "home") == 0);
+    CHECK(mcmpy_kernel_channel_remove(k, "home") == 0);
+    CHECK(mcmpy_kernel_channel_count(k) == 0);
+
+    /* kv */
+    CHECK(mcmpy_kernel_kv_set(k, "mqtt.topic", (const uint8_t *)"home/mesh", 9) == 0);
+    uint8_t buf[32];
+    int n = mcmpy_kernel_kv_get(k, "mqtt.topic", buf, sizeof(buf));
+    CHECK(n == 9 && memcmp(buf, "home/mesh", 9) == 0);
+    CHECK(mcmpy_kernel_kv_set(k, "mqtt.topic", (const uint8_t *)"x", 1) == 0);
+    CHECK(mcmpy_kernel_kv_get(k, "mqtt.topic", buf, sizeof(buf)) == 1);
+    CHECK(mcmpy_kernel_kv_count(k) == 1);
+    CHECK(mcmpy_kernel_kv_del(k, "mqtt.topic") == 0);
+    CHECK(mcmpy_kernel_kv_get(k, "mqtt.topic", buf, sizeof(buf)) == -1);
+
+    mcmpy_kernel_destroy(k);
+}
+
+int main(void) {
+    test_sha256();
+    test_packet();
+    test_path_ops();
+    test_airtime();
+    test_kernel_forwarding();
+    test_kernel_direct_and_limits();
+    test_timers_and_state();
+    if (failures) {
+        fprintf(stderr, "%d failure(s)\n", failures);
+        return 1;
+    }
+    printf("C kernel tests: OK\n");
+    return 0;
+}

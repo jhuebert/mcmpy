@@ -1,0 +1,232 @@
+"""mcmpy — MeshCore MicroPython app SDK.
+
+Apps import this module and use decorators and core-owned handles:
+
+    import mcmpy as mesh
+
+    HOME = mesh.Channel("home")
+
+    @mesh.gate("rx", types=mesh.TXT, channel=HOME, budget_ms=2)
+    def filter(pkt):
+        return mesh.DROP if pkt.snr < -12 else mesh.PASS
+
+    @mesh.on("rx", types=mesh.TXT, channel=HOME)
+    async def on_text(pkt):
+        mesh.reply(pkt, b"echo:" + pkt.payload)
+
+    @mesh.every(seconds=60)
+    def heartbeat():
+        ...
+"""
+
+from ._constants import (
+    ACK,
+    ACTION_DROP,
+    ACTION_PASS,
+    ADVERT,
+    ANON_REQ,
+    API_VERSION,
+    CONTROL,
+    DIRECT,
+    DROP,
+    EVENT_RX,
+    EVENT_TIMER,
+    EVENT_TX,
+    FLOOD,
+    GRP_DATA,
+    GRP_TXT,
+    MULTIPART,
+    PASS,
+    PATH,
+    PAYLOAD_ACK,
+    PAYLOAD_ADVERT,
+    PAYLOAD_ANON_REQ,
+    PAYLOAD_CONTROL,
+    PAYLOAD_GRP_DATA,
+    PAYLOAD_GRP_TXT,
+    PAYLOAD_MULTIPART,
+    PAYLOAD_PATH,
+    PAYLOAD_RAW_CUSTOM,
+    PAYLOAD_REQ,
+    PAYLOAD_RESPONSE,
+    PAYLOAD_TRACE,
+    PAYLOAD_TXT_MSG,
+    RAW,
+    RAW_CUSTOM,
+    REQ,
+    RESPONSE,
+    ROUTE_DIRECT,
+    ROUTE_FLOOD,
+    ROUTE_TRANSPORT_DIRECT,
+    ROUTE_TRANSPORT_FLOOD,
+    RX_DROPPED_GATE,
+    RX_DUPLICATE,
+    RX_FLAG_DIRECT_FORWARDED,
+    RX_FLAG_DROPPED_GATE,
+    RX_FLAG_DUPLICATE,
+    RX_FLAG_FORWARDED,
+    RX_FLAG_LOCAL,
+    RX_INVALID,
+    RX_LOCAL,
+    RX_OK,
+    RX_QUEUE_FULL,
+    STAT_NAMES,
+    TRACE,
+    TRANSPORT_DIRECT,
+    TRANSPORT_FLOOD,
+    TXT,
+    VERSION,
+    Action,
+    PacketType,
+    Route,
+)
+from ._model import Channel, Contact, Packet, build_packet, parse_packet
+from ._config import Bool, Config, Field, Float, Int, Str
+from ._runtime import Runtime, get_runtime, use
+
+__version__ = VERSION
+
+__all__ = [
+    "VERSION",
+    "API_VERSION",
+    "Runtime",
+    "use",
+    "Channel",
+    "Contact",
+    "Packet",
+    "Config",
+    "Str",
+    "Int",
+    "Bool",
+    "Float",
+    "Field",
+    "PacketType",
+    "Route",
+    "Action",
+    "build_packet",
+    "parse_packet",
+]
+
+
+def on(event, fn=None, types=None, channel=None):
+    return get_runtime().on(event, fn, types, channel)
+
+
+def gate(event="rx", fn=None, types=None, channel=None, budget_ms=2):
+    return get_runtime().gate(event, fn, types, channel, budget_ms)
+
+
+def every(seconds=None, fn=None):
+    return get_runtime().every(seconds, fn)
+
+
+def after(seconds=None, fn=None):
+    return get_runtime().after(seconds, fn)
+
+
+def command(name, fn=None, admin=False):
+    return get_runtime().command(name, fn, admin)
+
+
+def start(now_ms=None):
+    return get_runtime().start(now_ms)
+
+
+def step(now_ms=None):
+    return get_runtime().step(now_ms)
+
+
+def run(step_ms=5):
+    return get_runtime().run(step_ms)
+
+
+def run_for(duration_ms, step_ms=5):
+    return get_runtime().run_for(duration_ms, step_ms)
+
+
+def send(payload, route=FLOOD, payload_type=RAW_CUSTOM, path=b"", path_hash_size=1, delay_ms=0):
+    return get_runtime().send(payload, route, payload_type, path, path_hash_size, delay_ms)
+
+
+def send_raw(frame, delay_ms=0, priority=0):
+    return get_runtime().send_raw(frame, delay_ms, priority)
+
+
+def reply(pkt, payload, payload_type=RAW_CUSTOM, delay_ms=0):
+    return get_runtime().reply(pkt, payload, payload_type, delay_ms)
+
+
+def stats():
+    return get_runtime().stats()
+
+
+def reset_stats():
+    return get_runtime().reset_stats()
+
+
+def contacts():
+    return get_runtime().contacts()
+
+
+def contact_find(prefix):
+    return get_runtime().contact_find(prefix)
+
+
+def add_contact(pubkey, name, type=0, flags=0):
+    return get_runtime().add_contact(pubkey, name, type, flags)
+
+
+def remove_contact(prefix):
+    return get_runtime().remove_contact(prefix)
+
+
+def channels():
+    return get_runtime().channels()
+
+
+def channel(name):
+    return get_runtime().channel(name)
+
+
+def add_channel(name, psk=None, hash=None):
+    return get_runtime().add_channel(name, psk, hash)
+
+
+def remove_channel(name):
+    return get_runtime().remove_channel(name)
+
+
+def kv_set(key, value):
+    return get_runtime().kv_set(key, value)
+
+
+def kv_get(key):
+    return get_runtime().kv_get(key)
+
+
+def kv_del(key):
+    return get_runtime().kv_del(key)
+
+
+def kv_list():
+    return get_runtime().kv_list()
+
+
+def hooks():
+    return get_runtime().hooks()
+
+
+def errors():
+    return get_runtime().errors()
+
+
+def run_command(line, admin=False):
+    return get_runtime().run_command(line, admin)
+
+
+def cmd(line, admin=False):
+    return get_runtime().run_command(line, admin)
+
+
+def set_tx_hook(fn):
+    return get_runtime().set_tx_hook(fn)

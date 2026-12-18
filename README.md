@@ -1,0 +1,130 @@
+# mcmpy
+
+**MeshCore MicroPython — a hackable repeater runtime.**
+
+`mcmpy` splits a MeshCore repeater into a small real-time **C kernel** and a
+frozen **MicroPython app layer**. The kernel owns the radio-facing hot path and
+all protocol state; users extend the repeater with ordinary MicroPython files
+and standard APIs (`machine`, `asyncio`, `network`, `ubluetooth`, sensors, ...).
+
+> Status: **v0.1 vertical slice**. The C kernel, frozen SDK, CPython virtual
+> mesh, MicroPython unix-port build and tests work today. The SX1262 radio
+> driver, hardware board images, protocol crypto and companion transports are
+> the next phases (see [docs/roadmap.md](docs/roadmap.md)).
+
+## Why this split
+
+- **RAM/flash first.** Contacts, channels/PSKs, dedup, packet queues, timers and
+  config live in the C kernel (~20 KB static state). Python gets lightweight
+  handles, not shadow copies. The SDK and supervisor are frozen bytecode; user
+  apps are small `.mpy` files on LittleFS.
+- **Fast path stays fast.** The C kernel parses MeshCore wire frames, dedups,
+  appends the repeater hash, computes airtime/forwarding delay and schedules TX
+  without Python. Gates run synchronously with a hard time budget; events are
+  delivered to async/sync handlers.
+- **Apps are just MicroPython.** One small `mcmpy` module exposes decorators,
+  core-owned objects, config schemas, timers and CLI commands. Everything else
+  is standard MicroPython.
+- **Not a blind clone.** MeshCore wire forwarding is compatible where it
+  matters, but pieces that do not make sense in a scriptable MCU runtime can be
+  changed or omitted (Radio2/time-sliced radio is deliberately out of v1).
+
+## Quick start (no hardware needed)
+
+Requirements: `gcc`, `make`, `python3`, `git`.
+
+```bash
+# C kernel + SDK tests (uses libmcmpy.so via ctypes)
+make test-c test-py
+
+# Build MicroPython unix port with _mcmpy + frozen SDK, run smoke test
+tools/build_mpy_unix.sh
+build/micropython tests/mpy_smoke.py
+
+# See a virtual 3-node mesh with the example apps
+python3 tools/sim_demo.py
+```
+
+`tools/build_mpy_unix.sh` clones MicroPython (and its submodules) into
+`build/micropython-src` on first run, or set `MICROPYTHON_DIR` to reuse a
+checkout. Run everything with `make test`.
+
+## Write an app
+
+```python
+# /apps/my_app.py
+import mcmpy as mesh
+
+HOME = mesh.Channel("home")  # core-owned channel handle; PSK never leaves C
+
+CONFIG = mesh.Config(
+    "my_app",
+    min_snr=mesh.Float(-12.0),
+    topic=mesh.Str("meshcore/home"),
+)
+
+@mesh.gate("rx", types=mesh.TXT, channel=HOME, budget_ms=2)
+def filter(pkt):
+    return mesh.DROP if pkt.snr < CONFIG.min_snr else mesh.PASS
+
+@mesh.on("rx", types=mesh.TXT, channel=HOME)
+async def on_message(pkt):
+    # A slow await here does not block the C forwarding path.
+    mesh.reply(pkt, b"ack")
+
+@mesh.every(seconds=60)
+def heartbeat():
+    mesh.send(b"alive", payload_type=mesh.RAW_CUSTOM)
+
+@mesh.command("my_app")
+def status(args):
+    return "min_snr=%s" % CONFIG.min_snr
+```
+
+Config is automatically exposed over the CLI/companion command bridge:
+
+```text
+> get my_app.min_snr
+-12.0
+> set my_app.min_snr -10
+ok my_app.min_snr = -10.0
+```
+
+Try the same code against a virtual mesh on CPython:
+
+```python
+from mcmpy.sim import VirtualMesh
+
+sim = VirtualMesh()
+a = sim.add_node("alice")
+b = sim.add_node("bob")
+# register handlers inside `with node:` ...
+a.send(b"hello", payload_type=0x0F)
+sim.run_for(3000, step_ms=10)
+```
+
+## Repository layout
+
+```
+include/mcmpy.h        C kernel public API
+src/                   portable C kernel (packet, SHA-256, dedup, forwarding, scheduler, state)
+micropython/mcmpy/     _mcmpy MicroPython C module + build files
+micropython/manifest.py frozen SDK manifest
+sdk/mcmpy/             frozen Python SDK (decorators, runtime, config, simulator)
+apps/                  example apps (filter, bot, scheduler, MQTT/HA bridge)
+boards/                board profiles and image flavors
+tests/                 C kernel tests, CPython SDK/simulator tests, MicroPython smoke test
+docs/                  architecture, API, companion design, roadmap
+tools/                 build helpers
+```
+
+## Design documents
+
+- [Architecture](docs/architecture.md) — kernel/userspace split, ownership, timing, memory.
+- [API guide](docs/api.md) — decorators, handles, config, commands, simulator.
+- [Companion services](docs/companion.md) — next-phase TCP/BLE companion design.
+- [Roadmap](docs/roadmap.md) — phases from v0.1 to a hardware repeater runtime.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

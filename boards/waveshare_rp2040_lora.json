@@ -1,0 +1,21 @@
+{
+  "id": "waveshare_rp2040_lora",
+  "name": "Waveshare RP2040-LoRa (HF/LF)",
+  "mcu": "rp2040",
+  "image": "kernel",
+  "flash_mb": 2,
+  "psram": false,
+  "radio": {
+    "chip": "sx1262",
+    "spi": {"sck": 14, "mosi": 15, "miso": 24, "cs": 13},
+    "pins": {"reset": 23, "busy": 18, "dio1": 16, "rxen": 17, "txen": null},
+    "rf_switch": "dio2",
+    "tcxo_voltage": 1.8,
+    "rx_boosted_gain": true,
+    "tx_power_dbm": 22
+  },
+  "peripherals": {
+    "led": 25
+  },
+  "defaults": {"freq_mhz": 869.525, "bw_khz": 62.5, "sf": 8, "cr": 5}
+}

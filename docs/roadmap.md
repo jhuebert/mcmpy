@@ -1,0 +1,68 @@
+# Roadmap
+
+## v0.1 — vertical slice (current)
+
+- Portable C kernel: MeshCore wire packet parse/write, SHA-256 packet hash,
+  160-slot dedup, flood/direct forwarding, path append/consume, LoRa airtime and
+  SNR-based forwarding delay, outbound queue, core timers, event ring, contacts,
+  channels/PSKs, KV store, stats.
+- `_mcmpy` MicroPython C module + ctypes backend for CPython.
+- Frozen `mcmpy` SDK: `@on`, `@gate`, `@every`, `@after`, `@command`, `Channel`,
+  `Contact`, `Packet`, `Config` (Str/Int/Bool/Float) with auto CLI, sync/async
+  dispatch, gate budgets, error isolation.
+- Deterministic `VirtualMesh` simulator on CPython.
+- MicroPython unix-port build script + smoke test; C and Python test suites.
+- Example apps: filter, bot, scheduler, MQTT/Home Assistant bridge skeleton.
+- Board profile schema + example profiles (Heltec V3, Waveshare RP2040-LoRa).
+
+Explicitly **not** in v0.1: SX1262 hardware driver, crypto/signing, adverts,
+group-text encryption, companion transports, OTA, low-power modes, Radio2.
+
+## v0.2 — real radio + persistence + companion TCP
+
+- Radio HAL + SX1262 driver (SPI, DIO1 IRQ, busy, reset, TCXO, RF switch,
+  RX boosted gain, CAD, TX power/region limits).
+- First hardware images: ESP32-S3 `connected` (Heltec V3 / T-Beam class) and
+  RP2040 `kernel` (Waveshare LoRa) using board profiles.
+- Flash persistence for KV/contacts/channels/prefs (LittleFS).
+- Protocol crypto and message-level APIs (group text, direct messages, signed
+  adverts) plus ACK/request futures.
+- Companion session layer + **TCP transport** + optional USB serial, with
+  MeshCore companion protocol compatibility and in-memory test transport.
+- C-side subscription masks so unsubscribed packets do not wake Python.
+- Standard MicroPython REPL integration: USB REPL always; stock WebREPL on
+  connected image (off by default); app runtime in a background thread where
+  `_thread` is available, otherwise maintenance-mode REPL.
+- App supervisor: load apps from `/apps`, manifest validation, crash backoff,
+  safe mode (boot base repeater without user apps).
+
+## v0.3 — BLE companion, low power, more targets
+
+- BLE companion transport via `ubluetooth` (MeshCore companion service / NUS)
+  on ESP32 and nRF52840.
+- Low-power RX duty cycle / wake-on-radio where the port supports it.
+- C policy engine for common declarative filters (regex/prefix, rate limits,
+  quiet hours, battery gate) configured through the SDK; Python gates remain
+  for custom logic.
+- ESP32-C6/C3 `connected` images; nRF52840 evaluation; SX1276 legacy driver.
+- OTA for base firmware and signed app bundles (A/B, rollback).
+- MQTT/HA example promoted to a tested app; sensor/telemetry helpers.
+
+## v0.4 — ecosystem
+
+- Mesh-native app distribution from a management node; fleet management.
+- Browser/wasm simulator and shared virtual-mesh scenarios.
+- Multi-companion base station, TLS, per-session ACLs.
+- Optional second *physical* radio support behind an independent radio handle
+  (not time-sliced retuning).
+
+## Deliberately out of v1
+
+- **Radio2 / time-sliced retuning.** It complicates every radio operation and
+  app-visible timing. Revisit only if it can be completely hidden from apps.
+- **REPL over LoRa.** Use a line-oriented remote shell if remote commands are
+  wanted; code/app upload belongs in bundle transfer.
+- **Full MeshCore parity for its own sake.** Keep wire forwarding compatible;
+  change or omit anything that does not make sense for a scriptable MCU runtime.
+- **Sandboxing untrusted apps.** Owner-installed apps are trusted; remote
+  installs must be signed and rollback-safe.

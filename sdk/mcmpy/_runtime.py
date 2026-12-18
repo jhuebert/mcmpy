@@ -1,0 +1,644 @@
+"""App runtime: decorators, gates, timers, config/commands, event dispatch."""
+
+import hashlib
+import sys
+import time
+
+try:
+    import asyncio
+except ImportError:  # pragma: no cover - minimal ports
+    asyncio = None
+
+try:
+    import contextvars
+
+    _active_var = contextvars.ContextVar("mcmpy_runtime", default=None)
+except ImportError:  # MicroPython: single active runtime is enough
+    _active_var = None
+
+from ._backend import make_backend
+from ._constants import (
+    ACTION_DROP,
+    ACTION_PASS,
+    DROP,
+    EVENT_RX,
+    EVENT_TIMER,
+    EVENT_TX,
+    FLOOD,
+    PASS,
+    RAW_CUSTOM,
+    ROUTE_DIRECT,
+    ROUTE_FLOOD,
+    ROUTE_TRANSPORT_DIRECT,
+    ROUTE_TRANSPORT_FLOOD,
+    STAT_NAMES,
+)
+from ._model import Channel, Contact, Packet
+
+_NOARG = object()
+
+
+def _now_ms():
+    if hasattr(time, "ticks_ms"):
+        return time.ticks_ms()
+    return int(time.monotonic() * 1000)
+
+
+def _elapsed_ms(start, end):
+    if hasattr(time, "ticks_diff"):
+        return time.ticks_diff(end, start)
+    return end - start
+
+
+async def _sleep_ms(ms):
+    if asyncio is None:
+        return
+    if hasattr(asyncio, "sleep_ms"):
+        await asyncio.sleep_ms(ms)
+    else:
+        await asyncio.sleep(ms / 1000.0)
+
+
+async def _yield():
+    if asyncio is None:
+        return
+    if hasattr(asyncio, "sleep_ms"):
+        await asyncio.sleep_ms(0)
+    else:
+        await asyncio.sleep(0)
+
+
+def _spawn(coro):
+    if asyncio is None:
+        return None
+    try:
+        return asyncio.create_task(coro)
+    except AttributeError:
+        try:
+            return asyncio.ensure_future(coro)
+        except Exception:
+            return None
+
+
+class Runtime:
+    """One node runtime: a C kernel backend plus app registrations."""
+
+    def __init__(
+        self,
+        name="mcmpy",
+        pubkey=None,
+        backend=None,
+        freq_khz=869618,
+        bw_hz=62500,
+        sf=8,
+        cr=5,
+        lib_path=None,
+    ):
+        self.name = name
+        if pubkey is None:
+            pubkey = hashlib.sha256(name.encode()).digest()
+        if len(pubkey) != 32:
+            raise ValueError("pubkey must be 32 bytes")
+        self.pubkey = bytes(pubkey)
+        if backend is None:
+            backend = make_backend(
+                self.pubkey, name, freq_khz, bw_hz, sf, cr, lib_path=lib_path
+            )
+        self.backend = backend
+        self.now_ms = 0
+        self.started = False
+        self._handlers = []  # (event, fn, types, channel)
+        self._gates = []  # [fn, types, channel, budget_ms, enabled, errors]
+        self._timer_specs = []  # (fn, seconds, periodic)
+        self._timers = {}  # backend timer id -> (fn, periodic)
+        self._commands = {}  # name -> (fn, admin)
+        self._configs = {}  # app name -> Config
+        self._channel_cache = {}
+        self._pending_coros = []
+        self._errors = []
+        self._tx_hook = None
+        self.backend.set_tx_callback(self._on_tx)
+
+    def __enter__(self):
+        global _active_runtime
+        self._prev_active = _active_runtime
+        if _active_var is not None:
+            self._active_token = _active_var.set(self)
+        _active_runtime = self
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        global _active_runtime
+        if _active_var is not None and getattr(self, "_active_token", None) is not None:
+            _active_var.reset(self._active_token)
+            self._active_token = None
+        _active_runtime = getattr(self, "_prev_active", None)
+        return False
+
+    # -- registration -----------------------------------------------------
+
+    @staticmethod
+    def _types(types):
+        if types is None:
+            return None
+        if isinstance(types, int):
+            return (types,)
+        return tuple(types)
+
+    def on(self, event, fn=None, types=None, channel=None):
+        if fn is None:
+            return lambda f: self.on(event, f, types, channel)
+        if event not in ("rx", "tx", "boot"):
+            raise ValueError("unknown event %r" % (event,))
+        self._handlers.append((event, fn, self._types(types), channel))
+        return fn
+
+    def gate(self, event="rx", fn=None, types=None, channel=None, budget_ms=2):
+        if callable(event) and fn is None:
+            fn = event
+            event = "rx"
+        if fn is None:
+            return lambda f: self.gate(event, f, types, channel, budget_ms)
+        if event != "rx":
+            raise ValueError("gates only support the 'rx' event")
+        self._gates.append([fn, self._types(types), channel, budget_ms, True, 0])
+        if self.started:
+            self._sync_gate_callback()
+        return fn
+
+    def every(self, seconds=None, fn=None):
+        if fn is None:
+            return lambda f: self.every(seconds, f)
+        spec = (fn, seconds, True)
+        self._timer_specs.append(spec)
+        if self.started:
+            self._register_timer(spec)
+        return fn
+
+    def after(self, seconds=None, fn=None):
+        if fn is None:
+            return lambda f: self.after(seconds, f)
+        spec = (fn, seconds, False)
+        self._timer_specs.append(spec)
+        if self.started:
+            self._register_timer(spec)
+        return fn
+
+    def command(self, name, fn=None, admin=False):
+        if fn is None:
+            return lambda f: self.command(name, f, admin)
+        self._commands[name] = (fn, admin)
+        return fn
+
+    def register_config(self, config):
+        self._configs[config.app] = config
+        config._attach(self)
+        return config
+
+    # -- lifecycle --------------------------------------------------------
+
+    def _register_timer(self, spec):
+        fn, seconds, periodic = spec
+        ms = int(seconds * 1000)
+        if ms <= 0:
+            ms = 1
+        tid = self.backend.timer_add(self.now_ms, ms, ms if periodic else 0)
+        if tid:
+            self._timers[tid] = (fn, periodic)
+        return tid
+
+    def _sync_gate_callback(self):
+        if self._gates:
+            self.backend.set_gate_callback(self._gate_dispatch)
+        else:
+            self.backend.set_gate_callback(None)
+
+    def start(self, now_ms=None):
+        if self.started:
+            return self
+        if now_ms is not None:
+            self.now_ms = now_ms
+        # Resolve channels early so missing channels fail at boot, not per packet.
+        for event, fn, types, channel in self._handlers:
+            if channel is not None:
+                self._channel_hash(channel)
+        for g in self._gates:
+            if g[2] is not None:
+                self._channel_hash(g[2])
+        self._sync_gate_callback()
+        for spec in self._timer_specs:
+            self._register_timer(spec)
+        self.started = True
+        with self:
+            self._dispatch_simple("boot", None)
+        return self
+
+    def set_tx_hook(self, fn):
+        self._tx_hook = fn
+
+    def _on_tx(self, frame, airtime_ms):
+        if self._tx_hook is not None:
+            try:
+                self._tx_hook(frame, airtime_ms)
+            except Exception as exc:
+                self._log_error("tx_hook", exc)
+
+    # -- dispatch ---------------------------------------------------------
+
+    def _channel_hash(self, channel):
+        if channel is None:
+            return None
+        if isinstance(channel, Channel):
+            if channel.hash is not None:
+                return channel.hash
+            name = channel.name
+        else:
+            name = channel
+        if name in self._channel_cache:
+            h = self._channel_cache[name]
+        else:
+            found = self.backend.channel_find(name)
+            if found is None:
+                raise ValueError("unknown channel %r" % (name,))
+            h = found[1]
+            self._channel_cache[name] = h
+        if isinstance(channel, Channel):
+            channel.hash = h
+        return h
+
+    def _match(self, types, channel, pkt):
+        if types is not None and pkt.payload_type not in types:
+            return False
+        if channel is not None:
+            ch = self._channel_hash(channel)
+            if pkt.channel_hash != ch:
+                return False
+        return True
+
+    def _log_error(self, where, exc):
+        self._errors.append((where, repr(exc)))
+        if len(self._errors) > 16:
+            self._errors.pop(0)
+        try:
+            sys.print_exception(exc)
+        except Exception:
+            try:
+                print("mcmpy error in %s: %r" % (where, exc))
+            except Exception:
+                pass
+
+    def _invoke(self, fn, arg=_NOARG):
+        try:
+            res = fn() if arg is _NOARG else fn(arg)
+        except Exception as exc:
+            self._log_error(getattr(fn, "__name__", "handler"), exc)
+            return None
+        if res is not None and hasattr(res, "send") and not isinstance(
+            res, (bytes, bytearray, str, int, float, bool, tuple, list, dict)
+        ):
+            self._schedule_coro(res)
+        return res
+
+    def _schedule_coro(self, coro):
+        try:
+            asyncio.get_running_loop()
+            loop_running = True
+        except Exception:
+            loop_running = False
+        if loop_running and asyncio is not None:
+            if _spawn(coro) is None:
+                self._pending_coros.append(coro)
+        else:
+            self._pending_coros.append(coro)
+
+    def _drain_pending(self):
+        if not self._pending_coros or asyncio is None:
+            return
+        pending = self._pending_coros
+        self._pending_coros = []
+        with self:
+            for coro in pending:
+                _spawn(coro)
+
+    def _dispatch_simple(self, event, pkt):
+        for h_event, fn, types, channel in list(self._handlers):
+            if h_event != event:
+                continue
+            if pkt is not None and not self._match(types, channel, pkt):
+                continue
+            self._invoke(fn, pkt if pkt is not None else _NOARG)
+
+    def _dispatch_event(self, ev):
+        etype, flags, route, payload_type, snr_q4, rssi, ts, detail, raw = ev
+        if etype == EVENT_RX or etype == EVENT_TX:
+            try:
+                pkt = Packet(raw, snr_q4, rssi, ts, flags, detail)
+            except Exception as exc:
+                self._log_error("packet", exc)
+                return
+            if etype == EVENT_RX and (flags & 0x02):
+                # Gate-dropped packets are not delivered to app handlers.
+                return
+            self._dispatch_simple("rx" if etype == EVENT_RX else "tx", pkt)
+        elif etype == EVENT_TIMER:
+            entry = self._timers.get(detail)
+            if entry is not None:
+                fn, periodic = entry
+                if not periodic:
+                    del self._timers[detail]
+                self._invoke(fn)
+
+    def step(self, now_ms=None):
+        if not self.started:
+            self.start(now_ms)
+        if now_ms is not None:
+            self.now_ms = now_ms
+        with self:
+            self.backend.tick(self.now_ms)
+            while True:
+                ev = self.backend.pop_event()
+                if ev is None:
+                    break
+                self._dispatch_event(ev)
+        return self.now_ms
+
+    async def run_for(self, duration_ms, step_ms=5):
+        """Advance virtual time for tests/simulator, letting async handlers run."""
+        self.start()
+        target = self.now_ms + duration_ms
+        while self.now_ms < target:
+            self.now_ms += step_ms
+            self.step(self.now_ms)
+            self._drain_pending()
+            await _yield()
+        self._drain_pending()
+        await _yield()
+
+    async def _main_forever(self, step_ms):
+        self.start()
+        while True:
+            self.now_ms = _now_ms()
+            self.step(self.now_ms)
+            self._drain_pending()
+            await _sleep_ms(step_ms)
+
+    def run(self, step_ms=5):
+        if asyncio is None:
+            self.start()
+            while True:
+                self.now_ms = _now_ms()
+                self.step(self.now_ms)
+                time.sleep_ms(step_ms)
+        else:
+            try:
+                asyncio.run(self._main_forever(step_ms))
+            except AttributeError:
+                loop = asyncio.get_event_loop()
+                loop.run_until_complete(self._main_forever(step_ms))
+
+    # -- gate callback ----------------------------------------------------
+
+    def _gate_dispatch(self, raw, snr_q4, rssi, route, payload_type, timestamp_ms):
+        if not self._gates:
+            return ACTION_PASS
+        try:
+            pkt = Packet(raw, snr_q4, rssi, timestamp_ms)
+        except Exception:
+            return ACTION_PASS
+        for g in self._gates:
+            if not g[4]:
+                continue
+            if not self._match(g[1], g[2], pkt):
+                continue
+            start = _now_ms()
+            try:
+                res = g[0](pkt)
+            except Exception as exc:
+                g[5] += 1
+                self._log_error("gate", exc)
+                continue
+            elapsed = _elapsed_ms(start, _now_ms())
+            if elapsed > g[3]:
+                g[4] = False
+                self._errors.append(("gate_budget", "disabled after %dms (budget %dms)" % (elapsed, g[3])))
+                if len(self._errors) > 16:
+                    self._errors.pop(0)
+            if res is not None and hasattr(res, "send") and not isinstance(res, (bytes, bytearray, str)):
+                try:
+                    res.close()
+                except Exception:
+                    pass
+                continue
+            if res is False or res == DROP:
+                return ACTION_DROP
+        return ACTION_PASS
+
+    # -- app API ----------------------------------------------------------
+
+    def send_raw(self, frame, delay_ms=0, priority=0):
+        return self.backend.send_raw(frame, self.now_ms, delay_ms, priority)
+
+    def send(self, payload, route=FLOOD, payload_type=RAW_CUSTOM, path=b"", path_hash_size=1, delay_ms=0):
+        return self.backend.send_packet(
+            route, payload_type, payload, path, path_hash_size, self.now_ms, delay_ms
+        )
+
+    def reply(self, pkt, payload, payload_type=RAW_CUSTOM, delay_ms=0):
+        if pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD):
+            return self.send(payload, route=FLOOD, payload_type=payload_type, delay_ms=delay_ms)
+        size = pkt.path_hash_size
+        chunks = [pkt.path[i : i + size] for i in range(0, len(pkt.path), size)]
+        chunks.reverse()
+        path = b"".join(chunks)
+        return self.send(
+            payload,
+            route=ROUTE_DIRECT,
+            payload_type=payload_type,
+            path=path,
+            path_hash_size=size,
+            delay_ms=delay_ms,
+        )
+
+    def stats(self):
+        return dict(zip(STAT_NAMES, self.backend.stats()))
+
+    def reset_stats(self):
+        self.backend.reset_stats()
+
+    def contacts(self):
+        return [Contact(*c) for c in self.backend.contacts()]
+
+    def contact_find(self, prefix):
+        c = self.backend.contact_find(prefix)
+        return Contact(*c) if c is not None else None
+
+    def add_contact(self, pubkey, name, type=0, flags=0):
+        return self.backend.contact_add(pubkey, name, type, flags, self.now_ms)
+
+    def remove_contact(self, prefix):
+        return self.backend.contact_remove(prefix)
+
+    def channels(self):
+        return [Channel(name, h) for name, h in self.backend.channels()]
+
+    def channel(self, name):
+        found = self.backend.channel_find(name)
+        return Channel(found[0], found[1]) if found is not None else None
+
+    def add_channel(self, name, psk=None, hash=None):
+        if hash is None:
+            if psk is None:
+                raise ValueError("add_channel requires psk or hash")
+            hash = hashlib.sha256(bytes(psk)).digest()[0]
+        rc = self.backend.channel_add(name, hash, bytes(psk) if psk else b"")
+        if rc < 0:
+            raise RuntimeError("channel add failed")
+        self._channel_cache.pop(name, None)
+        return Channel(name, hash)
+
+    def remove_channel(self, name):
+        self._channel_cache.pop(name, None)
+        return self.backend.channel_remove(name)
+
+    def kv_set(self, key, value):
+        if isinstance(value, str):
+            value = value.encode()
+        return self.backend.kv_set(key, value)
+
+    def kv_get(self, key):
+        return self.backend.kv_get(key)
+
+    def kv_del(self, key):
+        return self.backend.kv_del(key)
+
+    def kv_list(self):
+        return self.backend.kv_list()
+
+    def hooks(self):
+        out = []
+        for event, fn, types, channel in self._handlers:
+            out.append(("on", event, getattr(fn, "__name__", "?"), types))
+        for g in self._gates:
+            out.append(("gate", "rx", getattr(g[0], "__name__", "?"), g[4]))
+        for tid, (fn, periodic) in self._timers.items():
+            out.append(("timer", "every" if periodic else "after", getattr(fn, "__name__", "?"), tid))
+        return out
+
+    def errors(self):
+        return list(self._errors)
+
+    # -- commands / config CLI -------------------------------------------
+
+    def run_command(self, line, admin=False):
+        line = (line or "").strip()
+        if not line:
+            return ""
+        parts = line.split(None, 1)
+        name = parts[0]
+        rest = parts[1] if len(parts) > 1 else ""
+
+        if name == "help":
+            cmds = ["help", "apps", "get", "set", "stats", "contacts", "channels", "hooks", "errors"]
+            cmds.extend(sorted(self._commands))
+            return "commands: " + " ".join(cmds)
+        if name in ("apps", "config"):
+            if not self._configs:
+                return "(no apps with config)"
+            out = []
+            for app in sorted(self._configs):
+                cfg = self._configs[app]
+                for key, kind, default, help_text in cfg.schema():
+                    val = cfg.get(key)
+                    out.append("%s.%s = %s (%s) %s" % (app, key, val, kind, help_text))
+            return "\n".join(out)
+        if name == "get":
+            app, _, key = rest.partition(".")
+            if not key or app not in self._configs:
+                return "error: usage: get <app>.<key>"
+            try:
+                return str(self._configs[app].get(key))
+            except Exception as exc:
+                return "error: %r" % (exc,)
+        if name == "set":
+            target, _, value = rest.partition(" ")
+            app, _, key = target.partition(".")
+            if not key or app not in self._configs:
+                return "error: usage: set <app>.<key> <value>"
+            try:
+                v = self._configs[app].set(key, value.strip())
+                return "ok %s.%s = %s" % (app, key, v)
+            except Exception as exc:
+                return "error: %r" % (exc,)
+        if name == "stats":
+            st = self.stats()
+            return "\n".join("%s=%d" % (k, st[k]) for k in STAT_NAMES)
+        if name == "contacts":
+            return "\n".join("%s %s" % (c.name, c.pubkey[:4].hex()) for c in self.contacts())
+        if name == "channels":
+            return "\n".join("%s 0x%02x" % (c.name, c.hash) for c in self.channels())
+        if name == "hooks":
+            return "\n".join("%s %s %s %s" % h for h in self.hooks())
+        if name == "errors":
+            return "\n".join("%s: %s" % e for e in self._errors) or "(no errors)"
+        if name in self._commands:
+            fn, need_admin = self._commands[name]
+            if need_admin and not admin:
+                return "error: admin required"
+            try:
+                with self:
+                    res = fn(rest)
+            except Exception as exc:
+                self._log_error("command", exc)
+                return "error: %r" % (exc,)
+            return "" if res is None else str(res)
+        return "error: unknown command %r" % (name,)
+
+
+# -- active runtime context -------------------------------------------------
+
+_active_runtime = None
+
+
+def get_runtime():
+    global _active_runtime
+    if _active_var is not None:
+        rt = _active_var.get()
+        if rt is not None:
+            return rt
+    if _active_runtime is None:
+        _active_runtime = Runtime()
+    return _active_runtime
+
+
+def set_runtime(rt):
+    global _active_runtime
+    old = _active_runtime
+    _active_runtime = rt
+    if _active_var is not None:
+        _active_var.set(rt)
+    return old
+
+
+class use:
+    """Context manager: register decorators/config on a specific Runtime."""
+
+    def __init__(self, runtime):
+        self.runtime = runtime
+        self._old = None
+        self._token = None
+
+    def __enter__(self):
+        global _active_runtime
+        self._old = _active_runtime
+        _active_runtime = self.runtime
+        if _active_var is not None:
+            self._token = _active_var.set(self.runtime)
+        return self.runtime
+
+    def __exit__(self, exc_type, exc, tb):
+        global _active_runtime
+        _active_runtime = self._old
+        if _active_var is not None and self._token is not None:
+            _active_var.reset(self._token)
+            self._token = None
+        return False

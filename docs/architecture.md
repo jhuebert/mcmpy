@@ -1,0 +1,134 @@
+# Architecture
+
+## Layers
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ apps/  (MicroPython files on LittleFS, or .mpy bundles)              │
+│   decorators · async handlers · Config · commands · sensors · net    │
+├──────────────────────────────────────────────────────────────────────┤
+│ mcmpy  (frozen Python SDK + supervisor)                              │
+│   Runtime · Packet/Contact/Channel handles · gates · timers · CLI    │
+├──────────────────────────────────────────────────────────────────────┤
+│ _mcmpy C module  (MicroPython)   │  ctypes backend (CPython/sim)     │
+├──────────────────────────────────────────────────────────────────────┤
+│ C kernel  (~20 KB static state, no Arduino, no hot-path malloc)      │
+│   packet wire codec · SHA-256 dedup · flood/direct forwarding ·      │
+│   airtime + delay scheduler · outbound queue · timers · event ring · │
+│   contacts · channels/PSKs · KV store · stats                        │
+├──────────────────────────────────────────────────────────────────────┤
+│ Radio HAL (v0.2: SX1262; v0.1: simulated/virtual medium)             │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+## Ownership rules
+
+The C kernel is the single owner of everything implementers are likely to
+need, so Python never mirrors protocol state:
+
+| Owned by C kernel | Exposed to Python as |
+|---|---|
+| Node identity / public key | handles and packet metadata |
+| Contacts table | `Contact` handles from `mesh.contacts()` / `contact_find()` |
+| Channels and PSKs | `Channel` handles (name + 1-byte hash only) |
+| Dedup ring, packet hash | counters in `stats()` |
+| Outbound queue and forwarding delay | `tx` events and `send()` / `reply()` |
+| Timers | `@mesh.every` / `@mesh.after`, timer events |
+| Config key/value store | `Config` fields, auto-generated CLI commands |
+| Event ring | `pop_event()` drained by the runtime |
+
+Apps only hold handles or copies of packets. Iterating contacts yields fresh
+handles on demand; PSKs are never returned to Python.
+
+## RX path and gates
+
+1. Radio (or simulator) delivers a frame to `mcmpy_kernel_rx_frame()`.
+2. Kernel parses the MeshCore wire format and checks the 160-slot dedup ring.
+   Duplicates are dropped silently in C (stats only).
+3. If a gate callback is registered, the kernel calls it synchronously with the
+   raw frame and RX metadata. The SDK runs matching Python gate functions in
+   order with a per-gate budget; over-budget or failing gates are disabled and
+   logged. `DROP` stops forwarding; the RX event is flagged dropped and is not
+   delivered to app handlers.
+4. Flood route: kernel appends this node's pubkey prefix to the path, computes
+   LoRa airtime and the MeshCore-style SNR-based forwarding delay, and queues
+   the frame with priority based on hop count.
+5. Direct route: if the first path hash matches this node, kernel consumes it
+   and queues immediate TX; otherwise the packet is delivered locally only.
+6. The kernel emits an RX event (original frame + metadata) and, when a queued
+   frame reaches its due time in `tick()`, calls the TX callback and emits a TX
+   event.
+
+Outbound frames are marked in the dedup ring too, so an echo of our own packet
+is never forwarded back into the mesh.
+
+### Sync vs async
+
+- **Gates (`def`)**: synchronous, no `await`, hard `budget_ms` (default 2 ms).
+  Intended for cheap allow/drop/modify policy. Returning `mesh.DROP` stops
+  forwarding. Exceptions are isolated; repeated overruns disable the gate.
+- **Observers (`def` or `async def`)**: event-driven. `async def` handlers are
+  scheduled as asyncio tasks; an `await` on MQTT/HTTP/sensor I/O does not block
+  the C kernel's forwarding path.
+- **Sends**: `mesh.send()`, `mesh.send_raw()`, `mesh.reply()` enqueue into the C
+  outbound queue and return immediately. TX completion is observable via `tx`
+  events.
+- **Timers**: registered in the C kernel scheduler; callbacks run in the event
+  loop. In v0.1 timer intervals are captured at registration; rescheduling on
+  config change is a small follow-up.
+
+## Memory and flash budget
+
+Measured from the v0.1 build:
+
+- C kernel state: **20,392 bytes** (`mcmpy_kernel_size()`), static pools for
+  32 contacts, 8 channels, 24 KV entries, 32 events, 16 outbound frames,
+  32 timers and a 160-entry dedup ring.
+- MicroPython unix standard-port binary with `_mcmpy`, frozen `mcmpy` SDK and
+  asyncio: ~835 KB text + ~77 KB data (unix port includes POSIX/FFI/SSL
+  machinery that MCU ports do not; ESP32/RP2 numbers will differ).
+- Frozen modules execute from flash and use little heap; user apps live as
+  `.mpy` on LittleFS so they can be updated without reflashing.
+
+Design rules for future work:
+
+- Keep protocol state and hot paths in C; keep Python for policy/services.
+- Prefer fixed pools and caller-supplied time; no hidden allocation in RX/TX.
+- Add C-side subscription masks so unsubscribed packets never wake Python.
+- Keep the core SDK + supervisor frozen; allow filesystem overlay for dev.
+- Two image flavors per MCU family: `kernel` (no network stacks) and
+  `connected` (WiFi/BLE/TLS/WebREPL compiled in, started on demand).
+
+## Port and concurrency model
+
+v0.1 is single-threaded: the host (device main loop or virtual mesh) supplies
+time and calls `tick()`, and all events drain on the same thread. This keeps
+the kernel deterministic and testable on the unix port and CPython.
+
+Planned per-port models:
+
+- **ESP32 (all variants)**: C kernel as a higher-priority FreeRTOS task with
+  lock-free queues to the MicroPython task; keeps radio timing alive even while
+  Python is busy or sitting at the REPL.
+- **RP2040/RP2350**: C kernel on the second core (or timer IRQ on single-core
+  builds) with the same queue protocol.
+- **Bare-metal single-core ports**: cooperative budgets + watchdog + safe mode.
+
+## Protocol compatibility
+
+- Packet wire format, header layout, path hash encoding, packet hash (SHA-256
+  truncated to 8 bytes) and airtime/delay math follow MeshCore's definitions so
+  forwarding interoperates.
+- v0.1 implements flood/direct forwarding, dedup, timers, core state and raw
+  custom payloads. Crypto (group text, direct messages, signed adverts),
+  companion protocol, region maps and OTA are roadmap items.
+- Compatibility is a tool, not a straitjacket: anything that does not fit a
+  hackable MCU runtime may be changed.
+
+## Companion readiness
+
+The core APIs needed by a transport-agnostic companion service are already
+present or planned: core-owned identity, contacts, channels, send/reply, event
+subscriptions, command registry and config schema. See
+[companion.md](companion.md) for the TCP/BLE companion design planned for the
+next phase.
