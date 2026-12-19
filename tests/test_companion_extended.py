@@ -12,7 +12,10 @@ from mcmpy.sim import VirtualMesh  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_APP_START,
     CMD_DEVICE_QUERY,
+    CMD_GET_ADVERT_PATH,
     CMD_GET_AUTOADD_CONFIG,
+    CMD_GET_DEFAULT_FLOOD_SCOPE,
+    CMD_GET_TUNING_PARAMS,
     CMD_SEND_ANON_REQ,
     CMD_SEND_CONTROL_DATA,
     CMD_SEND_LOGIN,
@@ -20,8 +23,12 @@ from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_SEND_STATUS_REQ,
     CMD_SEND_TELEMETRY_REQ,
     CMD_SET_AUTOADD_CONFIG,
+    CMD_SET_DEFAULT_FLOOD_SCOPE,
+    CMD_SET_DEVICE_PIN,
+    CMD_SET_FLOOD_SCOPE,
     CMD_SET_OTHER_PARAMS,
     CMD_SET_PATH_HASH_MODE,
+    CMD_SET_TUNING_PARAMS,
     ERR_CODE_ILLEGAL_ARG,
     ERR_CODE_NOT_FOUND,
     PUSH_CODE_BINARY_RESPONSE,
@@ -31,11 +38,14 @@ from mcmpy.meshcore_companion import (  # noqa: E402
     PUSH_CODE_PATH_DISCOVERY_RESPONSE,
     PUSH_CODE_STATUS_RESPONSE,
     PUSH_CODE_TELEMETRY_RESPONSE,
+    RESP_CODE_ADVERT_PATH,
     RESP_CODE_AUTOADD_CONFIG,
+    RESP_CODE_DEFAULT_FLOOD_SCOPE,
     RESP_CODE_DEVICE_INFO,
     RESP_CODE_ERR,
     RESP_CODE_SELF_INFO,
     RESP_CODE_SENT,
+    RESP_CODE_TUNING_PARAMS,
     MeshCoreCompanionSession,
     MemoryByteTransport,
 )
@@ -149,6 +159,47 @@ class ExtendedCompanionTests(unittest.TestCase):
         self.assertEqual(f[45], 1)
         self.assertEqual(f[46], (1 << 4) | (1 << 2) | 1)
         self.assertEqual(f[47], 1)
+
+    def test_pin_tuning_advert_path_and_flood_scope(self):
+        sim, a, b = setup_pair()
+        session = MeshCoreCompanionSession(a, None, admin=True)
+        # Device PIN is reflected in DEVICE_INFO.
+        self.assertEqual(session.handle_payload(bytes((CMD_SET_DEVICE_PIN,)) + struct.pack("<I", 123456)), [b"\x00"])
+        f = session.handle_payload(bytes((CMD_DEVICE_QUERY, 3)))[0]
+        self.assertEqual(struct.unpack_from("<I", f, 4)[0], 123456)
+        # Tuning params roundtrip.
+        self.assertEqual(session.handle_payload(bytes((CMD_SET_TUNING_PARAMS,)) + struct.pack("<II", 1000, 500)), [b"\x00"])
+        f = session.handle_payload(bytes((CMD_GET_TUNING_PARAMS,)))[0]
+        self.assertEqual(f[0], RESP_CODE_TUNING_PARAMS)
+        self.assertEqual(struct.unpack_from("<II", f, 1), (1000, 500))
+        # Advert path for a contact with a learned path.
+        a.set_contact_meta(b.pubkey, out_path=b"\x11\x22", out_path_len=0x02)
+        a.set_contact_meta(b.pubkey, last_advert=555)
+        f = session.handle_payload(bytes((CMD_GET_ADVERT_PATH, 0)) + b.pubkey)[0]
+        self.assertEqual(f[0], RESP_CODE_ADVERT_PATH)
+        self.assertEqual(struct.unpack_from("<I", f, 1)[0], 555)
+        self.assertEqual(f[5], 0x02)
+        self.assertEqual(f[6:8], b"\x11\x22")
+        f = session.handle_payload(bytes((CMD_GET_ADVERT_PATH, 0)) + b"\x99" * 32)[0]
+        self.assertEqual((f[0], f[1]), (RESP_CODE_ERR, ERR_CODE_NOT_FOUND))
+        # Flood scope + default flood scope.
+        self.assertEqual(session.handle_payload(bytes((CMD_SET_FLOOD_SCOPE, 0)) + bytes(range(16))), [b"\x00"])
+        self.assertEqual(a.flood_scope_key, bytes(range(16)))
+        self.assertEqual(session.handle_payload(bytes((CMD_SET_FLOOD_SCOPE, 0))), [b"\x00"])
+        self.assertEqual(a.flood_scope_key, b"\x00" * 16)
+        f = session.handle_payload(bytes((CMD_GET_DEFAULT_FLOOD_SCOPE,)))[0]
+        self.assertEqual(f, bytes((RESP_CODE_DEFAULT_FLOOD_SCOPE,)))
+        payload = b"home".ljust(31, b"\x00") + bytes(range(16))
+        self.assertEqual(session.handle_payload(bytes((CMD_SET_DEFAULT_FLOOD_SCOPE,)) + payload), [b"\x00"])
+        f = session.handle_payload(bytes((CMD_GET_DEFAULT_FLOOD_SCOPE,)))[0]
+        self.assertEqual(f[0], RESP_CODE_DEFAULT_FLOOD_SCOPE)
+        self.assertEqual(f[1:32].rstrip(b"\x00"), b"home")
+        self.assertEqual(f[32:48], bytes(range(16)))
+        self.assertEqual(session.handle_payload(bytes((CMD_SET_DEFAULT_FLOOD_SCOPE,))), [b"\x00"])
+        self.assertEqual(session.handle_payload(bytes((CMD_GET_DEFAULT_FLOOD_SCOPE,))), [bytes((RESP_CODE_DEFAULT_FLOOD_SCOPE,))])
+        bad = b"".ljust(31, b"\x00") + bytes(16)
+        f = session.handle_payload(bytes((CMD_SET_DEFAULT_FLOOD_SCOPE,)) + bad)[0]
+        self.assertEqual((f[0], f[1]), (RESP_CODE_ERR, ERR_CODE_ILLEGAL_ARG))
 
     def test_control_data_send_and_receive(self):
         sim, a, b = setup_pair()

@@ -53,8 +53,10 @@ Remaining:
   SEND_TXT_MSG/SEND_CHANNEL_TXT_MSG/SEND_CHANNEL_DATA/SEND_SELF_ADVERT/
   SYNC_NEXT_MESSAGE/SEND_BINARY_REQ and message pushes).
 - Remaining companion protocol commands (login/anonymous request, status/
-  telemetry/path-discovery, control data, auto-add/path-mode config) — **done**;
-  trace push with per-hop SNRs, flood-scope tuning and USB serial remain.
+  telemetry/path-discovery, control data, auto-add/path-mode config, tuning
+  params, advert path, device PIN, flood scope) — **done**; trace push with
+  per-hop SNRs, contact export/import/share, reboot/reset, signing commands
+  and USB serial remain.
 - C-side subscription masks so unsubscribed packets do not wake Python — **done**
   (`mcmpy_kernel_set_event_mask`, driven by `Runtime` handler/listener state).
 - Standard MicroPython REPL integration: USB REPL always; stock WebREPL on
@@ -84,7 +86,10 @@ Remaining:
   bundles with Ed25519 verification, atomic install and rollback are **done**
   (`mcmpy.bundle`, supervisor commands, `tools/make_bundle.py`); base firmware
   A/B flashing remains.
-- MQTT/HA example promoted to a tested app; sensor/telemetry helpers.
+- MQTT/HA example promoted to a tested app; sensor/telemetry helpers — **done**
+  (`apps/mqtt_bridge.py` publishes packets/messages/verified adverts + HA
+  discovery, tested; `mcmpy.telemetry` CayenneLPP encode/decode and
+  `rt.telemetry_lpp` integration).
 
 ## v0.4 — ecosystem
 

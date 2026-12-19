@@ -926,7 +926,8 @@ class Messenger:
                 mv = 0
             elif mv > 655350:
                 mv = 655350
-            return bytes((1, 0x74)) + struct.pack(">H", mv // 10)
+            extra = getattr(rt, "telemetry_lpp", b"") or b""
+            return bytes((1, 0x74)) + struct.pack(">H", mv // 10) + bytes(extra)
         return None
 
     async def request(self, peer, request, timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS, delay_ms=0):

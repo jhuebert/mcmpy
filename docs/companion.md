@@ -55,20 +55,25 @@ and implemented by OpenHop.
 | 26 | SEND_LOGIN | encrypted anonymous login request; result pushes LOGIN_SUCCESS/LOGIN_FAIL |
 | 27 | SEND_STATUS_REQ | encrypted status request to a contact; response pushes STATUS_RESPONSE |
 | 36 | SEND_TRACE_PATH | sends a TRACE packet, returns SENT with tag/timeout |
+| 37 | SET_DEVICE_PIN | stores 32-bit BLE PIN (reflected in DEVICE_INFO), OK |
 | 38 | SET_OTHER_PARAMS | stores manual_add/telemetry modes/advert loc policy/multi-acks (reflected in SELF_INFO), OK |
 | 39 | SEND_TELEMETRY_REQ | encrypted telemetry request; response pushes TELEMETRY_RESPONSE (CayenneLPP voltage) |
 | 28 / 29 | HAS_CONNECTION / LOGOUT | OK |
 | 30 | GET_CONTACT_BY_KEY | CONTACT frame or NOT_FOUND |
 | 31 / 32 | GET/SET_CHANNEL | CHANNEL_INFO frames with 32-byte name + 16-byte secret; empty name clears slot |
 | 40 / 41 | GET/SET_CUSTOM_VAR | core KV entries under `custom.*` |
+| 42 / 43 | GET_ADVERT_PATH / GET_TUNING_PARAMS | returns advert path/timestamp or tuning params |
+| 21 | SET_TUNING_PARAMS | stores rx/airtime tuning ms values, OK |
 | 50 | SEND_BINARY_REQ | encrypted REQ to a contact, returns SENT with tag/timeout; response arrives as PUSH_CODE_BINARY_RESPONSE |
 | 52 | SEND_PATH_DISCOVERY_REQ | flood telemetry request forcing flood; response pushes PATH_DISCOVERY_RESPONSE |
 | 55 | SEND_CONTROL_DATA | flood CONTROL packet (first byte must have 0x80 set), OK |
 | 56 | GET_STATS | core/radio/packet stats frames |
+| 54 | SET_FLOOD_SCOPE | stores/clears the 16-byte flood scope key, OK |
 | 57 | SEND_ANON_REQ | anonymous encrypted request to any pubkey (no contact needed); response pushes BINARY_RESPONSE |
 | 58 / 59 | SET/GET_AUTOADD_CONFIG | stores/returns auto-add bitmask (RESP_CODE_AUTOADD_CONFIG) |
 | 61 | SET_PATH_HASH_MODE | stores path hash mode 0..2 (subtype must be 0), reflected in DEVICE_INFO |
 | 62 | SEND_CHANNEL_DATA | encrypted GRP_DATA datagram (flood or direct path), OK |
+| 63 / 64 | SET/GET_DEFAULT_FLOOD_SCOPE | stores name (31 bytes) + 16-byte key or returns it (empty frame when unset) |
 | 65 | SEND_RAW_PACKET | `meshcore_py` extension: priority + raw frame → `send_raw` |
 | 66 | RUN_CLI_COMMAND | `meshcore_py` extension: runs `runtime.run_command` (admin only), returns CLI_REPLY (truncated to 168 bytes) |
 

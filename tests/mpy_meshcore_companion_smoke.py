@@ -8,11 +8,16 @@ from mcmpy.meshcore_companion import (
     CMD_GET_AUTOADD_CONFIG,
     CMD_GET_CHANNEL,
     CMD_GET_CONTACTS,
+    CMD_GET_DEFAULT_FLOOD_SCOPE,
+    CMD_GET_TUNING_PARAMS,
     CMD_RUN_CLI_COMMAND,
     CMD_SET_ADVERT_NAME,
     CMD_SET_AUTOADD_CONFIG,
     CMD_SET_CHANNEL,
+    CMD_SET_DEFAULT_FLOOD_SCOPE,
+    CMD_SET_DEVICE_PIN,
     CMD_SET_PATH_HASH_MODE,
+    CMD_SET_TUNING_PARAMS,
     MeshCoreCompanionSession,
     MemoryByteTransport,
     SessionACL,
@@ -110,6 +115,16 @@ def test_acl():
     assert admin.handle_payload(bytes((CMD_SET_PATH_HASH_MODE, 0, 2))) == [b"\x00"]
     f = admin.handle_payload(bytes((CMD_DEVICE_QUERY, 3)))[0]
     assert f[0] == 13 and f[81] == 2, f
+    assert admin.handle_payload(bytes((CMD_SET_DEVICE_PIN,)) + struct.pack("<I", 4242)) == [b"\x00"]
+    f = admin.handle_payload(bytes((CMD_DEVICE_QUERY, 3)))[0]
+    assert struct.unpack_from("<I", f, 4)[0] == 4242
+    assert admin.handle_payload(bytes((CMD_SET_TUNING_PARAMS,)) + struct.pack("<II", 1000, 250)) == [b"\x00"]
+    f = admin.handle_payload(bytes((CMD_GET_TUNING_PARAMS,)))[0]
+    assert f[0] == 23 and struct.unpack_from("<II", f, 1) == (1000, 250)
+    payload = b"home" + b"\x00" * 27 + bytes(range(16))
+    assert admin.handle_payload(bytes((CMD_SET_DEFAULT_FLOOD_SCOPE,)) + payload) == [b"\x00"]
+    f = admin.handle_payload(bytes((CMD_GET_DEFAULT_FLOOD_SCOPE,)))[0]
+    assert f[0] == 28 and f[1:5] == b"home" and f[32:48] == bytes(range(16)), f
 
 
 asyncio.run(test_memory())

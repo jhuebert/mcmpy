@@ -60,15 +60,20 @@ CMD_RESET_PATH = 13
 CMD_SET_ADVERT_LATLON = 14
 CMD_REMOVE_CONTACT = 15
 CMD_GET_BATT_AND_STORAGE = 20
+CMD_SET_TUNING_PARAMS = 21
 CMD_DEVICE_QUERY = 22
 CMD_SEND_RAW_DATA = 25
 CMD_SEND_LOGIN = 26
 CMD_SEND_STATUS_REQ = 27
 CMD_SEND_TRACE_PATH = 36
+CMD_SET_DEVICE_PIN = 37
 CMD_SET_OTHER_PARAMS = 38
 CMD_SEND_TELEMETRY_REQ = 39
+CMD_GET_ADVERT_PATH = 42
+CMD_GET_TUNING_PARAMS = 43
 CMD_SEND_BINARY_REQ = 50
 CMD_SEND_PATH_DISCOVERY_REQ = 52
+CMD_SET_FLOOD_SCOPE = 54
 CMD_SEND_CONTROL_DATA = 55
 CMD_HAS_CONNECTION = 28
 CMD_LOGOUT = 29
@@ -85,6 +90,8 @@ CMD_SET_AUTOADD_CONFIG = 58
 CMD_GET_AUTOADD_CONFIG = 59
 CMD_SET_PATH_HASH_MODE = 61
 CMD_SEND_CHANNEL_DATA = 62
+CMD_SET_DEFAULT_FLOOD_SCOPE = 63
+CMD_GET_DEFAULT_FLOOD_SCOPE = 64
 CMD_SEND_RAW_PACKET = 65
 CMD_RUN_CLI_COMMAND = 66
 
@@ -106,9 +113,12 @@ RESP_CODE_CONTACT_MSG_RECV_V3 = 16
 RESP_CODE_CHANNEL_MSG_RECV_V3 = 17
 RESP_CODE_CHANNEL_INFO = 18
 RESP_CODE_CUSTOM_VARS = 21
+RESP_CODE_ADVERT_PATH = 22
+RESP_CODE_TUNING_PARAMS = 23
 RESP_CODE_STATS = 24
 RESP_CODE_AUTOADD_CONFIG = 25
 RESP_CODE_CHANNEL_DATA_RECV = 27
+RESP_CODE_DEFAULT_FLOOD_SCOPE = 28
 RESP_CODE_CLI_REPLY = 29
 
 # Push codes
@@ -481,7 +491,7 @@ class MeshCoreCompanionSession:
                 min(MAX_CHANNELS, 255),
             )
         )
-        frame.extend(struct.pack("<I", 0))  # ble pin
+        frame.extend(struct.pack("<I", int(getattr(self.runtime, "ble_pin", 0)) & 0xFFFFFFFF))
         frame.extend(_pad(b"2026-12-18", 12))
         frame.extend(_pad(b"mcmpy", 40))
         frame.extend(_pad(VERSION.encode("utf-8", "replace"), 20))
@@ -1132,6 +1142,82 @@ class MeshCoreCompanionSession:
         self.runtime.path_hash_mode = data[1]
         self.runtime.mark_dirty()
         return [self._ok()]
+
+    def _cmd_21(self, data):  # SET_TUNING_PARAMS
+        if not self.acl.allow_config:
+            return self._deny()
+        if len(data) < 8:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        rx_ms, af_ms = struct.unpack_from("<II", data, 0)
+        self.runtime.tuning_rx_ms = rx_ms
+        self.runtime.tuning_af_ms = af_ms
+        self.runtime.mark_dirty()
+        return [self._ok()]
+
+    def _cmd_37(self, data):  # SET_DEVICE_PIN
+        if not self.acl.allow_config:
+            return self._deny()
+        if len(data) < 4:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        self.runtime.ble_pin = struct.unpack_from("<I", data, 0)[0]
+        self.runtime.mark_dirty()
+        return [self._ok()]
+
+    def _cmd_42(self, data):  # GET_ADVERT_PATH
+        if len(data) < 33:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        contact = self.runtime.contact_find(bytes(data[1:33]))
+        if contact is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        plen = contact.out_path_len & 0xFF
+        path = b"" if plen == OUT_PATH_UNKNOWN else bytes(contact.out_path)
+        recv_ts = int(contact.last_advert or contact.last_seen) & 0xFFFFFFFF
+        frame = bytes((RESP_CODE_ADVERT_PATH,)) + struct.pack("<I", recv_ts) + bytes((plen,)) + path
+        return [frame]
+
+    def _cmd_43(self, data):  # GET_TUNING_PARAMS
+        frame = bytes((RESP_CODE_TUNING_PARAMS,)) + struct.pack(
+            "<II",
+            int(getattr(self.runtime, "tuning_rx_ms", 0)) & 0xFFFFFFFF,
+            int(getattr(self.runtime, "tuning_af_ms", 0)) & 0xFFFFFFFF,
+        )
+        return [frame]
+
+    def _cmd_54(self, data):  # SET_FLOOD_SCOPE
+        if not self.acl.allow_config:
+            return self._deny()
+        key = bytes(data[1:17]) if len(data) >= 17 else b"\x00" * 16
+        self.runtime.flood_scope_key = _pad(key, 16)
+        self.runtime.mark_dirty()
+        return [self._ok()]
+
+    def _cmd_63(self, data):  # SET_DEFAULT_FLOOD_SCOPE
+        if not self.acl.allow_config:
+            return self._deny()
+        if len(data) < 47:
+            self.runtime.default_scope_name = ""
+            self.runtime.default_scope_key = b"\x00" * 16
+            self.runtime.mark_dirty()
+            return [self._ok()]
+        name = _decode_str(data[:31]).strip()
+        key = bytes(data[31:47])
+        if not name or len(name) >= 31:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        self.runtime.default_scope_name = name
+        self.runtime.default_scope_key = _pad(key, 16)
+        self.runtime.mark_dirty()
+        return [self._ok()]
+
+    def _cmd_64(self, data):  # GET_DEFAULT_FLOOD_SCOPE
+        name = getattr(self.runtime, "default_scope_name", "")
+        if not name:
+            return [bytes((RESP_CODE_DEFAULT_FLOOD_SCOPE,))]
+        frame = (
+            bytes((RESP_CODE_DEFAULT_FLOOD_SCOPE,))
+            + _pad(name.encode("utf-8", "replace"), 31)
+            + _pad(getattr(self.runtime, "default_scope_key", b""), 16)
+        )
+        return [frame]
 
     def _cmd_62(self, data):  # SEND_CHANNEL_DATA
         if not self.acl.allow_send:

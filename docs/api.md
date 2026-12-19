@@ -85,8 +85,10 @@ named adverts add/update core contacts and are emitted as `advert` events.
 events `"message"`, `"advert"`, `"ack"`, `"path"`, `"request"`, `"response"`,
 `"control"` and `"trace"`. `"message"` handlers can filter with `channel=`.
 Runtime fields `path_hash_mode`, `autoadd_config`, `manual_add_contacts`,
-`telemetry_modes`, `advert_loc_policy` and `multi_acks` store companion config
-and are reflected in SELF_INFO/DEVICE_INFO.
+`telemetry_modes`, `advert_loc_policy`, `multi_acks`, `ble_pin`,
+`tuning_rx_ms`, `tuning_af_ms`, `flood_scope_key`, `default_scope_name`,
+`default_scope_key` and `telemetry_lpp` store companion/telemetry config and
+are reflected in SELF_INFO/DEVICE_INFO.
 
 ## Decorators
 
@@ -217,6 +219,18 @@ aliases: `mesh.drop_prefix`, `drop_type`, `drop_channel`, `rate_limit`,
 `quiet_hours`, `battery_gate`, `add_policy`, `clear_policies`. The runtime
 syncs `battery_mv` and `now_seconds() % 86400` into C on `step()` when policies
 exist; `time_offset` shifts quiet hours for tests/device time sync.
+
+## Telemetry helpers
+
+`mcmpy.telemetry` encodes/decodes CayenneLPP sensor payloads:
+`encode_voltage`, `encode_temperature`, `encode_humidity`,
+`encode_percentage`, `encode_altitude`, `encode_analog`, `encode_digital`,
+`encode_presence`, `encode_illuminance`, `encode_barometer`,
+`encode_current`, `encode_gps`, `encode_accelerometer`, generic
+`encode(channel, kind_or_name, value, ...)`, `decode(data)` → list of
+`{"channel", "type", "name", "value"}`, and `merge(*chunks)`. Set
+`rt.telemetry_lpp = bytes` to append sensors to the built-in telemetry request
+response (which always includes battery voltage on channel 1).
 
 ## Persistence helpers
 

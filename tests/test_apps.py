@@ -73,6 +73,41 @@ class AppTests(unittest.TestCase):
         mqtt.detach()
         self.assertEqual(b.run_command("mqtt"), "detached")
 
+    def test_mqtt_publishes_messages_and_adverts(self):
+        sim = VirtualMesh()
+        a = sim.add_node("alice")
+        b = sim.add_node("bob")
+        a.add_channel("home", psk=b"0123456789abcdef")
+        b.add_channel("home", psk=b"0123456789abcdef")
+        a.start(0)
+        b.start(0)
+        with b:
+            mqtt = fresh_import("apps.mqtt_bridge")
+        published = []
+
+        class FakeClient:
+            def publish(self, topic, payload):
+                if isinstance(payload, (bytes, bytearray)):
+                    payload = payload.decode()
+                published.append((topic, payload))
+
+        mqtt.attach(FakeClient())
+        a.send_channel_message("home", "hello mqtt", timestamp=123)
+        a.send_advert(timestamp=456)
+        sim.run_for(1500, step_ms=10)
+        topics = [t for t, _ in published]
+        self.assertIn("meshcore/events/message", topics)
+        msg_payload = [p for t, p in published if t == "meshcore/events/message"][-1]
+        self.assertIn('"text": "alice: hello mqtt"', msg_payload)
+        self.assertIn('"channel": "home"', msg_payload)
+        self.assertIn("meshcore/events/advert", topics)
+        adv_payload = [p for t, p in published if t == "meshcore/events/advert"][-1]
+        self.assertIn('"name": "alice"', adv_payload)
+        topic, payload = mqtt.ha_discovery_message_payload("node1", "meshcore/events")
+        self.assertEqual(topic, "homeassistant/sensor/node1/mesh_message/config")
+        self.assertIn("meshcore/events/message", payload)
+        mqtt.detach()
+
 
 if __name__ == "__main__":
     unittest.main()

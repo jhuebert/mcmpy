@@ -4,12 +4,18 @@
 import struct
 import mcmpy as mesh
 import _mcmpy
+from mcmpy import telemetry as lpp
 
 seed_a = bytes(range(32))
 seed_b = bytes(range(32, 64))
 pub_a = _mcmpy.crypto_ed25519_public(seed_a)
 pub_b = _mcmpy.crypto_ed25519_public(seed_b)
 assert len(pub_a) == 32 and pub_a != pub_b
+
+# CayenneLPP telemetry helpers.
+assert lpp.decode(lpp.encode_voltage(1, 4.1))[0]["value"] == 4.1
+assert lpp.decode(lpp.encode_temperature(2, 21.5))[0]["value"] == 21.5
+assert lpp.decode(lpp.encode_gps(3, 40.7128, -74.006, 10.5))[0]["name"] == "gps"
 
 # Stateless crypto primitives.
 sig = _mcmpy.crypto_ed25519_sign(seed_a, b"msg")

@@ -129,6 +129,13 @@ class Runtime:
         self.telemetry_modes = 0
         self.advert_loc_policy = 0
         self.multi_acks = 0
+        self.ble_pin = 0
+        self.tuning_rx_ms = 0
+        self.tuning_af_ms = 0
+        self.flood_scope_key = b"\x00" * 16
+        self.default_scope_name = ""
+        self.default_scope_key = b"\x00" * 16
+        self.telemetry_lpp = b""
         if capabilities is None:
             self.capabilities = set(("radio", "config", "commands", "timers"))
         else:

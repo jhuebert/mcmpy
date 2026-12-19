@@ -22,6 +22,8 @@ CONFIG = mesh.Config(
     topic=mesh.Str("meshcore/events", help="base MQTT topic"),
     discovery_prefix=mesh.Str("homeassistant", help="Home Assistant discovery prefix"),
     node_name=mesh.Str("mcmpy-repeater", help="device name used in discovery"),
+    publish_messages=mesh.Bool(True, help="publish decrypted messages"),
+    publish_adverts=mesh.Bool(True, help="publish verified adverts"),
 )
 
 _client = None
@@ -78,11 +80,80 @@ def on_rx(pkt):
     )
 
 
+def _hex(data):
+    return "".join("%02x" % b for b in bytes(data))
+
+
+@mesh.on("message")
+def on_message(msg):
+    if not CONFIG.enabled or not CONFIG.publish_messages:
+        return
+    _publish(
+        "%s/message" % CONFIG.topic,
+        json.dumps(
+            {
+                "kind": msg.kind,
+                "text": msg.text,
+                "channel": msg.channel_name,
+                "sender": msg.contact_name,
+                "timestamp": msg.timestamp,
+                "snr": round(msg.snr, 2),
+                "data_type": msg.data_type,
+            }
+        ),
+    )
+
+
+@mesh.on("advert")
+def on_advert(adv):
+    if not CONFIG.enabled or not CONFIG.publish_adverts:
+        return
+    if not adv.get("verified"):
+        return
+    _publish(
+        "%s/advert" % CONFIG.topic,
+        json.dumps(
+            {
+                "pubkey": _hex(adv.get("pubkey", b"")),
+                "name": adv.get("name", ""),
+                "type": adv.get("adv_type", 0),
+                "lat": adv.get("lat", 0),
+                "lon": adv.get("lon", 0),
+                "timestamp": adv.get("timestamp", 0),
+                "snr": round(adv.get("snr", 0.0), 2),
+            }
+        ),
+    )
+
+
+def ha_discovery_message_payload(node_name, base_topic, discovery_prefix="homeassistant"):
+    """Home Assistant MQTT sensor for the most recent decrypted message."""
+    topic = "%s/sensor/%s/mesh_message/config" % (discovery_prefix, node_name)
+    payload = {
+        "name": "%s last mesh message" % node_name,
+        "unique_id": "%s_mesh_message" % node_name,
+        "state_topic": "%s/message" % base_topic,
+        "value_template": "{{ value_json.text }}",
+        "json_attributes_topic": "%s/message" % base_topic,
+        "device": {
+            "identifiers": [node_name],
+            "name": node_name,
+            "manufacturer": "mcmpy",
+            "model": "MeshCore MicroPython repeater",
+        },
+    }
+    return topic, json.dumps(payload)
+
+
 @mesh.every(seconds=60)
 def announce_and_publish_stats():
     if not CONFIG.enabled or _client is None:
         return
     topic, payload = ha_discovery_payload(CONFIG.node_name, CONFIG.topic, CONFIG.discovery_prefix)
+    _publish(topic, payload)
+    topic, payload = ha_discovery_message_payload(
+        CONFIG.node_name, CONFIG.topic, CONFIG.discovery_prefix
+    )
     _publish(topic, payload)
     st = mesh.stats()
     _publish(
