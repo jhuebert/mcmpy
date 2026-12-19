@@ -51,6 +51,7 @@ test-mpy: mpy
 	$(BUILD_DIR)/micropython tests/mpy_radio_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_meshcore_companion_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_messaging_smoke.py
+	$(BUILD_DIR)/micropython tests/mpy_ble_smoke.py
 
 test: test-c test-py test-mpy
 

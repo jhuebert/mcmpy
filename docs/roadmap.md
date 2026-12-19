@@ -39,7 +39,10 @@ Remaining:
 
 - First hardware images (ESP32-S3 `connected` / RP2040 `kernel`), on-air
   validation and a native C SPI HAL per port for high-rate operation.
-- Flash persistence glue (LittleFS auto-save, secure key storage).
+- Flash persistence glue (LittleFS auto-save, secure key storage) — **done**
+  (atomic snapshot writes + `.bak` fallback, dirty tracking, supervisor
+  periodic auto-save, kernel-held identity seed). Hardware secure-element
+  backing remains deployment-specific.
 - Protocol crypto and message-level APIs (group text, direct messages, signed
   adverts) plus ACK/request futures — **done** (C Ed25519/X25519/AES-128/HMAC,
   kernel-held identity seed, `mcmpy.messaging`, app events, companion commands
@@ -47,7 +50,8 @@ Remaining:
   SYNC_NEXT_MESSAGE/SEND_BINARY_REQ and message pushes).
 - Remaining companion protocol commands (login/anonymous request, telemetry/
   status/trace pushes, control data) and optional USB serial.
-- C-side subscription masks so unsubscribed packets do not wake Python.
+- C-side subscription masks so unsubscribed packets do not wake Python — **done**
+  (`mcmpy_kernel_set_event_mask`, driven by `Runtime` handler/listener state).
 - Standard MicroPython REPL integration: USB REPL always; stock WebREPL on
   connected image (off by default); app runtime in a background thread where
   `_thread` is available, otherwise maintenance-mode REPL.
@@ -55,7 +59,8 @@ Remaining:
 ## v0.3 — BLE companion, low power, more targets
 
 - BLE companion transport via `ubluetooth` (MeshCore companion service / NUS)
-  on ESP32 and nRF52840.
+  on ESP32 and nRF52840 — **implemented and tested with fake BLE**; hardware
+  validation + pairing/PIN still needed.
 - Low-power RX duty cycle / wake-on-radio where the port supports it.
 - C policy engine for common declarative filters (regex/prefix, rate limits,
   quiet hours, battery gate) configured through the SDK; Python gates remain

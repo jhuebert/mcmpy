@@ -568,8 +568,7 @@ class MeshCoreCompanionSession:
         if len(data) < 8:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         lat, lon = struct.unpack("<ii", data[:8])
-        self.runtime.latitude = lat
-        self.runtime.longitude = lon
+        self.runtime.set_position_microdegrees(lat, lon)
         return [self._ok()]
 
     def _cmd_15(self, data):  # REMOVE_CONTACT

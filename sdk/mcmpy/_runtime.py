@@ -36,8 +36,14 @@ from ._constants import (
 )
 from ._model import Channel, Contact, Packet
 from .messaging import Messenger
+from . import storage as _storage
 
 _NOARG = object()
+
+# Payload types consumed by the built-in message layer: REQ, RESPONSE, TXT,
+# ACK, ADVERT, GRP_TXT, GRP_DATA, PATH.
+_MESSAGING_RX_MASK = 0x017F
+_ALL_RX_MASK = 0xFFFF
 
 
 def _now_ms():
@@ -110,6 +116,7 @@ class Runtime:
         self.storage_used_kb = 0
         self.storage_total_kb = 0
         self.time_offset = 0
+        self._dirty = False
         if capabilities is None:
             self.capabilities = set(("radio", "config", "commands", "timers"))
         else:
@@ -197,11 +204,13 @@ class Runtime:
             return 0
         removed = 0
         gates_changed = False
+        handlers_changed = False
         for kind, obj in entries:
             if kind == "handler":
                 for i, h in enumerate(self._handlers):
                     if h is obj:
                         del self._handlers[i]
+                        handlers_changed = True
                         removed += 1
                         break
             elif kind == "gate":
@@ -233,6 +242,8 @@ class Runtime:
                     removed += 1
         if gates_changed:
             self._sync_gate_callback()
+        if handlers_changed:
+            self._sync_event_mask()
         return removed
 
     @staticmethod
@@ -251,6 +262,8 @@ class Runtime:
         entry = (event, fn, self._types(types), channel)
         self._handlers.append(entry)
         self._track("handler", entry)
+        if event in ("rx", "tx"):
+            self._sync_event_mask()
         if event == "boot" and self.started:
             with self:
                 self._invoke(fn)
@@ -304,6 +317,33 @@ class Runtime:
         config._attach(self)
         return config
 
+    def _compute_event_mask(self):
+        rx_mask = _MESSAGING_RX_MASK
+        tx_enabled = self._tx_hook is not None
+        if self._listeners:
+            rx_mask = _ALL_RX_MASK
+            tx_enabled = True
+        for event, fn, types, channel in self._handlers:
+            if event == "rx":
+                if types is None:
+                    rx_mask = _ALL_RX_MASK
+                else:
+                    for t in types:
+                        if 0 <= t < 32:
+                            rx_mask |= 1 << t
+            elif event == "tx":
+                tx_enabled = True
+        return rx_mask, tx_enabled
+
+    def _sync_event_mask(self):
+        if not self.started:
+            return
+        setter = getattr(self.backend, "set_event_mask", None)
+        if setter is None:
+            return
+        rx_mask, tx_enabled = self._compute_event_mask()
+        setter(rx_mask, tx_enabled)
+
     # -- lifecycle --------------------------------------------------------
 
     def _register_timer(self, spec):
@@ -338,16 +378,19 @@ class Runtime:
         for spec in self._timer_specs:
             self._register_timer(spec)
         self.started = True
+        self._sync_event_mask()
         with self:
             self._dispatch_simple("boot", None)
         return self
 
     def set_tx_hook(self, fn):
         self._tx_hook = fn
+        self._sync_event_mask()
 
     def add_event_listener(self, fn):
         if fn not in self._listeners:
             self._listeners.append(fn)
+            self._sync_event_mask()
         return fn
 
     def remove_event_listener(self, fn):
@@ -355,6 +398,8 @@ class Runtime:
             self._listeners.remove(fn)
         except ValueError:
             pass
+        else:
+            self._sync_event_mask()
 
     def _on_tx(self, frame, airtime_ms):
         if self._tx_hook is not None:
@@ -675,23 +720,24 @@ class Runtime:
             self.pubkey = bytes(self.backend.get_pubkey())
             self.name = self.backend.get_name()
             self._seed = None
+            self._dirty = False
+            self._channel_cache = {}
         return ok
 
     def save(self, path):
         data = self.backend.snapshot()
         if data is None:
             return False
-        with open(path, "wb") as f:
-            f.write(data)
+        _storage.atomic_write(path, data)
+        self.refresh_storage(path)
+        self.clear_dirty()
         return True
 
     def load(self, path):
-        try:
-            with open(path, "rb") as f:
-                data = f.read()
-        except OSError:
-            return False
-        return self.backend.restore(data)
+        ok = _storage.load_snapshot(self, path)
+        if ok:
+            self.refresh_storage(path)
+        return ok
 
     @staticmethod
     def _contact_from_tuple(t):
@@ -740,17 +786,19 @@ class Runtime:
         rc = self.backend.contact_add(
             pubkey, name, type, flags, self.now_ms if last_seen is None else last_seen
         )
-        if rc >= 0 and any(
-            v is not None for v in (out_path, out_path_len, latitude, longitude, last_advert)
-        ):
-            self.set_contact_meta(
-                pubkey,
-                out_path=out_path,
-                out_path_len=out_path_len,
-                latitude=latitude,
-                longitude=longitude,
-                last_advert=last_advert,
-            )
+        if rc >= 0:
+            self.mark_dirty()
+            if any(
+                v is not None for v in (out_path, out_path_len, latitude, longitude, last_advert)
+            ):
+                self.set_contact_meta(
+                    pubkey,
+                    out_path=out_path,
+                    out_path_len=out_path_len,
+                    latitude=latitude,
+                    longitude=longitude,
+                    last_advert=last_advert,
+                )
         return rc
 
     def set_contact_meta(
@@ -774,7 +822,7 @@ class Runtime:
             )
         if out_path_len == 0xFF:
             out_path = b""
-        return self.backend.contact_set_meta(
+        ok = self.backend.contact_set_meta(
             pubkey,
             bytes(out_path),
             out_path_len,
@@ -782,9 +830,15 @@ class Runtime:
             cur.longitude if longitude is None else longitude,
             cur.last_advert if last_advert is None else last_advert,
         )
+        if ok:
+            self.mark_dirty()
+        return ok
 
     def remove_contact(self, prefix):
-        return self.backend.contact_remove(prefix)
+        ok = self.backend.contact_remove(prefix)
+        if ok:
+            self.mark_dirty()
+        return ok
 
     def channels(self):
         return [Channel(name, h) for name, h in self.backend.channels() if name]
@@ -802,11 +856,15 @@ class Runtime:
         if rc < 0:
             raise RuntimeError("channel add failed")
         self._channel_cache.pop(name, None)
+        self.mark_dirty()
         return Channel(name, hash)
 
     def remove_channel(self, name):
         self._channel_cache.pop(name, None)
-        return self.backend.channel_remove(name)
+        ok = self.backend.channel_remove(name)
+        if ok:
+            self.mark_dirty()
+        return ok
 
     def channel_at(self, idx):
         return self.backend.channel_get_at(idx)
@@ -814,11 +872,34 @@ class Runtime:
     def set_channel_at(self, idx, name, psk):
         rc = self.backend.channel_set_at(idx, name, psk)
         self._channel_cache.pop(name, None)
+        if rc:
+            self.mark_dirty()
         return rc
+
+    def mark_dirty(self):
+        self._dirty = True
+
+    def is_dirty(self):
+        return bool(self._dirty)
+
+    def clear_dirty(self):
+        self._dirty = False
+
+    def refresh_storage(self, path="."):
+        used, total = _storage.statvfs_kb(path)
+        self.storage_used_kb = used
+        self.storage_total_kb = total
+        return used, total
 
     def set_name(self, name):
         self.name = name
         self.backend.set_name(name)
+        self.mark_dirty()
+
+    def set_position_microdegrees(self, latitude, longitude):
+        self.latitude = int(latitude)
+        self.longitude = int(longitude)
+        self.mark_dirty()
 
     def set_radio_params(self, freq_khz, bw_hz, sf, cr):
         if not (100000 <= freq_khz <= 2500000 and 7000 <= bw_hz <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
@@ -829,6 +910,7 @@ class Runtime:
         self.bw_hz = bw_hz
         self.sf = sf
         self.cr = cr
+        self.mark_dirty()
         return True
 
     def set_tx_power(self, dbm):
@@ -837,18 +919,25 @@ class Runtime:
         if not self.backend.set_tx_power(dbm):
             return False
         self.tx_power = dbm
+        self.mark_dirty()
         return True
 
     def kv_set(self, key, value):
         if isinstance(value, str):
             value = value.encode()
-        return self.backend.kv_set(key, value)
+        ok = self.backend.kv_set(key, value)
+        if ok:
+            self.mark_dirty()
+        return ok
 
     def kv_get(self, key):
         return self.backend.kv_get(key)
 
     def kv_del(self, key):
-        return self.backend.kv_del(key)
+        ok = self.backend.kv_del(key)
+        if ok:
+            self.mark_dirty()
+        return ok
 
     def kv_list(self):
         return self.backend.kv_list()

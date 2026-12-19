@@ -183,6 +183,14 @@ static mp_obj_t mpy_set_gate(mp_obj_t cb_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_gate_obj, mpy_set_gate);
 
+static mp_obj_t mpy_set_event_mask(mp_obj_t mask_obj, mp_obj_t tx_obj) {
+    require_kernel();
+    mcmpy_kernel_set_event_mask(g_kernel, (uint32_t)mp_obj_get_int(mask_obj) & 0xFFFFu,
+                                mp_obj_is_true(tx_obj) ? 1 : 0);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mpy_set_event_mask_obj, mpy_set_event_mask);
+
 static mp_obj_t mpy_inject_rx(size_t n_args, const mp_obj_t *args) {
     mp_arg_check_num(n_args, 0, 4, 4, false);
     mp_obj_t frame_obj = args[0], snr_obj = args[1], rssi_obj = args[2], now_obj = args[3];
@@ -1034,6 +1042,7 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_init_seed), MP_ROM_PTR(&mpy_init_seed_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_tx_callback), MP_ROM_PTR(&mpy_set_tx_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_gate), MP_ROM_PTR(&mpy_set_gate_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_event_mask), MP_ROM_PTR(&mpy_set_event_mask_obj) },
     { MP_ROM_QSTR(MP_QSTR_inject_rx), MP_ROM_PTR(&mpy_inject_rx_obj) },
     { MP_ROM_QSTR(MP_QSTR_tick), MP_ROM_PTR(&mpy_tick_obj) },
     { MP_ROM_QSTR(MP_QSTR_pop_event), MP_ROM_PTR(&mpy_pop_event_obj) },

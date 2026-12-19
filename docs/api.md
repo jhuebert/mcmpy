@@ -156,8 +156,10 @@ Key methods:
 - `add_event_listener(fn)` / `remove_event_listener(fn)` — `fn(kind, pkt)` for
   `"rx"`/`"tx"` events (used by the companion service).
 - `snapshot()` / `restore(data)` — binary core state snapshot; `save(path)` /
-  `load(path)` wrap it with a file. Module-level aliases: `snapshot()`,
-  `restore(data)`, `save_state(path)`, `load_state(path)`.
+  `load(path)` wrap it with an atomic file write and `.bak` fallback. Module-level aliases: `snapshot()`,
+  `restore(data)`, `save_state(path)`, `load_state(path)`. `is_dirty()`,
+  `mark_dirty()`, `clear_dirty()` track unsaved mutations; `refresh_storage(path)`
+  updates `storage_used_kb`/`storage_total_kb` from `os.statvfs`.
 - `current_runtime()` (module-level) — active `Runtime` for services/apps that
   need the object (e.g. `start_tcp_server(mesh.current_runtime(), ...)`).
 - `now_seconds()` — Unix time with the runtime's session offset.
@@ -179,6 +181,35 @@ the active runtime, loads persisted values from the core KV store
 (`app.key`), and exposes `get <app>.<key>` / `set <app>.<key> <value>` commands.
 Programmatic access: `CONFIG.topic`, `CONFIG.set("topic", "x")`,
 `CONFIG.get("topic")`, `CONFIG.to_dict()`, `CONFIG.schema()`.
+
+## Persistence helpers
+
+`mcmpy.storage`:
+- `atomic_write(path, data)` / `read_file(path)` — temp-file swap with `.bak`
+  fallback for LittleFS/FAT rename semantics.
+- `save_snapshot(runtime, path)` / `load_snapshot(runtime, path)`.
+- `statvfs_kb(path)` → `(used_kb, total_kb)` (zeros if unsupported).
+
+`Supervisor(..., auto_save_seconds=30)` schedules a periodic save when the
+runtime is dirty (0 disables); `supervisor save` forces a save.
+
+## C-side event subscriptions
+
+`Runtime` computes a C-side RX payload-type mask from registered `rx` handlers
+plus the message-layer types, and enables TX events only when a TX hook/handler
+or raw event listener exists. Unsubscribed packet types are still forwarded in
+C but do not allocate event-ring slots or wake Python. `backend.set_event_mask(mask, tx_enabled)`
+is also available directly.
+
+## BLE companion transport
+
+`mcmpy.ble_companion` provides:
+- `BleByteTransport(ble=None, name="mcmpy")` — MeshCore/NUS GATT service
+  (`6E400001-...`, RX write `...0002`, TX notify `...0003`) over MicroPython
+  `ubluetooth`; chunks notifications to MTU-3 and reassembles writes.
+- `BleCompanionService(runtime, transport, admin=False, on_session=None)` —
+  runs `MeshCoreCompanionSession` over BLE, disconnects/re-advertises cleanly.
+- `apps/companion_ble.py` (`ble.enabled`, `ble.name`, `ble.admin`).
 
 ## Simulator
 

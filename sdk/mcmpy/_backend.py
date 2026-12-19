@@ -137,6 +137,8 @@ class CtypesBackend:
         lib.mcmpy_kernel_set_tx_cb.restype = None
         lib.mcmpy_kernel_set_gate_cb.argtypes = [c.c_void_p, self.GATE_CB, c.c_void_p]
         lib.mcmpy_kernel_set_gate_cb.restype = None
+        lib.mcmpy_kernel_set_event_mask.argtypes = [c.c_void_p, c.c_uint32, c.c_uint8]
+        lib.mcmpy_kernel_set_event_mask.restype = None
         lib.mcmpy_kernel_rx_frame.argtypes = [c.c_void_p, c.c_uint32, u8p, c.c_size_t, c.c_int16, c.c_int16]
         lib.mcmpy_kernel_rx_frame.restype = c.c_int
         lib.mcmpy_kernel_tick.argtypes = [c.c_void_p, c.c_uint32]
@@ -266,6 +268,11 @@ class CtypesBackend:
 
         self._gate_ref = self.GATE_CB(_trampoline)
         self.lib.mcmpy_kernel_set_gate_cb(self.k, self._gate_ref, None)
+
+    def set_event_mask(self, rx_type_mask, tx_enabled):
+        self.lib.mcmpy_kernel_set_event_mask(
+            self.k, int(rx_type_mask) & 0xFFFF, 1 if tx_enabled else 0
+        )
 
     def inject_rx(self, frame, snr_q4, rssi, now_ms):
         arr = self._arr(frame)
@@ -607,6 +614,9 @@ class MicroPythonBackend:
 
     def set_gate_callback(self, cb):
         self._m.set_gate(cb)
+
+    def set_event_mask(self, rx_type_mask, tx_enabled):
+        self._m.set_event_mask(int(rx_type_mask) & 0xFFFF, 1 if tx_enabled else 0)
 
     def inject_rx(self, frame, snr_q4, rssi, now_ms):
         return self._m.inject_rx(frame, snr_q4, rssi, now_ms)

@@ -143,6 +143,39 @@ class BackendTests(unittest.TestCase):
         self.assertTrue(any(e[0] == "gate_budget" for e in rt.errors()))
         self.assertTrue(any(e[0] == "gate" for e in rt.errors()))
 
+    def test_c_side_event_mask(self):
+        rt = make_rt("mask-node")
+        rt.start(0)
+        # No RAW_CUSTOM handler and no tx hook: RAW_CUSTOM RX and TX events are
+        # suppressed in C, but forwarding still happens.
+        rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"quiet"), -20, -50, 0)
+        self.assertIsNone(rt.backend.pop_event())
+        tx = []
+        rt.set_tx_hook(lambda frame, airtime: tx.append(frame))
+        rt.step(1000)
+        self.assertEqual(len(tx), 1)
+        # Adding an RX handler after start updates the C mask immediately.
+        seen = []
+
+        @rt.on("rx", types=mesh.RAW_CUSTOM)
+        def on_raw(pkt):
+            seen.append(pkt.payload)
+
+        rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"loud"), -20, -50, 1000)
+        rt.step(1000)
+        self.assertEqual(seen, [b"loud"])
+        # A raw event listener requests all RX types; removing it narrows again.
+        all_seen = []
+        listener = lambda kind, pkt: all_seen.append((kind, pkt.payload_type))
+        rt.add_event_listener(listener)
+        rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.CONTROL, b"ctl"), -20, -50, 2000)
+        rt.step(2000)
+        self.assertIn(("rx", mesh.CONTROL), all_seen)
+        rt.remove_event_listener(listener)
+        rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.CONTROL, b"ctl2"), -20, -50, 3000)
+        rt.step(3000)
+        self.assertEqual(all_seen.count(("rx", mesh.CONTROL)), 1)
+
     def test_timers(self):
         rt = make_rt("timer")
         hits = []

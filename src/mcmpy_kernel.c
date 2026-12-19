@@ -56,6 +56,8 @@ struct mcmpy_kernel {
     void *tx_ctx;
     mcmpy_gate_fn gate_cb;
     void *gate_ctx;
+    uint32_t rx_event_mask;
+    uint8_t tx_events_enabled;
 
     mcmpy_stats_t stats;
 
@@ -115,6 +117,8 @@ mcmpy_kernel_t *mcmpy_kernel_init(void *mem, size_t size) {
     k->bw_hz = 62500;
     k->sf = 8;
     k->cr = 5;
+    k->rx_event_mask = 0xFFFF;
+    k->tx_events_enabled = 1;
     return k;
 }
 
@@ -237,6 +241,14 @@ void mcmpy_kernel_set_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx) {
     k->gate_ctx = ctx;
 }
 
+void mcmpy_kernel_set_event_mask(mcmpy_kernel_t *k, uint32_t rx_type_mask, uint8_t tx_enabled) {
+    if (!kernel_valid(k)) {
+        return;
+    }
+    k->rx_event_mask = rx_type_mask & 0xFFFFu;
+    k->tx_events_enabled = tx_enabled ? 1 : 0;
+}
+
 static int push_event(mcmpy_kernel_t *k, const mcmpy_event_t *ev) {
     if (k->ev_count >= MCMPY_MAX_EVENTS) {
         k->stats.events_dropped++;
@@ -261,6 +273,16 @@ int mcmpy_kernel_pop_event(mcmpy_kernel_t *k, mcmpy_event_t *out) {
 static void emit_packet_event(mcmpy_kernel_t *k, uint8_t type, uint8_t flags, const mcmpy_packet_t *pkt,
                               const uint8_t *raw, size_t raw_len, int16_t snr_q4, int16_t rssi,
                               uint32_t now_ms, uint32_t detail) {
+    uint8_t payload_type = mcmpy_packet_payload_type(pkt);
+    if (type == MCMPY_EVENT_RX) {
+        if (payload_type >= 32 || (k->rx_event_mask & (1u << payload_type)) == 0) {
+            return;
+        }
+    } else if (type == MCMPY_EVENT_TX) {
+        if (!k->tx_events_enabled) {
+            return;
+        }
+    }
     mcmpy_event_t ev;
     memset(&ev, 0, sizeof(ev));
     ev.type = type;

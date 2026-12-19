@@ -136,6 +136,7 @@ class Supervisor:
         safe_mode_threshold=3,
         settle_seconds=10,
         auto_commands=True,
+        auto_save_seconds=30,
     ):
         self.runtime = runtime
         self.apps_dir = apps_dir
@@ -143,6 +144,8 @@ class Supervisor:
         self.force_safe_mode = bool(safe_mode)
         self.safe_mode_threshold = safe_mode_threshold
         self.settle_seconds = settle_seconds
+        self.auto_save_seconds = auto_save_seconds
+        self._autosave_scheduled = False
         self.safe_mode = False
         self.healthy = False
         self.boot_count = 0
@@ -188,7 +191,7 @@ class Supervisor:
     # -- loading ----------------------------------------------------------
 
     def _load_state(self):
-        if self.state_path and _exists(self.state_path):
+        if self.state_path and (_exists(self.state_path) or _exists(self.state_path + ".bak")):
             try:
                 self.runtime.load(self.state_path)
             except Exception:
@@ -201,6 +204,10 @@ class Supervisor:
             except Exception:
                 pass
 
+    def _autosave_tick(self):
+        if self.state_path and self.runtime.is_dirty():
+            self._save_state()
+
     def _register_commands(self):
         rt = self.runtime
         prev = rt.begin_app(None)
@@ -210,8 +217,14 @@ class Supervisor:
             action = parts[0] if parts else "status"
             if action in ("status", ""):
                 out = [
-                    "safe_mode=%s boot_count=%d healthy=%s apps_dir=%s"
-                    % (self.safe_mode, self.boot_count, self.healthy, self.apps_dir)
+                    "safe_mode=%s boot_count=%d healthy=%s dirty=%s apps_dir=%s"
+                    % (
+                        self.safe_mode,
+                        self.boot_count,
+                        self.healthy,
+                        self.runtime.is_dirty(),
+                        self.apps_dir,
+                    )
                 ]
                 for name in self._order:
                     rec = self.records[name]
@@ -226,7 +239,10 @@ class Supervisor:
             if action == "healthy":
                 self.mark_healthy()
                 return "boot counter reset"
-            return "error: usage: supervisor [status|reset|healthy]"
+            if action == "save":
+                self._save_state()
+                return "saved"
+            return "error: usage: supervisor [status|reset|healthy|save]"
 
         def _cmd_app(args):
             parts = (args or "").strip().split()
@@ -373,6 +389,14 @@ class Supervisor:
             if not self._settle_scheduled:
                 self.runtime.after(seconds=self.settle_seconds, fn=self._on_settle)
                 self._settle_scheduled = True
+        if (
+            self.state_path
+            and self.auto_save_seconds
+            and self.auto_save_seconds > 0
+            and not self._autosave_scheduled
+        ):
+            self.runtime.every(seconds=self.auto_save_seconds, fn=self._autosave_tick)
+            self._autosave_scheduled = True
         self._save_state()
         return [self.records[n] for n in self._order]
 

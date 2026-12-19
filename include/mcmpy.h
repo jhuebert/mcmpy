@@ -172,6 +172,9 @@ const char *mcmpy_kernel_get_name(mcmpy_kernel_t *k);
 void mcmpy_kernel_set_radio(mcmpy_kernel_t *k, uint32_t freq_khz, uint32_t bw_hz, uint8_t sf, uint8_t cr);
 void mcmpy_kernel_set_tx_cb(mcmpy_kernel_t *k, mcmpy_tx_fn fn, void *ctx);
 void mcmpy_kernel_set_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx);
+/* C-side event subscription: bit n of rx_type_mask enables RX events for
+ * payload type n; tx_enabled controls TX events. Forwarding is unaffected. */
+void mcmpy_kernel_set_event_mask(mcmpy_kernel_t *k, uint32_t rx_type_mask, uint8_t tx_enabled);
 
 /* Time is supplied by the caller; no hidden clock in the kernel. */
 int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *frame, size_t len,

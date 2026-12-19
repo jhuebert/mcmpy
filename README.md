@@ -11,10 +11,10 @@ and standard APIs (`machine`, `asyncio`, `network`, `ubluetooth`, sensors, ...).
 > MicroPython unix-port build, SX1262 driver + kernel radio loop, MicroPython
 > radio glue + board profile loader (tested against a simulated SPI radio),
 > state snapshots, app supervisor with safe mode, Ed25519/X25519/AES protocol
-> crypto + encrypted messaging/adverts, and the MeshCore companion binary
-> protocol over TCP/in-memory transports work today. Hardware board images,
-> on-air validation, BLE and TLS/auth are next (see
-> [docs/roadmap.md](docs/roadmap.md)).
+> crypto + encrypted messaging/adverts, atomic snapshot auto-save, C-side
+> event subscriptions, and the MeshCore companion binary protocol over TCP,
+> in-memory and BLE transports work today. Hardware board images, on-air
+> validation, TLS/auth and OTA are next (see [docs/roadmap.md](docs/roadmap.md)).
 
 ## Why this split
 
@@ -152,7 +152,7 @@ See [docs/companion.md](docs/companion.md) for details and security notes.
 - [API guide](docs/api.md) — decorators, handles, crypto/messaging APIs, config, commands, snapshots, simulator.
 - [Apps and supervisor](docs/apps.md) — app layout, manifest, safe mode, reload/disable.
 - [Radio layer](docs/radio.md) — SX1262 HAL/driver/loop and board wiring.
-- [Companion services](docs/companion.md) — TCP/in-memory session, protocol, next BLE/MeshCore binary work.
+- [Companion services](docs/companion.md) — TCP/in-memory/BLE sessions, MeshCore binary protocol, security notes.
 - [Roadmap](docs/roadmap.md) — phases from v0.1 to a hardware repeater runtime.
 
 ## License

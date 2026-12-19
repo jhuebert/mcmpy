@@ -83,12 +83,12 @@ is never forwarded back into the mesh.
 
 Measured from the current build:
 
-- C kernel state: **20,392 bytes** (`mcmpy_kernel_size()`), static pools for
+- C kernel state: **23,064 bytes** (`mcmpy_kernel_size()`), static pools for
   32 contacts, 8 channels, 24 KV entries, 32 events, 16 outbound frames,
   32 timers and a 160-entry dedup ring.
 - MicroPython unix standard-port binary with `_mcmpy`, frozen `mcmpy` SDK and
-  asyncio: ~848 KB text + ~79 KB data (unix port includes POSIX/FFI/SSL
-  machinery that MCU ports do not; ESP32/RP2 numbers will differ).
+  asyncio: ~1.01 MB text + ~93 KB data (unix port includes POSIX/FFI/SSL and
+  crypto code that MCU ports do not all include; ESP32/RP2 numbers will differ).
 - Frozen modules execute from flash and use little heap; user apps live as
   `.mpy` on LittleFS so they can be updated without reflashing.
 
@@ -96,7 +96,10 @@ Design rules for future work:
 
 - Keep protocol state and hot paths in C; keep Python for policy/services.
 - Prefer fixed pools and caller-supplied time; no hidden allocation in RX/TX.
-- Add C-side subscription masks so unsubscribed packets never wake Python.
+- C-side subscription masks (`mcmpy_kernel_set_event_mask`) are driven by the
+  runtime: only payload types with Python handlers (plus the built-in message
+  layer types) generate RX events, and TX events are suppressed unless a TX
+  hook/handler/listener exists. Forwarding is unchanged in C.
 - Keep the core SDK + supervisor frozen; allow filesystem overlay for dev.
 - Two image flavors per MCU family: `kernel` (no network stacks) and
   `connected` (WiFi/BLE/TLS/WebREPL compiled in, started on demand).
@@ -132,12 +135,17 @@ Planned per-port models:
 
 ## Snapshots
 
-`mcmpy_kernel_save()` / `mcmpy_kernel_load()` serialize and validate identity,
-radio config, contacts, channels (including PSKs) and KV entries into a
-compact binary snapshot (~5 KB max). `Runtime.snapshot()/restore()` and
-`save(path)/load(path)` expose it to apps. Snapshots are validated completely
-before a kernel is modified; flash/LittleFS auto-save and secure key storage
-are next-phase work.
+`mcmpy_kernel_save()` / `mcmpy_kernel_load()` serialize and validate identity
+(including the Ed25519 seed/private key so restored nodes can still sign),
+radio config, contacts (with out_path/location/advert metadata), channels
+(including PSKs) and KV entries into a compact binary snapshot (~6 KB max).
+`Runtime.snapshot()/restore()` and `save(path)/load(path)` expose it to apps.
+Snapshots are validated completely before a kernel is modified; loading also
+clears transient dedup/outbound/event state. `mcmpy.storage` adds atomic
+write + `.bak` fallback and `Supervisor` auto-saves dirty state periodically.
+The identity seed stays inside the C kernel (never exposed as a Python bytes
+object except via explicit snapshot export); hardware secure-element backing
+is deployment-specific and still roadmap.
 
 ## Radio loop
 

@@ -16,10 +16,11 @@ framing and command/response codes as MeshCore companion firmware and OpenHop's
 An optional native JSON-lines session (`sdk/mcmpy/companion.py`) remains for
 debugging/tools and tests; the TCP app uses the MeshCore protocol by default.
 
-**Still planned:** BLE transport, optional USB serial, TLS/auth, multi-session
-resource limits/ACLs, login/telemetry/anonymous-request commands and full
-companion command coverage. Message crypto, adverts, channel data and the
-message queue are implemented.
+**Implemented now:** MeshCore companion binary protocol over TCP, in-memory
+byte transports and BLE (`mcmpy.ble_companion`); message crypto, adverts,
+channel data, message queue/pushes and signed self adverts. **Still planned:**
+optional USB serial, TLS/auth, multi-session resource limits/ACLs,
+login/telemetry/anonymous-request commands and full companion command coverage.
 
 ## MeshCore companion binary protocol
 
@@ -105,13 +106,25 @@ Commands: `hello`, `ping`, `stats`, `config.schema/get/set`, `command`,
   expose a raw REPL over TCP. `GET_CHANNEL` returns secrets as the MeshCore
   protocol requires, so treat the endpoint as trusted-LAN until TLS/auth lands.
 
-## BLE transport (planned)
+## BLE transport
 
-- ESP32 and nRF52840 targets use MicroPython's `ubluetooth` to expose the
-  MeshCore companion service UUIDs (or Nordic UART Service as a fallback),
-  reusing `MeshCoreCompanionSession` over a byte transport.
-- Pairing/bonding or an app-level PIN; BLE stack RAM is significant on
-  nRF52840, so treat BLE as a `connected`-image feature and test it there.
+`sdk/mcmpy/ble_companion.py` exposes the MeshCore companion / Nordic UART GATT
+service over MicroPython `ubluetooth`:
+
+- Service `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`; RX write
+  `6E400002-B5A3-F393-E0A9-E50E24DCCA9E`; TX notify
+  `6E400003-B5A3-F393-E0A9-E50E24DCCA9E`.
+- `BleByteTransport` reassembles client writes across arbitrary MTU chunks,
+  splits notifications into `MTU-3` (default 20-byte) payloads, caps the RX
+  buffer, and disconnects runaway clients.
+- `BleCompanionService` runs `MeshCoreCompanionSession` per connection and
+  re-advertises after disconnects.
+- `apps/companion_ble.py` (`ble.enabled` off by default, `ble.name`,
+  `ble.admin`).
+- Tested on CPython and the MicroPython unix port with a fake BLE object
+  (service registration, chunking, re-advertising, disconnect). Real ESP32 /
+  nRF52840 BLE bring-up and pairing/PIN are hardware-validation work; BLE RAM
+  is significant, so treat it as a `connected`-image feature.
 
 ## Next steps
 

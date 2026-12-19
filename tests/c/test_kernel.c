@@ -513,6 +513,42 @@ static void test_kernel_identity(void) {
     mcmpy_kernel_destroy(k);
 }
 
+
+static void test_event_mask(void) {
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    uint8_t pub[32];
+    memset(pub, 0xAA, sizeof(pub));
+    mcmpy_kernel_set_identity(k, pub, "mask-node");
+    tx_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    mcmpy_kernel_set_tx_cb(k, tx_cb, &cap);
+
+    mcmpy_kernel_set_event_mask(k, 0, 0);
+    uint8_t raw[MCMPY_MAX_FRAME];
+    size_t len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1,
+                              (const uint8_t *)"quiet", 5);
+    CHECK(mcmpy_kernel_rx_frame(k, 0, raw, len, -20, -70) == MCMPY_RX_OK);
+    mcmpy_event_t ev;
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+    /* Forwarding still happens even when events are masked. */
+    mcmpy_kernel_tick(k, 30000);
+    CHECK(cap.count == 1);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+
+    /* Enabling a payload-type bit lets only that type through. */
+    mcmpy_kernel_set_event_mask(k, 1u << MCMPY_PAYLOAD_GRP_TXT, 1);
+    len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1,
+                       (const uint8_t *)"still-quiet", 11);
+    CHECK(mcmpy_kernel_rx_frame(k, 30000, raw, len, -20, -70) == MCMPY_RX_OK);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+    len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_GRP_TXT, NULL, 0, 1,
+                       (const uint8_t *)"\x42hello", 6);
+    CHECK(mcmpy_kernel_rx_frame(k, 30000, raw, len, -20, -70) == MCMPY_RX_OK);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.type == MCMPY_EVENT_RX &&
+          ev.payload_type == MCMPY_PAYLOAD_GRP_TXT);
+    mcmpy_kernel_destroy(k);
+}
+
 int main(void) {
     test_crypto();
     test_kernel_identity();
@@ -524,6 +560,7 @@ int main(void) {
     test_kernel_forwarding();
     test_kernel_direct_and_limits();
     test_timers_and_state();
+    test_event_mask();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

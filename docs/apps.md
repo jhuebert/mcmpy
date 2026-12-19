@@ -81,6 +81,7 @@ starts alone. Use `supervisor reset` to clear safe mode and the counter.
 | `supervisor` / `supervisor status` | safe mode, boot count, app statuses |
 | `supervisor reset` | clear safe mode and boot counter |
 | `supervisor healthy` | reset boot counter manually |
+| `supervisor save` | force an immediate state snapshot save |
 | `app list` | list apps and statuses |
 | `app info <name>` | manifest + status as JSON |
 | `app disable <name>` | persist disabled flag and unload |
@@ -91,6 +92,14 @@ starts alone. Use `supervisor reset` to clear safe mode and the counter.
 Unloading removes the app's handlers, gates, timers, commands and config from
 the runtime; persisted KV values remain. Reloading replaces registrations
 instead of duplicating them.
+
+### Persistence and auto-save
+
+`state_path` snapshots are written atomically (`.tmp` → rename, `.bak`
+fallback) and loaded with `.bak` fallback. When `auto_save_seconds > 0`
+(default 30) the supervisor schedules a periodic core timer that saves only
+when the runtime is dirty (KV/config/channel/contact/identity/radio changes).
+`supervisor save` forces a save; `supervisor` status shows `dirty=...`.
 
 ### Companion commands
 
