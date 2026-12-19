@@ -30,7 +30,7 @@ def _default_lib_path():
 class CtypesBackend:
     """CPython backend talking to the C kernel through ctypes."""
 
-    def __init__(self, pubkey, name, freq_khz=869618, bw_hz=62500, sf=8, cr=5, lib_path=None):
+    def __init__(self, seed, name, freq_khz=869618, bw_hz=62500, sf=8, cr=5, lib_path=None, pubkey=None):
         import ctypes
 
         self._ctypes = ctypes
@@ -71,6 +71,11 @@ class CtypesBackend:
                 ("type", c.c_uint8),
                 ("flags", c.c_uint8),
                 ("last_seen", c.c_uint32),
+                ("out_path", c.c_uint8 * 64),
+                ("out_path_len", c.c_uint8),
+                ("lat", c.c_int32),
+                ("lon", c.c_int32),
+                ("last_advert", c.c_uint32),
             ]
 
         class Channel(c.Structure):
@@ -108,6 +113,16 @@ class CtypesBackend:
         lib.mcmpy_kernel_create.argtypes = []
         lib.mcmpy_kernel_set_identity.argtypes = [c.c_void_p, u8p, c.c_char_p]
         lib.mcmpy_kernel_set_identity.restype = None
+        lib.mcmpy_kernel_set_identity_seed.argtypes = [c.c_void_p, u8p, c.c_char_p]
+        lib.mcmpy_kernel_set_identity_seed.restype = None
+        lib.mcmpy_kernel_get_pubkey.argtypes = [c.c_void_p, u8p]
+        lib.mcmpy_kernel_get_pubkey.restype = None
+        lib.mcmpy_kernel_can_sign.argtypes = [c.c_void_p]
+        lib.mcmpy_kernel_can_sign.restype = c.c_int
+        lib.mcmpy_kernel_sign.argtypes = [c.c_void_p, u8p, c.c_size_t, u8p]
+        lib.mcmpy_kernel_sign.restype = c.c_int
+        lib.mcmpy_kernel_shared_secret.argtypes = [c.c_void_p, u8p, u8p]
+        lib.mcmpy_kernel_shared_secret.restype = c.c_int
         lib.mcmpy_kernel_set_radio.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32, c.c_uint8, c.c_uint8]
         lib.mcmpy_kernel_set_radio.restype = None
         lib.mcmpy_kernel_set_name.argtypes = [c.c_void_p, c.c_char_p]
@@ -148,6 +163,8 @@ class CtypesBackend:
         lib.mcmpy_kernel_contact_find_prefix.restype = c.c_int
         lib.mcmpy_kernel_contact_remove.argtypes = [c.c_void_p, u8p, c.c_size_t]
         lib.mcmpy_kernel_contact_remove.restype = c.c_int
+        lib.mcmpy_kernel_contact_set_meta.argtypes = [c.c_void_p, u8p, u8p, c.c_uint8, c.c_int32, c.c_int32, c.c_uint32]
+        lib.mcmpy_kernel_contact_set_meta.restype = c.c_int
         lib.mcmpy_kernel_channel_add.argtypes = [c.c_void_p, c.c_char_p, c.c_uint8, u8p, c.c_size_t]
         lib.mcmpy_kernel_channel_add.restype = c.c_int
         lib.mcmpy_kernel_channel_count.argtypes = [c.c_void_p]
@@ -177,14 +194,41 @@ class CtypesBackend:
         lib.mcmpy_kernel_load.argtypes = [c.c_void_p, u8p, c.c_size_t]
         lib.mcmpy_kernel_load.restype = c.c_int
 
+        # Crypto primitives (stateless; kernel identity methods use the seed).
+        lib.mcmpy_crypto_encrypt_then_mac.argtypes = [u8p, u8p, c.c_size_t, u8p, c.c_size_t]
+        lib.mcmpy_crypto_encrypt_then_mac.restype = c.c_int
+        lib.mcmpy_crypto_mac_then_decrypt.argtypes = [u8p, u8p, c.c_size_t, u8p, c.c_size_t]
+        lib.mcmpy_crypto_mac_then_decrypt.restype = c.c_int
+        lib.mcmpy_crypto_hmac_sha256.argtypes = [u8p, c.c_size_t, u8p, c.c_size_t, u8p]
+        lib.mcmpy_crypto_hmac_sha256.restype = None
+        lib.mcmpy_crypto_ed25519_verify.argtypes = [u8p, u8p, c.c_size_t, u8p]
+        lib.mcmpy_crypto_ed25519_verify.restype = c.c_int
+        lib.mcmpy_crypto_ed25519_keypair.argtypes = [u8p, u8p, u8p]
+        lib.mcmpy_crypto_ed25519_keypair.restype = None
+        lib.mcmpy_crypto_ed25519_public.argtypes = [u8p, u8p]
+        lib.mcmpy_crypto_ed25519_public.restype = None
+        lib.mcmpy_crypto_ed25519_sign.argtypes = [u8p, u8p, u8p, c.c_size_t, u8p]
+        lib.mcmpy_crypto_ed25519_sign.restype = None
+        lib.mcmpy_crypto_ed25519_shared_secret.argtypes = [u8p, u8p, u8p]
+        lib.mcmpy_crypto_ed25519_shared_secret.restype = None
+
         self.k = lib.mcmpy_kernel_create()
         if not self.k:
             raise MemoryError("mcmpy kernel allocation failed")
         self._tx_ref = None
         self._gate_ref = None
-        pub_arr = (c.c_uint8 * 32).from_buffer_copy(bytes(pubkey))
-        lib.mcmpy_kernel_set_identity(self.k, pub_arr, name.encode())
+        if seed is not None:
+            if len(seed) != 32:
+                raise ValueError("seed must be 32 bytes")
+            seed_arr = (c.c_uint8 * 32).from_buffer_copy(bytes(seed))
+            lib.mcmpy_kernel_set_identity_seed(self.k, seed_arr, name.encode())
+        else:
+            if pubkey is None or len(pubkey) != 32:
+                raise ValueError("seed or 32-byte pubkey required")
+            pub_arr = (c.c_uint8 * 32).from_buffer_copy(bytes(pubkey))
+            lib.mcmpy_kernel_set_identity(self.k, pub_arr, name.encode())
         lib.mcmpy_kernel_set_radio(self.k, freq_khz, bw_hz, sf, cr)
+        self.pubkey = self.get_pubkey()
 
     def _arr(self, data):
         if not data:
@@ -268,7 +312,18 @@ class CtypesBackend:
         self.lib.mcmpy_kernel_timer_cancel(self.k, timer_id)
 
     def _contact_tuple(self, c):
-        return (bytes(c.pubkey), c.name.decode(), c.type, c.flags, c.last_seen)
+        return (
+            bytes(c.pubkey),
+            c.name.decode(),
+            c.type,
+            c.flags,
+            c.last_seen,
+            bytes(c.out_path),
+            c.out_path_len,
+            c.lat,
+            c.lon,
+            c.last_advert,
+        )
 
     def contact_add(self, pubkey, name, type, flags, now_ms):
         arr = self._arr(pubkey)
@@ -299,6 +354,16 @@ class CtypesBackend:
         if arr is None:
             return False
         return self.lib.mcmpy_kernel_contact_remove(self.k, arr, len(prefix)) == 0
+
+    def contact_set_meta(self, pubkey, out_path, out_path_len, lat, lon, last_advert):
+        pub = self._arr(pubkey)
+        if pub is None:
+            return False
+        path = self._arr(out_path) if out_path else None
+        rc = self.lib.mcmpy_kernel_contact_set_meta(
+            self.k, pub, path, out_path_len & 0xFF, int(lat), int(lon), int(last_advert) & 0xFFFFFFFF
+        )
+        return rc == 0
 
     def _channel_tuple(self, ch):
         return (ch.name.decode(), ch.hash)
@@ -340,6 +405,107 @@ class CtypesBackend:
     def channel_set_at(self, idx, name, psk):
         arr = self._arr(psk)
         return self.lib.mcmpy_kernel_channel_set_at(self.k, idx, name.encode(), arr, len(psk)) == 0
+
+    def get_pubkey(self):
+        buf = (self._ctypes.c_uint8 * 32)()
+        self.lib.mcmpy_kernel_get_pubkey(self.k, buf)
+        return bytes(buf)
+
+    def can_sign(self):
+        return self.lib.mcmpy_kernel_can_sign(self.k) == 1
+
+    def sign(self, msg):
+        msg = bytes(msg)
+        arr = self._arr(msg) if msg else None
+        sig = (self._ctypes.c_uint8 * 64)()
+        rc = self.lib.mcmpy_kernel_sign(self.k, arr, len(msg), sig)
+        return bytes(sig) if rc == 0 else None
+
+    def shared_secret(self, peer_pub):
+        pub = self._arr(peer_pub)
+        if pub is None or len(peer_pub) != 32:
+            return None
+        out = (self._ctypes.c_uint8 * 32)()
+        rc = self.lib.mcmpy_kernel_shared_secret(self.k, pub, out)
+        return bytes(out) if rc == 0 else None
+
+    def encrypt_then_mac(self, secret, plaintext):
+        secret = bytes(secret)
+        if len(secret) != 32:
+            return None
+        plaintext = bytes(plaintext)
+        cap = 2 + ((len(plaintext) + 15) // 16) * 16
+        out = (self._ctypes.c_uint8 * cap)()
+        rc = self.lib.mcmpy_crypto_encrypt_then_mac(
+            self._arr(secret), self._arr(plaintext), len(plaintext), out, cap
+        )
+        return bytes(out[:rc]) if rc >= 0 else None
+
+    def mac_then_decrypt(self, secret, data):
+        secret = bytes(secret)
+        data = bytes(data)
+        if len(secret) != 32 or len(data) <= 2:
+            return None
+        cap = len(data) - 2
+        out = (self._ctypes.c_uint8 * cap)()
+        rc = self.lib.mcmpy_crypto_mac_then_decrypt(self._arr(secret), self._arr(data), len(data), out, cap)
+        return bytes(out[:rc]) if rc >= 0 else None
+
+    def hmac_sha256(self, key, data):
+        key = bytes(key)
+        data = bytes(data)
+        out = (self._ctypes.c_uint8 * 32)()
+        self.lib.mcmpy_crypto_hmac_sha256(
+            self._arr(key) if key else None, len(key), self._arr(data) if data else None, len(data), out
+        )
+        return bytes(out)
+
+    def verify(self, pubkey, msg, sig):
+        if len(pubkey) != 32 or len(sig) != 64:
+            return False
+        msg = bytes(msg)
+        return (
+            self.lib.mcmpy_crypto_ed25519_verify(
+                self._arr(pubkey),
+                self._arr(msg) if msg else None,
+                len(msg),
+                self._arr(sig),
+            )
+            == 1
+        )
+
+    def ed25519_public(self, seed):
+        seed = bytes(seed)
+        if len(seed) != 32:
+            return None
+        pub = (self._ctypes.c_uint8 * 32)()
+        priv = (self._ctypes.c_uint8 * 64)()
+        self.lib.mcmpy_crypto_ed25519_keypair(self._arr(seed), pub, priv)
+        return bytes(pub)
+
+    def ed25519_sign(self, seed, msg):
+        seed = bytes(seed)
+        msg = bytes(msg)
+        if len(seed) != 32:
+            return None
+        pub = (self._ctypes.c_uint8 * 32)()
+        priv = (self._ctypes.c_uint8 * 64)()
+        sig = (self._ctypes.c_uint8 * 64)()
+        self.lib.mcmpy_crypto_ed25519_keypair(self._arr(seed), pub, priv)
+        self.lib.mcmpy_crypto_ed25519_sign(priv, pub, self._arr(msg) if msg else None, len(msg), sig)
+        return bytes(sig)
+
+    def ed25519_shared_secret(self, seed, peer_pub):
+        seed = bytes(seed)
+        peer_pub = bytes(peer_pub)
+        if len(seed) != 32 or len(peer_pub) != 32:
+            return None
+        pub = (self._ctypes.c_uint8 * 32)()
+        priv = (self._ctypes.c_uint8 * 64)()
+        out = (self._ctypes.c_uint8 * 32)()
+        self.lib.mcmpy_crypto_ed25519_keypair(self._arr(seed), pub, priv)
+        self.lib.mcmpy_crypto_ed25519_shared_secret(priv, self._arr(peer_pub), out)
+        return bytes(out)
 
     def set_name(self, name):
         self.lib.mcmpy_kernel_set_name(self.k, name.encode())
@@ -422,11 +588,19 @@ class CtypesBackend:
 class MicroPythonBackend:
     """MicroPython backend talking to the compiled _mcmpy C module."""
 
-    def __init__(self, pubkey, name, freq_khz=869618, bw_hz=62500, sf=8, cr=5):
+    def __init__(self, seed, name, freq_khz=869618, bw_hz=62500, sf=8, cr=5, pubkey=None):
         import _mcmpy
 
         self._m = _mcmpy
-        self._m.init(bytes(pubkey), name, freq_khz, bw_hz, sf, cr)
+        if seed is not None:
+            if len(seed) != 32:
+                raise ValueError("seed must be 32 bytes")
+            self._m.init_seed(bytes(seed), name, freq_khz, bw_hz, sf, cr)
+        else:
+            if pubkey is None or len(pubkey) != 32:
+                raise ValueError("seed or 32-byte pubkey required")
+            self._m.init(bytes(pubkey), name, freq_khz, bw_hz, sf, cr)
+        self.pubkey = self._m.pubkey()
 
     def set_tx_callback(self, cb):
         self._m.set_tx_callback(cb)
@@ -466,6 +640,42 @@ class MicroPythonBackend:
 
     def contact_remove(self, prefix):
         return self._m.contact_remove(prefix)
+
+    def contact_set_meta(self, pubkey, out_path, out_path_len, lat, lon, last_advert):
+        return self._m.contact_set_meta(pubkey, out_path, out_path_len, lat, lon, last_advert)
+
+    def get_pubkey(self):
+        return self._m.pubkey()
+
+    def can_sign(self):
+        return self._m.can_sign()
+
+    def sign(self, msg):
+        return self._m.sign(bytes(msg))
+
+    def shared_secret(self, peer_pub):
+        return self._m.shared_secret(bytes(peer_pub))
+
+    def encrypt_then_mac(self, secret, plaintext):
+        return self._m.crypto_encrypt_then_mac(bytes(secret), bytes(plaintext))
+
+    def mac_then_decrypt(self, secret, data):
+        return self._m.crypto_mac_then_decrypt(bytes(secret), bytes(data))
+
+    def hmac_sha256(self, key, data):
+        return self._m.crypto_hmac_sha256(bytes(key), bytes(data))
+
+    def verify(self, pubkey, msg, sig):
+        return self._m.crypto_verify(bytes(pubkey), bytes(msg), bytes(sig))
+
+    def ed25519_public(self, seed):
+        return self._m.crypto_ed25519_public(bytes(seed))
+
+    def ed25519_sign(self, seed, msg):
+        return self._m.crypto_ed25519_sign(bytes(seed), bytes(msg))
+
+    def ed25519_shared_secret(self, seed, peer_pub):
+        return self._m.crypto_ed25519_shared_secret(bytes(seed), bytes(peer_pub))
 
     def channel_add(self, name, hash, psk=b""):
         return self._m.channel_add(name, hash, psk)
@@ -532,10 +742,10 @@ class MicroPythonBackend:
         return self._m.load_state(data)
 
 
-def make_backend(pubkey, name, freq_khz=869618, bw_hz=62500, sf=8, cr=5, lib_path=None):
+def make_backend(seed, name, freq_khz=869618, bw_hz=62500, sf=8, cr=5, lib_path=None, pubkey=None):
     try:
         import _mcmpy  # noqa: F401
 
-        return MicroPythonBackend(pubkey, name, freq_khz, bw_hz, sf, cr)
+        return MicroPythonBackend(seed, name, freq_khz, bw_hz, sf, cr, pubkey=pubkey)
     except ImportError:
-        return CtypesBackend(pubkey, name, freq_khz, bw_hz, sf, cr, lib_path=lib_path)
+        return CtypesBackend(seed, name, freq_khz, bw_hz, sf, cr, lib_path=lib_path, pubkey=pubkey)

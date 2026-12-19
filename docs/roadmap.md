@@ -41,9 +41,12 @@ Remaining:
   validation and a native C SPI HAL per port for high-rate operation.
 - Flash persistence glue (LittleFS auto-save, secure key storage).
 - Protocol crypto and message-level APIs (group text, direct messages, signed
-  adverts) plus ACK/request futures.
-- Remaining companion protocol commands (encrypted messaging, adverts, channel
-  data, path/trace/telemetry) and optional USB serial.
+  adverts) plus ACK/request futures — **done** (C Ed25519/X25519/AES-128/HMAC,
+  kernel-held identity seed, `mcmpy.messaging`, app events, companion commands
+  SEND_TXT_MSG/SEND_CHANNEL_TXT_MSG/SEND_CHANNEL_DATA/SEND_SELF_ADVERT/
+  SYNC_NEXT_MESSAGE/SEND_BINARY_REQ and message pushes).
+- Remaining companion protocol commands (login/anonymous request, telemetry/
+  status/trace pushes, control data) and optional USB serial.
 - C-side subscription masks so unsubscribed packets do not wake Python.
 - Standard MicroPython REPL integration: USB REPL always; stock WebREPL on
   connected image (off by default); app runtime in a background thread where

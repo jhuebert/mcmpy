@@ -10,9 +10,10 @@ and standard APIs (`machine`, `asyncio`, `network`, `ubluetooth`, sensors, ...).
 > Status: **v0.2 in progress**. The C kernel, frozen SDK, CPython virtual mesh,
 > MicroPython unix-port build, SX1262 driver + kernel radio loop, MicroPython
 > radio glue + board profile loader (tested against a simulated SPI radio),
-> state snapshots, app supervisor with safe mode, and a TCP/in-memory companion
-> session work today. Hardware board images, on-air validation, protocol crypto
-> and MeshCore-companion binary protocol compatibility are next (see
+> state snapshots, app supervisor with safe mode, Ed25519/X25519/AES protocol
+> crypto + encrypted messaging/adverts, and the MeshCore companion binary
+> protocol over TCP/in-memory transports work today. Hardware board images,
+> on-air validation, BLE and TLS/auth are next (see
 > [docs/roadmap.md](docs/roadmap.md)).
 
 ## Why this split
@@ -136,10 +137,11 @@ outbound (radio -> app): 0x3E '>' + u16 LE length + payload
 
 Supported today: APP_START/SELF_INFO, DEVICE_QUERY/DEVICE_INFO, contacts
 (get/add/remove/by-key), channels (get/set, including secrets), device time,
-advert name/lat-lon, radio params/tx power, stats, battery/storage, custom
-vars, raw packet send, CLI command extension (admin), advert pushes. Message
-encryption commands return `RESP_CODE_ERR/UNSUPPORTED_CMD` until the crypto
-layer lands. A separate JSON-lines session (`mcmpy.companion`) remains as an
+signed self adverts, encrypted direct/group text and channel data, message
+sync/pushes (MSG_WAITING, SEND_CONFIRMED, NEW_ADVERT, PATH_UPDATED, binary
+responses), binary requests, trace path, radio params/tx power, stats,
+battery/storage, custom vars, raw packet send and the CLI command extension
+(admin). A separate JSON-lines session (`mcmpy.companion`) remains as an
 optional debug front-end.
 
 See [docs/companion.md](docs/companion.md) for details and security notes.
@@ -147,7 +149,7 @@ See [docs/companion.md](docs/companion.md) for details and security notes.
 ## Design documents
 
 - [Architecture](docs/architecture.md) — kernel/userspace split, ownership, timing, memory.
-- [API guide](docs/api.md) — decorators, handles, config, commands, snapshots, simulator.
+- [API guide](docs/api.md) — decorators, handles, crypto/messaging APIs, config, commands, snapshots, simulator.
 - [Apps and supervisor](docs/apps.md) — app layout, manifest, safe mode, reload/disable.
 - [Radio layer](docs/radio.md) — SX1262 HAL/driver/loop and board wiring.
 - [Companion services](docs/companion.md) — TCP/in-memory session, protocol, next BLE/MeshCore binary work.

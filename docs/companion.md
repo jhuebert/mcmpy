@@ -16,9 +16,10 @@ framing and command/response codes as MeshCore companion firmware and OpenHop's
 An optional native JSON-lines session (`sdk/mcmpy/companion.py`) remains for
 debugging/tools and tests; the TCP app uses the MeshCore protocol by default.
 
-**Still planned:** message crypto commands (direct/group text, channel data,
-signed adverts), BLE transport, optional USB serial, TLS/auth, multi-session
-resource limits/ACLs and full companion command coverage.
+**Still planned:** BLE transport, optional USB serial, TLS/auth, multi-session
+resource limits/ACLs, login/telemetry/anonymous-request commands and full
+companion command coverage. Message crypto, adverts, channel data and the
+message queue are implemented.
 
 ## MeshCore companion binary protocol
 
@@ -32,35 +33,46 @@ and implemented by OpenHop.
 | CMD | Name | Behavior |
 |---|---|---|
 | 1 | APP_START | returns SELF_INFO (adv type, tx power, pubkey, lat/lon, radio params, name) |
+| 2 | SEND_TXT_MSG | encrypts and sends contact text; returns SENT with flood flag, expected ACK and timeout |
+| 3 | SEND_CHANNEL_TXT_MSG | encrypts and sends group text (`"<name>: <text>"`), OK |
 | 4 | GET_CONTACTS | CONTACTS_START + CONTACT frames + END_OF_CONTACTS (optional `since` filter) |
 | 5 / 6 | GET/SET_DEVICE_TIME | CURR_TIME / OK (session offset) |
+| 7 | SEND_SELF_ADVERT | signed self advert (flood if arg 1, else zero-hop), OK |
 | 8 | SET_ADVERT_NAME | updates node name, OK |
-| 9 | ADD_UPDATE_CONTACT | adds/updates core contact, OK |
-| 10 | SYNC_NEXT_MESSAGE | NO_MORE_MESSAGES until message queue exists |
+| 9 | ADD_UPDATE_CONTACT | adds/updates core contact including path/lat-lon/timestamps, OK |
+| 10 | SYNC_NEXT_MESSAGE | returns next queued CONTACT_MSG_RECV[_V3], CHANNEL_MSG_RECV[_V3] or CHANNEL_DATA_RECV, else NO_MORE_MESSAGES |
 | 11 | SET_RADIO_PARAMS | validates and updates kernel + radio driver, OK |
 | 12 | SET_RADIO_TX_POWER | validates and updates radio power, OK |
+| 13 | RESET_PATH | clears a contact's learned out_path, OK/NOT_FOUND |
 | 14 | SET_ADVERT_LATLON | stores microdegree lat/lon, OK |
 | 15 | REMOVE_CONTACT | removes by full pubkey, OK/NOT_FOUND |
 | 20 | GET_BATT_AND_STORAGE | BATT_AND_STORAGE frame (runtime battery/storage attrs) |
-| 22 | DEVICE_QUERY | DEVICE_INFO (fw code 11, max contacts/channels, model, version, path mode) |
+| 22 | DEVICE_QUERY | DEVICE_INFO (fw code 11, max contacts/channels, model, version, path mode); records app protocol version for V3 message frames |
+| 25 | SEND_RAW_DATA | sends raw custom payload with an encoded direct path, OK |
+| 36 | SEND_TRACE_PATH | sends a TRACE packet, returns SENT with tag/timeout |
 | 28 / 29 | HAS_CONNECTION / LOGOUT | OK |
 | 30 | GET_CONTACT_BY_KEY | CONTACT frame or NOT_FOUND |
 | 31 / 32 | GET/SET_CHANNEL | CHANNEL_INFO frames with 32-byte name + 16-byte secret; empty name clears slot |
 | 40 / 41 | GET/SET_CUSTOM_VAR | core KV entries under `custom.*` |
+| 50 | SEND_BINARY_REQ | encrypted REQ to a contact, returns SENT with tag/timeout; response arrives as PUSH_CODE_BINARY_RESPONSE |
 | 56 | GET_STATS | core/radio/packet stats frames |
+| 62 | SEND_CHANNEL_DATA | encrypted GRP_DATA datagram (flood or direct path), OK |
 | 65 | SEND_RAW_PACKET | `meshcore_py` extension: priority + raw frame → `send_raw` |
 | 66 | RUN_CLI_COMMAND | `meshcore_py` extension: runs `runtime.run_command` (admin only), returns CLI_REPLY (truncated to 168 bytes) |
 
-Unsupported commands (including encrypted messaging: SEND_TXT_MSG,
-SEND_CHANNEL_TXT_MSG, SEND_CHANNEL_DATA, SEND_SELF_ADVERT, etc.) return
+Unsupported commands (e.g. login, anonymous requests, control data) return
 `RESP_CODE_ERR` with `ERR_CODE_UNSUPPORTED_CMD`.
 
 ### Pushes
 
-- RX advert packets (`PAYLOAD_TYPE_ADVERT`) push `PUSH_CODE_ADVERT` (0x80) +
-  32-byte pubkey.
-- `PUSH_CODE_MSG_WAITING`, ACK, trace, telemetry and path pushes arrive with
-  the message/crypto layer.
+- RX advert packets push `PUSH_CODE_ADVERT` (0x80) + 32-byte pubkey; valid
+  signed named adverts also push `PUSH_CODE_NEW_ADVERT` (0x8A) with the full
+  contact frame and update the contact table.
+- New decrypted messages queue and push `PUSH_CODE_MSG_WAITING` (0x83).
+- Matched message ACKs push `PUSH_CODE_SEND_CONFIRMED` (0x82) + ack + reserved.
+- Learned contact paths push `PUSH_CODE_PATH_UPDATED` (0x81) + pubkey.
+- Matched binary responses push `PUSH_CODE_BINARY_RESPONSE` (0x8C) + tag + data.
+- Trace, telemetry, login and control pushes arrive with those commands.
 
 ### Notes
 
@@ -103,9 +115,9 @@ Commands: `hello`, `ping`, `stats`, `config.schema/get/set`, `command`,
 
 ## Next steps
 
-- Message crypto commands (direct/group text, channel data, signed adverts)
-  and the message queue / ACK / push frames that depend on them.
 - BLE byte transport via `ubluetooth`, optional USB serial.
+- Login/anonymous-request, telemetry/status, trace-response and control-data
+  companion commands.
 - TLS/auth, per-session ACLs, connection limits and slow-client backpressure.
 - C-side subscription masks so sessions only receive events they care about.
 - Flash persistence for snapshots (LittleFS auto-save).

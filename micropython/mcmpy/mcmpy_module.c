@@ -10,6 +10,7 @@
 #include "py/mphal.h"
 
 #include "mcmpy.h"
+#include "mcmpy_crypto.h"
 #include "mcmpy_radio.h"
 #include "mcmpy_radio_loop.h"
 
@@ -96,16 +97,7 @@ static int mpy_gate_cb(void *ctx, const uint8_t *frame, size_t len, int16_t snr_
     return action == MCMPY_ACTION_DROP ? MCMPY_ACTION_DROP : MCMPY_ACTION_PASS;
 }
 
-static mp_obj_t mpy_init(size_t n_args, const mp_obj_t *args) {
-    mp_arg_check_num(n_args, 0, 6, 6, false);
-    mp_obj_t pubkey_obj = args[0], name_obj = args[1], freq_obj = args[2];
-    mp_obj_t bw_obj = args[3], sf_obj = args[4], cr_obj = args[5];
-    const uint8_t *pub = NULL;
-    size_t pub_len = 0;
-    if (get_bytes(pubkey_obj, &pub, &pub_len) != 0 || pub_len != MCMPY_PUBKEY_SIZE) {
-        mp_raise_ValueError(MP_ERROR_TEXT("pubkey must be 32 bytes"));
-    }
-    const char *name = mp_obj_str_get_str(name_obj);
+static void kernel_begin_init(void) {
     if (g_kernel == NULL) {
         g_kernel = mcmpy_kernel_create();
         if (g_kernel == NULL) {
@@ -123,6 +115,19 @@ static mp_obj_t mpy_init(size_t n_args, const mp_obj_t *args) {
     radio_clear_refs();
     TX_CB() = MP_OBJ_NULL;
     GATE_CB() = MP_OBJ_NULL;
+}
+
+static mp_obj_t mpy_init(size_t n_args, const mp_obj_t *args) {
+    mp_arg_check_num(n_args, 0, 6, 6, false);
+    mp_obj_t pubkey_obj = args[0], name_obj = args[1], freq_obj = args[2];
+    mp_obj_t bw_obj = args[3], sf_obj = args[4], cr_obj = args[5];
+    const uint8_t *pub = NULL;
+    size_t pub_len = 0;
+    if (get_bytes(pubkey_obj, &pub, &pub_len) != 0 || pub_len != MCMPY_PUBKEY_SIZE) {
+        mp_raise_ValueError(MP_ERROR_TEXT("pubkey must be 32 bytes"));
+    }
+    const char *name = mp_obj_str_get_str(name_obj);
+    kernel_begin_init();
     mcmpy_kernel_set_identity(g_kernel, pub, name);
     mcmpy_kernel_set_radio(g_kernel, (uint32_t)mp_obj_get_int(freq_obj), (uint32_t)mp_obj_get_int(bw_obj),
                            (uint8_t)mp_obj_get_int(sf_obj), (uint8_t)mp_obj_get_int(cr_obj));
@@ -131,6 +136,26 @@ static mp_obj_t mpy_init(size_t n_args, const mp_obj_t *args) {
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mpy_init_obj, 6, 6, mpy_init);
+
+static mp_obj_t mpy_init_seed(size_t n_args, const mp_obj_t *args) {
+    mp_arg_check_num(n_args, 0, 6, 6, false);
+    mp_obj_t seed_obj = args[0], name_obj = args[1], freq_obj = args[2];
+    mp_obj_t bw_obj = args[3], sf_obj = args[4], cr_obj = args[5];
+    const uint8_t *seed = NULL;
+    size_t seed_len = 0;
+    if (get_bytes(seed_obj, &seed, &seed_len) != 0 || seed_len != 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("seed must be 32 bytes"));
+    }
+    const char *name = mp_obj_str_get_str(name_obj);
+    kernel_begin_init();
+    mcmpy_kernel_set_identity_seed(g_kernel, seed, name);
+    mcmpy_kernel_set_radio(g_kernel, (uint32_t)mp_obj_get_int(freq_obj), (uint32_t)mp_obj_get_int(bw_obj),
+                           (uint8_t)mp_obj_get_int(sf_obj), (uint8_t)mp_obj_get_int(cr_obj));
+    mcmpy_kernel_set_tx_cb(g_kernel, NULL, NULL);
+    mcmpy_kernel_set_gate_cb(g_kernel, NULL, NULL);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mpy_init_seed_obj, 6, 6, mpy_init_seed);
 
 static mp_obj_t mpy_set_tx_callback(mp_obj_t cb_obj) {
     require_kernel();
@@ -255,13 +280,18 @@ static mp_obj_t mpy_timer_cancel(mp_obj_t id_obj) {
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_timer_cancel_obj, mpy_timer_cancel);
 
 static mp_obj_t contact_to_tuple(const mcmpy_contact_t *c) {
-    mp_obj_t items[5];
+    mp_obj_t items[10];
     items[0] = mp_obj_new_bytes(c->pubkey, MCMPY_PUBKEY_SIZE);
     items[1] = mp_obj_new_str(c->name, strlen(c->name));
     items[2] = mp_obj_new_int(c->type);
     items[3] = mp_obj_new_int(c->flags);
     items[4] = mp_obj_new_int_from_uint(c->last_seen);
-    return mp_obj_new_tuple(5, items);
+    items[5] = mp_obj_new_bytes(c->out_path, MCMPY_MAX_PATH);
+    items[6] = mp_obj_new_int(c->out_path_len);
+    items[7] = mp_obj_new_int(c->lat);
+    items[8] = mp_obj_new_int(c->lon);
+    items[9] = mp_obj_new_int_from_uint(c->last_advert);
+    return mp_obj_new_tuple(10, items);
 }
 
 static mp_obj_t mpy_contact_add(size_t n_args, const mp_obj_t *args) {
@@ -318,6 +348,24 @@ static mp_obj_t mpy_contact_remove(mp_obj_t prefix_obj) {
     return mp_obj_new_bool(mcmpy_kernel_contact_remove(g_kernel, prefix, prefix_len) == 0);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_contact_remove_obj, mpy_contact_remove);
+
+static mp_obj_t mpy_contact_set_meta(size_t n_args, const mp_obj_t *args) {
+    mp_arg_check_num(n_args, 0, 6, 6, false);
+    require_kernel();
+    const uint8_t *pub = NULL, *path = NULL;
+    size_t pub_len = 0, path_len = 0;
+    if (get_bytes(args[0], &pub, &pub_len) != 0 || pub_len != MCMPY_PUBKEY_SIZE) {
+        mp_raise_ValueError(MP_ERROR_TEXT("pubkey must be 32 bytes"));
+    }
+    if (get_bytes(args[1], &path, &path_len) != 0) {
+        mp_raise_TypeError(MP_ERROR_TEXT("out_path must be bytes-like"));
+    }
+    int rc = mcmpy_kernel_contact_set_meta(g_kernel, pub, path, (uint8_t)mp_obj_get_int(args[2]),
+                                           (int32_t)mp_obj_get_int(args[3]), (int32_t)mp_obj_get_int(args[4]),
+                                           (uint32_t)mp_obj_get_int(args[5]));
+    return mp_obj_new_bool(rc == 0);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mpy_contact_set_meta_obj, 6, 6, mpy_contact_set_meta);
 
 static mp_obj_t mpy_channel_add(mp_obj_t name_obj, mp_obj_t hash_obj, mp_obj_t psk_obj) {
     require_kernel();
@@ -829,9 +877,161 @@ static mp_obj_t mpy_channel_set_at(mp_obj_t idx_obj, mp_obj_t name_obj, mp_obj_t
 }
 static MP_DEFINE_CONST_FUN_OBJ_3(mpy_channel_set_at_obj, mpy_channel_set_at);
 
+
+static mp_obj_t mpy_pubkey(void) {
+    require_kernel();
+    uint8_t pub[MCMPY_PUBKEY_SIZE];
+    mcmpy_kernel_get_pubkey(g_kernel, pub);
+    return mp_obj_new_bytes(pub, sizeof(pub));
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpy_pubkey_obj, mpy_pubkey);
+
+static mp_obj_t mpy_can_sign(void) {
+    require_kernel();
+    return mp_obj_new_bool(mcmpy_kernel_can_sign(g_kernel) == 1);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpy_can_sign_obj, mpy_can_sign);
+
+static mp_obj_t mpy_sign(mp_obj_t msg_obj) {
+    require_kernel();
+    const uint8_t *msg = NULL;
+    size_t len = 0;
+    if (get_bytes(msg_obj, &msg, &len) != 0) {
+        mp_raise_TypeError(MP_ERROR_TEXT("message must be bytes-like"));
+    }
+    uint8_t sig[MCMPY_CRYPTO_SIG_SIZE];
+    if (mcmpy_kernel_sign(g_kernel, msg, len, sig) != 0) {
+        return mp_const_none;
+    }
+    return mp_obj_new_bytes(sig, sizeof(sig));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_sign_obj, mpy_sign);
+
+static mp_obj_t mpy_shared_secret(mp_obj_t peer_obj) {
+    require_kernel();
+    const uint8_t *peer = NULL;
+    size_t len = 0;
+    if (get_bytes(peer_obj, &peer, &len) != 0 || len != MCMPY_PUBKEY_SIZE) {
+        mp_raise_ValueError(MP_ERROR_TEXT("peer pubkey must be 32 bytes"));
+    }
+    uint8_t out[32];
+    if (mcmpy_kernel_shared_secret(g_kernel, peer, out) != 0) {
+        return mp_const_none;
+    }
+    return mp_obj_new_bytes(out, sizeof(out));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_shared_secret_obj, mpy_shared_secret);
+
+static mp_obj_t mpy_crypto_encrypt_then_mac(mp_obj_t secret_obj, mp_obj_t data_obj) {
+    const uint8_t *secret = NULL, *data = NULL;
+    size_t secret_len = 0, len = 0;
+    if (get_bytes(secret_obj, &secret, &secret_len) != 0 || secret_len != 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("secret must be 32 bytes"));
+    }
+    if (get_bytes(data_obj, &data, &len) != 0) {
+        mp_raise_TypeError(MP_ERROR_TEXT("data must be bytes-like"));
+    }
+    uint8_t out[512];
+    int rc = mcmpy_crypto_encrypt_then_mac(secret, data, len, out, sizeof(out));
+    if (rc < 0) {
+        return mp_const_none;
+    }
+    return mp_obj_new_bytes(out, (size_t)rc);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_encrypt_then_mac_obj, mpy_crypto_encrypt_then_mac);
+
+static mp_obj_t mpy_crypto_mac_then_decrypt(mp_obj_t secret_obj, mp_obj_t data_obj) {
+    const uint8_t *secret = NULL, *data = NULL;
+    size_t secret_len = 0, len = 0;
+    if (get_bytes(secret_obj, &secret, &secret_len) != 0 || secret_len != 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("secret must be 32 bytes"));
+    }
+    if (get_bytes(data_obj, &data, &len) != 0) {
+        mp_raise_TypeError(MP_ERROR_TEXT("data must be bytes-like"));
+    }
+    uint8_t out[512];
+    int rc = mcmpy_crypto_mac_then_decrypt(secret, data, len, out, sizeof(out));
+    if (rc < 0) {
+        return mp_const_none;
+    }
+    return mp_obj_new_bytes(out, (size_t)rc);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_mac_then_decrypt_obj, mpy_crypto_mac_then_decrypt);
+
+static mp_obj_t mpy_crypto_hmac_sha256(mp_obj_t key_obj, mp_obj_t data_obj) {
+    const uint8_t *key = NULL, *data = NULL;
+    size_t key_len = 0, len = 0;
+    if (get_bytes(key_obj, &key, &key_len) != 0 || get_bytes(data_obj, &data, &len) != 0) {
+        mp_raise_TypeError(MP_ERROR_TEXT("key and data must be bytes-like"));
+    }
+    uint8_t out[32];
+    mcmpy_crypto_hmac_sha256(key, key_len, data, len, out);
+    return mp_obj_new_bytes(out, sizeof(out));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_hmac_sha256_obj, mpy_crypto_hmac_sha256);
+
+static mp_obj_t mpy_crypto_verify(mp_obj_t pub_obj, mp_obj_t msg_obj, mp_obj_t sig_obj) {
+    const uint8_t *pub = NULL, *msg = NULL, *sig = NULL;
+    size_t pub_len = 0, msg_len = 0, sig_len = 0;
+    if (get_bytes(pub_obj, &pub, &pub_len) != 0 || get_bytes(msg_obj, &msg, &msg_len) != 0 ||
+        get_bytes(sig_obj, &sig, &sig_len) != 0) {
+        mp_raise_TypeError(MP_ERROR_TEXT("arguments must be bytes-like"));
+    }
+    if (pub_len != 32 || sig_len != 64) {
+        return mp_obj_new_bool(false);
+    }
+    return mp_obj_new_bool(mcmpy_crypto_ed25519_verify(pub, msg, msg_len, sig) == 1);
+}
+static MP_DEFINE_CONST_FUN_OBJ_3(mpy_crypto_verify_obj, mpy_crypto_verify);
+
+static mp_obj_t mpy_crypto_ed25519_public(mp_obj_t seed_obj) {
+    const uint8_t *seed = NULL;
+    size_t len = 0;
+    if (get_bytes(seed_obj, &seed, &len) != 0 || len != 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("seed must be 32 bytes"));
+    }
+    uint8_t pub[32], priv[64];
+    mcmpy_crypto_ed25519_keypair(seed, pub, priv);
+    return mp_obj_new_bytes(pub, sizeof(pub));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_crypto_ed25519_public_obj, mpy_crypto_ed25519_public);
+
+static mp_obj_t mpy_crypto_ed25519_sign(mp_obj_t seed_obj, mp_obj_t msg_obj) {
+    const uint8_t *seed = NULL, *msg = NULL;
+    size_t seed_len = 0, len = 0;
+    if (get_bytes(seed_obj, &seed, &seed_len) != 0 || seed_len != 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("seed must be 32 bytes"));
+    }
+    if (get_bytes(msg_obj, &msg, &len) != 0) {
+        mp_raise_TypeError(MP_ERROR_TEXT("message must be bytes-like"));
+    }
+    uint8_t pub[32], priv[64], sig[64];
+    mcmpy_crypto_ed25519_keypair(seed, pub, priv);
+    mcmpy_crypto_ed25519_sign(priv, pub, msg, len, sig);
+    return mp_obj_new_bytes(sig, sizeof(sig));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_ed25519_sign_obj, mpy_crypto_ed25519_sign);
+
+static mp_obj_t mpy_crypto_ed25519_shared_secret(mp_obj_t seed_obj, mp_obj_t peer_obj) {
+    const uint8_t *seed = NULL, *peer = NULL;
+    size_t seed_len = 0, peer_len = 0;
+    if (get_bytes(seed_obj, &seed, &seed_len) != 0 || seed_len != 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("seed must be 32 bytes"));
+    }
+    if (get_bytes(peer_obj, &peer, &peer_len) != 0 || peer_len != 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("peer pubkey must be 32 bytes"));
+    }
+    uint8_t pub[32], priv[64], out[32];
+    mcmpy_crypto_ed25519_keypair(seed, pub, priv);
+    mcmpy_crypto_ed25519_shared_secret(priv, peer, out);
+    return mp_obj_new_bytes(out, sizeof(out));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_ed25519_shared_secret_obj, mpy_crypto_ed25519_shared_secret);
+
 static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR__mcmpy) },
     { MP_ROM_QSTR(MP_QSTR_init), MP_ROM_PTR(&mpy_init_obj) },
+    { MP_ROM_QSTR(MP_QSTR_init_seed), MP_ROM_PTR(&mpy_init_seed_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_tx_callback), MP_ROM_PTR(&mpy_set_tx_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_gate), MP_ROM_PTR(&mpy_set_gate_obj) },
     { MP_ROM_QSTR(MP_QSTR_inject_rx), MP_ROM_PTR(&mpy_inject_rx_obj) },
@@ -845,6 +1045,7 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_contacts), MP_ROM_PTR(&mpy_contacts_obj) },
     { MP_ROM_QSTR(MP_QSTR_contact_find), MP_ROM_PTR(&mpy_contact_find_obj) },
     { MP_ROM_QSTR(MP_QSTR_contact_remove), MP_ROM_PTR(&mpy_contact_remove_obj) },
+    { MP_ROM_QSTR(MP_QSTR_contact_set_meta), MP_ROM_PTR(&mpy_contact_set_meta_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel_add), MP_ROM_PTR(&mpy_channel_add_obj) },
     { MP_ROM_QSTR(MP_QSTR_channels), MP_ROM_PTR(&mpy_channels_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel_find), MP_ROM_PTR(&mpy_channel_find_obj) },
@@ -870,6 +1071,17 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_set_radio), MP_ROM_PTR(&mpy_set_radio_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel_get_at), MP_ROM_PTR(&mpy_channel_get_at_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel_set_at), MP_ROM_PTR(&mpy_channel_set_at_obj) },
+    { MP_ROM_QSTR(MP_QSTR_pubkey), MP_ROM_PTR(&mpy_pubkey_obj) },
+    { MP_ROM_QSTR(MP_QSTR_can_sign), MP_ROM_PTR(&mpy_can_sign_obj) },
+    { MP_ROM_QSTR(MP_QSTR_sign), MP_ROM_PTR(&mpy_sign_obj) },
+    { MP_ROM_QSTR(MP_QSTR_shared_secret), MP_ROM_PTR(&mpy_shared_secret_obj) },
+    { MP_ROM_QSTR(MP_QSTR_crypto_encrypt_then_mac), MP_ROM_PTR(&mpy_crypto_encrypt_then_mac_obj) },
+    { MP_ROM_QSTR(MP_QSTR_crypto_mac_then_decrypt), MP_ROM_PTR(&mpy_crypto_mac_then_decrypt_obj) },
+    { MP_ROM_QSTR(MP_QSTR_crypto_hmac_sha256), MP_ROM_PTR(&mpy_crypto_hmac_sha256_obj) },
+    { MP_ROM_QSTR(MP_QSTR_crypto_verify), MP_ROM_PTR(&mpy_crypto_verify_obj) },
+    { MP_ROM_QSTR(MP_QSTR_crypto_ed25519_public), MP_ROM_PTR(&mpy_crypto_ed25519_public_obj) },
+    { MP_ROM_QSTR(MP_QSTR_crypto_ed25519_sign), MP_ROM_PTR(&mpy_crypto_ed25519_sign_obj) },
+    { MP_ROM_QSTR(MP_QSTR_crypto_ed25519_shared_secret), MP_ROM_PTR(&mpy_crypto_ed25519_shared_secret_obj) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_RX), MP_ROM_INT(MCMPY_EVENT_RX) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_TX), MP_ROM_INT(MCMPY_EVENT_TX) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_TIMER), MP_ROM_INT(MCMPY_EVENT_TIMER) },

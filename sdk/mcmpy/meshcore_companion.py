@@ -9,13 +9,12 @@ companion firmware and OpenHop's CompanionFrameServer:
 Supported commands: APP_START, DEVICE_QUERY, GET_DEVICE_TIME/SET_DEVICE_TIME,
 GET_CONTACTS, GET_CONTACT_BY_KEY, ADD_UPDATE_CONTACT, REMOVE_CONTACT,
 GET_CHANNEL/SET_CHANNEL, SET_ADVERT_NAME, SET_ADVERT_LATLON,
-SET_RADIO_PARAMS, SET_RADIO_TX_POWER, GET_STATS, GET_BATT_AND_STORAGE,
-SYNC_NEXT_MESSAGE (empty until message queue exists), HAS_CONNECTION, LOGOUT,
-GET/SET_CUSTOM_VAR, SEND_RAW_PACKET (meshcore_py extension) and
-RUN_CLI_COMMAND (meshcore_py extension, admin only).
-
-Message crypto/encryption (direct text, group text, signed adverts) is not
-implemented yet, so those commands return RESP_CODE_ERR / UNSUPPORTED_CMD.
+SEND_SELF_ADVERT, SEND_TXT_MSG, SEND_CHANNEL_TXT_MSG, SEND_CHANNEL_DATA,
+SYNC_NEXT_MESSAGE, RESET_PATH, SEND_BINARY_REQ, SEND_TRACE_PATH,
+SEND_RAW_DATA, SET_RADIO_PARAMS, SET_RADIO_TX_POWER, GET_STATS,
+GET_BATT_AND_STORAGE, HAS_CONNECTION, LOGOUT, GET/SET_CUSTOM_VAR,
+SEND_RAW_PACKET (meshcore_py extension) and RUN_CLI_COMMAND (meshcore_py
+extension, admin only).
 """
 
 try:
@@ -63,6 +62,8 @@ CMD_REMOVE_CONTACT = 15
 CMD_GET_BATT_AND_STORAGE = 20
 CMD_DEVICE_QUERY = 22
 CMD_SEND_RAW_DATA = 25
+CMD_SEND_TRACE_PATH = 36
+CMD_SEND_BINARY_REQ = 50
 CMD_HAS_CONNECTION = 28
 CMD_LOGOUT = 29
 CMD_GET_CONTACT_BY_KEY = 30
@@ -72,6 +73,7 @@ CMD_GET_CUSTOM_VARS = 40
 CMD_SET_CUSTOM_VAR = 41
 CMD_SEND_BINARY_REQ = 50
 CMD_GET_STATS = 56
+CMD_SEND_CHANNEL_DATA = 62
 CMD_SEND_CHANNEL_DATA = 62
 CMD_SEND_RAW_PACKET = 65
 CMD_RUN_CLI_COMMAND = 66
@@ -90,13 +92,21 @@ RESP_CODE_CURR_TIME = 9
 RESP_CODE_NO_MORE_MESSAGES = 10
 RESP_CODE_BATT_AND_STORAGE = 12
 RESP_CODE_DEVICE_INFO = 13
+RESP_CODE_CONTACT_MSG_RECV_V3 = 16
+RESP_CODE_CHANNEL_MSG_RECV_V3 = 17
 RESP_CODE_CHANNEL_INFO = 18
 RESP_CODE_CUSTOM_VARS = 21
 RESP_CODE_STATS = 24
+RESP_CODE_CHANNEL_DATA_RECV = 27
 RESP_CODE_CLI_REPLY = 29
 
 # Push codes
 PUSH_CODE_ADVERT = 0x80
+PUSH_CODE_PATH_UPDATED = 0x81
+PUSH_CODE_SEND_CONFIRMED = 0x82
+PUSH_CODE_MSG_WAITING = 0x83
+PUSH_CODE_NEW_ADVERT = 0x8A
+PUSH_CODE_BINARY_RESPONSE = 0x8C
 
 # Error codes
 ERR_CODE_UNSUPPORTED_CMD = 1
@@ -110,6 +120,9 @@ ADV_TYPE_CHAT = 1
 MAX_CONTACTS = 32
 MAX_CHANNELS = 8
 MAX_TX_POWER = 22
+MAX_CHANNEL_DATA_LENGTH = 160
+MAX_TEXT_LEN = 133
+OUT_PATH_UNKNOWN = 0xFF
 STATS_TYPE_CORE = 0
 STATS_TYPE_RADIO = 1
 STATS_TYPE_PACKETS = 2
@@ -220,6 +233,7 @@ class MeshCoreCompanionSession:
         self._closing = False
         self._writer_task = None
         self._time_offset = 0
+        self.app_target_ver = 0
         self.last_snr = 0.0
         self.last_rssi = 0
         self.dropped_frames = 0
@@ -236,8 +250,8 @@ class MeshCoreCompanionSession:
         while not self._closing:
             if self._outbox:
                 payload = self._outbox.pop(0)
-                if len(payload) > 255:
-                    payload = payload[:255]
+                if len(payload) > MAX_PAYLOAD_SIZE:
+                    payload = payload[:MAX_PAYLOAD_SIZE]
                 frame = struct.pack("<BH", FRAME_OUTBOUND_PREFIX, len(payload)) + payload
                 try:
                     await self.transport.write(frame)
@@ -254,6 +268,35 @@ class MeshCoreCompanionSession:
             # Short advert push: 0x80 + 32-byte pubkey.
             if pkt.payload_type == 0x04 and len(pkt.payload) >= 32:
                 self._enqueue(bytes((PUSH_CODE_ADVERT,)) + bytes(pkt.payload[:32]), drop_oldest=True)
+
+    def _on_message_event(self, kind, obj):
+        if kind == "message":
+            self._enqueue(bytes((PUSH_CODE_MSG_WAITING,)), drop_oldest=True)
+        elif kind == "advert":
+            contact = obj.get("contact") if isinstance(obj, dict) else None
+            if obj.get("verified") and contact is not None:
+                frame = bytearray(self._contact_frame(contact))
+                frame[0] = PUSH_CODE_NEW_ADVERT
+                self._enqueue(bytes(frame), drop_oldest=True)
+        elif kind == "ack":
+            if isinstance(obj, dict) and obj.get("matched"):
+                ack = int(obj.get("ack", 0)) & 0xFFFFFFFF
+                self._enqueue(
+                    bytes((PUSH_CODE_SEND_CONFIRMED,)) + struct.pack("<II", ack, 0),
+                    drop_oldest=True,
+                )
+        elif kind == "path":
+            if isinstance(obj, dict):
+                peer = bytes(obj.get("peer", b""))[:32]
+                self._enqueue(bytes((PUSH_CODE_PATH_UPDATED,)) + peer, drop_oldest=True)
+        elif kind == "response":
+            if isinstance(obj, dict):
+                tag = int(obj.get("tag", 0)) & 0xFFFFFFFF
+                data = bytes(obj.get("data", b""))
+                self._enqueue(
+                    bytes((PUSH_CODE_BINARY_RESPONSE, 0)) + struct.pack("<I", tag) + data,
+                    drop_oldest=True,
+                )
 
     # -- framing helpers --------------------------------------------------
 
@@ -302,15 +345,30 @@ class MeshCoreCompanionSession:
 
     def _contact_frame(self, c):
         name = c.name.encode("utf-8", "replace")[:32]
+        out_path_len = getattr(c, "out_path_len", 0xFF)
+        out_path = bytes(getattr(c, "out_path", b"") or b"")
+        if out_path_len == 0xFF:
+            out_path = b""
+            opl_byte = 0xFF
+        else:
+            opl_byte = out_path_len & 0xFF
+            hash_size = (out_path_len >> 6) + 1
+            count = out_path_len & 0x3F
+            out_path = out_path[: hash_size * count]
         frame = bytearray((RESP_CODE_CONTACT,))
         frame.extend(_pad(c.pubkey, 32))
         frame.append(int(c.type) & 0xFF)
         frame.append(int(c.flags) & 0xFF)
-        frame.append(0xFF)  # out_path_len unknown
-        frame.extend(b"\x00" * 64)
+        frame.append(opl_byte)
+        frame.extend(_pad(out_path, 64))
         frame.extend(_pad(name, 32))
-        last = int(c.last_seen) & 0xFFFFFFFF
-        frame.extend(struct.pack("<IiiI", last, 0, 0, last))
+        lastmod = int(c.last_seen) & 0xFFFFFFFF
+        last_advert = int(getattr(c, "last_advert", 0) or 0) & 0xFFFFFFFF
+        if last_advert == 0:
+            last_advert = lastmod
+        lat = int(getattr(c, "latitude", 0) or 0)
+        lon = int(getattr(c, "longitude", 0) or 0)
+        frame.extend(struct.pack("<IiiI", last_advert, lat, lon, lastmod))
         return bytes(frame)
 
     def _channel_frame(self, idx, name, secret):
@@ -324,7 +382,9 @@ class MeshCoreCompanionSession:
         if info is None:
             return "", b""
         name, _hash, psk = info
-        return name, psk[:16]
+        if not name:
+            return "", b""
+        return name, (bytes(psk) + b"\x00" * 16)[:16]
 
     def _base_time(self):
         try:
@@ -392,16 +452,103 @@ class MeshCoreCompanionSession:
         pubkey = bytes(data[0:32])
         adv_type = data[32]
         flags = data[33]
+        opl = data[34]
+        out_path = b""
+        if opl != OUT_PATH_UNKNOWN and opl < 0xC0:
+            hash_size = (opl >> 6) + 1
+            count = opl & 0x3F
+            nbytes = hash_size * count
+            if 35 + 64 <= len(data):
+                out_path = bytes(data[35 : 35 + nbytes])
         name_start = 35 + 64
         name = _decode_str(data[name_start : name_start + 32]) if len(data) > name_start else ""
         last_advert = 0
         if len(data) >= name_start + 36:
             last_advert = struct.unpack_from("<I", data, name_start + 32)[0]
-        rc = self.runtime.add_contact(pubkey, name, adv_type, flags, last_seen=last_advert)
+        lat = 0
+        lon = 0
+        if len(data) >= name_start + 44:
+            lat, lon = struct.unpack_from("<ii", data, name_start + 36)
+        lastmod = None
+        if len(data) >= name_start + 48:
+            lastmod = struct.unpack_from("<I", data, name_start + 44)[0]
+        rc = self.runtime.add_contact(
+            pubkey,
+            name,
+            adv_type,
+            flags,
+            last_seen=self._device_time() if lastmod is None else lastmod,
+            out_path=out_path,
+            out_path_len=opl,
+            latitude=lat,
+            longitude=lon,
+            last_advert=last_advert,
+        )
         return [self._ok() if rc >= 0 else self._err(ERR_CODE_TABLE_FULL)]
 
     def _cmd_10(self, data):  # SYNC_NEXT_MESSAGE
-        return [bytes((RESP_CODE_NO_MORE_MESSAGES,))]
+        msg = self.runtime.next_message()
+        if msg is None:
+            return [bytes((RESP_CODE_NO_MORE_MESSAGES,))]
+        return [self._message_frame(msg)]
+
+    def _message_frame(self, msg):
+        snr_byte = _clamp(int(round(msg.snr * 4)), -128, 127) & 0xFF
+        path_len = 0xFF if not msg.is_flood else (msg.path_len & 0xFF)
+        if msg.kind == "channel_data":
+            payload = bytes(msg.data)[:MAX_CHANNEL_DATA_LENGTH]
+            return (
+                bytes(
+                    (
+                        RESP_CODE_CHANNEL_DATA_RECV,
+                        snr_byte,
+                        0,
+                        0,
+                        msg.channel_idx & 0xFF,
+                        path_len,
+                    )
+                )
+                + struct.pack("<H", msg.data_type & 0xFFFF)
+                + bytes((len(payload),))
+                + payload
+            )
+        if msg.kind == "channel":
+            text = msg.text.encode("utf-8", "replace")
+            if self.app_target_ver >= 3:
+                head = bytes(
+                    (
+                        RESP_CODE_CHANNEL_MSG_RECV_V3,
+                        snr_byte,
+                        0,
+                        0,
+                        msg.channel_idx & 0xFF,
+                        path_len,
+                        msg.txt_type & 0xFF,
+                    )
+                )
+            else:
+                head = bytes(
+                    (
+                        RESP_CODE_CHANNEL_MSG_RECV,
+                        msg.channel_idx & 0xFF,
+                        path_len,
+                        msg.txt_type & 0xFF,
+                    )
+                )
+            tail = struct.pack("<I", msg.timestamp & 0xFFFFFFFF)
+            room = MAX_PAYLOAD_SIZE - len(head) - 4
+            return head + tail + text[:room]
+        prefix = _pad(msg.pubkey, 32)[:6]
+        text = msg.text.encode("utf-8", "replace")
+        if self.app_target_ver >= 3:
+            head = bytes((RESP_CODE_CONTACT_MSG_RECV_V3, snr_byte, 0, 0)) + prefix
+        else:
+            head = bytes((RESP_CODE_CONTACT_MSG_RECV,)) + prefix
+        head += bytes((path_len, msg.txt_type & 0xFF)) + struct.pack("<I", msg.timestamp & 0xFFFFFFFF)
+        if msg.txt_type == 2 and len(msg.data) >= 4:
+            head += bytes(msg.data[:4])
+        room = MAX_PAYLOAD_SIZE - len(head)
+        return head + text[:room]
 
     def _cmd_11(self, data):  # SET_RADIO_PARAMS
         if len(data) < 10:
@@ -441,6 +588,8 @@ class MeshCoreCompanionSession:
         return [frame]
 
     def _cmd_22(self, data):  # DEVICE_QUERY
+        if len(data) >= 1:
+            self.app_target_ver = data[0]
         return [self._device_info_frame()]
 
     def _cmd_28(self, data):  # HAS_CONNECTION
@@ -552,6 +701,164 @@ class MeshCoreCompanionSession:
             return [frame]
         return [self._err(ERR_CODE_ILLEGAL_ARG)]
 
+    def _cmd_2(self, data):  # SEND_TXT_MSG
+        if len(data) < 12:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        txt_type = data[0]
+        attempt = data[1]
+        timestamp = struct.unpack_from("<I", data, 2)[0]
+        prefix = bytes(data[6:12])
+        text = _decode_str(data[12:]).rstrip("\x00")
+        if txt_type not in (0, 1, 2, 3):
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        contact = self.runtime.contact_find(prefix)
+        if contact is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        result = self.runtime.messaging.send_contact_text(
+            contact,
+            text,
+            txt_type=txt_type,
+            attempt=attempt,
+            timestamp=timestamp,
+            track_ack=txt_type in (0, 2),
+        )
+        if not result.success:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        return [
+            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
+            + struct.pack("<II", result.ack & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
+        ]
+
+    def _cmd_3(self, data):  # SEND_CHANNEL_TXT_MSG
+        if len(data) < 6:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        txt_type = data[0]
+        channel_idx = data[1]
+        timestamp = struct.unpack_from("<I", data, 2)[0]
+        text = _decode_str(data[6:]).rstrip("\x00")
+        if txt_type != 0:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        info = self.runtime.channel_at(channel_idx)
+        if info is None or not info[0]:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        result = self.runtime.messaging.send_channel_text(
+            channel_idx, text, timestamp=timestamp
+        )
+        return [self._ok() if result.success else self._err(ERR_CODE_TABLE_FULL)]
+
+    def _cmd_7(self, data):  # SEND_SELF_ADVERT
+        flood = len(data) >= 1 and data[0] == 1
+        try:
+            result = self.runtime.messaging.send_advert(flood=flood)
+        except Exception:
+            return [self._err(ERR_CODE_BAD_STATE)]
+        return [self._ok() if result.success else self._err(ERR_CODE_TABLE_FULL)]
+
+    def _cmd_13(self, data):  # RESET_PATH
+        if len(data) < 32:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        pubkey = bytes(data[:32])
+        contact = self.runtime.contact_find(pubkey)
+        if contact is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        ok = self.runtime.set_contact_meta(pubkey, out_path=b"", out_path_len=OUT_PATH_UNKNOWN)
+        return [self._ok() if ok else self._err(ERR_CODE_NOT_FOUND)]
+
+    def _cmd_25(self, data):  # SEND_RAW_DATA
+        if len(data) < 6:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        path_len_enc = data[0]
+        if path_len_enc == OUT_PATH_UNKNOWN or path_len_enc >= 0xC0:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        hash_size = (path_len_enc >> 6) + 1
+        count = path_len_enc & 0x3F
+        nbytes = hash_size * count
+        if 1 + nbytes + 4 > len(data):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        path = bytes(data[1 : 1 + nbytes])
+        payload = bytes(data[1 + nbytes :])
+        rc = self.runtime.send(
+            payload,
+            route=2,
+            payload_type=0x0F,
+            path=path,
+            path_hash_size=hash_size,
+        )
+        return [self._ok() if rc == 0 else self._err(ERR_CODE_TABLE_FULL)]
+
+    def _cmd_36(self, data):  # SEND_TRACE_PATH
+        if len(data) < 9:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        tag, auth_code = struct.unpack_from("<II", data, 0)
+        flags = data[8]
+        path_bytes = bytes(data[9:])
+        path_sz = flags & 0x03
+        hash_size = 1 << path_sz
+        if hash_size > 3 and len(path_bytes) > 0:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        if len(path_bytes) % hash_size != 0 or (len(path_bytes) // hash_size) > 63:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        payload = struct.pack("<IIB", tag, auth_code, flags) + path_bytes
+        rc = self.runtime.send(payload, route=2, payload_type=0x09)
+        if rc != 0:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        timeout_ms = 5000 + len(path_bytes) * 200
+        return [
+            bytes((RESP_CODE_SENT, 0)) + struct.pack("<II", tag & 0xFFFFFFFF, timeout_ms)
+        ]
+
+    def _cmd_50(self, data):  # SEND_BINARY_REQ
+        if len(data) < 33:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        pubkey = bytes(data[:32])
+        req_data = bytes(data[32:])
+        contact = self.runtime.contact_find(pubkey)
+        if contact is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        result = self.runtime.messaging.send_request(contact, req_data)
+        if result is None:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        return [
+            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
+            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
+        ]
+
+    def _cmd_62(self, data):  # SEND_CHANNEL_DATA
+        if len(data) < 4:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        channel_idx = data[0]
+        path_len_enc = data[1]
+        info = self.runtime.channel_at(channel_idx)
+        if info is None or not info[0]:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        offset = 2
+        path = None
+        hash_size = 1
+        if path_len_enc != OUT_PATH_UNKNOWN:
+            if path_len_enc >= 0xC0:
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            hash_size = (path_len_enc >> 6) + 1
+            count = path_len_enc & 0x3F
+            nbytes = hash_size * count
+            if len(data) < offset + nbytes + 2:
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            path = bytes(data[offset : offset + nbytes])
+            offset += nbytes
+        if len(data) < offset + 2:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        data_type = struct.unpack_from("<H", data, offset)[0]
+        payload = bytes(data[offset + 2 :])
+        if data_type == 0 or len(payload) > MAX_CHANNEL_DATA_LENGTH:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        result = self.runtime.messaging.send_channel_data(
+            channel_idx,
+            data_type,
+            payload,
+            path=path,
+            path_hash_size=hash_size,
+        )
+        return [self._ok() if result.success else self._err(ERR_CODE_TABLE_FULL)]
+
     def _cmd_65(self, data):  # SEND_RAW_PACKET (meshcore_py extension)
         if len(data) < 2:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
@@ -573,6 +880,7 @@ class MeshCoreCompanionSession:
 
     async def run(self):
         self.runtime.add_event_listener(self._on_runtime_event)
+        self.runtime.add_message_listener(self._on_message_event)
         self._writer_task = _create_task(self._writer_loop())
         try:
             while True:
@@ -594,6 +902,7 @@ class MeshCoreCompanionSession:
                     self._enqueue(frame)
         finally:
             self.runtime.remove_event_listener(self._on_runtime_event)
+            self.runtime.remove_message_listener(self._on_message_event)
             self._closing = True
             if self._writer_task is not None:
                 try:

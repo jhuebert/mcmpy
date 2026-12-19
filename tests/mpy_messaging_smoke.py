@@ -1,0 +1,150 @@
+# MicroPython unix-port smoke test for crypto, identity, adverts and messaging.
+# The MicroPython module hosts one kernel at a time, so two-node exchanges are
+# driven by swapping node snapshots around captured wire frames.
+import struct
+import mcmpy as mesh
+import _mcmpy
+
+seed_a = bytes(range(32))
+seed_b = bytes(range(32, 64))
+pub_a = _mcmpy.crypto_ed25519_public(seed_a)
+pub_b = _mcmpy.crypto_ed25519_public(seed_b)
+assert len(pub_a) == 32 and pub_a != pub_b
+
+# Stateless crypto primitives.
+sig = _mcmpy.crypto_ed25519_sign(seed_a, b"msg")
+assert len(sig) == 64 and _mcmpy.crypto_verify(pub_a, b"msg", sig)
+assert not _mcmpy.crypto_verify(pub_a, b"msg!", sig)
+ss_ab = _mcmpy.crypto_ed25519_shared_secret(seed_a, pub_b)
+ss_ba = _mcmpy.crypto_ed25519_shared_secret(seed_b, pub_a)
+assert ss_ab == ss_ba and len(ss_ab) == 32
+ct = _mcmpy.crypto_encrypt_then_mac(bytes(32), b"hello")
+assert len(ct) == 18 and _mcmpy.crypto_mac_then_decrypt(bytes(32), ct)[:5] == b"hello"
+bad = ct[:-1] + bytes((ct[-1] ^ 1,))
+assert _mcmpy.crypto_mac_then_decrypt(bytes(32), bad) is None
+
+# Runtime identity + snapshot persistence.
+rt = mesh.Runtime(name="alice", seed=seed_a)
+assert rt.pubkey == pub_a and rt.backend.can_sign()
+assert rt.backend.verify(pub_a, b"msg", rt.backend.sign(b"msg"))
+assert rt.backend.shared_secret(pub_b) == ss_ab
+snap_alice = rt.snapshot()
+copy = mesh.Runtime(name="copy")
+assert copy.restore(snap_alice) and copy.pubkey == pub_a and copy.backend.can_sign()
+
+# Build full node snapshots for two virtual nodes.
+alice = mesh.Runtime(name="alice", seed=seed_a)
+alice.add_channel("home", psk=b"0123456789abcdef")
+alice.add_contact(pub_b, "bob", 1, 0)
+alice.start(0)
+snap_alice = alice.snapshot()
+
+bob = mesh.Runtime(name="bob", seed=seed_b)
+bob.add_channel("home", psk=b"0123456789abcdef")
+bob.add_contact(pub_a, "alice", 1, 0)
+bob.start(0)
+snap_bob = bob.snapshot()
+
+tx = []
+rt = mesh.Runtime(name="alice", seed=seed_a)
+rt.set_tx_hook(lambda frame, airtime: tx.append(frame))
+rt.restore(snap_alice)
+rt.start(0)
+
+
+def swap(snap):
+    assert rt.restore(snap)
+    rt.now_ms = 0
+    rt.step(rt.now_ms)
+
+
+def find_tx(frames, ptype):
+    for f in frames:
+        if mesh.Packet(f).payload_type == ptype:
+            return f
+    raise AssertionError("no tx frame with type %d" % ptype)
+
+
+def deliver(frame, now=10, snr_q4=-20):
+    assert rt.backend.inject_rx(frame, snr_q4, -70, now) >= 0
+    rt.step(now)
+
+
+# Channel text.
+del tx[:]
+res = rt.send_channel_message("home", "hello", timestamp=100)
+assert res.success and res.payload[0] == rt.channel_at(0)[1]
+rt.step(rt.now_ms)
+assert len(tx) == 1
+wire = tx[0]
+swap(snap_bob)
+deliver(wire)
+msg = rt.next_message()
+assert msg.kind == "channel" and msg.text == "alice: hello" and msg.timestamp == 100, msg
+
+# Contact text (flood), PATH-encoded ACK, and direct path learning.
+swap(snap_alice)
+del tx[:]
+res = rt.send_message(rt.contact_find(pub_b), "direct msg", timestamp=200)
+assert res.success and res.ack != 0 and res.is_flood
+rt.step(rt.now_ms)
+assert len(tx) == 1
+wire = tx[0]
+swap(snap_bob)
+deliver(wire)
+msg = rt.next_message()
+assert msg.kind == "contact" and msg.text == "direct msg", msg
+del tx[:]
+rt.step(rt.now_ms + 200)  # ACK path-return delay
+ack_wire = find_tx(tx, mesh.PATH)
+swap(snap_alice)
+deliver(ack_wire)
+assert rt.messaging.acks_received == 1
+assert rt.contact_find(pub_b).out_path_len == 0
+
+# Advert send + verification + auto contact.
+rt.latitude = 12345
+rt.longitude = -67890
+del tx[:]
+adv = rt.send_advert(timestamp=300)
+assert adv.success
+rt.step(rt.now_ms)
+adv_wire = find_tx(tx, mesh.ADVERT)
+parsed = rt.messaging.parse_advert(adv.payload)
+assert parsed["name"] == "alice" and parsed["lat"] == 12345
+assert rt.messaging.verify_advert(parsed)
+swap(snap_bob)
+deliver(adv_wire)
+assert rt.messaging.received_adverts == 1
+contact = rt.contact_find(pub_a)
+assert contact is not None and contact.name == "alice" and contact.latitude == 12345
+
+# Channel data.
+swap(snap_alice)
+del tx[:]
+res = rt.send_channel_data("home", 0xFFFF, b"\x01\x02")
+assert res.success
+rt.step(rt.now_ms)
+wire = tx[0]
+swap(snap_bob)
+deliver(wire)
+msg = rt.next_message()
+assert msg.kind == "channel_data" and msg.data == b"\x01\x02"
+
+# Request / response future (owner info answered by bob).
+swap(snap_alice)
+rt.messaging.clear_inbox()
+res = rt.send_request(rt.contact_find(pub_b), bytes((7,)))
+assert res is not None
+fut = rt.messaging._pending_requests[res.tag]
+rt.step(rt.now_ms)
+wire = tx[-1]
+swap(snap_bob)
+deliver(wire)
+del tx[:]
+rt.step(rt.now_ms + 300)
+resp_wire = find_tx(tx, mesh.PATH)
+swap(snap_alice)
+deliver(resp_wire)
+assert fut.done and fut.result is not None and fut.result.startswith(b"mcmpy "), fut.result
+print("MicroPython messaging smoke test: OK")

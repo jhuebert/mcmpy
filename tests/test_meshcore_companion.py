@@ -251,7 +251,12 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(f[0], RESP_CODE_CUSTOM_VARS)
         self.assertEqual(f[1:], b"foo:bar")
 
+        # Sending to an unknown contact is NOT_FOUND; an actually unsupported
+        # command still returns UNSUPPORTED_CMD.
         f = self.cmd(CMD_SEND_TXT_MSG, b"\x00" * 12)[0]
+        self.assertEqual(f[0], RESP_CODE_ERR)
+        self.assertEqual(f[1], ERR_CODE_NOT_FOUND)
+        f = self.cmd(57, b"\x00" * 33)[0]  # SEND_ANON_REQ (not implemented)
         self.assertEqual(f[0], RESP_CODE_ERR)
         self.assertEqual(f[1], ERR_CODE_UNSUPPORTED_CMD)
         self.assertEqual(self.session.handle_payload(b"")[0][0], RESP_CODE_ERR)

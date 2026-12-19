@@ -24,6 +24,62 @@ Packet fields: `raw`, `route`, `payload_type`, `payload_version`, `transport`,
 `snr_q4`, `rssi`, `timestamp_ms`, `flags`, `detail`, `channel_hash` (first
 payload byte for group packets), `forwarded`, `dropped`.
 
+## Identity and crypto
+
+Every `Runtime` owns an Ed25519 identity in the C kernel (a random 32-byte seed
+unless `seed=` is passed; snapshots preserve it). `rt.pubkey` is the Ed25519
+public key. Private-key operations stay in C:
+
+- `rt.backend.can_sign()`, `rt.backend.sign(msg)` → 64-byte signature
+- `rt.backend.verify(pubkey, msg, sig)` → bool (also works without a private key)
+- `rt.backend.shared_secret(peer_pubkey)` → 32-byte X25519/Ed25519 ECDH secret
+- `rt.backend.encrypt_then_mac(secret32, plaintext)` /
+  `rt.backend.mac_then_decrypt(secret32, data)` — MeshCore AES-128 + 2-byte
+  HMAC-SHA256 format
+- `rt.backend.hmac_sha256(key, data)`, `rt.backend.ed25519_public(seed)`,
+  `rt.backend.ed25519_sign(seed, msg)`, `rt.backend.ed25519_shared_secret(seed, peer_pub)`
+
+`mesh.Runtime(name, seed=bytes(32), pubkey=bytes(32))`: passing `pubkey=` without
+`seed=` creates a legacy verify-only identity (no signing key). Set a node
+position in degrees with `mesh.set_position(lat, lon)` or in microdegrees with
+`rt.latitude` / `rt.longitude`.
+
+## Messaging API
+
+The runtime attaches `rt.messaging` (also exposed through module helpers):
+
+- `mesh.send_message(contact_or_pubkey, text, txt_type=0, attempt=0, timestamp=None, delay_ms=0, track_ack=True, force_flood=False)`
+  — encrypted contact text (MeshCore `PAYLOAD_TYPE_TXT_MSG`). Uses the contact's
+  learned direct path when available, otherwise floods. Returns `SendResult`
+  (`success`, `is_flood`, `ack`, `timeout_ms`, `payload`). ACKs are tracked as
+  awaitable futures (`await rt.messaging.wait_ack(ack, timeout_ms)`).
+- `mesh.send_channel_message(channel, text, timestamp=None, sender_name=None, path=None, path_hash_size=1, delay_ms=0)`
+  — encrypted group text (`GRP_TXT`), prefixed `"<sender>: "` like firmware.
+- `mesh.send_channel_data(channel, data_type, data=b"", path=None, path_hash_size=1, delay_ms=0)`
+  — encrypted group binary datagram (`GRP_DATA`, data_type != 0, ≤165 bytes).
+- `mesh.send_advert(adv_type=1, name=None, lat=None, lon=None, feature1=0, feature2=0, flood=True, timestamp=None, delay_ms=0)`
+  — signed self advert; `mesh.parse_advert(payload)` and
+  `mesh.verify_advert(advert)` decode/verify adverts.
+- `mesh.send_request(peer, request, timeout_ms=8000, delay_ms=0, force_flood=False)`
+  and `await mesh.request(peer, request, ...)` — encrypted request/response
+  exchange with a timestamp tag; `mesh.send_response(peer, tag, data)`.
+- `mesh.next_message()` / `mesh.pending_messages()` — decrypted inbound message
+  queue (also drained by the companion protocol). `mesh.add_message_listener(fn)`
+  receives `(kind, obj)` events (`message`, `advert`, `ack`, `path`, `request`,
+  `response`).
+
+Inbound decrypted messages are `mcmpy.messaging.Message` objects with `kind`
+(`"contact"`, `"channel"`, `"channel_data"`), `text`, `timestamp`, `txt_type`,
+`pubkey`, `contact_name`, `channel_idx`, `channel_name`, `data_type`, `data`,
+`path_len`, `snr`, `rssi`, `raw`. Adverts are verified automatically; valid
+named adverts add/update core contacts and are emitted as `advert` events.
+
+### Application events
+
+`@mesh.on(event)` supports `"rx"`, `"tx"`, `"boot"`, plus the message-layer
+events `"message"`, `"advert"`, `"ack"`, `"path"`, `"request"` and
+`"response"`. `"message"` handlers can filter with `channel=`.
+
 ## Decorators
 
 ### `@mesh.gate("rx", types=None, channel=None, budget_ms=2)`
@@ -84,7 +140,7 @@ Key methods:
 - `send_raw(frame, delay_ms=0, priority=0)`
 - `reply(pkt, payload, payload_type=mesh.RAW_CUSTOM, delay_ms=0)` — flood reply or
   direct reply with the reversed path.
-- `contacts()`, `contact_find(prefix)`, `add_contact(pubkey, name, type=0, flags=0, last_seen=None)`, `remove_contact(prefix)`
+- `contacts()`, `contact_find(prefix)`, `add_contact(pubkey, name, type=0, flags=0, last_seen=None, out_path=None, out_path_len=None, latitude=None, longitude=None, last_advert=None)`, `set_contact_meta(pubkey, ...)`, `remove_contact(prefix)` — `Contact` handles now include `out_path`, `out_path_len` (0xFF unknown, else encoded path length), `latitude`/`longitude` (microdegrees) and `last_advert`.
 - `channels()`, `channel(name)`, `add_channel(name, psk=None, hash=None)`, `remove_channel(name)`,
   `channel_at(idx)` → `(name, hash, psk)` or `None`, `set_channel_at(idx, name, psk)`
 - `set_name(name)`, `set_radio_params(freq_khz, bw_hz, sf, cr)`, `set_tx_power(dbm)`
@@ -92,8 +148,8 @@ Key methods:
 - `stats()` (dict of kernel counters), `reset_stats()`
 - `hooks()`, `errors()`
 - `run_command(line, admin=False)` / `cmd(...)` — built-ins: `help`, `apps`,
-  `get`, `set`, `stats`, `contacts`, `channels`, `hooks`, `errors`, plus app
-  commands.
+  `get`, `set`, `stats`, `contacts`, `channels`, `hooks`, `errors`, `identity`,
+  `inbox`, `advert [zero]`, plus app commands.
 - `start(now_ms=None)`, `step(now_ms=None)`, `run(step_ms=5)`,
   `await run_for(duration_ms, step_ms=5)` (virtual time for tests/simulator).
 - `set_tx_hook(fn)` — `fn(frame_bytes, airtime_ms)` called on every TX.
@@ -104,6 +160,7 @@ Key methods:
   `restore(data)`, `save_state(path)`, `load_state(path)`.
 - `current_runtime()` (module-level) — active `Runtime` for services/apps that
   need the object (e.g. `start_tcp_server(mesh.current_runtime(), ...)`).
+- `now_seconds()` — Unix time with the runtime's session offset.
 
 ## Config
 

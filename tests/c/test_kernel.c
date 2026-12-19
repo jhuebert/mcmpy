@@ -1,4 +1,5 @@
 #include "mcmpy.h"
+#include "mcmpy_crypto.h"
 #include "mcmpy_sha256.h"
 
 #include <stdio.h>
@@ -388,7 +389,133 @@ static void test_snapshot(void) {
     mcmpy_kernel_destroy(k);
 }
 
+
+static int hex_eq(const uint8_t *buf, const char *hex, size_t n) {
+    static const char *digits = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) {
+        if (digits[buf[i] >> 4] != hex[i * 2] || digits[buf[i] & 15] != hex[i * 2 + 1]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void test_crypto(void) {
+    /* AES-128 FIPS-197 vector. */
+    uint8_t key[16], pt[16], ct[16], back[16];
+    for (int i = 0; i < 16; i++) {
+        key[i] = (uint8_t)i;
+        pt[i] = (uint8_t)(i * 0x11);
+    }
+    CHECK(mcmpy_crypto_aes128_encrypt_block(key, pt, ct) == 0);
+    CHECK(hex_eq(ct, "69c4e0d86a7b0430d8cdb78070b4c55a", 16));
+    CHECK(mcmpy_crypto_aes128_decrypt_block(key, ct, back) == 0);
+    CHECK(memcmp(back, pt, 16) == 0);
+
+    /* HMAC-SHA256 RFC 4231 test case 2. */
+    uint8_t mac[32];
+    mcmpy_crypto_hmac_sha256((const uint8_t *)"Jefe", 4, (const uint8_t *)"what do ya want for nothing?", 28, mac);
+    CHECK(hex_eq(mac, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843", 32));
+
+    /* encryptThenMAC / MACThenDecrypt roundtrip + tamper rejection. */
+    uint8_t secret[32], src[21], enc[64], dec[64];
+    for (int i = 0; i < 32; i++) {
+        secret[i] = (uint8_t)(i + 1);
+    }
+    for (int i = 0; i < 21; i++) {
+        src[i] = (uint8_t)('A' + i);
+    }
+    int elen = mcmpy_crypto_encrypt_then_mac(secret, src, sizeof(src), enc, sizeof(enc));
+    CHECK(elen == 2 + 32);
+    int dlen = mcmpy_crypto_mac_then_decrypt(secret, enc, (size_t)elen, dec, sizeof(dec));
+    CHECK(dlen == 32 && memcmp(dec, src, sizeof(src)) == 0);
+    enc[0] ^= 1;
+    CHECK(mcmpy_crypto_mac_then_decrypt(secret, enc, (size_t)elen, dec, sizeof(dec)) == -1);
+    enc[0] ^= 1;
+    CHECK(mcmpy_crypto_mac_then_decrypt(secret, enc, (size_t)elen - 1, dec, sizeof(dec)) == -1);
+
+    /* Ed25519 RFC 8032 test vector 1 (empty message). */
+    uint8_t seed[32], pub[32], priv[64], sig[64];
+    const char *seed_hex = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+    for (int i = 0; i < 32; i++) {
+        unsigned int b;
+        sscanf(seed_hex + i * 2, "%2x", &b);
+        seed[i] = (uint8_t)b;
+    }
+    mcmpy_crypto_ed25519_keypair(seed, pub, priv);
+    CHECK(hex_eq(pub, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", 32));
+    mcmpy_crypto_ed25519_sign(priv, pub, NULL, 0, sig);
+    CHECK(hex_eq(sig, "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+                     "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b", 64));
+    CHECK(mcmpy_crypto_ed25519_verify(pub, NULL, 0, sig) == 1);
+    sig[0] ^= 1;
+    CHECK(mcmpy_crypto_ed25519_verify(pub, NULL, 0, sig) == 0);
+
+    /* X25519 shared secret (libsodium reference vector for seeds 0x01*32, 0x02*32). */
+    uint8_t seed1[32], seed2[32], pub1[32], pub2[32], priv1[64], priv2[64], ss1[32], ss2[32];
+    memset(seed1, 1, 32);
+    memset(seed2, 2, 32);
+    mcmpy_crypto_ed25519_keypair(seed1, pub1, priv1);
+    mcmpy_crypto_ed25519_keypair(seed2, pub2, priv2);
+    CHECK(hex_eq(pub1, "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", 32));
+    CHECK(hex_eq(pub2, "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394", 32));
+    mcmpy_crypto_ed25519_shared_secret(priv1, pub2, ss1);
+    mcmpy_crypto_ed25519_shared_secret(priv2, pub1, ss2);
+    CHECK(hex_eq(ss1, "4181d7302557342bdb6d061c4b1eebea828ecb625c3368b7111680793307220b", 32));
+    CHECK(memcmp(ss1, ss2, 32) == 0);
+}
+
+static void test_kernel_identity(void) {
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    uint8_t seed[32], peer_seed[32], peer_pub[32], peer_priv[64], sig[64], ss1[32], ss2[32];
+    memset(seed, 0x33, sizeof(seed));
+    memset(peer_seed, 0x44, sizeof(peer_seed));
+    mcmpy_crypto_ed25519_keypair(peer_seed, peer_pub, peer_priv);
+    CHECK(mcmpy_kernel_can_sign(k) == 0);
+    mcmpy_kernel_set_identity_seed(k, seed, "signer");
+    CHECK(mcmpy_kernel_can_sign(k) == 1);
+    uint8_t pub[32], expected_pub[32], expected_priv[64];
+    mcmpy_kernel_get_pubkey(k, pub);
+    mcmpy_crypto_ed25519_keypair(seed, expected_pub, expected_priv);
+    CHECK(memcmp(pub, expected_pub, 32) == 0);
+    CHECK(mcmpy_kernel_sign(k, (const uint8_t *)"hello", 5, sig) == 0);
+    CHECK(mcmpy_crypto_ed25519_verify(pub, (const uint8_t *)"hello", 5, sig) == 1);
+    CHECK(mcmpy_kernel_shared_secret(k, peer_pub, ss1) == 0);
+    mcmpy_crypto_ed25519_shared_secret(peer_priv, expected_pub, ss2);
+    CHECK(memcmp(ss1, ss2, 32) == 0);
+
+    /* Snapshot preserves the seed so restored nodes can still sign. */
+    int need = mcmpy_kernel_save(k, NULL, 0);
+    CHECK(need > 0);
+    uint8_t buf[8192];
+    CHECK(mcmpy_kernel_save(k, buf, sizeof(buf)) == need);
+    mcmpy_kernel_t *k2 = mcmpy_kernel_create();
+    CHECK(mcmpy_kernel_load(k2, buf, (size_t)need) == 0);
+    CHECK(mcmpy_kernel_can_sign(k2) == 1);
+    uint8_t sig2[64];
+    CHECK(mcmpy_kernel_sign(k2, (const uint8_t *)"hello", 5, sig2) == 0);
+    CHECK(memcmp(sig, sig2, 64) == 0);
+
+    /* Contact metadata survives snapshot roundtrip. */
+    uint8_t cpub[32];
+    memset(cpub, 0x77, 32);
+    CHECK(mcmpy_kernel_contact_add(k, cpub, "meta", 1, 2, 50) == 0);
+    uint8_t path[2] = {0xAA, 0xBB};
+    CHECK(mcmpy_kernel_contact_set_meta(k, cpub, path, 0x02, 123456, -654321, 777) == 0);
+    need = mcmpy_kernel_save(k, NULL, 0);
+    CHECK(mcmpy_kernel_save(k, buf, sizeof(buf)) == need);
+    CHECK(mcmpy_kernel_load(k2, buf, (size_t)need) == 0);
+    mcmpy_contact_t ct;
+    CHECK(mcmpy_kernel_contact_find_prefix(k2, cpub, 32, &ct) == 0);
+    CHECK(ct.out_path_len == 0x02 && ct.out_path[0] == 0xAA && ct.out_path[1] == 0xBB);
+    CHECK(ct.lat == 123456 && ct.lon == -654321 && ct.last_advert == 777);
+    mcmpy_kernel_destroy(k2);
+    mcmpy_kernel_destroy(k);
+}
+
 int main(void) {
+    test_crypto();
+    test_kernel_identity();
     test_snapshot();
     test_sha256();
     test_packet();

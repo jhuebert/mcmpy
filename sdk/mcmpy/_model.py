@@ -153,14 +153,42 @@ class Packet:
 class Contact:
     """Handle to a contact owned by the C kernel."""
 
-    __slots__ = ("pubkey", "name", "type", "flags", "last_seen")
+    __slots__ = (
+        "pubkey",
+        "name",
+        "type",
+        "flags",
+        "last_seen",
+        "out_path",
+        "out_path_len",
+        "latitude",
+        "longitude",
+        "last_advert",
+    )
 
-    def __init__(self, pubkey, name, type=0, flags=0, last_seen=0):
+    def __init__(
+        self,
+        pubkey,
+        name,
+        type=0,
+        flags=0,
+        last_seen=0,
+        out_path=b"",
+        out_path_len=0xFF,
+        latitude=0,
+        longitude=0,
+        last_advert=0,
+    ):
         self.pubkey = bytes(pubkey)
         self.name = name
         self.type = type
         self.flags = flags
         self.last_seen = last_seen
+        self.out_path = bytes(out_path)
+        self.out_path_len = out_path_len
+        self.latitude = latitude
+        self.longitude = longitude
+        self.last_advert = last_advert
 
     @property
     def pubkey_prefix(self):

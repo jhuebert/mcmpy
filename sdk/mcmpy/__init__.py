@@ -263,3 +263,63 @@ def set_radio_params(freq_khz, bw_hz, sf, cr):
 
 def set_tx_power(dbm):
     return get_runtime().set_tx_power(dbm)
+
+
+def set_position(latitude, longitude):
+    """Set node position in decimal degrees (stored as microdegrees)."""
+    rt = get_runtime()
+    rt.latitude = int(round(latitude * 1000000))
+    rt.longitude = int(round(longitude * 1000000))
+    return rt
+
+
+def send_message(peer, text, txt_type=0, attempt=0, timestamp=None, delay_ms=0, track_ack=True, force_flood=False):
+    return get_runtime().send_message(
+        peer, text, txt_type, attempt, timestamp, delay_ms, track_ack, force_flood
+    )
+
+
+def send_channel_message(channel, text, timestamp=None, sender_name=None, path=None, path_hash_size=1, delay_ms=0):
+    return get_runtime().send_channel_message(
+        channel, text, timestamp, sender_name, path, path_hash_size, delay_ms
+    )
+
+
+def send_channel_data(channel, data_type, data=b"", path=None, path_hash_size=1, delay_ms=0):
+    return get_runtime().send_channel_data(channel, data_type, data, path, path_hash_size, delay_ms)
+
+
+def send_advert(**kwargs):
+    return get_runtime().send_advert(**kwargs)
+
+
+def send_request(peer, request, timeout_ms=8000, delay_ms=0, force_flood=False):
+    return get_runtime().send_request(peer, request, timeout_ms, delay_ms, force_flood)
+
+
+async def request(peer, request, timeout_ms=8000, delay_ms=0):
+    return await get_runtime().request(peer, request, timeout_ms, delay_ms)
+
+
+def send_response(peer, tag, data=b"", delay_ms=300):
+    return get_runtime().send_response(peer, tag, data, delay_ms)
+
+
+def next_message():
+    return get_runtime().next_message()
+
+
+def pending_messages():
+    return get_runtime().pending_messages()
+
+
+def add_message_listener(fn):
+    return get_runtime().add_message_listener(fn)
+
+
+def parse_advert(payload):
+    return get_runtime().messaging.parse_advert(payload)
+
+
+def verify_advert(advert):
+    return get_runtime().messaging.verify_advert(advert)

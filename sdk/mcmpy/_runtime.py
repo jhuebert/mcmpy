@@ -1,6 +1,7 @@
 """App runtime: decorators, gates, timers, config/commands, event dispatch."""
 
 import hashlib
+import os
 import sys
 import time
 
@@ -34,6 +35,7 @@ from ._constants import (
     STAT_NAMES,
 )
 from ._model import Channel, Contact, Packet
+from .messaging import Messenger
 
 _NOARG = object()
 
@@ -88,6 +90,7 @@ class Runtime:
         name="mcmpy",
         pubkey=None,
         backend=None,
+        seed=None,
         freq_khz=869618,
         bw_hz=62500,
         sf=8,
@@ -106,20 +109,41 @@ class Runtime:
         self.battery_mv = 0
         self.storage_used_kb = 0
         self.storage_total_kb = 0
+        self.time_offset = 0
         if capabilities is None:
             self.capabilities = set(("radio", "config", "commands", "timers"))
         else:
             self.capabilities = set(capabilities)
-        if pubkey is None:
-            pubkey = hashlib.sha256(name.encode()).digest()
-        if len(pubkey) != 32:
-            raise ValueError("pubkey must be 32 bytes")
-        self.pubkey = bytes(pubkey)
+        self._seed = None
+        if seed is not None:
+            seed = bytes(seed)
+            if len(seed) != 32:
+                raise ValueError("seed must be 32 bytes")
+            self._seed = seed
+            if pubkey is not None and len(pubkey) != 32:
+                raise ValueError("pubkey must be 32 bytes")
+        elif pubkey is not None:
+            if len(pubkey) != 32:
+                raise ValueError("pubkey must be 32 bytes")
+            pubkey = bytes(pubkey)
+        else:
+            # Generate a fresh Ed25519 seed; fall back to a deterministic
+            # name-derived seed only on platforms without os.urandom.
+            try:
+                self._seed = bytes(os.urandom(32))
+            except Exception:
+                self._seed = hashlib.sha256(b"mcmpy-identity:" + name.encode()).digest()
         if backend is None:
-            backend = make_backend(
-                self.pubkey, name, freq_khz, bw_hz, sf, cr, lib_path=lib_path
-            )
+            if self._seed is not None:
+                backend = make_backend(
+                    self._seed, name, freq_khz, bw_hz, sf, cr, lib_path=lib_path
+                )
+            else:
+                backend = make_backend(
+                    None, name, freq_khz, bw_hz, sf, cr, lib_path=lib_path, pubkey=pubkey
+                )
         self.backend = backend
+        self.pubkey = bytes(backend.get_pubkey())
         self.now_ms = 0
         self.started = False
         self._handlers = []  # (event, fn, types, channel)
@@ -135,6 +159,7 @@ class Runtime:
         self._listeners = []
         self._current_app = None
         self._owned = {}
+        self.messaging = Messenger(self)
 
     def __enter__(self):
         global _active_runtime
@@ -221,7 +246,7 @@ class Runtime:
     def on(self, event, fn=None, types=None, channel=None):
         if fn is None:
             return lambda f: self.on(event, f, types, channel)
-        if event not in ("rx", "tx", "boot"):
+        if event not in ("rx", "tx", "boot", "message", "advert", "ack", "path", "request", "response"):
             raise ValueError("unknown event %r" % (event,))
         entry = (event, fn, self._types(types), channel)
         self._handlers.append(entry)
@@ -415,6 +440,16 @@ class Runtime:
             for coro in pending:
                 _spawn(coro)
 
+    def _emit_app_event(self, event, obj):
+        for h_event, fn, types, channel in list(self._handlers):
+            if h_event != event:
+                continue
+            if event == "message" and channel is not None:
+                ch_name = getattr(channel, "name", channel)
+                if getattr(obj, "channel_name", None) != ch_name:
+                    continue
+            self._invoke(fn, obj)
+
     def _dispatch_simple(self, event, pkt):
         for h_event, fn, types, channel in list(self._handlers):
             if h_event != event:
@@ -443,6 +478,11 @@ class Runtime:
                         listener(kind, pkt)
                     except Exception as exc:
                         self._log_error("listener", exc)
+            if etype == EVENT_RX:
+                try:
+                    self.messaging.on_rx_packet(pkt)
+                except Exception as exc:
+                    self._log_error("messaging", exc)
             self._dispatch_simple(kind, pkt)
         elif etype == EVENT_TIMER:
             entry = self._timers.get(detail)
@@ -539,6 +579,62 @@ class Runtime:
 
     # -- app API ----------------------------------------------------------
 
+    def now_seconds(self):
+        try:
+            base = int(time.time())
+        except Exception:
+            base = int(self.now_ms // 1000)
+        return (base + int(self.time_offset)) & 0xFFFFFFFF
+
+    def send_message(
+        self,
+        peer,
+        text,
+        txt_type=0,
+        attempt=0,
+        timestamp=None,
+        delay_ms=0,
+        track_ack=True,
+        force_flood=False,
+    ):
+        return self.messaging.send_contact_text(
+            peer, text, txt_type, attempt, timestamp, delay_ms, track_ack, force_flood
+        )
+
+    def send_channel_message(
+        self, channel, text, timestamp=None, sender_name=None, path=None, path_hash_size=1, delay_ms=0
+    ):
+        return self.messaging.send_channel_text(
+            channel, text, timestamp, sender_name, path, path_hash_size, delay_ms
+        )
+
+    def send_channel_data(self, channel, data_type, data=b"", path=None, path_hash_size=1, delay_ms=0):
+        return self.messaging.send_channel_data(channel, data_type, data, path, path_hash_size, delay_ms)
+
+    def send_advert(self, **kwargs):
+        return self.messaging.send_advert(**kwargs)
+
+    def send_request(self, peer, request, timeout_ms=8000, delay_ms=0, force_flood=False):
+        return self.messaging.send_request(peer, request, timeout_ms, delay_ms, force_flood)
+
+    async def request(self, peer, request, timeout_ms=8000, delay_ms=0):
+        return await self.messaging.request(peer, request, timeout_ms, delay_ms)
+
+    def send_response(self, peer, tag, data=b"", delay_ms=300):
+        return self.messaging.send_response(peer, tag, data, delay_ms)
+
+    def next_message(self):
+        return self.messaging.next_message()
+
+    def pending_messages(self):
+        return self.messaging.pending_messages()
+
+    def add_message_listener(self, fn):
+        return self.messaging.add_listener(fn)
+
+    def remove_message_listener(self, fn):
+        return self.messaging.remove_listener(fn)
+
     def send_raw(self, frame, delay_ms=0, priority=0):
         return self.backend.send_raw(frame, self.now_ms, delay_ms, priority)
 
@@ -573,7 +669,13 @@ class Runtime:
         return self.backend.snapshot()
 
     def restore(self, data):
-        return self.backend.restore(data)
+        ok = self.backend.restore(data)
+        if ok:
+            # A snapshot restores identity, name and radio parameters in C.
+            self.pubkey = bytes(self.backend.get_pubkey())
+            self.name = self.backend.get_name()
+            self._seed = None
+        return ok
 
     def save(self, path):
         data = self.backend.snapshot()
@@ -591,15 +693,95 @@ class Runtime:
             return False
         return self.backend.restore(data)
 
+    @staticmethod
+    def _contact_from_tuple(t):
+        (
+            pubkey,
+            name,
+            ctype,
+            flags,
+            last_seen,
+            raw_path,
+            out_path_len,
+            lat,
+            lon,
+            last_advert,
+        ) = t
+        if out_path_len == 0xFF:
+            out_path = b""
+        else:
+            hash_size = (out_path_len >> 6) + 1
+            count = out_path_len & 0x3F
+            out_path = bytes(raw_path[: hash_size * count])
+        return Contact(
+            pubkey, name, ctype, flags, last_seen, out_path, out_path_len, lat, lon, last_advert
+        )
+
     def contacts(self):
-        return [Contact(*c) for c in self.backend.contacts()]
+        return [self._contact_from_tuple(c) for c in self.backend.contacts()]
 
     def contact_find(self, prefix):
         c = self.backend.contact_find(prefix)
-        return Contact(*c) if c is not None else None
+        return self._contact_from_tuple(c) if c is not None else None
 
-    def add_contact(self, pubkey, name, type=0, flags=0, last_seen=None):
-        return self.backend.contact_add(pubkey, name, type, flags, self.now_ms if last_seen is None else last_seen)
+    def add_contact(
+        self,
+        pubkey,
+        name,
+        type=0,
+        flags=0,
+        last_seen=None,
+        out_path=None,
+        out_path_len=None,
+        latitude=None,
+        longitude=None,
+        last_advert=None,
+    ):
+        rc = self.backend.contact_add(
+            pubkey, name, type, flags, self.now_ms if last_seen is None else last_seen
+        )
+        if rc >= 0 and any(
+            v is not None for v in (out_path, out_path_len, latitude, longitude, last_advert)
+        ):
+            self.set_contact_meta(
+                pubkey,
+                out_path=out_path,
+                out_path_len=out_path_len,
+                latitude=latitude,
+                longitude=longitude,
+                last_advert=last_advert,
+            )
+        return rc
+
+    def set_contact_meta(
+        self,
+        pubkey,
+        out_path=None,
+        out_path_len=None,
+        latitude=None,
+        longitude=None,
+        last_advert=None,
+    ):
+        current = self.backend.contact_find(pubkey)
+        if current is None:
+            return False
+        cur = self._contact_from_tuple(current)
+        if out_path is None:
+            out_path = cur.out_path
+        if out_path_len is None:
+            out_path_len = cur.out_path_len if cur.out_path_len != 0xFF else (
+                len(out_path) if out_path else 0xFF
+            )
+        if out_path_len == 0xFF:
+            out_path = b""
+        return self.backend.contact_set_meta(
+            pubkey,
+            bytes(out_path),
+            out_path_len,
+            cur.latitude if latitude is None else latitude,
+            cur.longitude if longitude is None else longitude,
+            cur.last_advert if last_advert is None else last_advert,
+        )
 
     def remove_contact(self, prefix):
         return self.backend.contact_remove(prefix)
@@ -695,7 +877,7 @@ class Runtime:
         rest = parts[1] if len(parts) > 1 else ""
 
         if name == "help":
-            cmds = ["help", "apps", "get", "set", "stats", "contacts", "channels", "hooks", "errors"]
+            cmds = ["help", "apps", "get", "set", "stats", "contacts", "channels", "hooks", "errors", "identity", "inbox", "advert"]
             cmds.extend(sorted(self._commands))
             return "commands: " + " ".join(cmds)
         if name in ("apps", "config"):
@@ -737,6 +919,24 @@ class Runtime:
             return "\n".join("%s %s %s %s" % h for h in self.hooks())
         if name == "errors":
             return "\n".join("%s: %s" % e for e in self._errors) or "(no errors)"
+        if name == "identity":
+            return "name=%s pubkey=%s sign=%s" % (
+                self.name,
+                bytes(self.pubkey).hex() if hasattr(self.pubkey, "hex") else "",
+                "yes" if self.backend.can_sign() else "no",
+            )
+        if name == "inbox":
+            return "pending=%d received=%d adverts=%d" % (
+                self.pending_messages(),
+                self.messaging.decrypted_messages,
+                self.messaging.received_adverts,
+            )
+        if name == "advert":
+            try:
+                res = self.send_advert(flood=(rest.strip() != "zero"))
+            except Exception as exc:
+                return "error: %r" % (exc,)
+            return "sent advert (%d bytes)" % len(res.payload) if res.success else "error: send failed"
         if name in self._commands:
             fn, need_admin = self._commands[name]
             if need_admin and not admin:

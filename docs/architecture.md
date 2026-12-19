@@ -121,9 +121,12 @@ Planned per-port models:
 - Packet wire format, header layout, path hash encoding, packet hash (SHA-256
   truncated to 8 bytes) and airtime/delay math follow MeshCore's definitions so
   forwarding interoperates.
-- The current kernel implements flood/direct forwarding, dedup, timers, core state and raw
-  custom payloads. Crypto (group text, direct messages, signed adverts),
-  companion protocol, region maps and OTA are roadmap items.
+- The current kernel implements flood/direct forwarding, dedup, timers, core
+  state, raw custom payloads, Ed25519 identity, X25519 ECDH, AES-128/HMAC
+  encrypt-then-MAC, and the SDK message layer implements encrypted group text,
+  direct messages with ACKs/path returns, signed adverts, channel data and
+  request/response futures. Companion protocol is implemented; region maps and
+  OTA are roadmap items.
 - Compatibility is a tool, not a straitjacket: anything that does not fit a
   hackable MCU runtime may be changed.
 

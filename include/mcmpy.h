@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MCMPY_VERSION "0.1.0"
+#define MCMPY_VERSION "0.2.0"
 #define MCMPY_API_VERSION 1
 
 /* Wire / memory limits (MeshCore compatible sizes). */
@@ -114,6 +114,12 @@ typedef struct {
     uint8_t type;
     uint8_t flags;
     uint32_t last_seen;
+    /* Routing/location metadata learned from adverts or the companion app. */
+    uint8_t out_path[MCMPY_MAX_PATH];
+    uint8_t out_path_len; /* 0xFF = unknown, otherwise encoded path_len */
+    int32_t lat;          /* microdegrees */
+    int32_t lon;          /* microdegrees */
+    uint32_t last_advert;
 } mcmpy_contact_t;
 
 typedef struct {
@@ -153,6 +159,14 @@ mcmpy_kernel_t *mcmpy_kernel_create(void);
 void mcmpy_kernel_destroy(mcmpy_kernel_t *k);
 
 void mcmpy_kernel_set_identity(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE], const char *name);
+/* Derive and store an Ed25519 keypair from a 32-byte seed (for signing/ECDH). */
+void mcmpy_kernel_set_identity_seed(mcmpy_kernel_t *k, const uint8_t seed[32], const char *name);
+void mcmpy_kernel_get_pubkey(mcmpy_kernel_t *k, uint8_t out[MCMPY_PUBKEY_SIZE]);
+int mcmpy_kernel_can_sign(mcmpy_kernel_t *k);
+/* Ed25519 sign / ECDH with the kernel-held private key. Return 0 on success. */
+int mcmpy_kernel_sign(mcmpy_kernel_t *k, const uint8_t *msg, size_t len, uint8_t sig[64]);
+int mcmpy_kernel_shared_secret(mcmpy_kernel_t *k, const uint8_t peer_pub[MCMPY_PUBKEY_SIZE],
+                               uint8_t out[32]);
 void mcmpy_kernel_set_name(mcmpy_kernel_t *k, const char *name);
 const char *mcmpy_kernel_get_name(mcmpy_kernel_t *k);
 void mcmpy_kernel_set_radio(mcmpy_kernel_t *k, uint32_t freq_khz, uint32_t bw_hz, uint8_t sf, uint8_t cr);
@@ -183,6 +197,9 @@ int mcmpy_kernel_contact_get(mcmpy_kernel_t *k, int idx, mcmpy_contact_t *out);
 int mcmpy_kernel_contact_find_prefix(mcmpy_kernel_t *k, const uint8_t *prefix, size_t prefix_len,
                                      mcmpy_contact_t *out);
 int mcmpy_kernel_contact_remove(mcmpy_kernel_t *k, const uint8_t *prefix, size_t prefix_len);
+int mcmpy_kernel_contact_set_meta(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],
+                                  const uint8_t *out_path, uint8_t out_path_len, int32_t lat, int32_t lon,
+                                  uint32_t last_advert);
 
 int mcmpy_kernel_channel_add(mcmpy_kernel_t *k, const char *name, uint8_t hash, const uint8_t *psk, size_t psk_len);
 int mcmpy_kernel_channel_count(mcmpy_kernel_t *k);
