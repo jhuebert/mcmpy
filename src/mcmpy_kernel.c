@@ -4,8 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "mcmpy_sha256.h"
+
 #define MCMPY_KERNEL_MAGIC 0x4D434D50u /* "MCMP" */
-#define MCMPY_MAX_PSK 32
 
 typedef struct {
     uint8_t used;
@@ -145,6 +146,16 @@ void mcmpy_kernel_set_identity(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUB
         memcpy(k->pubkey, pubkey, MCMPY_PUBKEY_SIZE);
     }
     copy_str(k->name, sizeof(k->name), name);
+}
+
+void mcmpy_kernel_set_name(mcmpy_kernel_t *k, const char *name) {
+    if (kernel_valid(k)) {
+        copy_str(k->name, sizeof(k->name), name);
+    }
+}
+
+const char *mcmpy_kernel_get_name(mcmpy_kernel_t *k) {
+    return kernel_valid(k) ? k->name : NULL;
 }
 
 void mcmpy_kernel_set_radio(mcmpy_kernel_t *k, uint32_t freq_khz, uint32_t bw_hz, uint8_t sf, uint8_t cr) {
@@ -670,6 +681,72 @@ int mcmpy_kernel_channel_remove(mcmpy_kernel_t *k, const char *name) {
         }
     }
     return -1;
+}
+
+
+int mcmpy_kernel_channel_get_at(mcmpy_kernel_t *k, int idx, char *name, size_t name_cap, uint8_t *hash,
+                                uint8_t *psk, size_t psk_cap, uint8_t *psk_len) {
+    if (!kernel_valid(k) || idx < 0 || idx >= MCMPY_MAX_CHANNELS) {
+        return -1;
+    }
+    if (idx >= k->channel_count) {
+        if (name && name_cap) {
+            name[0] = 0;
+        }
+        if (hash) {
+            *hash = 0;
+        }
+        if (psk_len) {
+            *psk_len = 0;
+        }
+        return -1;
+    }
+    channel_entry_t *c = &k->channels[idx];
+    if (name && name_cap) {
+        copy_str(name, name_cap, c->name);
+    }
+    if (hash) {
+        *hash = c->hash;
+    }
+    if (psk_len) {
+        *psk_len = c->psk_len;
+    }
+    if (psk && psk_cap) {
+        size_t n = c->psk_len < psk_cap ? c->psk_len : psk_cap;
+        if (n) {
+            memcpy(psk, c->psk, n);
+        }
+    }
+    return 0;
+}
+
+int mcmpy_kernel_channel_set_at(mcmpy_kernel_t *k, int idx, const char *name, const uint8_t *psk, size_t psk_len) {
+    if (!kernel_valid(k) || idx < 0 || idx >= MCMPY_MAX_CHANNELS || !name ||
+        psk_len > MCMPY_MAX_PSK || (psk_len && !psk)) {
+        return -1;
+    }
+    while (k->channel_count <= idx) {
+        channel_entry_t *blank = &k->channels[k->channel_count];
+        memset(blank, 0, sizeof(*blank));
+        blank->name[0] = 0;
+        k->channel_count++;
+    }
+    channel_entry_t *c = &k->channels[idx];
+    memset(c, 0, sizeof(*c));
+    if (!name[0]) {
+        return 0; /* clear slot */
+    }
+    copy_str(c->name, sizeof(c->name), name);
+    c->psk_len = (uint8_t)psk_len;
+    if (psk_len) {
+        memcpy(c->psk, psk, psk_len);
+        uint8_t digest[32];
+        mcmpy_sha256(psk, psk_len, digest);
+        c->hash = digest[0];
+    } else {
+        c->hash = 0;
+    }
+    return 0;
 }
 
 /* Key/value store ---------------------------------------------------------- */

@@ -774,6 +774,61 @@ static mp_obj_t mpy_radio_standby(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_radio_standby_obj, mpy_radio_standby);
 
+
+static mp_obj_t mpy_set_name(mp_obj_t name_obj) {
+    require_kernel();
+    mcmpy_kernel_set_name(g_kernel, mp_obj_str_get_str(name_obj));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_name_obj, mpy_set_name);
+
+static mp_obj_t mpy_get_name(void) {
+    require_kernel();
+    const char *name = mcmpy_kernel_get_name(g_kernel);
+    if (!name) name = "";
+    return mp_obj_new_str(name, strlen(name));
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpy_get_name_obj, mpy_get_name);
+
+static mp_obj_t mpy_set_radio(size_t n_args, const mp_obj_t *args) {
+    mp_arg_check_num(n_args, 0, 4, 4, false);
+    require_kernel();
+    mcmpy_kernel_set_radio(g_kernel, (uint32_t)mp_obj_get_int(args[0]), (uint32_t)mp_obj_get_int(args[1]),
+                           (uint8_t)mp_obj_get_int(args[2]), (uint8_t)mp_obj_get_int(args[3]));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mpy_set_radio_obj, 4, 4, mpy_set_radio);
+
+static mp_obj_t mpy_channel_get_at(mp_obj_t idx_obj) {
+    require_kernel();
+    int idx = mp_obj_get_int(idx_obj);
+    char name[MCMPY_NAME_SIZE];
+    uint8_t hash = 0, psk[MCMPY_MAX_PSK];
+    uint8_t psk_len = 0;
+    if (mcmpy_kernel_channel_get_at(g_kernel, idx, name, sizeof(name), &hash, psk, sizeof(psk), &psk_len) != 0) {
+        return mp_const_none;
+    }
+    mp_obj_t items[3] = {
+        mp_obj_new_str(name, strlen(name)),
+        mp_obj_new_int(hash),
+        mp_obj_new_bytes(psk, psk_len),
+    };
+    return mp_obj_new_tuple(3, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_channel_get_at_obj, mpy_channel_get_at);
+
+static mp_obj_t mpy_channel_set_at(mp_obj_t idx_obj, mp_obj_t name_obj, mp_obj_t psk_obj) {
+    require_kernel();
+    const uint8_t *psk = NULL;
+    size_t psk_len = 0;
+    if (get_bytes(psk_obj, &psk, &psk_len) != 0) {
+        mp_raise_TypeError(MP_ERROR_TEXT("psk must be bytes-like"));
+    }
+    int rc = mcmpy_kernel_channel_set_at(g_kernel, mp_obj_get_int(idx_obj), mp_obj_str_get_str(name_obj), psk, psk_len);
+    return mp_obj_new_bool(rc == 0);
+}
+static MP_DEFINE_CONST_FUN_OBJ_3(mpy_channel_set_at_obj, mpy_channel_set_at);
+
 static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR__mcmpy) },
     { MP_ROM_QSTR(MP_QSTR_init), MP_ROM_PTR(&mpy_init_obj) },
@@ -810,6 +865,11 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_radio_set_tx_power), MP_ROM_PTR(&mpy_radio_set_tx_power_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_sleep), MP_ROM_PTR(&mpy_radio_sleep_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_standby), MP_ROM_PTR(&mpy_radio_standby_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_name), MP_ROM_PTR(&mpy_set_name_obj) },
+    { MP_ROM_QSTR(MP_QSTR_get_name), MP_ROM_PTR(&mpy_get_name_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_radio), MP_ROM_PTR(&mpy_set_radio_obj) },
+    { MP_ROM_QSTR(MP_QSTR_channel_get_at), MP_ROM_PTR(&mpy_channel_get_at_obj) },
+    { MP_ROM_QSTR(MP_QSTR_channel_set_at), MP_ROM_PTR(&mpy_channel_set_at_obj) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_RX), MP_ROM_INT(MCMPY_EVENT_RX) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_TX), MP_ROM_INT(MCMPY_EVENT_TX) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_TIMER), MP_ROM_INT(MCMPY_EVENT_TIMER) },

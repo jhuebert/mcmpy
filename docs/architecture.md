@@ -146,9 +146,11 @@ callback to the driver's TX queue and feeds RX_DONE frames into
 
 ## Companion service
 
-`mcmpy.companion` implements a transport-agnostic `CompanionSession` over
-line transports with TCP (`asyncio.start_server`) and in-memory pipes today.
-It exposes core state, config/commands, send/reply, snapshots and RX/TX
-subscriptions using a native JSON-lines protocol. See
-[companion.md](companion.md); MeshCore binary companion compatibility and BLE
-transport are the next additions.
+`mcmpy.meshcore_companion` implements the MeshCore companion binary frame
+protocol (0x3C inbound / 0x3E outbound, u16 LE length) over TCP
+(`asyncio.start_server`) and in-memory byte transports, matching MeshCore
+companion devices and OpenHop's `CompanionFrameServer`. It exposes core state,
+contacts, channels, radio params, stats, raw send, advert pushes and the CLI
+extension. An optional JSON-lines debug session lives in `mcmpy.companion`.
+See [companion.md](companion.md); encrypted messaging, BLE transport and
+TLS/auth are the next additions.

@@ -96,6 +96,16 @@ class Runtime:
         capabilities=None,
     ):
         self.name = name
+        self.freq_khz = freq_khz
+        self.bw_hz = bw_hz
+        self.sf = sf
+        self.cr = cr
+        self.tx_power = 22
+        self.latitude = 0
+        self.longitude = 0
+        self.battery_mv = 0
+        self.storage_used_kb = 0
+        self.storage_total_kb = 0
         if capabilities is None:
             self.capabilities = set(("radio", "config", "commands", "timers"))
         else:
@@ -588,14 +598,14 @@ class Runtime:
         c = self.backend.contact_find(prefix)
         return Contact(*c) if c is not None else None
 
-    def add_contact(self, pubkey, name, type=0, flags=0):
-        return self.backend.contact_add(pubkey, name, type, flags, self.now_ms)
+    def add_contact(self, pubkey, name, type=0, flags=0, last_seen=None):
+        return self.backend.contact_add(pubkey, name, type, flags, self.now_ms if last_seen is None else last_seen)
 
     def remove_contact(self, prefix):
         return self.backend.contact_remove(prefix)
 
     def channels(self):
-        return [Channel(name, h) for name, h in self.backend.channels()]
+        return [Channel(name, h) for name, h in self.backend.channels() if name]
 
     def channel(self, name):
         found = self.backend.channel_find(name)
@@ -615,6 +625,37 @@ class Runtime:
     def remove_channel(self, name):
         self._channel_cache.pop(name, None)
         return self.backend.channel_remove(name)
+
+    def channel_at(self, idx):
+        return self.backend.channel_get_at(idx)
+
+    def set_channel_at(self, idx, name, psk):
+        rc = self.backend.channel_set_at(idx, name, psk)
+        self._channel_cache.pop(name, None)
+        return rc
+
+    def set_name(self, name):
+        self.name = name
+        self.backend.set_name(name)
+
+    def set_radio_params(self, freq_khz, bw_hz, sf, cr):
+        if not (100000 <= freq_khz <= 2500000 and 7000 <= bw_hz <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
+            return False
+        if not self.backend.set_radio_params(freq_khz, bw_hz, sf, cr):
+            return False
+        self.freq_khz = freq_khz
+        self.bw_hz = bw_hz
+        self.sf = sf
+        self.cr = cr
+        return True
+
+    def set_tx_power(self, dbm):
+        if not (-9 <= dbm <= 29):
+            return False
+        if not self.backend.set_tx_power(dbm):
+            return False
+        self.tx_power = dbm
+        return True
 
     def kv_set(self, key, value):
         if isinstance(value, str):

@@ -110,6 +110,14 @@ class CtypesBackend:
         lib.mcmpy_kernel_set_identity.restype = None
         lib.mcmpy_kernel_set_radio.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32, c.c_uint8, c.c_uint8]
         lib.mcmpy_kernel_set_radio.restype = None
+        lib.mcmpy_kernel_set_name.argtypes = [c.c_void_p, c.c_char_p]
+        lib.mcmpy_kernel_set_name.restype = None
+        lib.mcmpy_kernel_get_name.argtypes = [c.c_void_p]
+        lib.mcmpy_kernel_get_name.restype = c.c_char_p
+        lib.mcmpy_kernel_channel_get_at.argtypes = [c.c_void_p, c.c_int, c.c_char_p, c.c_size_t, u8p, u8p, c.c_size_t, u8p]
+        lib.mcmpy_kernel_channel_get_at.restype = c.c_int
+        lib.mcmpy_kernel_channel_set_at.argtypes = [c.c_void_p, c.c_int, c.c_char_p, u8p, c.c_size_t]
+        lib.mcmpy_kernel_channel_set_at.restype = c.c_int
         lib.mcmpy_kernel_set_tx_cb.argtypes = [c.c_void_p, self.TX_CB, c.c_void_p]
         lib.mcmpy_kernel_set_tx_cb.restype = None
         lib.mcmpy_kernel_set_gate_cb.argtypes = [c.c_void_p, self.GATE_CB, c.c_void_p]
@@ -317,6 +325,36 @@ class CtypesBackend:
     def channel_remove(self, name):
         return self.lib.mcmpy_kernel_channel_remove(self.k, name.encode()) == 0
 
+    def channel_get_at(self, idx):
+        name = self._ctypes.create_string_buffer(32)
+        hash_v = self._ctypes.c_uint8(0)
+        psk = (self._ctypes.c_uint8 * 32)()
+        psk_len = self._ctypes.c_uint8(0)
+        rc = self.lib.mcmpy_kernel_channel_get_at(
+            self.k, idx, name, 32, self._ctypes.byref(hash_v), psk, 32, self._ctypes.byref(psk_len)
+        )
+        if rc != 0:
+            return None
+        return (name.value.decode(), hash_v.value, bytes(psk[: psk_len.value]))
+
+    def channel_set_at(self, idx, name, psk):
+        arr = self._arr(psk)
+        return self.lib.mcmpy_kernel_channel_set_at(self.k, idx, name.encode(), arr, len(psk)) == 0
+
+    def set_name(self, name):
+        self.lib.mcmpy_kernel_set_name(self.k, name.encode())
+
+    def get_name(self):
+        v = self.lib.mcmpy_kernel_get_name(self.k)
+        return v.decode() if v is not None else ""
+
+    def set_radio_params(self, freq_khz, bw_hz, sf, cr):
+        self.lib.mcmpy_kernel_set_radio(self.k, freq_khz, bw_hz, sf, cr)
+        return True
+
+    def set_tx_power(self, dbm):
+        return True
+
     def kv_set(self, key, value):
         arr = self._arr(value)
         return self.lib.mcmpy_kernel_kv_set(self.k, key.encode(), arr, len(value)) == 0
@@ -440,6 +478,34 @@ class MicroPythonBackend:
 
     def channel_remove(self, name):
         return self._m.channel_remove(name)
+
+    def channel_get_at(self, idx):
+        return self._m.channel_get_at(idx)
+
+    def channel_set_at(self, idx, name, psk):
+        return self._m.channel_set_at(idx, name, psk)
+
+    def set_name(self, name):
+        self._m.set_name(name)
+
+    def get_name(self):
+        return self._m.get_name()
+
+    def set_radio_params(self, freq_khz, bw_hz, sf, cr):
+        self._m.set_radio(freq_khz, bw_hz, sf, cr)
+        if self._m.radio_status()[0]:
+            rc = self._m.radio_set_frequency(freq_khz * 1000)
+            if rc != 0:
+                return False
+            rc = self._m.radio_set_modem(bw_hz, sf, cr)
+            if rc != 0:
+                return False
+        return True
+
+    def set_tx_power(self, dbm):
+        if self._m.radio_status()[0]:
+            return self._m.radio_set_tx_power(dbm) == 0
+        return True
 
     def kv_set(self, key, value):
         return self._m.kv_set(key, value)

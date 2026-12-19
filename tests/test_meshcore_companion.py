@@ -1,0 +1,323 @@
+import asyncio
+import hashlib
+import json
+import os
+import struct
+import sys
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(ROOT, "sdk"))
+
+import mcmpy as mesh  # noqa: E402
+from mcmpy.meshcore_companion import (  # noqa: E402
+    CMD_ADD_UPDATE_CONTACT,
+    CMD_APP_START,
+    CMD_DEVICE_QUERY,
+    CMD_GET_BATT_AND_STORAGE,
+    CMD_GET_CHANNEL,
+    CMD_GET_CONTACT_BY_KEY,
+    CMD_GET_CONTACTS,
+    CMD_GET_CUSTOM_VARS,
+    CMD_GET_DEVICE_TIME,
+    CMD_GET_STATS,
+    CMD_HAS_CONNECTION,
+    CMD_LOGOUT,
+    CMD_REMOVE_CONTACT,
+    CMD_RUN_CLI_COMMAND,
+    CMD_SEND_RAW_PACKET,
+    CMD_SEND_TXT_MSG,
+    CMD_SET_ADVERT_LATLON,
+    CMD_SET_ADVERT_NAME,
+    CMD_SET_CHANNEL,
+    CMD_SET_CUSTOM_VAR,
+    CMD_SET_DEVICE_TIME,
+    CMD_SET_RADIO_PARAMS,
+    CMD_SET_RADIO_TX_POWER,
+    CMD_SYNC_NEXT_MESSAGE,
+    ERR_CODE_ILLEGAL_ARG,
+    ERR_CODE_NOT_FOUND,
+    ERR_CODE_UNSUPPORTED_CMD,
+    RESP_CODE_BATT_AND_STORAGE,
+    RESP_CODE_CHANNEL_INFO,
+    RESP_CODE_CLI_REPLY,
+    RESP_CODE_CONTACT,
+    RESP_CODE_CONTACTS_START,
+    RESP_CODE_CUSTOM_VARS,
+    RESP_CODE_CURR_TIME,
+    RESP_CODE_DEVICE_INFO,
+    RESP_CODE_END_OF_CONTACTS,
+    RESP_CODE_ERR,
+    RESP_CODE_NO_MORE_MESSAGES,
+    RESP_CODE_OK,
+    RESP_CODE_SELF_INFO,
+    RESP_CODE_STATS,
+    MeshCoreCompanionSession,
+    MemoryByteTransport,
+    start_meshcore_tcp_server,
+)
+from mcmpy._model import build_packet  # noqa: E402
+
+LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
+
+
+def make_rt(name="mc-companion"):
+    return mesh.Runtime(name=name, lib_path=LIB)
+
+
+def frame(payload):
+    return b"<" + struct.pack("<H", len(payload)) + payload
+
+
+async def read_frame(transport):
+    prefix = await asyncio.wait_for(transport.read_exact(1), timeout=2)
+    assert prefix == b">", prefix
+    lb = await asyncio.wait_for(transport.read_exact(2), timeout=2)
+    n = struct.unpack("<H", lb)[0]
+    return await asyncio.wait_for(transport.read_exact(n), timeout=2)
+
+
+class ProtocolUnitTests(unittest.TestCase):
+    def setUp(self):
+        self.rt = make_rt()
+        self.rt.set_radio_params(869525, 62500, 8, 5)
+        self.rt.set_tx_power(22)
+        self.rt.add_channel("home", psk=b"secret")
+        self.rt.add_contact(b"\x11" * 32, "alice", 1, 0, last_seen=100)
+        self.rt.start(0)
+        self.session = MeshCoreCompanionSession(self.rt, None, admin=True)
+
+    def cmd(self, cmd, data=b""):
+        return self.session.handle_payload(bytes((cmd,)) + data)
+
+    def test_app_start_self_info(self):
+        frames = self.session.handle_payload(b"\x01\x03      mccli")
+        self.assertEqual(len(frames), 1)
+        f = frames[0]
+        self.assertEqual(f[0], RESP_CODE_SELF_INFO)
+        self.assertEqual(f[1], 1)
+        self.assertEqual(f[2], 22)
+        self.assertEqual(f[3], 22)
+        self.assertEqual(f[4:36], self.rt.pubkey)
+        lat, lon = struct.unpack_from("<ii", f, 36)
+        self.assertEqual((lat, lon), (0, 0))
+        freq_khz, bw_hz = struct.unpack_from("<II", f, 48)
+        self.assertEqual((freq_khz, bw_hz), (869525, 62500))
+        self.assertEqual(f[56], 8)
+        self.assertEqual(f[57], 5)
+        self.assertEqual(f[58:], b"mc-companion")
+
+    def test_device_query(self):
+        f = self.cmd(CMD_DEVICE_QUERY, b"\x03")[0]
+        self.assertEqual(f[0], RESP_CODE_DEVICE_INFO)
+        self.assertEqual(f[1], 11)
+        self.assertEqual(f[2], 16)
+        self.assertEqual(f[3], 8)
+        self.assertEqual(len(f), 82)
+        self.assertEqual(f[8:20].rstrip(b"\x00"), b"2026-12-18")
+        self.assertEqual(f[20:60].rstrip(b"\x00"), b"mcmpy")
+        self.assertTrue(f[60:80].rstrip(b"\x00").startswith(b"0."))
+        self.assertEqual(f[80:], b"\x00\x00")
+
+    def test_time_name_latlon(self):
+        f = self.cmd(CMD_GET_DEVICE_TIME)[0]
+        self.assertEqual(f[0], RESP_CODE_CURR_TIME)
+        self.assertEqual(len(f), 5)
+        self.assertEqual(self.cmd(CMD_SET_DEVICE_TIME, struct.pack("<I", 1234567890))[0], b"\x00")
+        f = self.cmd(CMD_GET_DEVICE_TIME)[0]
+        got = struct.unpack("<I", f[1:5])[0]
+        self.assertTrue(abs(got - 1234567890) <= 2, got)
+        self.assertEqual(self.cmd(CMD_SET_ADVERT_NAME, b"renamed\x00")[0], b"\x00")
+        self.assertEqual(self.rt.name, "renamed")
+        self.assertTrue(self.cmd(CMD_APP_START, b"\x03")[0].endswith(b"renamed"))
+        self.assertEqual(self.cmd(CMD_SET_ADVERT_LATLON, struct.pack("<ii", 40712800, -74006000))[0], b"\x00")
+        self.assertEqual(self.rt.latitude, 40712800)
+        self.assertEqual(self.rt.longitude, -74006000)
+        self.assertEqual(self.cmd(CMD_SET_ADVERT_LATLON, b"\x00")[0][0], RESP_CODE_ERR)
+
+    def test_contacts(self):
+        frames = self.cmd(CMD_GET_CONTACTS, b"\x00\x00\x00\x00")
+        self.assertEqual(len(frames), 3)
+        self.assertEqual(frames[0][0], RESP_CODE_CONTACTS_START)
+        self.assertEqual(struct.unpack("<I", frames[0][1:5])[0], 1)
+        c = frames[1]
+        self.assertEqual(c[0], RESP_CODE_CONTACT)
+        self.assertEqual(c[1:33], b"\x11" * 32)
+        self.assertEqual(c[33], 1)
+        self.assertEqual(c[34], 0)
+        self.assertEqual(c[35], 0xFF)
+        self.assertEqual(c[100:132].rstrip(b"\x00"), b"alice")
+        self.assertEqual(frames[2][0], RESP_CODE_END_OF_CONTACTS)
+        self.assertEqual(struct.unpack("<I", frames[2][1:5])[0], 100)
+
+        # Add/update contact via protocol
+        pub = b"\x22" * 32
+        payload = bytearray()
+        payload.extend(pub)
+        payload.append(1)  # adv type
+        payload.append(2)  # flags
+        payload.append(0xFF)  # out path len
+        payload.extend(b"\x00" * 64)
+        payload.extend(b"bob".ljust(32, b"\x00"))
+        payload.extend(struct.pack("<IiiI", 555, 0, 0, 555))
+        self.assertEqual(self.cmd(CMD_ADD_UPDATE_CONTACT, bytes(payload))[0], b"\x00")
+        c = self.cmd(CMD_GET_CONTACT_BY_KEY, pub)[0]
+        self.assertEqual(c[0], RESP_CODE_CONTACT)
+        self.assertEqual(c[100:132].rstrip(b"\x00"), b"bob")
+        self.assertEqual(self.cmd(CMD_REMOVE_CONTACT, pub)[0], b"\x00")
+        self.assertEqual(self.cmd(CMD_GET_CONTACT_BY_KEY, pub)[0][0], RESP_CODE_ERR)
+        self.assertEqual(self.cmd(CMD_GET_CONTACT_BY_KEY, pub)[0][1], ERR_CODE_NOT_FOUND)
+        self.assertEqual(self.cmd(CMD_REMOVE_CONTACT, pub)[0][1], ERR_CODE_NOT_FOUND)
+
+    def test_channels(self):
+        secret = bytes(range(16))
+        name = b"chan1".ljust(32, b"\x00")
+        self.assertEqual(self.cmd(CMD_SET_CHANNEL, bytes((1,)) + name + secret)[0], b"\x00")
+        f = self.cmd(CMD_GET_CHANNEL, b"\x01")[0]
+        self.assertEqual(f[0], RESP_CODE_CHANNEL_INFO)
+        self.assertEqual(f[1], 1)
+        self.assertEqual(f[2:34].rstrip(b"\x00"), b"chan1")
+        self.assertEqual(f[34:50], secret)
+        info = self.rt.channel_at(1)
+        self.assertEqual(info[0], "chan1")
+        self.assertEqual(info[1], hashlib.sha256(secret).digest()[0])
+        self.assertEqual(info[2], secret)
+
+        # GET_CHANNEL with no argument returns all 8 slots.
+        frames = self.cmd(CMD_GET_CHANNEL)
+        self.assertEqual(len(frames), 8)
+        self.assertEqual(frames[0][2:34].rstrip(b"\x00"), b"home")
+        self.assertEqual(frames[2][2:34].rstrip(b"\x00"), b"")
+
+        # Empty name clears the slot.
+        self.assertEqual(self.cmd(CMD_SET_CHANNEL, bytes((1,)) + b"\x00" * 32 + b"\x00" * 16)[0], b"\x00")
+        self.assertEqual(self.cmd(CMD_GET_CHANNEL, b"\x01")[0][2:34], b"\x00" * 32)
+        self.assertEqual(self.cmd(CMD_SET_CHANNEL, b"\x00")[0][0], RESP_CODE_ERR)
+        self.assertEqual(self.cmd(CMD_GET_CHANNEL, b"\x09")[0][1], ERR_CODE_NOT_FOUND)
+
+    def test_radio_params_and_stats(self):
+        params = struct.pack("<IIBB", 915000, 125000, 9, 6)
+        self.assertEqual(self.cmd(CMD_SET_RADIO_PARAMS, params)[0], b"\x00")
+        self.assertEqual((self.rt.freq_khz, self.rt.bw_hz, self.rt.sf, self.rt.cr), (915000, 125000, 9, 6))
+        f = self.cmd(CMD_APP_START, b"\x03")[0]
+        self.assertEqual(struct.unpack_from("<II", f, 48), (915000, 125000))
+        self.assertEqual((f[56], f[57]), (9, 6))
+        bad = struct.pack("<IIBB", 915000, 125000, 13, 6)
+        self.assertEqual(self.cmd(CMD_SET_RADIO_PARAMS, bad)[0][0], RESP_CODE_ERR)
+        self.assertEqual(self.cmd(CMD_SET_RADIO_PARAMS, b"\x00")[0][1], ERR_CODE_ILLEGAL_ARG)
+
+        self.assertEqual(self.cmd(CMD_SET_RADIO_TX_POWER, bytes((20,)))[0], b"\x00")
+        self.assertEqual(self.rt.tx_power, 20)
+        self.assertEqual(self.cmd(CMD_SET_RADIO_TX_POWER, bytes((40,)))[0][0], RESP_CODE_ERR)
+
+        self.rt.battery_mv = 4100
+        self.rt.storage_used_kb = 12
+        self.rt.storage_total_kb = 100
+        f = self.cmd(CMD_GET_BATT_AND_STORAGE)[0]
+        self.assertEqual(f[0], RESP_CODE_BATT_AND_STORAGE)
+        self.assertEqual(struct.unpack("<HII", f[1:11]), (4100, 12, 100))
+
+        for st_type, expected_len in ((0, 11), (1, 14), (2, 30)):
+            f = self.cmd(CMD_GET_STATS, bytes((st_type,)))[0]
+            self.assertEqual(f[0], RESP_CODE_STATS)
+            self.assertEqual(f[1], st_type)
+            self.assertEqual(len(f), expected_len)
+        self.assertEqual(self.cmd(CMD_GET_STATS, b"\x09")[0][0], RESP_CODE_ERR)
+
+        self.assertEqual(self.cmd(CMD_SYNC_NEXT_MESSAGE)[0], bytes((RESP_CODE_NO_MORE_MESSAGES,)))
+        self.assertEqual(self.cmd(CMD_HAS_CONNECTION)[0], b"\x00")
+        self.assertEqual(self.cmd(CMD_LOGOUT)[0], b"\x00")
+
+    def test_raw_cli_custom_vars_unsupported(self):
+        raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"raw")
+        self.assertEqual(self.cmd(CMD_SEND_RAW_PACKET, b"\x00" + raw)[0], b"\x00")
+        self.rt.step(0)  # queued raw packet is transmitted
+        self.assertEqual(self.cmd(CMD_SEND_RAW_PACKET, b"\x00\x01")[0][0], RESP_CODE_ERR)
+
+        @self.rt.command("secretcmd", admin=True)
+        def secretcmd(args):
+            return "done " + args
+
+        f = self.cmd(CMD_RUN_CLI_COMMAND, b"secretcmd x")[0]
+        self.assertEqual(f[0], RESP_CODE_CLI_REPLY)
+        self.assertEqual(f[1:], b"done x")
+        non_admin = MeshCoreCompanionSession(self.rt, None, admin=False)
+        f = non_admin.handle_payload(bytes((CMD_RUN_CLI_COMMAND,)) + b"secretcmd x")[0]
+        self.assertEqual(f[0], RESP_CODE_ERR)
+        self.assertEqual(f[1], ERR_CODE_UNSUPPORTED_CMD)
+
+        self.assertEqual(self.cmd(CMD_SET_CUSTOM_VAR, b"foo:bar")[0], b"\x00")
+        f = self.cmd(CMD_GET_CUSTOM_VARS)[0]
+        self.assertEqual(f[0], RESP_CODE_CUSTOM_VARS)
+        self.assertEqual(f[1:], b"foo:bar")
+
+        f = self.cmd(CMD_SEND_TXT_MSG, b"\x00" * 12)[0]
+        self.assertEqual(f[0], RESP_CODE_ERR)
+        self.assertEqual(f[1], ERR_CODE_UNSUPPORTED_CMD)
+        self.assertEqual(self.session.handle_payload(b"")[0][0], RESP_CODE_ERR)
+
+
+class ProtocolTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_memory_framing_and_advert_push(self):
+        rt = make_rt("transport")
+        rt.start(0)
+        server_t, client_t = MemoryByteTransport.pair()
+        session = MeshCoreCompanionSession(rt, server_t, admin=False)
+        task = asyncio.create_task(session.run())
+        try:
+            # Leading junk + two concatenated frames in one write.
+            await client_t.write(b"\x99\x88" + frame(bytes((CMD_APP_START, 3))) + frame(bytes((CMD_DEVICE_QUERY, 3))))
+            r1 = await read_frame(client_t)
+            r2 = await read_frame(client_t)
+            self.assertEqual(r1[0], RESP_CODE_SELF_INFO)
+            self.assertEqual(r2[0], RESP_CODE_DEVICE_INFO)
+
+            # Advert RX pushes 0x80 + pubkey.
+            pub = b"\xAB" * 32
+            raw = build_packet(mesh.FLOOD, mesh.ADVERT, pub + b"\x00" * 8)
+            rt.backend.inject_rx(raw, 0, -50, 0)
+            rt.step(0)
+            push = await read_frame(client_t)
+            self.assertEqual(push[0], 0x80)
+            self.assertEqual(push[1:33], pub)
+        finally:
+            client_t.close()
+            try:
+                await asyncio.wait_for(task, timeout=1)
+            except Exception:
+                task.cancel()
+
+    async def test_tcp_loopback(self):
+        rt = make_rt("tcp-mc")
+        rt.start(0)
+        server = await start_meshcore_tcp_server(rt, "127.0.0.1", 0, admin=False)
+        port = server.sockets[0].getsockname()[1]
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        try:
+            writer.write(frame(bytes((CMD_APP_START, 3))))
+            await writer.drain()
+            prefix = await asyncio.wait_for(reader.readexactly(1), timeout=2)
+            self.assertEqual(prefix, b">")
+            length = struct.unpack("<H", await asyncio.wait_for(reader.readexactly(2), timeout=2))[0]
+            payload = await asyncio.wait_for(reader.readexactly(length), timeout=2)
+            self.assertEqual(payload[0], RESP_CODE_SELF_INFO)
+            self.assertEqual(payload[4:36], rt.pubkey)
+
+            writer.write(frame(bytes((CMD_GET_CHANNEL, 0))))
+            await writer.drain()
+            self.assertEqual(await asyncio.wait_for(reader.readexactly(1), timeout=2), b">")
+            length = struct.unpack("<H", await asyncio.wait_for(reader.readexactly(2), timeout=2))[0]
+            payload = await asyncio.wait_for(reader.readexactly(length), timeout=2)
+            self.assertEqual(payload[0], RESP_CODE_CHANNEL_INFO)
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+            server.close()
+            await server.wait_closed()
+
+
+if __name__ == "__main__":
+    unittest.main()

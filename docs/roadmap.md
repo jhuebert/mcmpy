@@ -27,8 +27,10 @@ Done:
 - MicroPython radio glue (`_mcmpy.radio_init/...`) and board profile loader /
   `init_radio()` helper, tested with fake SPI/Pin objects on the unix port.
 - State snapshots: C save/load, SDK `snapshot()/restore()/save()/load()`.
-- Companion session layer + **TCP transport** + in-memory test transport with
-  native JSON-lines protocol (`sdk/mcmpy/companion.py`, `apps/companion_tcp.py`).
+- Companion session layer + **TCP transport** + in-memory test transport:
+  MeshCore companion binary frame protocol (`sdk/mcmpy/meshcore_companion.py`,
+  `apps/companion_tcp.py`) with contacts, channels, device info, radio params,
+  stats, raw send, CLI extension and advert pushes; optional JSON debug session.
 - App supervisor: `/apps` discovery, manifest/capability/channel validation,
   unload/reload/enable/disable, safe mode + boot counter persistence, companion
   `apps.*` commands (`sdk/mcmpy/supervisor.py`, `docs/apps.md`).
@@ -40,7 +42,8 @@ Remaining:
 - Flash persistence glue (LittleFS auto-save, secure key storage).
 - Protocol crypto and message-level APIs (group text, direct messages, signed
   adverts) plus ACK/request futures.
-- MeshCore companion binary protocol front-end and optional USB serial.
+- Remaining companion protocol commands (encrypted messaging, adverts, channel
+  data, path/trace/telemetry) and optional USB serial.
 - C-side subscription masks so unsubscribed packets do not wake Python.
 - Standard MicroPython REPL integration: USB REPL always; stock WebREPL on
   connected image (off by default); app runtime in a background thread where

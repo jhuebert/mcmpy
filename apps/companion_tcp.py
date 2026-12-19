@@ -1,11 +1,11 @@
-"""TCP companion endpoint app (native JSON-lines protocol).
+"""TCP companion endpoint app (MeshCore companion frame protocol).
 
-Disabled by default. Enable with `set companion.enabled true` and optionally
-`set companion.admin true` for snapshot/restore/admin CLI commands. On the
-connected image this runs on the asyncio loop started by mcmpy.run().
-
-For MeshCore companion binary protocol compatibility, a second front-end can
-share the same session/transport layer later; see docs/companion.md.
+Speaks the same binary framing and command/response codes as MeshCore companion
+TCP devices and OpenHop: inbound '<' + u16 LE length + payload, outbound '>' +
+u16 LE length + payload. Disabled by default. Enable with
+`set companion.enabled true`; `companion.admin true` enables the meshcore_py
+CLI command extension. On the connected image this runs on the asyncio loop
+started by mcmpy.run(). See docs/companion.md.
 """
 import mcmpy as mesh
 
@@ -25,9 +25,9 @@ async def start_companion():
     global _server
     if not CONFIG.enabled:
         return
-    from mcmpy.companion import start_tcp_server
+    from mcmpy.meshcore_companion import start_meshcore_tcp_server
 
-    _server = await start_tcp_server(
+    _server = await start_meshcore_tcp_server(
         mesh.current_runtime(), CONFIG.host, CONFIG.port, admin=CONFIG.admin
     )
 

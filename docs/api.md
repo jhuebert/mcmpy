@@ -84,8 +84,10 @@ Key methods:
 - `send_raw(frame, delay_ms=0, priority=0)`
 - `reply(pkt, payload, payload_type=mesh.RAW_CUSTOM, delay_ms=0)` — flood reply or
   direct reply with the reversed path.
-- `contacts()`, `contact_find(prefix)`, `add_contact(pubkey, name, type=0, flags=0)`, `remove_contact(prefix)`
-- `channels()`, `channel(name)`, `add_channel(name, psk=None, hash=None)`, `remove_channel(name)`
+- `contacts()`, `contact_find(prefix)`, `add_contact(pubkey, name, type=0, flags=0, last_seen=None)`, `remove_contact(prefix)`
+- `channels()`, `channel(name)`, `add_channel(name, psk=None, hash=None)`, `remove_channel(name)`,
+  `channel_at(idx)` → `(name, hash, psk)` or `None`, `set_channel_at(idx, name, psk)`
+- `set_name(name)`, `set_radio_params(freq_khz, bw_hz, sf, cr)`, `set_tx_power(dbm)`
 - `kv_set(key, value)`, `kv_get(key)`, `kv_del(key)`, `kv_list()`
 - `stats()` (dict of kernel counters), `reset_stats()`
 - `hooks()`, `errors()`
@@ -152,23 +154,21 @@ Each node's kernel stats are available via `rt.stats()`.
 - Prefer `bytes`/`bytearray` over lists of ints in hot paths.
 
 
-## Companion session API
+## Companion session APIs
 
-`mcmpy.companion` provides:
+**MeshCore binary protocol (TCP app default):** `mcmpy.meshcore_companion`
+- `MeshCoreCompanionSession(runtime, transport, admin=False)` — handles
+  `0x3C`/`0x3E` framed MeshCore companion commands, responses and pushes.
+- `StreamByteTransport(reader, writer)` / `MemoryByteTransport.pair()`.
+- `await start_meshcore_tcp_server(runtime, host="0.0.0.0", port=5000, admin=False, on_session=None)`.
+See [companion.md](companion.md) for supported commands and framing.
 
-- `CompanionSession(runtime, transport, admin=False)` — request/response and
-  event session over any line transport.
-- `StreamTransport(reader, writer)` — asyncio streams (TCP).
-- `MemoryTransport.pair()` — in-memory pipes for tests/embedding.
-- `await start_tcp_server(runtime, host="0.0.0.0", port=5000, admin=False, on_session=None)` —
-  returns the asyncio server.
-
-Requests are JSON lines: `{"id": 1, "cmd": "...", "args": {...}}`; responses
-are `{"id": 1, "ok": true, "result": ...}` or `{"id": 1, "ok": false, "error": "..."}`.
-Commands: `hello`, `ping`, `stats`, `config.schema`, `config.get`,
-`config.set`, `command`, `contacts.list/add/remove`, `channels.list/add/remove`,
-`send`, `reply`, `subscribe` (`["rx","tx"]`), `snapshot`/`restore` (admin only).
-Subscribe events arrive as `{"event": "packet", "kind": "rx"|"tx", "data": {...}}`.
+**Optional JSON debug protocol:** `mcmpy.companion`
+- `CompanionSession`, `StreamTransport`, `MemoryTransport`, `start_tcp_server`.
+Requests: `{"id": 1, "cmd": "...", "args": {...}}`; responses:
+`{"id": 1, "ok": true, "result": ...}` / `{"id": 1, "ok": false, "error": "..."}`.
+Commands: `hello`, `ping`, `stats`, `config.*`, `command`, contacts/channels,
+`send`, `reply`, `subscribe`, admin `snapshot`/`restore` and `apps.*`.
 
 ## Radio C API
 

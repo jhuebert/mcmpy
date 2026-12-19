@@ -27,6 +27,7 @@ extern "C" {
 #define MCMPY_NAME_SIZE 32
 #define MCMPY_MAX_CONTACTS 32
 #define MCMPY_MAX_CHANNELS 8
+#define MCMPY_MAX_PSK 32
 #define MCMPY_MAX_KV 24
 #define MCMPY_KV_KEY_SIZE 24
 #define MCMPY_KV_VALUE_SIZE 64
@@ -152,6 +153,8 @@ mcmpy_kernel_t *mcmpy_kernel_create(void);
 void mcmpy_kernel_destroy(mcmpy_kernel_t *k);
 
 void mcmpy_kernel_set_identity(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE], const char *name);
+void mcmpy_kernel_set_name(mcmpy_kernel_t *k, const char *name);
+const char *mcmpy_kernel_get_name(mcmpy_kernel_t *k);
 void mcmpy_kernel_set_radio(mcmpy_kernel_t *k, uint32_t freq_khz, uint32_t bw_hz, uint8_t sf, uint8_t cr);
 void mcmpy_kernel_set_tx_cb(mcmpy_kernel_t *k, mcmpy_tx_fn fn, void *ctx);
 void mcmpy_kernel_set_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx);
@@ -186,6 +189,10 @@ int mcmpy_kernel_channel_count(mcmpy_kernel_t *k);
 int mcmpy_kernel_channel_get(mcmpy_kernel_t *k, int idx, mcmpy_channel_t *out);
 int mcmpy_kernel_channel_find(mcmpy_kernel_t *k, const char *name, mcmpy_channel_t *out);
 int mcmpy_kernel_channel_remove(mcmpy_kernel_t *k, const char *name);
+/* Index-addressed channel access for companion protocol compatibility. */
+int mcmpy_kernel_channel_get_at(mcmpy_kernel_t *k, int idx, char *name, size_t name_cap, uint8_t *hash,
+                                uint8_t *psk, size_t psk_cap, uint8_t *psk_len);
+int mcmpy_kernel_channel_set_at(mcmpy_kernel_t *k, int idx, const char *name, const uint8_t *psk, size_t psk_len);
 
 int mcmpy_kernel_kv_set(mcmpy_kernel_t *k, const char *key, const uint8_t *val, size_t len);
 int mcmpy_kernel_kv_get(mcmpy_kernel_t *k, const char *key, uint8_t *out, size_t cap);

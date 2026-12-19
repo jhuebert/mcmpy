@@ -251,3 +251,15 @@ def cmd(line, admin=False):
 
 def set_tx_hook(fn):
     return get_runtime().set_tx_hook(fn)
+
+
+def set_name(name):
+    return get_runtime().set_name(name)
+
+
+def set_radio_params(freq_khz, bw_hz, sf, cr):
+    return get_runtime().set_radio_params(freq_khz, bw_hz, sf, cr)
+
+
+def set_tx_power(dbm):
+    return get_runtime().set_tx_power(dbm)

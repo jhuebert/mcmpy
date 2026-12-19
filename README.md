@@ -125,20 +125,24 @@ tools/                 build helpers
 
 ## Companion TCP endpoint
 
-`apps/companion_tcp.py` exposes a session over TCP using `mcmpy.companion`
-(JSON lines, off by default). The transport-agnostic `CompanionSession` also
-runs over an in-memory pipe for tests, and the same layer is ready for BLE
-and a MeshCore-companion binary front-end later.
+`apps/companion_tcp.py` exposes the **MeshCore companion binary protocol**
+over TCP — the same framing and command/response codes used by MeshCore
+companion TCP devices and OpenHop's `CompanionFrameServer`:
 
 ```text
-{"id": 1, "cmd": "hello"}
-{"id": 2, "cmd": "subscribe", "args": {"events": ["rx", "tx"]}}
-{"id": 3, "cmd": "command", "args": {"line": "stats"}}
-{"id": 4, "cmd": "send", "args": {"payload": "aabb", "type": 15}}
+inbound  (app -> radio): 0x3C '<' + u16 LE length + payload
+outbound (radio -> app): 0x3E '>' + u16 LE length + payload
 ```
 
-See [docs/companion.md](docs/companion.md) for the full command list and
-security notes.
+Supported today: APP_START/SELF_INFO, DEVICE_QUERY/DEVICE_INFO, contacts
+(get/add/remove/by-key), channels (get/set, including secrets), device time,
+advert name/lat-lon, radio params/tx power, stats, battery/storage, custom
+vars, raw packet send, CLI command extension (admin), advert pushes. Message
+encryption commands return `RESP_CODE_ERR/UNSUPPORTED_CMD` until the crypto
+layer lands. A separate JSON-lines session (`mcmpy.companion`) remains as an
+optional debug front-end.
+
+See [docs/companion.md](docs/companion.md) for details and security notes.
 
 ## Design documents
 
