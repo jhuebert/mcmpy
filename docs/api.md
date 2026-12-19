@@ -245,11 +245,13 @@ Each node's kernel stats are available via `rt.stats()`.
 ## Companion session APIs
 
 **MeshCore binary protocol (TCP app default):** `mcmpy.meshcore_companion`
-- `MeshCoreCompanionSession(runtime, transport, admin=False)` — handles
+- `MeshCoreCompanionSession(runtime, transport, admin=False, max_queue=64, acl=None, idle_timeout=None)` — handles
   `0x3C`/`0x3E` framed MeshCore companion commands, responses and pushes.
+- `SessionACL(admin=False, read_only=False, allow_secrets=True, allow_writes=True, allow_contacts_write=None, allow_channels_write=None, allow_radio_write=None, allow_send=None, allow_config=None, allow_cli=None)` — per-session access control.
 - `StreamByteTransport(reader, writer)` / `MemoryByteTransport.pair()`.
-- `await start_meshcore_tcp_server(runtime, host="0.0.0.0", port=5000, admin=False, on_session=None)`.
-See [companion.md](companion.md) for supported commands and framing.
+- `await start_meshcore_tcp_server(runtime, host="0.0.0.0", port=5000, admin=False, on_session=None, max_clients=4, idle_timeout=None, acl=None, ssl=None)` — returns `CompanionTcpServer` (`sockets`, `close()`, `wait_closed()`, `active_count()`, `sessions`, `rejected`).
+- `create_tls_context(cert_path, key_path)` — server-side `ssl.SSLContext`.
+See [companion.md](companion.md) for supported commands, ACLs, TLS and framing.
 
 **Optional JSON debug protocol:** `mcmpy.companion`
 - `CompanionSession`, `StreamTransport`, `MemoryTransport`, `start_tcp_server`.

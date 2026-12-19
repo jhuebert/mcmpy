@@ -18,9 +18,11 @@ debugging/tools and tests; the TCP app uses the MeshCore protocol by default.
 
 **Implemented now:** MeshCore companion binary protocol over TCP, in-memory
 byte transports and BLE (`mcmpy.ble_companion`); message crypto, adverts,
-channel data, message queue/pushes and signed self adverts. **Still planned:**
-optional USB serial, TLS/auth, multi-session resource limits/ACLs,
-login/telemetry/anonymous-request commands and full companion command coverage.
+channel data, message queue/pushes and signed self adverts; optional TLS,
+per-session ACLs (read-only, secret masking, fine-grained write flags),
+max-client limits, idle timeout and bounded output queues. **Still planned:**
+optional USB serial, login/telemetry/anonymous-request commands and full
+companion command coverage.
 
 ## MeshCore companion binary protocol
 
@@ -97,14 +99,25 @@ Commands: `hello`, `ping`, `stats`, `config.schema/get/set`, `command`,
 
 - Runs in the asyncio event loop of the `connected` image
   (`asyncio.start_server` on ESP32-S3 / RP2350-W / ESP32-C6).
-- Listens on a configurable port, disabled by default; optional bind address
-  and idle timeout are next. TLS/auth and per-IP limits are roadmap.
-- Read loop feeds `MeshCoreCompanionSession`; writes are queued and drained so
-  a slow client cannot stall the event loop or the C kernel.
+- Listens on a configurable port, disabled by default.
+- Read loop feeds `MeshCoreCompanionSession`; writes are queued (bounded) and
+  drained so a slow client cannot stall the event loop or the C kernel.
+- `start_meshcore_tcp_server(..., max_clients=4, idle_timeout=None, acl=None,
+  ssl=None)` returns a `CompanionTcpServer` with `sessions`, `active_count()`
+  and `rejected` counters. Excess clients are closed immediately; idle clients
+  are disconnected after `idle_timeout` seconds of no bytes.
+- `SessionACL(admin, read_only, allow_secrets, allow_writes, ...)` controls
+  per-session access: read-only denies all mutations/sends/CLI, secret masking
+  returns zeroed 16-byte placeholders from `GET_CHANNEL`, and fine-grained
+  flags gate contacts/channels/radio/send/config/CLI.
+- TLS: pass an `ssl.SSLContext` from `create_tls_context(cert, key)` (app
+  config: `companion.tls_cert`, `companion.tls_key`); works on CPython and
+  ports whose `asyncio.start_server` supports `ssl`.
 - Works on MicroPython and CPython (unix port) for tests and Linux gateways.
 - Security: default off; `companion.admin` gates `RUN_CLI_COMMAND`; never
-  expose a raw REPL over TCP. `GET_CHANNEL` returns secrets as the MeshCore
-  protocol requires, so treat the endpoint as trusted-LAN until TLS/auth lands.
+  expose a raw REPL over TCP. Without TLS + `allow_secrets=false` the endpoint
+  returns channel secrets as the MeshCore protocol requires, so treat it as
+  trusted-LAN only until TLS is enabled.
 
 ## BLE transport
 
@@ -131,7 +144,8 @@ service over MicroPython `ubluetooth`:
 - BLE byte transport via `ubluetooth`, optional USB serial.
 - Login/anonymous-request, telemetry/status, trace-response and control-data
   companion commands.
-- TLS/auth, per-session ACLs, connection limits and slow-client backpressure.
+- Hardware validation of TLS on MCU ports (MicroPython `ssl`/mbedtls server
+  support varies) and token-based auth if needed beyond TLS.
 - C-side subscription masks so sessions only receive events they care about.
 - Flash persistence for snapshots (LittleFS auto-save).
 

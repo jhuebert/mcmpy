@@ -13,8 +13,9 @@ and standard APIs (`machine`, `asyncio`, `network`, `ubluetooth`, sensors, ...).
 > state snapshots, app supervisor with safe mode, Ed25519/X25519/AES protocol
 > crypto + encrypted messaging/adverts, atomic snapshot auto-save, C-side
 > event subscriptions, and the MeshCore companion binary protocol over TCP,
-> in-memory and BLE transports work today. Hardware board images, on-air
-> validation, TLS/auth and OTA are next (see [docs/roadmap.md](docs/roadmap.md)).
+> in-memory and BLE transports, optional TLS, per-session ACLs and client
+> limits work today. Hardware board images, on-air validation and OTA are next
+> (see [docs/roadmap.md](docs/roadmap.md)).
 
 ## Why this split
 

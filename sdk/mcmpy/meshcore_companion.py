@@ -167,6 +167,63 @@ def _create_task(coro):
         return asyncio.ensure_future(coro)
 
 
+class SessionACL:
+    """Per-session access control for the companion protocol.
+
+    ``admin`` enables the CLI extension. ``read_only`` denies every mutating
+    command (including sends). ``allow_secrets`` controls whether GET_CHANNEL
+    returns real channel secrets or zeroed placeholders.
+    """
+
+    __slots__ = (
+        "admin",
+        "read_only",
+        "allow_secrets",
+        "allow_writes",
+        "allow_contacts_write",
+        "allow_channels_write",
+        "allow_radio_write",
+        "allow_send",
+        "allow_config",
+        "allow_cli",
+    )
+
+    def __init__(
+        self,
+        admin=False,
+        read_only=False,
+        allow_secrets=True,
+        allow_writes=True,
+        allow_contacts_write=None,
+        allow_channels_write=None,
+        allow_radio_write=None,
+        allow_send=None,
+        allow_config=None,
+        allow_cli=None,
+    ):
+        self.admin = bool(admin)
+        self.read_only = bool(read_only)
+        self.allow_secrets = bool(allow_secrets)
+        writes = bool(allow_writes) and not self.read_only
+        self.allow_writes = writes
+        self.allow_contacts_write = writes if allow_contacts_write is None else (bool(allow_contacts_write) and writes)
+        self.allow_channels_write = writes if allow_channels_write is None else (bool(allow_channels_write) and writes)
+        self.allow_radio_write = writes if allow_radio_write is None else (bool(allow_radio_write) and writes)
+        self.allow_send = writes if allow_send is None else (bool(allow_send) and writes)
+        self.allow_config = writes if allow_config is None else (bool(allow_config) and writes)
+        cli = self.admin and not self.read_only
+        self.allow_cli = cli if allow_cli is None else (bool(allow_cli) and cli)
+
+
+def create_tls_context(cert_path, key_path):
+    """Build a server-side TLS context from PEM cert/key files."""
+    import ssl
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert_path, key_path)
+    return ctx
+
+
 class StreamByteTransport:
     def __init__(self, reader, writer):
         self.reader = reader
@@ -224,10 +281,13 @@ class MemoryByteTransport:
 
 
 class MeshCoreCompanionSession:
-    def __init__(self, runtime, transport, admin=False, max_queue=64):
+    def __init__(self, runtime, transport, admin=False, max_queue=64, acl=None, idle_timeout=None):
         self.runtime = runtime
         self.transport = transport
-        self.admin = admin
+        self.acl = acl if acl is not None else SessionACL(admin=admin)
+        self.admin = self.acl.admin
+        self.idle_timeout = idle_timeout
+        self.timed_out = False
         self.max_queue = max_queue
         self._outbox = []
         self._closing = False
@@ -241,10 +301,15 @@ class MeshCoreCompanionSession:
     # -- output -----------------------------------------------------------
 
     def _enqueue(self, payload, drop_oldest=False):
-        if drop_oldest and len(self._outbox) >= self.max_queue:
-            self._outbox.pop(0)
+        if self.max_queue and len(self._outbox) >= self.max_queue:
+            if drop_oldest:
+                self._outbox.pop(0)
+            else:
+                self.dropped_frames += 1
+                return False
             self.dropped_frames += 1
         self._outbox.append(payload)
+        return True
 
     async def _writer_loop(self):
         while not self._closing:
@@ -307,6 +372,21 @@ class MeshCoreCompanionSession:
     @staticmethod
     def _err(code=ERR_CODE_ILLEGAL_ARG):
         return bytes((RESP_CODE_ERR, code & 0xFF))
+
+    def _deny(self):
+        return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+
+    async def _read_exact(self, n):
+        if not self.idle_timeout or asyncio is None:
+            return await self.transport.read_exact(n)
+        wait_for = getattr(asyncio, "wait_for", None)
+        if wait_for is None:
+            return await self.transport.read_exact(n)
+        try:
+            return await wait_for(self.transport.read_exact(n), self.idle_timeout)
+        except Exception:
+            self.timed_out = True
+            return None
 
     def _self_info_frame(self):
         rt = self.runtime
@@ -434,6 +514,8 @@ class MeshCoreCompanionSession:
         return [bytes((RESP_CODE_CURR_TIME,)) + struct.pack("<I", self._device_time())]
 
     def _cmd_6(self, data):  # SET_DEVICE_TIME
+        if not self.acl.allow_config:
+            return self._deny()
         if len(data) < 4:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         secs = struct.unpack("<I", data[:4])[0]
@@ -443,10 +525,14 @@ class MeshCoreCompanionSession:
         return [self._ok()]
 
     def _cmd_8(self, data):  # SET_ADVERT_NAME
+        if not self.acl.allow_config:
+            return self._deny()
         self.runtime.set_name(_decode_str(data))
         return [self._ok()]
 
     def _cmd_9(self, data):  # ADD_UPDATE_CONTACT
+        if not self.acl.allow_contacts_write:
+            return self._deny()
         if len(data) < 36:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         pubkey = bytes(data[0:32])
@@ -551,6 +637,8 @@ class MeshCoreCompanionSession:
         return head + text[:room]
 
     def _cmd_11(self, data):  # SET_RADIO_PARAMS
+        if not self.acl.allow_radio_write:
+            return self._deny()
         if len(data) < 10:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         freq_khz, bw, sf, cr = struct.unpack("<IIBB", data[:10])
@@ -558,6 +646,8 @@ class MeshCoreCompanionSession:
         return [self._ok() if ok else self._err(ERR_CODE_ILLEGAL_ARG)]
 
     def _cmd_12(self, data):  # SET_RADIO_TX_POWER
+        if not self.acl.allow_radio_write:
+            return self._deny()
         if len(data) < 1:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         power = _signed_byte(data[0])
@@ -565,6 +655,8 @@ class MeshCoreCompanionSession:
         return [self._ok() if ok else self._err(ERR_CODE_ILLEGAL_ARG)]
 
     def _cmd_14(self, data):  # SET_ADVERT_LATLON
+        if not self.acl.allow_config:
+            return self._deny()
         if len(data) < 8:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         lat, lon = struct.unpack("<ii", data[:8])
@@ -572,6 +664,8 @@ class MeshCoreCompanionSession:
         return [self._ok()]
 
     def _cmd_15(self, data):  # REMOVE_CONTACT
+        if not self.acl.allow_contacts_write:
+            return self._deny()
         if len(data) < 32:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         ok = self.runtime.remove_contact(bytes(data[:32]))
@@ -604,19 +698,26 @@ class MeshCoreCompanionSession:
         return [self._contact_frame(c)] if c is not None else [self._err(ERR_CODE_NOT_FOUND)]
 
     def _cmd_31(self, data):  # GET_CHANNEL
+        def _secret_for(name, secret):
+            if not self.acl.allow_secrets:
+                return b""
+            return secret
+
         if len(data) == 0:
             frames = []
             for idx in range(MAX_CHANNELS):
                 name, secret = self._channel_info(idx)
-                frames.append(self._channel_frame(idx, name, secret))
+                frames.append(self._channel_frame(idx, name, _secret_for(name, secret)))
             return frames
         idx = data[0]
         if idx >= MAX_CHANNELS:
             return [self._err(ERR_CODE_NOT_FOUND)]
         name, secret = self._channel_info(idx)
-        return [self._channel_frame(idx, name, secret)]
+        return [self._channel_frame(idx, name, _secret_for(name, secret))]
 
     def _cmd_32(self, data):  # SET_CHANNEL
+        if not self.acl.allow_channels_write:
+            return self._deny()
         if len(data) < 34:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         idx = data[0]
@@ -648,6 +749,8 @@ class MeshCoreCompanionSession:
         return [bytes((RESP_CODE_CUSTOM_VARS,)) + text.encode("utf-8", "replace")]
 
     def _cmd_41(self, data):  # SET_CUSTOM_VAR
+        if not self.acl.allow_config:
+            return self._deny()
         text = _decode_str(data)
         sep = text.find(":")
         if sep < 1:
@@ -701,6 +804,8 @@ class MeshCoreCompanionSession:
         return [self._err(ERR_CODE_ILLEGAL_ARG)]
 
     def _cmd_2(self, data):  # SEND_TXT_MSG
+        if not self.acl.allow_send:
+            return self._deny()
         if len(data) < 12:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         txt_type = data[0]
@@ -729,6 +834,8 @@ class MeshCoreCompanionSession:
         ]
 
     def _cmd_3(self, data):  # SEND_CHANNEL_TXT_MSG
+        if not self.acl.allow_send:
+            return self._deny()
         if len(data) < 6:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         txt_type = data[0]
@@ -746,6 +853,8 @@ class MeshCoreCompanionSession:
         return [self._ok() if result.success else self._err(ERR_CODE_TABLE_FULL)]
 
     def _cmd_7(self, data):  # SEND_SELF_ADVERT
+        if not self.acl.allow_send:
+            return self._deny()
         flood = len(data) >= 1 and data[0] == 1
         try:
             result = self.runtime.messaging.send_advert(flood=flood)
@@ -754,6 +863,8 @@ class MeshCoreCompanionSession:
         return [self._ok() if result.success else self._err(ERR_CODE_TABLE_FULL)]
 
     def _cmd_13(self, data):  # RESET_PATH
+        if not self.acl.allow_contacts_write:
+            return self._deny()
         if len(data) < 32:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         pubkey = bytes(data[:32])
@@ -764,6 +875,8 @@ class MeshCoreCompanionSession:
         return [self._ok() if ok else self._err(ERR_CODE_NOT_FOUND)]
 
     def _cmd_25(self, data):  # SEND_RAW_DATA
+        if not self.acl.allow_send:
+            return self._deny()
         if len(data) < 6:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         path_len_enc = data[0]
@@ -786,6 +899,8 @@ class MeshCoreCompanionSession:
         return [self._ok() if rc == 0 else self._err(ERR_CODE_TABLE_FULL)]
 
     def _cmd_36(self, data):  # SEND_TRACE_PATH
+        if not self.acl.allow_send:
+            return self._deny()
         if len(data) < 9:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         tag, auth_code = struct.unpack_from("<II", data, 0)
@@ -807,6 +922,8 @@ class MeshCoreCompanionSession:
         ]
 
     def _cmd_50(self, data):  # SEND_BINARY_REQ
+        if not self.acl.allow_send:
+            return self._deny()
         if len(data) < 33:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         pubkey = bytes(data[:32])
@@ -823,6 +940,8 @@ class MeshCoreCompanionSession:
         ]
 
     def _cmd_62(self, data):  # SEND_CHANNEL_DATA
+        if not self.acl.allow_send:
+            return self._deny()
         if len(data) < 4:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         channel_idx = data[0]
@@ -859,6 +978,8 @@ class MeshCoreCompanionSession:
         return [self._ok() if result.success else self._err(ERR_CODE_TABLE_FULL)]
 
     def _cmd_65(self, data):  # SEND_RAW_PACKET (meshcore_py extension)
+        if not self.acl.allow_send:
+            return self._deny()
         if len(data) < 2:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         priority = data[0]
@@ -867,8 +988,8 @@ class MeshCoreCompanionSession:
         return [self._ok() if rc == 0 else self._err(ERR_CODE_TABLE_FULL)]
 
     def _cmd_66(self, data):  # RUN_CLI_COMMAND (meshcore_py extension)
-        if not self.admin:
-            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        if not self.acl.allow_cli:
+            return self._deny()
         line = _decode_str(data)
         out = self.runtime.run_command(line, admin=self.admin)
         if isinstance(out, str):
@@ -883,18 +1004,18 @@ class MeshCoreCompanionSession:
         self._writer_task = _create_task(self._writer_loop())
         try:
             while True:
-                prefix = await self.transport.read_exact(1)
+                prefix = await self._read_exact(1)
                 if prefix is None:
                     break
                 if prefix[0] != FRAME_INBOUND_PREFIX:
                     continue  # discard junk until frame start
-                len_bytes = await self.transport.read_exact(2)
+                len_bytes = await self._read_exact(2)
                 if len_bytes is None:
                     break
                 length = struct.unpack("<H", len_bytes)[0]
                 if length > MAX_FRAME_SIZE:
                     break
-                payload = await self.transport.read_exact(length)
+                payload = await self._read_exact(length)
                 if payload is None:
                     break
                 for frame in self.handle_payload(payload):
@@ -914,12 +1035,71 @@ class MeshCoreCompanionSession:
                 pass
 
 
-async def start_meshcore_tcp_server(runtime, host="0.0.0.0", port=5000, admin=False, on_session=None):
-    """Start a MeshCore companion frame-protocol TCP endpoint."""
+class CompanionTcpServer:
+    """Wrapper around an asyncio server with session limits/accounting."""
+
+    def __init__(self, server, max_clients=4):
+        self._server = server
+        self.max_clients = max_clients
+        self.sessions = []
+        self.rejected = 0
+        self._closed = False
+
+    @property
+    def sockets(self):
+        return self._server.sockets
+
+    def active_count(self):
+        return len(self.sessions)
+
+    def close(self):
+        self._closed = True
+        return self._server.close()
+
+    async def wait_closed(self):
+        return await self._server.wait_closed()
+
+    def __getattr__(self, name):
+        return getattr(self._server, name)
+
+
+async def start_meshcore_tcp_server(
+    runtime,
+    host="0.0.0.0",
+    port=5000,
+    admin=False,
+    on_session=None,
+    max_clients=4,
+    idle_timeout=None,
+    acl=None,
+    ssl=None,
+):
+    """Start a MeshCore companion frame-protocol TCP endpoint.
+
+    ``max_clients <= 0`` means unlimited. Connections beyond the limit are
+    closed immediately and counted in ``server.rejected``. ``acl`` sets the
+    default SessionACL (derived from ``admin`` if omitted); ``ssl`` is an
+    optional TLS server context passed to ``asyncio.start_server``.
+    """
+    wrapper = None
 
     async def _client(reader, writer):
+        if wrapper.max_clients > 0 and len(wrapper.sessions) >= wrapper.max_clients:
+            wrapper.rejected += 1
+            try:
+                writer.close()
+            except Exception:
+                pass
+            return
         transport = StreamByteTransport(reader, writer)
-        session = MeshCoreCompanionSession(runtime, transport, admin=admin)
+        session = MeshCoreCompanionSession(
+            runtime,
+            transport,
+            admin=admin,
+            acl=acl,
+            idle_timeout=idle_timeout,
+        )
+        wrapper.sessions.append(session)
         if on_session is not None:
             try:
                 on_session(session)
@@ -932,5 +1112,20 @@ async def start_meshcore_tcp_server(runtime, host="0.0.0.0", port=5000, admin=Fa
                 transport.close()
             except Exception:
                 pass
+        finally:
+            try:
+                wrapper.sessions.remove(session)
+            except ValueError:
+                pass
 
-    return await asyncio.start_server(_client, host, port)
+    kwargs = {}
+    if ssl is not None:
+        kwargs["ssl"] = ssl
+    try:
+        server = await asyncio.start_server(_client, host, port, **kwargs)
+    except TypeError:
+        if ssl is not None:
+            raise RuntimeError("TLS is not supported by this asyncio implementation")
+        server = await asyncio.start_server(_client, host, port)
+    wrapper = CompanionTcpServer(server, max_clients=max_clients)
+    return wrapper

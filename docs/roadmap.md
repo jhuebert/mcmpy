@@ -55,6 +55,9 @@ Remaining:
 - Standard MicroPython REPL integration: USB REPL always; stock WebREPL on
   connected image (off by default); app runtime in a background thread where
   `_thread` is available, otherwise maintenance-mode REPL.
+- Companion TLS, per-session ACLs (read-only, secret masking, fine-grained
+  write flags), max-client limits, idle timeout and bounded outbound queues —
+  **done** (hardware TLS validation on MCU ports remains).
 
 ## v0.3 — BLE companion, low power, more targets
 

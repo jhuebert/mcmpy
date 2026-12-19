@@ -8,9 +8,11 @@ from mcmpy.meshcore_companion import (
     CMD_GET_CHANNEL,
     CMD_GET_CONTACTS,
     CMD_RUN_CLI_COMMAND,
+    CMD_SET_ADVERT_NAME,
     CMD_SET_CHANNEL,
     MeshCoreCompanionSession,
     MemoryByteTransport,
+    SessionACL,
     start_meshcore_tcp_server,
 )
 
@@ -91,6 +93,17 @@ async def test_tcp():
     await server.wait_closed()
 
 
+def test_acl():
+    acl = SessionACL(read_only=True, allow_secrets=False)
+    s = MeshCoreCompanionSession(rt, None, acl=acl)
+    f = s.handle_payload(bytes((CMD_SET_ADVERT_NAME,)) + b"nope")[0]
+    assert f[0] == 1 and f[1] == 1, f
+    f = s.handle_payload(bytes((CMD_GET_CHANNEL, 1)))[0]
+    assert f[0] == 18 and f[34:50] == b"\x00" * 16, f
+    assert rt.name == "mpy-mc"
+
+
 asyncio.run(test_memory())
 asyncio.run(test_tcp())
+test_acl()
 print("MicroPython MeshCore companion smoke test: OK")
