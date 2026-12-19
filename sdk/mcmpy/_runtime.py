@@ -290,6 +290,20 @@ class Runtime:
                 self._invoke(fn)
         return fn
 
+    def remove_handler(self, fn, event=None):
+        """Remove observer handler(s) registered for ``fn`` (optionally event)."""
+        removed = False
+        kept = []
+        for entry in self._handlers:
+            if entry[1] is fn and (event is None or entry[0] == event):
+                removed = True
+                continue
+            kept.append(entry)
+        if removed:
+            self._handlers = kept
+            self._sync_event_mask()
+        return removed
+
     def gate(self, event="rx", fn=None, types=None, channel=None, budget_ms=2):
         if callable(event) and fn is None:
             fn = event

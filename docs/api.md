@@ -347,6 +347,22 @@ Commands: `hello`, `ping`, `stats`, `config.*`, `command`, contacts/channels,
 - `apps/webrepl.py` — opt-in WebREPL app (`webrepl.enabled` false,
   `webrepl.password`, `webrepl.port`).
 
+## Mesh-native bundle distribution
+
+`mcmpy.distribution` transfers signed `.mcb` bundles over RAW_CUSTOM mesh
+packets with a stop-and-wait chunk protocol (START/CHUNK/ACK/DONE/ABORT,
+26-byte header + up to 158-byte payload; default 128-byte chunks):
+
+- `BundleReceiver(runtime, apps_dir, allowed_signers, supervisor=None, ...)` —
+  registers a RAW_CUSTOM RX handler, reassembles bounded transfers, verifies
+  digest + Ed25519 signer + paths via `install_bundle`, reloads through the
+  supervisor and caches recent results for lost-DONE retries.
+- `await distribute_bundle(runtime, bundle_bytes, chunk_size=128,
+  timeout_ms=5000, retries=3)` — sends START/chunks over the mesh and returns
+  `{"success", "status", "name", "version", "error", "chunks", "retransmits"}`.
+- `pack_frame(...)` / `parse_frame(data)` for custom tooling/tests.
+- `Runtime.remove_handler(fn, event=None)` removes observer handlers at runtime.
+
 ## Image build tooling
 
 `tools/build_image.sh <profile|unix> [--image kernel|connected] [--output PATH]`

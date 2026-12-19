@@ -93,7 +93,11 @@ Remaining:
 
 ## v0.4 — ecosystem
 
-- Mesh-native app distribution from a management node; fleet management.
+- Mesh-native app distribution from a management node; fleet management —
+  signed bundle distribution over RAW_CUSTOM with chunked stop-and-wait
+  transfer, receiver verification/install/rollback and retry caching is
+  **done** (`mcmpy.distribution`, tested over VirtualMesh); fleet-wide status
+  aggregation remains.
 - Browser/wasm simulator and shared virtual-mesh scenarios.
 - Multi-companion base station, TLS, per-session ACLs.
 - Optional second *physical* radio support behind an independent radio handle

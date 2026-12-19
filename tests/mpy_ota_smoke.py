@@ -3,6 +3,7 @@ import os
 import mcmpy as mesh
 from mcmpy._backend import ed25519_public
 from mcmpy.bundle import create_bundle, verify_bundle
+from mcmpy.distribution import TYPE_START, pack_frame, parse_frame
 from mcmpy.supervisor import Supervisor
 
 BASE = "/tmp/opencode/mpy-ota-smoke"
@@ -95,6 +96,11 @@ try:
     raise AssertionError("tampered bundle accepted")
 except ValueError:
     pass
+
+frame = pack_frame(TYPE_START, 5, 0, 2, 100, b"12345678", 9, b"\x01\x02")
+parsed = parse_frame(frame)
+assert parsed["type"] == TYPE_START and parsed["xfer_id"] == 5
+assert parsed["payload"] == b"\x01\x02" and parsed["total_len"] == 100
 
 rmtree(BASE)
 print("MicroPython OTA bundle smoke test: OK")
