@@ -151,7 +151,8 @@ Key methods:
 - `contacts()`, `contact_find(prefix)`, `add_contact(pubkey, name, type=0, flags=0, last_seen=None, out_path=None, out_path_len=None, latitude=None, longitude=None, last_advert=None)`, `set_contact_meta(pubkey, ...)`, `remove_contact(prefix)` — `Contact` handles now include `out_path`, `out_path_len` (0xFF unknown, else encoded path length), `latitude`/`longitude` (microdegrees) and `last_advert`.
 - `channels()`, `channel(name)`, `add_channel(name, psk=None, hash=None)`, `remove_channel(name)`,
   `channel_at(idx)` → `(name, hash, psk)` or `None`, `set_channel_at(idx, name, psk)`
-- `set_name(name)`, `set_radio_params(freq_khz, bw_hz, sf, cr)`, `set_tx_power(dbm)`
+- `set_name(name)`, `set_radio_params(freq_khz, bw_hz, sf, cr)`, `set_tx_power(dbm)`,
+  `set_rx_duty_cycle(rx_ms, sleep_ms)` (SX1262 low-power RX duty cycle; 0,0 = continuous)
 - `kv_set(key, value)`, `kv_get(key)`, `kv_del(key)`, `kv_list()`
 - `stats()` (dict of kernel counters), `reset_stats()`
 - `hooks()`, `errors()`
@@ -321,5 +322,6 @@ commands.
 
 `_mcmpy` radio functions (after `radio_init`):
 `radio_status()`, `radio_set_frequency(hz)`, `radio_set_modem(bw_hz, sf, cr)`,
-`radio_set_tx_power(dbm)`, `radio_sleep(warm_start=True)`, `radio_standby()`,
-`radio_deinit()`. `_mcmpy.tick(now_ms)` polls the radio loop automatically.
+`radio_set_tx_power(dbm)`, `radio_set_rx_duty_cycle(rx_ms, sleep_ms)`,
+`radio_sleep(warm_start=True)`, `radio_standby()`, `radio_deinit()`.
+`_mcmpy.tick(now_ms)` polls the radio loop automatically.

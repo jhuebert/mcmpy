@@ -92,6 +92,22 @@ fake SPI/Pin objects and a simulated SX1262: init sequence, RX -> kernel
 forwarding -> TX, TX-done -> RX, local send, CRC error ignore, runtime modem/
 frequency/power changes and deinit.
 
+## Low-power RX duty cycle
+
+`mcmpy_sx1262_set_rx_duty_cycle(dev, rx_ms, sleep_ms)` issues SX1262
+`SetRxDutyCycle` (opcode 0x94) with 15.625 µs tick units (clamped to 24 bits):
+the radio receives for `rx_ms`, sleeps for `sleep_ms`, and repeats. Passing
+`(0, 0)` restores continuous RX. The driver remembers the duty-cycle config so
+frequency/modem changes, `RX_DONE`/timeout handling, and TX completion all
+re-enter the duty cycle via `mcmpy_sx1262_resume_rx()` instead of continuous
+RX.
+
+From MicroPython: `_mcmpy.radio_set_rx_duty_cycle(rx_ms, sleep_ms)` or
+`mesh.set_rx_duty_cycle(rx_ms, sleep_ms)` / `rt.set_rx_duty_cycle(...)`.
+Tested against the simulated SX1262 in `tests/c/test_sx1262.c`,
+`tests/c/test_radio_loop.c` and `tests/mpy_radio_smoke.py`; wake-on-radio /
+GPIO interrupt wake from deep sleep remains future work.
+
 ## Building images
 
 Board profiles map to MicroPython board directories under

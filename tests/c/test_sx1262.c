@@ -463,10 +463,77 @@ static void test_config_and_errors(void) {
     CHECK(mcmpy_sx1262_init(&dev, &hal, &bad) == MCMPY_RADIO_ERR_ARG);
 }
 
+
+static void test_rx_duty_cycle(void) {
+    fake_t f;
+    mcmpy_sx1262_t dev;
+    mcmpy_radio_hal_t hal;
+    mcmpy_sx1262_config_t cfg;
+    setup(&f, &dev, &hal, &cfg, 1);
+    CHECK(mcmpy_sx1262_init(&dev, &hal, &cfg) == MCMPY_RADIO_OK);
+    CHECK(dev.rx_duty_rx_ms == 0 && dev.rx_duty_sleep_ms == 0);
+
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 500, 4500) == MCMPY_RADIO_OK);
+    CHECK(dev.rx_active == 1 && dev.rx_duty_rx_ms == 500 && dev.rx_duty_sleep_ms == 4500);
+    uint8_t duty[6] = {0x00, 0x7D, 0x00, 0x04, 0x65, 0x00};
+    CHECK(cmd_matches(&f, 0x94, duty, 6));
+    CHECK(find_cmd(&f, 0x82, 0) < 0);
+    CHECK(f.antenna_last == 0);
+
+    /* Changing modem params re-enters the duty cycle, not continuous RX. */
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_set_modem(&dev, 125000, 9, 6) == MCMPY_RADIO_OK);
+    CHECK(find_cmd(&f, 0x94, 0) >= 0);
+    CHECK(find_cmd(&f, 0x82, 0) < 0);
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_set_frequency(&dev, 915000000) == MCMPY_RADIO_OK);
+    CHECK(find_cmd(&f, 0x94, 0) >= 0);
+    CHECK(find_cmd(&f, 0x82, 0) < 0);
+
+    /* RX_DONE clears rx_active; resume_rx re-arms the duty cycle. */
+    f.irq = MCMPY_IRQ_RX_DONE;
+    CHECK(mcmpy_sx1262_poll_irq(&dev) == MCMPY_IRQ_RX_DONE);
+    CHECK(dev.rx_active == 0);
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_resume_rx(&dev) == MCMPY_RADIO_OK);
+    CHECK(find_cmd(&f, 0x94, 0) >= 0 && dev.rx_active == 1);
+
+    /* TX then resume keeps the duty cycle. */
+    uint8_t data[3] = {1, 2, 3};
+    CHECK(mcmpy_sx1262_start_tx(&dev, data, sizeof(data)) == MCMPY_RADIO_OK);
+    CHECK(dev.rx_active == 0);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    CHECK(mcmpy_sx1262_poll_irq(&dev) == MCMPY_IRQ_TX_DONE);
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_resume_rx(&dev) == MCMPY_RADIO_OK);
+    CHECK(find_cmd(&f, 0x94, 0) >= 0);
+
+    /* Clamping very long periods to 24-bit ticks. */
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 1000000, 1000000) == MCMPY_RADIO_OK);
+    uint8_t max_duty[6] = {0xFF, 0xFF, 0xC0, 0xFF, 0xFF, 0xC0};
+    CHECK(cmd_matches(&f, 0x94, max_duty, 6));
+    CHECK(dev.rx_duty_rx_ms == 0x3FFFF && dev.rx_duty_sleep_ms == 0x3FFFF);
+
+    /* Continuous RX clears the duty cycle config; invalid pairs rejected. */
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 0, 0) == MCMPY_RADIO_OK);
+    CHECK(find_cmd(&f, 0x82, 0) >= 0);
+    CHECK(dev.rx_duty_rx_ms == 0 && dev.rx_duty_sleep_ms == 0);
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_resume_rx(&dev) == MCMPY_RADIO_OK);
+    CHECK(find_cmd(&f, 0x82, 0) >= 0);
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 0, 100) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 100, 0) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(NULL, 1, 1) == MCMPY_RADIO_ERR_ARG);
+}
+
 int main(void) {
     test_init_sequence();
     test_tx_rx();
     test_config_and_errors();
+    test_rx_duty_cycle();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

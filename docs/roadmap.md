@@ -69,7 +69,9 @@ Remaining:
 - BLE companion transport via `ubluetooth` (MeshCore companion service / NUS)
   on ESP32 and nRF52840 — **implemented and tested with fake BLE**; hardware
   validation + pairing/PIN still needed.
-- Low-power RX duty cycle / wake-on-radio where the port supports it.
+- Low-power RX duty cycle / wake-on-radio where the port supports it — SX1262
+  SetRxDutyCycle support is **done** (driver + loop re-arm + SDK API, tested
+  against simulated SPI); deep-sleep GPIO wake-on-radio remains.
 - C policy engine for common declarative filters (regex/prefix, rate limits,
   quiet hours, battery gate) configured through the SDK; Python gates remain
   for custom logic.

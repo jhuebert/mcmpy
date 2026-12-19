@@ -33,6 +33,7 @@ typedef struct {
     int resp_pos;
     int set_rx_count;
     int set_tx_count;
+    int duty_count;
     uint32_t millis;
 } fake_t;
 
@@ -68,6 +69,10 @@ static void xfer(void *ctx, const uint8_t *tx, uint8_t *rx, size_t len) {
             case 0x82: /* SetRx */
                 f->rx_active = 1;
                 f->set_rx_count++;
+                break;
+            case 0x94: /* SetRxDutyCycle */
+                f->rx_active = 1;
+                f->duty_count++;
                 break;
             case 0x83: /* SetTx */
                 f->rx_active = 0;
@@ -281,6 +286,40 @@ int main(void) {
     mcmpy_kernel_tick(k, 3100);
     CHECK(loop.tx_dropped == 2);
     CHECK(loop.tx_count == 4);
+
+    /* Drain the in-flight + queued frames from the burst test first. */
+    for (int i = 0; i < 5; i++) {
+        f.irq = MCMPY_IRQ_TX_DONE;
+        mcmpy_radio_loop_poll(&loop, 3500 + (uint32_t)i * 10);
+    }
+    CHECK(loop.tx_in_flight == 0 && loop.tx_count == 0);
+
+    /* Low-power RX duty cycle: loop re-arms via 0x94 after RX and TX. */
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&radio, 100, 900) == MCMPY_RADIO_OK);
+    CHECK(radio.rx_active == 1 && f.duty_count == 1);
+    int duty_before = f.duty_count;
+    fake_set_rx(&f, frame, (size_t)flen, -20, 80);
+    mcmpy_radio_loop_poll(&loop, 4000);
+    CHECK(loop.rx_frames >= 2);
+    CHECK(f.duty_count == duty_before + 1);
+    CHECK(f.rx_active == 1);
+    /* Local TX -> TX_DONE -> duty cycle re-armed. */
+    uint8_t payload3[2] = {0xAA, 0xBB};
+    CHECK(mcmpy_kernel_send_packet(k, 5000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload3, 2, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 5000);
+    mcmpy_radio_loop_poll(&loop, 5000);
+    CHECK(loop.tx_in_flight == 1 && f.rx_active == 0);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    duty_before = f.duty_count;
+    mcmpy_radio_loop_poll(&loop, 5010);
+    CHECK(loop.tx_in_flight == 0 && f.duty_count == duty_before + 1 && f.rx_active == 1);
+    /* Back to continuous RX. */
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&radio, 0, 0) == MCMPY_RADIO_OK);
+    int rx_before = f.set_rx_count;
+    f.irq = MCMPY_IRQ_RX_DONE;
+    fake_set_rx(&f, frame, (size_t)flen, -20, 80);
+    mcmpy_radio_loop_poll(&loop, 6000);
+    CHECK(f.set_rx_count == rx_before + 1);
 
     mcmpy_kernel_set_tx_cb(k, NULL, NULL);
     mcmpy_kernel_destroy(k);

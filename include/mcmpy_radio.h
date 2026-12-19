@@ -71,6 +71,8 @@ typedef struct {
     uint8_t rx_active;
     uint8_t initialized;
     uint8_t reserved;
+    uint32_t rx_duty_rx_ms;    /* 0 = continuous RX */
+    uint32_t rx_duty_sleep_ms;
 } mcmpy_sx1262_t;
 
 void mcmpy_sx1262_default_config(mcmpy_sx1262_config_t *cfg);
@@ -85,6 +87,11 @@ int mcmpy_sx1262_set_tx_power(mcmpy_sx1262_t *dev, int8_t dbm);
 
 /* timeout_ms == 0 means continuous RX (0xFFFFFF). */
 int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms);
+/* Low-power RX duty cycle: receive for rx_ms, sleep for sleep_ms, repeat.
+ * Passing 0 for both restores continuous RX. */
+int mcmpy_sx1262_set_rx_duty_cycle(mcmpy_sx1262_t *dev, uint32_t rx_ms, uint32_t sleep_ms);
+/* Re-enter the configured RX mode (duty cycle if set, else continuous). */
+int mcmpy_sx1262_resume_rx(mcmpy_sx1262_t *dev);
 int mcmpy_sx1262_start_tx(mcmpy_sx1262_t *dev, const uint8_t *data, size_t len);
 
 /* Read and clear pending IRQs; returns MCMPY_IRQ_* bits (0 if none). */

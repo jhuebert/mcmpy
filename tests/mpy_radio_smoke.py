@@ -16,6 +16,7 @@ class Bus:
         self.rx_active = 0
         self.set_rx_count = 0
         self.set_tx_count = 0
+        self.duty_count = 0
         self.tx_buf = bytearray()
         self.tx_len = 0
         self.tx_count = 0
@@ -63,6 +64,9 @@ class Bus:
             if op == 0x82:  # SetRx
                 self.rx_active = 1
                 self.set_rx_count += 1
+            elif op == 0x94:  # SetRxDutyCycle
+                self.rx_active = 1
+                self.duty_count += 1
             elif op == 0x83:  # SetTx
                 self.rx_active = 0
                 self.set_tx_count += 1
@@ -255,6 +259,13 @@ assert bus.freq_reg == ((915000000 << 25) // 32000000) & 0xFFFFFFFF
 assert _mcmpy.radio_set_modem(125000, 11, 8) == 0
 assert bus.mod_params == bytes((11, 4, 4, 1)), bus.mod_params
 assert _mcmpy.radio_set_tx_power(14) == 0
+
+# Low-power RX duty cycle.
+assert rt.set_rx_duty_cycle(100, 900)
+assert bus.duty_count == 1 and _mcmpy.radio_status()[1] == 1
+assert not rt.set_rx_duty_cycle(0, 100)
+assert rt.set_rx_duty_cycle(0, 0)
+assert _mcmpy.radio_status()[1] == 1
 
 _mcmpy.radio_deinit()
 assert _mcmpy.radio_status()[0] == 0

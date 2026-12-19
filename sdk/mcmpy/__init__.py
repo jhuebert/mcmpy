@@ -265,6 +265,11 @@ def set_tx_power(dbm):
     return get_runtime().set_tx_power(dbm)
 
 
+def set_rx_duty_cycle(rx_ms, sleep_ms):
+    """Configure low-power RX duty cycle (rx_ms > 0, sleep_ms > 0; 0,0 = continuous)."""
+    return get_runtime().set_rx_duty_cycle(rx_ms, sleep_ms)
+
+
 def set_position(latitude, longitude):
     """Set node position in decimal degrees (stored as microdegrees)."""
     rt = get_runtime()

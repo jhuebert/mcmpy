@@ -928,6 +928,12 @@ class Runtime:
         self.mark_dirty()
         return True
 
+    def set_rx_duty_cycle(self, rx_ms, sleep_ms):
+        """Configure SX1262 low-power RX duty cycle (0, 0 = continuous)."""
+        if rx_ms < 0 or sleep_ms < 0 or (rx_ms == 0) != (sleep_ms == 0):
+            return False
+        return bool(self.backend.set_rx_duty_cycle(int(rx_ms), int(sleep_ms)))
+
     def kv_set(self, key, value):
         if isinstance(value, str):
             value = value.encode()

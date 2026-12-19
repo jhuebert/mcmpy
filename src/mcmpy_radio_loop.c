@@ -28,7 +28,7 @@ int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, mcmpy_sx1262_t *radio, mcmpy
     loop->kernel = kernel;
     mcmpy_kernel_set_tx_cb(kernel, radio_loop_tx_cb, loop);
     if (!radio->rx_active) {
-        return mcmpy_sx1262_start_rx(radio, 0);
+        return mcmpy_sx1262_resume_rx(radio);
     }
     return 0;
 }
@@ -71,6 +71,6 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
         return;
     }
     if (!loop->tx_in_flight && !radio->rx_active) {
-        mcmpy_sx1262_start_rx(radio, 0);
+        mcmpy_sx1262_resume_rx(radio);
     }
 }

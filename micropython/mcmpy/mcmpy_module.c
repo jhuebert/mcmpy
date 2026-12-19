@@ -839,6 +839,17 @@ static mp_obj_t mpy_radio_set_tx_power(mp_obj_t dbm_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_radio_set_tx_power_obj, mpy_radio_set_tx_power);
 
+static mp_obj_t mpy_radio_set_rx_duty_cycle(mp_obj_t rx_obj, mp_obj_t sleep_obj) {
+    if (!g_radio_ready) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
+    }
+    g_hal_error = 0;
+    int rc = mcmpy_sx1262_set_rx_duty_cycle(&g_radio, (uint32_t)mp_obj_get_int(rx_obj),
+                                            (uint32_t)mp_obj_get_int(sleep_obj));
+    return mp_obj_new_int(rc);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mpy_radio_set_rx_duty_cycle_obj, mpy_radio_set_rx_duty_cycle);
+
 static mp_obj_t mpy_radio_sleep(mp_obj_t warm_obj) {
     if (!g_radio_ready) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
@@ -1100,6 +1111,7 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_radio_set_frequency), MP_ROM_PTR(&mpy_radio_set_frequency_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_set_modem), MP_ROM_PTR(&mpy_radio_set_modem_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_set_tx_power), MP_ROM_PTR(&mpy_radio_set_tx_power_obj) },
+    { MP_ROM_QSTR(MP_QSTR_radio_set_rx_duty_cycle), MP_ROM_PTR(&mpy_radio_set_rx_duty_cycle_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_sleep), MP_ROM_PTR(&mpy_radio_sleep_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_standby), MP_ROM_PTR(&mpy_radio_standby_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_name), MP_ROM_PTR(&mpy_set_name_obj) },
