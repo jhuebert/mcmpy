@@ -307,6 +307,25 @@ class CompanionSession:
                 if not self.admin:
                     return self._err(req_id, "admin required")
                 return self._ok(req_id, self.runtime.restore(_unhex(args["data"])))
+            if cmd == "apps.list":
+                sup = getattr(self.runtime, "supervisor", None)
+                if sup is None:
+                    return self._err(req_id, "supervisor not attached")
+                return self._ok(req_id, sup.status())
+            if cmd in ("apps.reload", "apps.enable", "apps.disable"):
+                if not self.admin:
+                    return self._err(req_id, "admin required")
+                sup = getattr(self.runtime, "supervisor", None)
+                if sup is None:
+                    return self._err(req_id, "supervisor not attached")
+                name = args.get("name")
+                if cmd == "apps.reload":
+                    result = sup.reload_app(name)
+                elif cmd == "apps.enable":
+                    result = sup.enable_app(name)
+                else:
+                    result = sup.disable_app(name)
+                return self._ok(req_id, result)
             return self._err(req_id, "unknown command %r" % (cmd,))
         except Exception as exc:
             return self._err(req_id, repr(exc))

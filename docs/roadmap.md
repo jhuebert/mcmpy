@@ -27,6 +27,9 @@ Done:
 - State snapshots: C save/load, SDK `snapshot()/restore()/save()/load()`.
 - Companion session layer + **TCP transport** + in-memory test transport with
   native JSON-lines protocol (`sdk/mcmpy/companion.py`, `apps/companion_tcp.py`).
+- App supervisor: `/apps` discovery, manifest/capability/channel validation,
+  unload/reload/enable/disable, safe mode + boot counter persistence, companion
+  `apps.*` commands (`sdk/mcmpy/supervisor.py`, `docs/apps.md`).
 
 Remaining:
 
@@ -41,8 +44,6 @@ Remaining:
 - Standard MicroPython REPL integration: USB REPL always; stock WebREPL on
   connected image (off by default); app runtime in a background thread where
   `_thread` is available, otherwise maintenance-mode REPL.
-- App supervisor: load apps from `/apps`, manifest validation, crash backoff,
-  safe mode (boot base repeater without user apps).
 
 ## v0.3 — BLE companion, low power, more targets
 

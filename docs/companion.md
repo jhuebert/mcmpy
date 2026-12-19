@@ -80,6 +80,8 @@ Event: `{"event": "packet", "kind": "rx"|"tx", "data": {...}}`
 | `reply` | packet hex, payload hex[, type, delay_ms] | rc |
 | `subscribe` | events: `["rx","tx"]` or `["packet"]` | subscriptions |
 | `snapshot` / `restore` | — / data hex | admin only |
+| `apps.list` | — | supervisor status and app records |
+| `apps.reload` / `apps.enable` / `apps.disable` | name | admin only |
 
 The TCP listener is disabled by default in `apps/companion_tcp.py`; set
 `companion.enabled`, `companion.host`, `companion.port` and `companion.admin`

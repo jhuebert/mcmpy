@@ -93,8 +93,13 @@ class Runtime:
         sf=8,
         cr=5,
         lib_path=None,
+        capabilities=None,
     ):
         self.name = name
+        if capabilities is None:
+            self.capabilities = set(("radio", "config", "commands", "timers"))
+        else:
+            self.capabilities = set(capabilities)
         if pubkey is None:
             pubkey = hashlib.sha256(name.encode()).digest()
         if len(pubkey) != 32:
@@ -118,6 +123,8 @@ class Runtime:
         self._errors = []
         self._tx_hook = None
         self._listeners = []
+        self._current_app = None
+        self._owned = {}
         self.backend.set_tx_callback(self._on_tx)
 
     def __enter__(self):
@@ -138,6 +145,62 @@ class Runtime:
 
     # -- registration -----------------------------------------------------
 
+    def _track(self, kind, obj):
+        if self._current_app is not None:
+            self._owned.setdefault(self._current_app, []).append((kind, obj))
+
+    def begin_app(self, name):
+        prev = self._current_app
+        self._current_app = name
+        return prev
+
+    def end_app(self, prev=None):
+        self._current_app = prev
+
+    def unload_app(self, name):
+        entries = self._owned.pop(name, [])
+        if not entries:
+            return 0
+        removed = 0
+        gates_changed = False
+        for kind, obj in entries:
+            if kind == "handler":
+                for i, h in enumerate(self._handlers):
+                    if h is obj:
+                        del self._handlers[i]
+                        removed += 1
+                        break
+            elif kind == "gate":
+                for i, g in enumerate(self._gates):
+                    if g is obj:
+                        del self._gates[i]
+                        gates_changed = True
+                        removed += 1
+                        break
+            elif kind == "timer_spec":
+                for i, spec in enumerate(self._timer_specs):
+                    if spec is obj:
+                        del self._timer_specs[i]
+                        removed += 1
+                        break
+                fn = obj[0]
+                for tid in list(self._timers.keys()):
+                    if self._timers[tid][0] is fn:
+                        self.backend.timer_cancel(tid)
+                        del self._timers[tid]
+                        removed += 1
+            elif kind == "command":
+                if obj in self._commands:
+                    del self._commands[obj]
+                    removed += 1
+            elif kind == "config":
+                if obj in self._configs:
+                    del self._configs[obj]
+                    removed += 1
+        if gates_changed:
+            self._sync_gate_callback()
+        return removed
+
     @staticmethod
     def _types(types):
         if types is None:
@@ -151,7 +214,9 @@ class Runtime:
             return lambda f: self.on(event, f, types, channel)
         if event not in ("rx", "tx", "boot"):
             raise ValueError("unknown event %r" % (event,))
-        self._handlers.append((event, fn, self._types(types), channel))
+        entry = (event, fn, self._types(types), channel)
+        self._handlers.append(entry)
+        self._track("handler", entry)
         if event == "boot" and self.started:
             with self:
                 self._invoke(fn)
@@ -165,7 +230,9 @@ class Runtime:
             return lambda f: self.gate(event, f, types, channel, budget_ms)
         if event != "rx":
             raise ValueError("gates only support the 'rx' event")
-        self._gates.append([fn, self._types(types), channel, budget_ms, True, 0])
+        entry = [fn, self._types(types), channel, budget_ms, True, 0]
+        self._gates.append(entry)
+        self._track("gate", entry)
         if self.started:
             self._sync_gate_callback()
         return fn
@@ -175,6 +242,7 @@ class Runtime:
             return lambda f: self.every(seconds, f)
         spec = (fn, seconds, True)
         self._timer_specs.append(spec)
+        self._track("timer_spec", spec)
         if self.started:
             self._register_timer(spec)
         return fn
@@ -184,6 +252,7 @@ class Runtime:
             return lambda f: self.after(seconds, f)
         spec = (fn, seconds, False)
         self._timer_specs.append(spec)
+        self._track("timer_spec", spec)
         if self.started:
             self._register_timer(spec)
         return fn
@@ -192,10 +261,12 @@ class Runtime:
         if fn is None:
             return lambda f: self.command(name, f, admin)
         self._commands[name] = (fn, admin)
+        self._track("command", name)
         return fn
 
     def register_config(self, config):
         self._configs[config.app] = config
+        self._track("config", config.app)
         config._attach(self)
         return config
 

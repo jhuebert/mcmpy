@@ -174,3 +174,13 @@ Subscribe events arrive as `{"event": "packet", "kind": "rx"|"tx", "data": {...}
 
 See [radio.md](radio.md) for the SX1262 HAL/driver/radio-loop API; it is not
 exposed to the MicroPython module yet (board-port glue is next).
+
+
+## Supervisor API
+
+`mcmpy.supervisor` provides `Supervisor(runtime, apps_dir="/apps", state_path=None,
+safe_mode=False, safe_mode_threshold=3, settle_seconds=10, auto_commands=True)`
+with `load_all()`, `discover()`, `reload_app(name)`, `enable_app(name)`,
+`disable_app(name)`, `unload_app(name)`, `mark_healthy()`, `clear_safe_mode()`
+and `status()`. See [apps.md](apps.md) for the manifest format, safe mode and
+commands.

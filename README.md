@@ -25,8 +25,10 @@ and standard APIs (`machine`, `asyncio`, `network`, `ubluetooth`, sensors, ...).
   without Python. Gates run synchronously with a hard time budget; events are
   delivered to async/sync handlers.
 - **Apps are just MicroPython.** One small `mcmpy` module exposes decorators,
-  core-owned objects, config schemas, timers and CLI commands. Everything else
-  is standard MicroPython.
+  core-owned objects, config schemas, timers and CLI commands. The supervisor
+  discovers `/apps/*/app.json`, validates manifests/capabilities/channels,
+  supports reload/enable/disable and enters safe mode after repeated failed
+  boots. Everything else is standard MicroPython.
 - **Not a blind clone.** MeshCore wire forwarding is compatible where it
   matters, but pieces that do not make sense in a scriptable MCU runtime can be
   changed or omitted (Radio2/time-sliced radio is deliberately out of v1).
@@ -113,7 +115,7 @@ src/                   portable C kernel (packet, SHA-256, dedup, forwarding, sc
 micropython/mcmpy/     _mcmpy MicroPython C module + build files
 micropython/manifest.py frozen SDK manifest
 sdk/mcmpy/             frozen Python SDK (decorators, runtime, config, simulator)
-apps/                  example apps (filter, bot, scheduler, MQTT/HA bridge)
+apps/                  example apps (filter, bot, scheduler, MQTT/HA bridge, companion)
 boards/                board profiles and image flavors
 tests/                 C kernel tests, CPython SDK/simulator tests, MicroPython smoke test
 docs/                  architecture, API, companion design, roadmap
@@ -141,6 +143,7 @@ security notes.
 
 - [Architecture](docs/architecture.md) — kernel/userspace split, ownership, timing, memory.
 - [API guide](docs/api.md) — decorators, handles, config, commands, snapshots, simulator.
+- [Apps and supervisor](docs/apps.md) — app layout, manifest, safe mode, reload/disable.
 - [Radio layer](docs/radio.md) — SX1262 HAL/driver/loop and board wiring.
 - [Companion services](docs/companion.md) — TCP/in-memory session, protocol, next BLE/MeshCore binary work.
 - [Roadmap](docs/roadmap.md) — phases from v0.1 to a hardware repeater runtime.
