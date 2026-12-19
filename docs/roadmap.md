@@ -18,7 +18,7 @@
 Explicitly **not** in v0.1: SX1262 hardware driver, crypto/signing, adverts,
 group-text encryption, companion transports, OTA, low-power modes, Radio2.
 
-## v0.2 — real radio + persistence + companion TCP (in progress)
+## v0.2 — real radio + persistence + companion TCP (done except hardware validation)
 
 Done:
 

@@ -7,7 +7,7 @@ frozen **MicroPython app layer**. The kernel owns the radio-facing hot path and
 all protocol state; users extend the repeater with ordinary MicroPython files
 and standard APIs (`machine`, `asyncio`, `network`, `ubluetooth`, sensors, ...).
 
-> Status: **v0.2 in progress**. The C kernel, frozen SDK, CPython virtual mesh,
+> Status: **v0.2 complete (hardware validation pending), v0.3/v0.4 features landing**. The C kernel, frozen SDK, CPython virtual mesh,
 > MicroPython unix-port build, SX1262 driver + kernel radio loop, MicroPython
 > radio glue + board profile loader (tested against a simulated SPI radio),
 > state snapshots, app supervisor with safe mode, Ed25519/X25519/AES protocol
@@ -23,7 +23,7 @@ and standard APIs (`machine`, `asyncio`, `network`, `ubluetooth`, sensors, ...).
 ## Why this split
 
 - **RAM/flash first.** Contacts, channels/PSKs, dedup, packet queues, timers and
-  config live in the C kernel (~20 KB static state). Python gets lightweight
+  config live in the C kernel (~24 KB static state). Python gets lightweight
   handles, not shadow copies. The SDK and supervisor are frozen bytecode; user
   apps are small `.mpy` files on LittleFS.
 - **Fast path stays fast.** The C kernel parses MeshCore wire frames, dedups,
