@@ -137,6 +137,7 @@ class Supervisor:
         settle_seconds=10,
         auto_commands=True,
         auto_save_seconds=30,
+        trusted_signers=None,
     ):
         self.runtime = runtime
         self.apps_dir = apps_dir
@@ -146,6 +147,11 @@ class Supervisor:
         self.settle_seconds = settle_seconds
         self.auto_save_seconds = auto_save_seconds
         self._autosave_scheduled = False
+        self.trusted_signers = []
+        if trusted_signers:
+            from .bundle import _normalize_signers
+
+            self.trusted_signers = _normalize_signers(trusted_signers)
         self.safe_mode = False
         self.healthy = False
         self.boot_count = 0
@@ -257,7 +263,7 @@ class Supervisor:
                 if len(parts) < 2 or parts[1] not in self.records:
                     return "error: usage: app info <name>"
                 return json.dumps(self.records[parts[1]].to_dict())
-            if action in ("enable", "disable", "reload"):
+            if action in ("enable", "disable", "reload", "rollback"):
                 if len(parts) < 2:
                     return "error: usage: app %s <name>" % action
                 name = parts[1]
@@ -265,8 +271,23 @@ class Supervisor:
                     return self.enable_app(name)
                 if action == "disable":
                     return self.disable_app(name)
+                if action == "rollback":
+                    return self.rollback_app(name)
                 return self.reload_app(name)
-            return "error: usage: app [list|info|enable|disable|reload] ..."
+            if action == "install":
+                if len(parts) < 2:
+                    return "error: usage: app install <bundle-path>"
+                try:
+                    with open(parts[1], "rb") as f:
+                        data = f.read()
+                except OSError as exc:
+                    return "error: %r" % (exc,)
+                try:
+                    res = self.install_bundle(data)
+                except Exception as exc:
+                    return "error: %r" % (exc,)
+                return "installed %s %s (%s)" % (res["name"], res["version"], res["status"])
+            return "error: usage: app [list|info|enable|disable|reload|rollback|install] ..."
 
         rt.command("supervisor", _cmd_supervisor)
         rt.command("app", _cmd_app)
@@ -481,6 +502,75 @@ class Supervisor:
             return "enabled %s" % name
         self._save_state()
         return "error: enable failed: %s" % (rec.error or "unknown")
+
+    def refresh_app(self, name):
+        """Discover/reload an app directory that was just installed or swapped."""
+        app_dir = _join(self.apps_dir, name)
+        rec = self.records.get(name)
+        if rec is None:
+            manifest = None
+            try:
+                manifest = self._read_manifest(app_dir, name)
+                name = manifest["name"]
+            except Exception as exc:
+                rec = AppRecord(name, app_dir, status="failed", error=repr(exc))
+                self.records[name] = rec
+                if name not in self._order:
+                    self._order.append(name)
+                return "error: %r" % (exc,)
+            rec = AppRecord(name, app_dir, manifest)
+            self.records[name] = rec
+            if name not in self._order:
+                self._order.append(name)
+        else:
+            try:
+                rec.manifest = self._read_manifest(app_dir, name)
+            except Exception as exc:
+                rec.status = "failed"
+                rec.error = repr(exc)
+                return "error: %r" % (exc,)
+        if self.safe_mode:
+            rec.status = "blocked"
+            rec.error = "safe mode"
+            return "error: safe mode active"
+        if not rec.manifest.get("enabled", True) or self.runtime.kv_get("app.%s.disabled" % name) == b"1":
+            rec.status = "disabled"
+            rec.error = None
+            return "disabled %s" % name
+        self.unload_app(name)
+        if self._load_manifest_app(name, app_dir, rec.manifest, rec):
+            return "reloaded %s" % name
+        return "error: reload failed: %s" % (rec.error or "unknown")
+
+    def install_bundle(self, data, allowed_signers=None, allow_unsigned=False):
+        from .bundle import install_bundle
+
+        signers = self.trusted_signers if allowed_signers is None else allowed_signers
+        if not signers and not allow_unsigned:
+            raise ValueError("no trusted signers configured")
+        return install_bundle(
+            self.runtime,
+            self.apps_dir,
+            data,
+            allowed_signers=signers,
+            allow_unsigned=allow_unsigned,
+            supervisor=self,
+        )
+
+    def rollback_app(self, name):
+        from .bundle import has_rollback, rollback_app
+
+        if name not in self.records and not has_rollback(self.apps_dir, name):
+            return "error: unknown app %r" % (name,)
+        try:
+            rollback_app(self.apps_dir, name)
+        except Exception as exc:
+            return "error: %r" % (exc,)
+        res = self.refresh_app(name)
+        if res.startswith("error:"):
+            return "rolled back %s (load failed: %s)" % (name, res[7:])
+        self._save_state()
+        return "rolled back %s" % name
 
     def status(self):
         return {

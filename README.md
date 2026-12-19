@@ -14,8 +14,9 @@ and standard APIs (`machine`, `asyncio`, `network`, `ubluetooth`, sensors, ...).
 > crypto + encrypted messaging/adverts, atomic snapshot auto-save, C-side
 > event subscriptions, and the MeshCore companion binary protocol over TCP,
 > in-memory and BLE transports, optional TLS, per-session ACLs and client
-> limits work today. Hardware board images, on-air validation and OTA are next
-> (see [docs/roadmap.md](docs/roadmap.md)).
+> limits, signed app bundles with rollback, and hardware image build scripts
+> (RP2040 kernel `.uf2` builds locally) work today. On-air validation and
+> base-firmware OTA are next (see [docs/roadmap.md](docs/roadmap.md)).
 
 ## Why this split
 
@@ -50,6 +51,10 @@ build/micropython tests/mpy_smoke.py
 
 # See a virtual 3-node mesh with the example apps
 python3 tools/sim_demo.py
+
+# Build a hardware image (RP2040 kernel .uf2; ESP32 needs ESP-IDF)
+tools/build_image.sh --list
+tools/build_image.sh waveshare_rp2040_lora
 ```
 
 `tools/build_mpy_unix.sh` clones MicroPython (and its submodules) into

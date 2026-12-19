@@ -4,3 +4,4 @@ __pycache__/
 *.mpy
 .DS_Store
 .idea/
+dist/

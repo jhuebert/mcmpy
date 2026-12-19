@@ -752,6 +752,90 @@ class MicroPythonBackend:
         return self._m.load_state(data)
 
 
+# -- stateless Ed25519 helpers (usable without creating a Runtime) ----------
+
+_STATELESS_LIB = None
+
+
+def _stateless_ctypes():
+    global _STATELESS_LIB
+    if _STATELESS_LIB is not None:
+        return _STATELESS_LIB
+    import ctypes
+
+    lib = ctypes.CDLL(_default_lib_path())
+    u8p = ctypes.POINTER(ctypes.c_uint8)
+    lib.mcmpy_crypto_ed25519_public.argtypes = [u8p, u8p]
+    lib.mcmpy_crypto_ed25519_public.restype = None
+    lib.mcmpy_crypto_ed25519_sign.argtypes = [u8p, u8p, u8p, ctypes.c_size_t, u8p]
+    lib.mcmpy_crypto_ed25519_sign.restype = None
+    lib.mcmpy_crypto_ed25519_verify.argtypes = [u8p, u8p, ctypes.c_size_t, u8p]
+    lib.mcmpy_crypto_ed25519_verify.restype = ctypes.c_int
+    lib.mcmpy_crypto_ed25519_keypair.argtypes = [u8p, u8p, u8p]
+    lib.mcmpy_crypto_ed25519_keypair.restype = None
+    _STATELESS_LIB = (ctypes, lib)
+    return _STATELESS_LIB
+
+
+def _u8(ctypes, data):
+    return (ctypes.c_uint8 * len(data)).from_buffer_copy(bytes(data)) if data else None
+
+
+def ed25519_public(seed):
+    seed = bytes(seed)
+    if len(seed) != 32:
+        raise ValueError("seed must be 32 bytes")
+    try:
+        import _mcmpy
+
+        return _mcmpy.crypto_ed25519_public(seed)
+    except ImportError:
+        ctypes, lib = _stateless_ctypes()
+        pub = (ctypes.c_uint8 * 32)()
+        priv = (ctypes.c_uint8 * 64)()
+        lib.mcmpy_crypto_ed25519_keypair(_u8(ctypes, seed), pub, priv)
+        return bytes(pub)
+
+
+def ed25519_sign(seed, msg):
+    seed = bytes(seed)
+    msg = bytes(msg)
+    if len(seed) != 32:
+        raise ValueError("seed must be 32 bytes")
+    try:
+        import _mcmpy
+
+        return _mcmpy.crypto_ed25519_sign(seed, msg)
+    except ImportError:
+        ctypes, lib = _stateless_ctypes()
+        pub = (ctypes.c_uint8 * 32)()
+        priv = (ctypes.c_uint8 * 64)()
+        sig = (ctypes.c_uint8 * 64)()
+        lib.mcmpy_crypto_ed25519_keypair(_u8(ctypes, seed), pub, priv)
+        lib.mcmpy_crypto_ed25519_sign(priv, pub, _u8(ctypes, msg), len(msg), sig)
+        return bytes(sig)
+
+
+def ed25519_verify(pubkey, msg, sig):
+    pubkey = bytes(pubkey)
+    sig = bytes(sig)
+    msg = bytes(msg)
+    if len(pubkey) != 32 or len(sig) != 64:
+        return False
+    try:
+        import _mcmpy
+
+        return bool(_mcmpy.crypto_verify(pubkey, msg, sig))
+    except ImportError:
+        ctypes, lib = _stateless_ctypes()
+        return (
+            lib.mcmpy_crypto_ed25519_verify(
+                _u8(ctypes, pubkey), _u8(ctypes, msg), len(msg), _u8(ctypes, sig)
+            )
+            == 1
+        )
+
+
 def make_backend(seed, name, freq_khz=869618, bw_hz=62500, sf=8, cr=5, lib_path=None, pubkey=None):
     try:
         import _mcmpy  # noqa: F401

@@ -260,6 +260,32 @@ Requests: `{"id": 1, "cmd": "...", "args": {...}}`; responses:
 Commands: `hello`, `ping`, `stats`, `config.*`, `command`, contacts/channels,
 `send`, `reply`, `subscribe`, admin `snapshot`/`restore` and `apps.*`.
 
+## Signed app bundles
+
+`mcmpy.bundle`:
+- `create_bundle(app_dir, manifest, seed=None, backend=None, sign_fn=None)` →
+  bytes (`.mcb` format `MCB1`; all-zero signature if unsigned).
+- `parse_bundle(data)` → `{"manifest", "files", "signature", "body"}` with
+  structural/path/digest validation.
+- `verify_bundle(data, allowed_signers=None, allow_unsigned=False)` → manifest,
+  files, signer, unsigned flag; raises `ValueError` on bad signature/digest.
+- `install_bundle(runtime, apps_dir, data, allowed_signers=None, allow_unsigned=False, supervisor=None)`
+  → stages, atomically swaps into `apps_dir/<name>`, keeps `.prev`, reloads.
+- `rollback_app(apps_dir, name)` / `has_rollback(apps_dir, name)`.
+
+`Supervisor(..., trusted_signers=[pubkey_hex_or_bytes], ...)` adds
+`install_bundle(data, allowed_signers=None, allow_unsigned=False)`,
+`rollback_app(name)`, `refresh_app(name)` and CLI `app install <path>` /
+`app rollback <name>`. Stateless crypto helpers live in `mcmpy._backend`:
+`ed25519_public(seed)`, `ed25519_sign(seed, msg)`, `ed25519_verify(pub, msg, sig)`.
+
+## Image build tooling
+
+`tools/build_image.sh <profile|unix> [--image kernel|connected] [--output PATH]`
+builds MicroPython images for board profiles (`--list` shows mappings);
+artifacts land in `dist/`. `tools/make_bundle.py make|verify` creates/verifies
+signed app bundles.
+
 ## Radio C API
 
 See [radio.md](radio.md) for the SX1262 HAL/driver/radio-loop API; it is not

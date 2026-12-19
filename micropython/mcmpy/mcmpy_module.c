@@ -14,6 +14,11 @@
 #include "mcmpy_radio.h"
 #include "mcmpy_radio_loop.h"
 
+#include "extmod/modmachine.h"
+#if MICROPY_PY_MACHINE_SPI || MICROPY_PY_MACHINE_SOFTSPI
+#define MCMPY_SPI_FASTPATH 1
+#endif
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -580,6 +585,28 @@ static void radio_hal_spi_xfer(void *ctx, const uint8_t *tx, uint8_t *rx, size_t
         g_hal_error = 1;
         return;
     }
+#ifdef MCMPY_SPI_FASTPATH
+    /* Native C fast path: call the machine.SPI protocol transfer directly
+     * (no Python calls/bytearray allocations per SPI transaction). */
+    if (mp_obj_is_obj(spi)) {
+        mp_obj_type_t *type = (mp_obj_type_t *)mp_obj_get_type(spi);
+        if (MP_OBJ_TYPE_HAS_SLOT(type, protocol)) {
+            const mp_machine_spi_p_t *proto =
+                (const mp_machine_spi_p_t *)MP_OBJ_TYPE_GET_SLOT(type, protocol);
+            if (proto != NULL && proto->transfer != NULL) {
+                nlr_buf_t fast_nlr;
+                if (nlr_push(&fast_nlr) == 0) {
+                    uint8_t *dest = rx ? rx : radio_zero_buf;
+                    proto->transfer((mp_obj_base_t *)MP_OBJ_TO_PTR(spi), len, tx, dest);
+                    nlr_pop();
+                } else {
+                    g_hal_error = 1;
+                }
+                return;
+            }
+        }
+    }
+#endif
     nlr_buf_t nlr;
     if (nlr_push(&nlr) == 0) {
         mp_obj_t tx_obj = mp_obj_new_bytes(tx, len);

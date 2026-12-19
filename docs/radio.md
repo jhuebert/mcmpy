@@ -42,8 +42,8 @@ RSSI/SNR conversion, IRQ clearing, sleep/standby and busy timeout.
 simulated radio: RX -> dedup/forward -> delayed TX -> TX_DONE -> RX.
 
 > These tests validate the driver logic against a simulated SX1262, not real
-> RF hardware. The first hardware board port (ESP32-S3 + SX1262, then RP2040)
-> still needs the MicroPython `machine.SPI`/GPIO HAL glue and on-air testing.
+> RF hardware. The MicroPython glue and image build tooling exist; on-air
+> validation on real ESP32-S3/RP2040 boards is still required.
 
 ## Board wiring
 
@@ -65,11 +65,14 @@ Board profiles in `boards/` describe the pins the HAL glue needs:
   `Runtime.step()`/`mesh.run()` drive RX/TX automatically.
 - `_mcmpy.radio_status()`, `radio_set_frequency()`, `radio_set_modem()`,
   `radio_set_tx_power()`, `radio_sleep()`, `radio_standby()`, `radio_deinit()`.
-- The HAL calls `spi.write_readinto()`/`spi.write()`, `cs.value()`,
-  `busy.value()`, `reset.value()`, optional `antenna(tx)` and
-  `mp_hal_ticks_ms()/mp_hal_delay_ms()`. This Python SPI bridge is intended for
-  bring-up and low-rate repeaters; a native C SPI HAL per port is the
-  performance follow-up.
+- On ports with `machine.SPI` (`MICROPY_PY_MACHINE_SPI` /
+  `MICROPY_PY_MACHINE_SOFTSPI`), `_mcmpy` uses a **native C SPI fast path**:
+  it calls the MicroPython SPI protocol `transfer()` directly with no Python
+  calls or temporary bytearrays per transaction. The Python
+  `write_readinto()`/`write()` bridge remains as a fallback for fake/custom SPI
+  objects (used by the unix-port smoke test).
+- CS/BUSY/RESET still use `Pin.value()` calls; a future port-specific HAL can
+  replace those with direct GPIO register writes if needed.
 
 `mcmpy.boards` validates board profiles, derives radio settings and builds the
 `machine.SPI`/`Pin` objects:
@@ -89,10 +92,35 @@ fake SPI/Pin objects and a simulated SX1262: init sequence, RX -> kernel
 forwarding -> TX, TX-done -> RX, local send, CRC error ignore, runtime modem/
 frequency/power changes and deinit.
 
+## Building images
+
+Board profiles map to MicroPython board directories under
+`boards/micropython/<port>/<board>/`:
+
+| Profile | MCU | Image | MicroPython board dir | Artifact |
+|---|---|---|---|---|
+| `waveshare_rp2040_lora` | rp2040 | kernel | `boards/micropython/rp2/waveshare_rp2040_lora` | `.uf2` |
+| `heltec_v3` | esp32s3 | connected | `boards/micropython/esp32/heltec_v3` | `.bin` |
+
+```bash
+tools/build_image.sh --list
+tools/build_image.sh unix
+MICROPYTHON_DIR=/path/to/micropython tools/build_image.sh waveshare_rp2040_lora
+# ESP32 requires ESP-IDF installed and exported (idf.py in PATH):
+source $IDF_PATH/export.sh
+tools/build_image.sh heltec_v3 --image connected
+```
+
+The script clones MicroPython into `build/micropython-src` if needed, builds
+with `_mcmpy`, the frozen SDK and `micropython/manifest.py`, and copies the
+artifact to `dist/`. The RP2040 kernel image builds locally (~515 KB flash,
+28 KB RAM, 1376 KB LittleFS); the ESP32-S3 board definition uses 8 MB flash,
+UART REPL and BLE but needs ESP-IDF to produce the image.
+
 ## Not yet wired
 
-- On-air validation on real ESP32-S3/RP2040 boards and image build scripts
-- flash/LittleFS auto-save for snapshots (SDK helpers + supervisor state path
-  exist; supervisor auto-save on changes is next)
+- On-air validation on real ESP32-S3/RP2040 boards (radio IRQ/TX/RX, TCP
+  companion, BLE companion)
 - CAD/LBT and region/duty-cycle enforcement in the kernel
-- native C SPI HAL per port for high-rate repeaters
+- Low-power RX duty cycle / wake-on-radio
+- Direct-register GPIO fast path (SPI is already native C on machine.SPI ports)

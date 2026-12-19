@@ -7,8 +7,19 @@
   "psram": false,
   "radio": {
     "chip": "sx1262",
-    "spi": {"sck": 14, "mosi": 15, "miso": 24, "cs": 13},
-    "pins": {"reset": 23, "busy": 18, "dio1": 16, "rxen": 17, "txen": null},
+    "spi": {
+      "sck": 14,
+      "mosi": 15,
+      "miso": 24,
+      "cs": 13
+    },
+    "pins": {
+      "reset": 23,
+      "busy": 18,
+      "dio1": 16,
+      "rxen": 17,
+      "txen": null
+    },
     "rf_switch": "dio2",
     "tcxo_voltage": 1.8,
     "rx_boosted_gain": true,
@@ -17,5 +28,11 @@
   "peripherals": {
     "led": 25
   },
-  "defaults": {"freq_mhz": 869.525, "bw_khz": 62.5, "sf": 8, "cr": 5}
+  "defaults": {
+    "freq_mhz": 869.525,
+    "bw_khz": 62.5,
+    "sf": 8,
+    "cr": 5
+  },
+  "mpy_board": "rp2/waveshare_rp2040_lora"
 }

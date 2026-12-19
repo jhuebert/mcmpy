@@ -38,7 +38,11 @@ Done:
 Remaining:
 
 - First hardware images (ESP32-S3 `connected` / RP2040 `kernel`), on-air
-  validation and a native C SPI HAL per port for high-rate operation.
+  validation and a native C SPI HAL per port for high-rate operation —
+  **mostly done**: `tools/build_image.sh` + board definitions under
+  `boards/micropython/`; RP2040 kernel `.uf2` builds locally with native C
+  `machine.SPI` protocol fast path; ESP32-S3 Heltec V3 board definition/build
+  script ready (needs ESP-IDF locally). On-air validation still pending.
 - Flash persistence glue (LittleFS auto-save, secure key storage) — **done**
   (atomic snapshot writes + `.bak` fallback, dirty tracking, supervisor
   periodic auto-save, kernel-held identity seed). Hardware secure-element
@@ -69,7 +73,10 @@ Remaining:
   quiet hours, battery gate) configured through the SDK; Python gates remain
   for custom logic.
 - ESP32-C6/C3 `connected` images; nRF52840 evaluation; SX1276 legacy driver.
-- OTA for base firmware and signed app bundles (A/B, rollback).
+- OTA for base firmware and signed app bundles (A/B, rollback) — signed app
+  bundles with Ed25519 verification, atomic install and rollback are **done**
+  (`mcmpy.bundle`, supervisor commands, `tools/make_bundle.py`); base firmware
+  A/B flashing remains.
 - MQTT/HA example promoted to a tested app; sensor/telemetry helpers.
 
 ## v0.4 — ecosystem

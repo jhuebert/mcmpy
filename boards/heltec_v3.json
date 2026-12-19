@@ -7,19 +7,43 @@
   "psram": false,
   "radio": {
     "chip": "sx1262",
-    "spi": {"sck": 9, "mosi": 10, "miso": 11, "cs": 8},
-    "pins": {"reset": null, "busy": 13, "dio1": 14, "rxen": null, "txen": null},
+    "spi": {
+      "sck": 9,
+      "mosi": 10,
+      "miso": 11,
+      "cs": 8
+    },
+    "pins": {
+      "reset": null,
+      "busy": 13,
+      "dio1": 14,
+      "rxen": null,
+      "txen": null
+    },
     "rf_switch": "dio2",
     "tcxo_voltage": 1.8,
     "rx_boosted_gain": true,
     "tx_power_dbm": 22
   },
   "peripherals": {
-    "i2c0": {"sda": 17, "scl": 18},
+    "i2c0": {
+      "sda": 17,
+      "scl": 18
+    },
     "button": 0,
     "led": 35,
     "vext_en": 36,
-    "gps": {"rx": 47, "tx": 48, "en": 26}
+    "gps": {
+      "rx": 47,
+      "tx": 48,
+      "en": 26
+    }
   },
-  "defaults": {"freq_mhz": 869.525, "bw_khz": 62.5, "sf": 8, "cr": 5}
+  "defaults": {
+    "freq_mhz": 869.525,
+    "bw_khz": 62.5,
+    "sf": 8,
+    "cr": 5
+  },
+  "mpy_board": "esp32/heltec_v3"
 }

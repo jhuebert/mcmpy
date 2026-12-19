@@ -114,8 +114,33 @@ If `state_path` exists, `Supervisor.load_all()` restores the runtime snapshot
 Add default channels/identity before or after load as appropriate; a snapshot
 overwrites current core state.
 
+## Signed app bundles and rollback
+
+`mcmpy.bundle` packages an app directory into a signed `.mcb` file (magic
+`MCB1`): JSON manifest + SHA-256/size file table + concatenated payload +
+64-byte Ed25519 signature over everything preceding it. Installs verify the
+signer against `Supervisor(trusted_signers=[...])`, validate paths (no
+traversal/hidden/absolute files), check every digest/size, stage the files,
+and atomically swap them into `/apps/<name>`, keeping the previous version in
+`/apps/.<name>.prev`.
+
+```python
+sup = Supervisor(rt, apps_dir="/apps", trusted_signers=[signer_pubkey])
+sup.install_bundle(bundle_bytes)   # verify + stage + load/reload
+sup.rollback_app("bot")            # restore .bot.prev and reload
+```
+
+CLI commands: `app install <bundle-path>` and `app rollback <name>`.
+Host-side tool: `tools/make_bundle.py make APP_DIR --seed HEX --out app.mcb`
+and `tools/make_bundle.py verify app.mcb --signer HEX`. Unsigned bundles are
+rejected unless `allow_unsigned=True` is passed explicitly. Base firmware OTA
+(A/B partition flashing) is separate roadmap work; app bundles are fully
+supported by the supervisor.
+
 ## Trust model
 
 Owner-installed apps are trusted code with full device access; manifest
 capabilities/channels are validation and coordination hints, not a sandbox.
-Remote installs should be signed and rollback-safe (roadmap).
+Remote installs should use signed bundles (`mcmpy.bundle`) and rollback;
+signature verification protects bundle integrity/authenticity, not runtime
+sandboxing of trusted app code.
