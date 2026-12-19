@@ -14,7 +14,8 @@ and standard APIs (`machine`, `asyncio`, `network`, `ubluetooth`, sensors, ...).
 > crypto + encrypted messaging/adverts, atomic snapshot auto-save, C-side
 > event subscriptions, and the MeshCore companion binary protocol over TCP,
 > in-memory and BLE transports, optional TLS, per-session ACLs and client
-> limits, signed app bundles with rollback, and hardware image build scripts
+> limits, declarative C RX policies, SX1262 low-power duty cycle, signed app
+> bundles with rollback, and hardware image build scripts
 > (RP2040 kernel `.uf2` builds locally) work today. On-air validation and
 > base-firmware OTA are next (see [docs/roadmap.md](docs/roadmap.md)).
 

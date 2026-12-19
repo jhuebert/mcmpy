@@ -35,6 +35,8 @@ extern "C" {
 #define MCMPY_MAX_OUTBOUND 16
 #define MCMPY_MAX_TIMERS 32
 #define MCMPY_DEDUP_SLOTS 160
+#define MCMPY_MAX_POLICIES 16
+#define MCMPY_POLICY_PREFIX_MAX 8
 
 /* MeshCore wire constants. */
 #define MCMPY_ROUTE_TRANSPORT_FLOOD 0x00
@@ -73,6 +75,26 @@ extern "C" {
 #define MCMPY_RX_FLAG_LOCAL 0x04
 #define MCMPY_RX_FLAG_DIRECT_FORWARDED 0x08
 #define MCMPY_RX_FLAG_DUPLICATE 0x10
+
+/* Declarative C policy rule types. */
+#define MCMPY_POLICY_DROP_PREFIX 1
+#define MCMPY_POLICY_DROP_TYPE 2
+#define MCMPY_POLICY_DROP_CHANNEL 3
+#define MCMPY_POLICY_RATE_LIMIT 4
+#define MCMPY_POLICY_QUIET_HOURS 5
+#define MCMPY_POLICY_BATTERY_GATE 6
+
+typedef struct {
+    uint8_t type;
+    uint8_t payload_type; /* 0xFF = any */
+    uint8_t prefix_len;
+    uint8_t prefix[MCMPY_POLICY_PREFIX_MAX];
+    uint32_t window_ms;
+    uint16_t limit;
+    uint16_t start_min; /* quiet hours start, minutes since midnight */
+    uint16_t end_min;
+    uint16_t min_mv; /* battery gate threshold */
+} mcmpy_policy_spec_t;
 
 /* Gate actions. */
 #define MCMPY_ACTION_DROP 0
@@ -191,6 +213,13 @@ int mcmpy_kernel_pop_event(mcmpy_kernel_t *k, mcmpy_event_t *out);
 
 uint32_t mcmpy_kernel_timer_add(mcmpy_kernel_t *k, uint32_t now_ms, uint32_t delay_ms, uint32_t period_ms);
 void mcmpy_kernel_timer_cancel(mcmpy_kernel_t *k, uint32_t timer_id);
+
+/* Declarative RX policy engine (runs in C before the Python gate callback). */
+int mcmpy_kernel_policy_add(mcmpy_kernel_t *k, const mcmpy_policy_spec_t *spec);
+void mcmpy_kernel_policy_clear(mcmpy_kernel_t *k);
+int mcmpy_kernel_policy_count(mcmpy_kernel_t *k);
+void mcmpy_kernel_set_battery_mv(mcmpy_kernel_t *k, uint16_t mv);
+void mcmpy_kernel_set_time_of_day(mcmpy_kernel_t *k, uint32_t seconds);
 
 /* Core-owned state. */
 int mcmpy_kernel_contact_add(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE], const char *name,

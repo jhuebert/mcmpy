@@ -74,7 +74,9 @@ Remaining:
   against simulated SPI); deep-sleep GPIO wake-on-radio remains.
 - C policy engine for common declarative filters (regex/prefix, rate limits,
   quiet hours, battery gate) configured through the SDK; Python gates remain
-  for custom logic.
+  for custom logic — **done** (prefix/channel/type drops, fixed-window rate
+  limits, quiet hours, battery gate in `mcmpy_kernel.c`; SDK helpers and
+  constants; tested in C, CPython and MicroPython).
 - ESP32-C6/C3 `connected` images; nRF52840 evaluation; SX1276 legacy driver.
 - OTA for base firmware and signed app bundles (A/B, rollback) — signed app
   bundles with Ed25519 verification, atomic install and rollback are **done**

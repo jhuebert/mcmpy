@@ -549,6 +549,125 @@ static void test_event_mask(void) {
     mcmpy_kernel_destroy(k);
 }
 
+
+static int inject_direct(mcmpy_kernel_t *k, uint32_t now, uint8_t ptype, const uint8_t *payload, size_t len) {
+    uint8_t raw[MCMPY_MAX_FRAME];
+    size_t n = build_packet(raw, MCMPY_ROUTE_DIRECT, ptype, NULL, 0, 1, payload, len);
+    return mcmpy_kernel_rx_frame(k, now, raw, n, -20, -70);
+}
+
+static void test_policy(void) {
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    uint8_t pub[32];
+    memset(pub, 0x55, sizeof(pub));
+    mcmpy_kernel_set_identity(k, pub, "policy-node");
+    mcmpy_kernel_set_event_mask(k, 0, 0);
+    mcmpy_policy_spec_t spec;
+    memset(&spec, 0, sizeof(spec));
+    spec.payload_type = 0xFF;
+
+    /* Prefix drop */
+    spec.type = MCMPY_POLICY_DROP_PREFIX;
+    memcpy(spec.prefix, "spam", 4);
+    spec.prefix_len = 4;
+    CHECK(mcmpy_kernel_policy_add(k, &spec) == 0);
+    CHECK(mcmpy_kernel_policy_count(k) == 1);
+    CHECK(inject_direct(k, 10, MCMPY_PAYLOAD_RAW_CUSTOM, (const uint8_t *)"spam1", 5) == MCMPY_RX_DROPPED_GATE);
+    CHECK(inject_direct(k, 20, MCMPY_PAYLOAD_RAW_CUSTOM, (const uint8_t *)"good1", 5) == MCMPY_RX_LOCAL);
+    mcmpy_stats_t st;
+    mcmpy_kernel_stats(k, &st);
+    CHECK(st.gate_drops == 1 && st.rx_dropped_gate == 1);
+    mcmpy_kernel_policy_clear(k);
+    CHECK(mcmpy_kernel_policy_count(k) == 0);
+    CHECK(inject_direct(k, 30, MCMPY_PAYLOAD_RAW_CUSTOM, (const uint8_t *)"spam2", 5) == MCMPY_RX_LOCAL);
+
+    /* Drop type */
+    memset(&spec, 0, sizeof(spec));
+    spec.type = MCMPY_POLICY_DROP_TYPE;
+    spec.payload_type = MCMPY_PAYLOAD_RAW_CUSTOM;
+    CHECK(mcmpy_kernel_policy_add(k, &spec) == 0);
+    CHECK(inject_direct(k, 40, MCMPY_PAYLOAD_RAW_CUSTOM, (const uint8_t *)"x", 1) == MCMPY_RX_DROPPED_GATE);
+    CHECK(inject_direct(k, 50, MCMPY_PAYLOAD_CONTROL, (const uint8_t *)"x", 1) == MCMPY_RX_LOCAL);
+    mcmpy_kernel_policy_clear(k);
+
+    /* Drop channel hash */
+    memset(&spec, 0, sizeof(spec));
+    spec.type = MCMPY_POLICY_DROP_CHANNEL;
+    spec.payload_type = 0xFF;
+    spec.prefix_len = 1;
+    spec.prefix[0] = 0x42;
+    CHECK(mcmpy_kernel_policy_add(k, &spec) == 0);
+    uint8_t grp_bad[3] = {0x42, 1, 2};
+    uint8_t grp_ok[3] = {0x41, 1, 2};
+    CHECK(inject_direct(k, 60, MCMPY_PAYLOAD_GRP_TXT, grp_bad, 3) == MCMPY_RX_DROPPED_GATE);
+    CHECK(inject_direct(k, 61, MCMPY_PAYLOAD_GRP_TXT, grp_ok, 3) == MCMPY_RX_LOCAL);
+    CHECK(inject_direct(k, 62, MCMPY_PAYLOAD_GRP_DATA, grp_bad, 3) == MCMPY_RX_DROPPED_GATE);
+    CHECK(inject_direct(k, 63, MCMPY_PAYLOAD_RAW_CUSTOM, grp_bad, 3) == MCMPY_RX_LOCAL);
+    mcmpy_kernel_policy_clear(k);
+
+    /* Rate limit: 2 per 1000 ms window */
+    memset(&spec, 0, sizeof(spec));
+    spec.type = MCMPY_POLICY_RATE_LIMIT;
+    spec.payload_type = 0xFF;
+    spec.window_ms = 1000;
+    spec.limit = 2;
+    CHECK(mcmpy_kernel_policy_add(k, &spec) == 0);
+    uint8_t p[2] = {1, 0};
+    p[1] = 1; CHECK(inject_direct(k, 100, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_LOCAL);
+    p[1] = 2; CHECK(inject_direct(k, 200, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_LOCAL);
+    p[1] = 3; CHECK(inject_direct(k, 300, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_DROPPED_GATE);
+    p[1] = 4; CHECK(inject_direct(k, 400, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_DROPPED_GATE);
+    p[1] = 5; CHECK(inject_direct(k, 1200, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_LOCAL);
+    p[1] = 6; CHECK(inject_direct(k, 1300, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_LOCAL);
+    p[1] = 7; CHECK(inject_direct(k, 1400, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_DROPPED_GATE);
+    mcmpy_kernel_policy_clear(k);
+
+    /* Quiet hours 22:00 -> 06:00 (wraps midnight) */
+    memset(&spec, 0, sizeof(spec));
+    spec.type = MCMPY_POLICY_QUIET_HOURS;
+    spec.payload_type = 0xFF;
+    spec.start_min = 22 * 60;
+    spec.end_min = 6 * 60;
+    CHECK(mcmpy_kernel_policy_add(k, &spec) == 0);
+    mcmpy_kernel_set_time_of_day(k, 23 * 3600);
+    p[1] = 20; CHECK(inject_direct(k, 500, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_DROPPED_GATE);
+    mcmpy_kernel_set_time_of_day(k, 12 * 3600);
+    p[1] = 21; CHECK(inject_direct(k, 510, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_LOCAL);
+    mcmpy_kernel_set_time_of_day(k, 5 * 3600);
+    p[1] = 22; CHECK(inject_direct(k, 520, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_DROPPED_GATE);
+    mcmpy_kernel_set_time_of_day(k, 6 * 3600);
+    p[1] = 23; CHECK(inject_direct(k, 530, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_LOCAL);
+    mcmpy_kernel_policy_clear(k);
+
+    /* Battery gate */
+    memset(&spec, 0, sizeof(spec));
+    spec.type = MCMPY_POLICY_BATTERY_GATE;
+    spec.payload_type = 0xFF;
+    spec.min_mv = 3300;
+    CHECK(mcmpy_kernel_policy_add(k, &spec) == 0);
+    mcmpy_kernel_set_battery_mv(k, 3000);
+    p[1] = 24; CHECK(inject_direct(k, 600, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_DROPPED_GATE);
+    mcmpy_kernel_set_battery_mv(k, 3500);
+    p[1] = 25; CHECK(inject_direct(k, 610, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_LOCAL);
+    mcmpy_kernel_set_battery_mv(k, 0);
+    p[1] = 26; CHECK(inject_direct(k, 620, MCMPY_PAYLOAD_RAW_CUSTOM, p, 2) == MCMPY_RX_LOCAL);
+
+    /* Validation + table full */
+    memset(&spec, 0, sizeof(spec));
+    spec.type = 99;
+    CHECK(mcmpy_kernel_policy_add(k, &spec) == -1);
+    spec.type = MCMPY_POLICY_DROP_TYPE;
+    spec.prefix_len = 9;
+    CHECK(mcmpy_kernel_policy_add(k, &spec) == -1);
+    spec.prefix_len = 0;
+    mcmpy_kernel_policy_clear(k);
+    for (int i = 0; i < MCMPY_MAX_POLICIES; i++) {
+        CHECK(mcmpy_kernel_policy_add(k, &spec) == i);
+    }
+    CHECK(mcmpy_kernel_policy_add(k, &spec) == -1);
+    mcmpy_kernel_destroy(k);
+}
+
 int main(void) {
     test_crypto();
     test_kernel_identity();
@@ -561,6 +680,7 @@ int main(void) {
     test_kernel_direct_and_limits();
     test_timers_and_state();
     test_event_mask();
+    test_policy();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

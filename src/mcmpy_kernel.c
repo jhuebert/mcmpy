@@ -38,6 +38,13 @@ typedef struct {
     uint8_t psk_len;
 } channel_entry_t;
 
+typedef struct {
+    uint8_t active;
+    mcmpy_policy_spec_t spec;
+    uint32_t window_start;
+    uint32_t window_count;
+} policy_rule_t;
+
 struct mcmpy_kernel {
     uint32_t magic;
 
@@ -84,6 +91,11 @@ struct mcmpy_kernel {
 
     kv_entry_t kv[MCMPY_MAX_KV];
     uint8_t kv_count;
+
+    policy_rule_t policies[MCMPY_MAX_POLICIES];
+    uint8_t policy_count;
+    uint16_t battery_mv;
+    uint32_t tod_seconds;
 };
 
 static void copy_str(char *dst, size_t cap, const char *src) {
@@ -239,6 +251,142 @@ void mcmpy_kernel_set_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx) {
     }
     k->gate_cb = fn;
     k->gate_ctx = ctx;
+}
+
+int mcmpy_kernel_policy_add(mcmpy_kernel_t *k, const mcmpy_policy_spec_t *spec) {
+    if (!kernel_valid(k) || !spec) {
+        return -1;
+    }
+    if (spec->type < MCMPY_POLICY_DROP_PREFIX || spec->type > MCMPY_POLICY_BATTERY_GATE) {
+        return -1;
+    }
+    if (spec->prefix_len > MCMPY_POLICY_PREFIX_MAX) {
+        return -1;
+    }
+    if (k->policy_count >= MCMPY_MAX_POLICIES) {
+        return -1;
+    }
+    int idx = k->policy_count;
+    policy_rule_t *r = &k->policies[idx];
+    memset(r, 0, sizeof(*r));
+    r->active = 1;
+    r->spec = *spec;
+    r->spec.payload_type = spec->payload_type;
+    r->window_start = 0;
+    r->window_count = 0;
+    k->policy_count++;
+    return idx;
+}
+
+void mcmpy_kernel_policy_clear(mcmpy_kernel_t *k) {
+    if (!kernel_valid(k)) {
+        return;
+    }
+    memset(k->policies, 0, sizeof(k->policies));
+    k->policy_count = 0;
+}
+
+int mcmpy_kernel_policy_count(mcmpy_kernel_t *k) {
+    return kernel_valid(k) ? k->policy_count : 0;
+}
+
+void mcmpy_kernel_set_battery_mv(mcmpy_kernel_t *k, uint16_t mv) {
+    if (kernel_valid(k)) {
+        k->battery_mv = mv;
+    }
+}
+
+void mcmpy_kernel_set_time_of_day(mcmpy_kernel_t *k, uint32_t seconds) {
+    if (kernel_valid(k)) {
+        k->tod_seconds = seconds % 86400u;
+    }
+}
+
+static int policy_match_filter(const policy_rule_t *r, const mcmpy_packet_t *pkt, uint8_t payload_type) {
+    if (r->spec.payload_type != 0xFF && r->spec.payload_type != payload_type) {
+        return 0;
+    }
+    if (r->spec.prefix_len) {
+        if (pkt->payload_len < r->spec.prefix_len) {
+            return 0;
+        }
+        if (memcmp(pkt->payload, r->spec.prefix, r->spec.prefix_len) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int policy_check(mcmpy_kernel_t *k, const mcmpy_packet_t *pkt, uint32_t now_ms) {
+    if (k->policy_count == 0) {
+        return 0;
+    }
+    uint8_t payload_type = mcmpy_packet_payload_type(pkt);
+    for (int i = 0; i < k->policy_count; i++) {
+        policy_rule_t *r = &k->policies[i];
+        if (!r->active) {
+            continue;
+        }
+        switch (r->spec.type) {
+            case MCMPY_POLICY_DROP_PREFIX:
+            case MCMPY_POLICY_DROP_TYPE:
+                if (policy_match_filter(r, pkt, payload_type)) {
+                    return 1;
+                }
+                break;
+            case MCMPY_POLICY_DROP_CHANNEL:
+                if ((payload_type == MCMPY_PAYLOAD_GRP_TXT || payload_type == MCMPY_PAYLOAD_GRP_DATA) &&
+                    pkt->payload_len > 0 && r->spec.prefix_len > 0 &&
+                    pkt->payload[0] == r->spec.prefix[0]) {
+                    return 1;
+                }
+                break;
+            case MCMPY_POLICY_RATE_LIMIT:
+                if (!policy_match_filter(r, pkt, payload_type)) {
+                    break;
+                }
+                {
+                    uint32_t window = r->spec.window_ms ? r->spec.window_ms : 1000u;
+                    if (r->window_count == 0 ||
+                        (int32_t)(now_ms - r->window_start) >= (int32_t)window) {
+                        r->window_start = now_ms;
+                        r->window_count = 0;
+                    }
+                    if (r->spec.limit && r->window_count >= r->spec.limit) {
+                        return 1;
+                    }
+                    r->window_count++;
+                }
+                break;
+            case MCMPY_POLICY_QUIET_HOURS: {
+                if (r->spec.start_min == r->spec.end_min) {
+                    break;
+                }
+                uint32_t tod_min = k->tod_seconds / 60u;
+                uint32_t start = r->spec.start_min;
+                uint32_t end = r->spec.end_min;
+                int quiet;
+                if (start < end) {
+                    quiet = tod_min >= start && tod_min < end;
+                } else {
+                    quiet = tod_min >= start || tod_min < end;
+                }
+                if (quiet && (r->spec.payload_type == 0xFF || r->spec.payload_type == payload_type)) {
+                    return 1;
+                }
+                break;
+            }
+            case MCMPY_POLICY_BATTERY_GATE:
+                if (k->battery_mv != 0 && k->battery_mv < r->spec.min_mv &&
+                    (r->spec.payload_type == 0xFF || r->spec.payload_type == payload_type)) {
+                    return 1;
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    return 0;
 }
 
 void mcmpy_kernel_set_event_mask(mcmpy_kernel_t *k, uint32_t rx_type_mask, uint8_t tx_enabled) {
@@ -416,6 +564,13 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
 
     uint8_t route = mcmpy_packet_route(&pkt);
     uint8_t payload_type = mcmpy_packet_payload_type(&pkt);
+
+    if (policy_check(k, &pkt, now_ms)) {
+        k->stats.gate_drops++;
+        k->stats.rx_dropped_gate++;
+        emit_packet_event(k, MCMPY_EVENT_RX, MCMPY_RX_FLAG_DROPPED_GATE, &pkt, frame, len, snr_q4, rssi, now_ms, 0);
+        return MCMPY_RX_DROPPED_GATE;
+    }
 
     if (k->gate_cb) {
         k->stats.gate_calls++;

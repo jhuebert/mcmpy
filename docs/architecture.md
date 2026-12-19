@@ -83,9 +83,9 @@ is never forwarded back into the mesh.
 
 Measured from the current build:
 
-- C kernel state: **23,064 bytes** (`mcmpy_kernel_size()`), static pools for
+- C kernel state: **23,648 bytes** (`mcmpy_kernel_size()`), static pools for
   32 contacts, 8 channels, 24 KV entries, 32 events, 16 outbound frames,
-  32 timers and a 160-entry dedup ring.
+  32 timers, 16 declarative policy rules and a 160-entry dedup ring.
 - MicroPython unix standard-port binary with `_mcmpy`, frozen `mcmpy` SDK and
   asyncio: ~1.01 MB text + ~93 KB data (unix port includes POSIX/FFI/SSL and
   crypto code that MCU ports do not all include; ESP32/RP2 numbers will differ).

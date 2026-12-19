@@ -27,6 +27,12 @@ from ._constants import (
     EVENT_TX,
     FLOOD,
     PASS,
+    POLICY_BATTERY_GATE,
+    POLICY_DROP_CHANNEL,
+    POLICY_DROP_PREFIX,
+    POLICY_DROP_TYPE,
+    POLICY_QUIET_HOURS,
+    POLICY_RATE_LIMIT,
     RAW_CUSTOM,
     ROUTE_DIRECT,
     ROUTE_FLOOD,
@@ -166,6 +172,7 @@ class Runtime:
         self._commands = {}  # name -> (fn, admin)
         self._configs = {}  # app name -> Config
         self._channel_cache = {}
+        self._policies = []
         self._pending_coros = []
         self._errors = []
         self._tx_hook = None
@@ -549,6 +556,7 @@ class Runtime:
         if now_ms is not None:
             self.now_ms = now_ms
         with self:
+            self._sync_policy_env()
             self.backend.tick(self.now_ms)
             while True:
                 ev = self.backend.pop_event()
@@ -629,6 +637,103 @@ class Runtime:
         return ACTION_PASS
 
     # -- app API ----------------------------------------------------------
+
+    # -- C policy engine --------------------------------------------------
+
+    def _sync_policy_env(self):
+        try:
+            count = self.backend.policy_count()
+        except Exception:
+            return
+        if count <= 0:
+            return
+        mv = int(self.battery_mv)
+        if mv < 0:
+            mv = 0
+        elif mv > 0xFFFF:
+            mv = 0xFFFF
+        self.backend.set_battery_mv(mv)
+        self.backend.set_time_of_day(self.now_seconds() % 86400)
+
+    def add_policy(
+        self,
+        rule_type,
+        payload_type=None,
+        prefix=b"",
+        window_ms=0,
+        limit=0,
+        start_min=0,
+        end_min=0,
+        min_mv=0,
+    ):
+        ptype = 0xFF if payload_type is None else int(payload_type)
+        idx = self.backend.policy_add(
+            int(rule_type),
+            ptype & 0xFF,
+            bytes(prefix or b""),
+            int(window_ms),
+            int(limit),
+            int(start_min),
+            int(end_min),
+            int(min_mv),
+        )
+        if idx >= 0:
+            self._policies.append(
+                {
+                    "type": int(rule_type),
+                    "payload_type": None if ptype == 0xFF else ptype,
+                    "prefix": bytes(prefix or b""),
+                    "window_ms": int(window_ms),
+                    "limit": int(limit),
+                    "start_min": int(start_min),
+                    "end_min": int(end_min),
+                    "min_mv": int(min_mv),
+                }
+            )
+            self._sync_policy_env()
+        return idx
+
+    def drop_prefix(self, prefix, payload_type=None):
+        return self.add_policy(POLICY_DROP_PREFIX, payload_type=payload_type, prefix=prefix)
+
+    def drop_type(self, payload_type):
+        return self.add_policy(POLICY_DROP_TYPE, payload_type=payload_type)
+
+    def drop_channel(self, channel):
+        if isinstance(channel, int):
+            h = channel & 0xFF
+        else:
+            h = self._channel_hash(channel)
+        return self.add_policy(POLICY_DROP_CHANNEL, prefix=bytes((h,)))
+
+    def rate_limit(self, limit, window_ms=1000, payload_type=None, prefix=b""):
+        return self.add_policy(
+            POLICY_RATE_LIMIT,
+            payload_type=payload_type,
+            prefix=prefix,
+            window_ms=window_ms,
+            limit=limit,
+        )
+
+    def quiet_hours(self, start_min, end_min, payload_type=None):
+        return self.add_policy(
+            POLICY_QUIET_HOURS,
+            payload_type=payload_type,
+            start_min=start_min,
+            end_min=end_min,
+        )
+
+    def battery_gate(self, min_mv, payload_type=None):
+        return self.add_policy(
+            POLICY_BATTERY_GATE, payload_type=payload_type, min_mv=min_mv
+        )
+
+    def clear_policies(self):
+        self.backend.policy_clear()
+        self._policies = []
+
+    def policy_count(self):
+        return self.backend.policy_count()
 
     def now_seconds(self):
         try:

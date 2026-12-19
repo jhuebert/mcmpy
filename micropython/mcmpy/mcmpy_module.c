@@ -924,6 +924,59 @@ static mp_obj_t mpy_channel_set_at(mp_obj_t idx_obj, mp_obj_t name_obj, mp_obj_t
 static MP_DEFINE_CONST_FUN_OBJ_3(mpy_channel_set_at_obj, mpy_channel_set_at);
 
 
+static mp_obj_t mpy_policy_add(size_t n_args, const mp_obj_t *args) {
+    mp_arg_check_num(n_args, 0, 8, 8, false);
+    require_kernel();
+    const uint8_t *prefix = NULL;
+    size_t prefix_len = 0;
+    if (get_bytes(args[2], &prefix, &prefix_len) != 0) {
+        mp_raise_TypeError(MP_ERROR_TEXT("prefix must be bytes-like"));
+    }
+    if (prefix_len > MCMPY_POLICY_PREFIX_MAX) {
+        mp_raise_ValueError(MP_ERROR_TEXT("policy prefix too long (max 8 bytes)"));
+    }
+    mcmpy_policy_spec_t spec;
+    memset(&spec, 0, sizeof(spec));
+    spec.type = (uint8_t)mp_obj_get_int(args[0]);
+    spec.payload_type = (uint8_t)mp_obj_get_int(args[1]);
+    spec.prefix_len = (uint8_t)prefix_len;
+    if (prefix_len) memcpy(spec.prefix, prefix, prefix_len);
+    spec.window_ms = (uint32_t)mp_obj_get_int(args[3]);
+    spec.limit = (uint16_t)mp_obj_get_int(args[4]);
+    spec.start_min = (uint16_t)mp_obj_get_int(args[5]);
+    spec.end_min = (uint16_t)mp_obj_get_int(args[6]);
+    spec.min_mv = (uint16_t)mp_obj_get_int(args[7]);
+    return mp_obj_new_int(mcmpy_kernel_policy_add(g_kernel, &spec));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mpy_policy_add_obj, 8, 8, mpy_policy_add);
+
+static mp_obj_t mpy_policy_clear(void) {
+    require_kernel();
+    mcmpy_kernel_policy_clear(g_kernel);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpy_policy_clear_obj, mpy_policy_clear);
+
+static mp_obj_t mpy_policy_count(void) {
+    require_kernel();
+    return mp_obj_new_int(mcmpy_kernel_policy_count(g_kernel));
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpy_policy_count_obj, mpy_policy_count);
+
+static mp_obj_t mpy_set_battery_mv(mp_obj_t mv_obj) {
+    require_kernel();
+    mcmpy_kernel_set_battery_mv(g_kernel, (uint16_t)mp_obj_get_int(mv_obj));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_battery_mv_obj, mpy_set_battery_mv);
+
+static mp_obj_t mpy_set_time_of_day(mp_obj_t sec_obj) {
+    require_kernel();
+    mcmpy_kernel_set_time_of_day(g_kernel, (uint32_t)mp_obj_get_int(sec_obj));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_time_of_day_obj, mpy_set_time_of_day);
+
 static mp_obj_t mpy_pubkey(void) {
     require_kernel();
     uint8_t pub[MCMPY_PUBKEY_SIZE];
@@ -1119,6 +1172,11 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_set_radio), MP_ROM_PTR(&mpy_set_radio_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel_get_at), MP_ROM_PTR(&mpy_channel_get_at_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel_set_at), MP_ROM_PTR(&mpy_channel_set_at_obj) },
+    { MP_ROM_QSTR(MP_QSTR_policy_add), MP_ROM_PTR(&mpy_policy_add_obj) },
+    { MP_ROM_QSTR(MP_QSTR_policy_clear), MP_ROM_PTR(&mpy_policy_clear_obj) },
+    { MP_ROM_QSTR(MP_QSTR_policy_count), MP_ROM_PTR(&mpy_policy_count_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_battery_mv), MP_ROM_PTR(&mpy_set_battery_mv_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_time_of_day), MP_ROM_PTR(&mpy_set_time_of_day_obj) },
     { MP_ROM_QSTR(MP_QSTR_pubkey), MP_ROM_PTR(&mpy_pubkey_obj) },
     { MP_ROM_QSTR(MP_QSTR_can_sign), MP_ROM_PTR(&mpy_can_sign_obj) },
     { MP_ROM_QSTR(MP_QSTR_sign), MP_ROM_PTR(&mpy_sign_obj) },

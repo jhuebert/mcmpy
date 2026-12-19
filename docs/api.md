@@ -191,6 +191,33 @@ the active runtime, loads persisted values from the core KV store
 Programmatic access: `CONFIG.topic`, `CONFIG.set("topic", "x")`,
 `CONFIG.get("topic")`, `CONFIG.to_dict()`, `CONFIG.schema()`.
 
+## Declarative C policy engine
+
+Common RX filters run in the kernel before the Python gate callback, avoiding
+Python calls for dropped traffic. Rules are fixed-size (up to 16) and checked
+in registration order; any matching drop rule returns `RX_DROPPED_GATE` (no
+forwarding, no Python gate, no app handler).
+
+- `rt.drop_prefix(prefix, payload_type=None)` — drop payloads starting with
+  prefix (≤8 bytes).
+- `rt.drop_type(payload_type)` — drop a payload type.
+- `rt.drop_channel(channel)` — drop GRP_TXT/GRP_DATA for a channel handle/name/
+  hash.
+- `rt.rate_limit(limit, window_ms=1000, payload_type=None, prefix=b"")` — fixed
+  window rate limit; matching packets over `limit` per window are dropped.
+- `rt.quiet_hours(start_min, end_min, payload_type=None)` — drop during a
+  minutes-since-midnight window (wraps midnight; start==end disables).
+- `rt.battery_gate(min_mv, payload_type=None)` — drop when known battery
+  voltage (`rt.battery_mv`) is below threshold (0 = unknown, passes).
+- `rt.add_policy(rule_type, ...)`, `rt.clear_policies()`, `rt.policy_count()`.
+
+Constants: `mesh.POLICY_DROP_PREFIX`, `POLICY_DROP_TYPE`, `POLICY_DROP_CHANNEL`,
+`POLICY_RATE_LIMIT`, `POLICY_QUIET_HOURS`, `POLICY_BATTERY_GATE`. Module-level
+aliases: `mesh.drop_prefix`, `drop_type`, `drop_channel`, `rate_limit`,
+`quiet_hours`, `battery_gate`, `add_policy`, `clear_policies`. The runtime
+syncs `battery_mv` and `now_seconds() % 86400` into C on `step()` when policies
+exist; `time_offset` shifts quiet hours for tests/device time sync.
+
 ## Persistence helpers
 
 `mcmpy.storage`:

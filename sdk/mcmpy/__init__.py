@@ -51,6 +51,12 @@ from ._constants import (
     PAYLOAD_RESPONSE,
     PAYLOAD_TRACE,
     PAYLOAD_TXT_MSG,
+    POLICY_BATTERY_GATE,
+    POLICY_DROP_CHANNEL,
+    POLICY_DROP_PREFIX,
+    POLICY_DROP_TYPE,
+    POLICY_QUIET_HOURS,
+    POLICY_RATE_LIMIT,
     RAW,
     RAW_CUSTOM,
     REQ,
@@ -263,6 +269,40 @@ def set_radio_params(freq_khz, bw_hz, sf, cr):
 
 def set_tx_power(dbm):
     return get_runtime().set_tx_power(dbm)
+
+
+def add_policy(rule_type, payload_type=None, prefix=b"", window_ms=0, limit=0, start_min=0, end_min=0, min_mv=0):
+    return get_runtime().add_policy(
+        rule_type, payload_type, prefix, window_ms, limit, start_min, end_min, min_mv
+    )
+
+
+def drop_prefix(prefix, payload_type=None):
+    return get_runtime().drop_prefix(prefix, payload_type)
+
+
+def drop_type(payload_type):
+    return get_runtime().drop_type(payload_type)
+
+
+def drop_channel(channel):
+    return get_runtime().drop_channel(channel)
+
+
+def rate_limit(limit, window_ms=1000, payload_type=None, prefix=b""):
+    return get_runtime().rate_limit(limit, window_ms, payload_type, prefix)
+
+
+def quiet_hours(start_min, end_min, payload_type=None):
+    return get_runtime().quiet_hours(start_min, end_min, payload_type)
+
+
+def battery_gate(min_mv, payload_type=None):
+    return get_runtime().battery_gate(min_mv, payload_type)
+
+
+def clear_policies():
+    return get_runtime().clear_policies()
 
 
 def set_rx_duty_cycle(rx_ms, sleep_ms):
