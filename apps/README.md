@@ -10,6 +10,7 @@ enough to copy and modify.
 | `bot.py` | RX handler + `mesh.reply` + config | raw-custom payloads; group-text crypto is roadmap |
 | `scheduler_demo.py` | `@mesh.every` core timer + config | heartbeat raw packet |
 | `mqtt_bridge.py` | HA discovery + MQTT event publishing skeleton | attach an `umqtt` client from `main.py` |
+| `companion_tcp.py` | TCP companion endpoint (JSON lines) | off by default; enable with `set companion.enabled true` |
 
 Example `main.py` on a connected ESP32 image:
 

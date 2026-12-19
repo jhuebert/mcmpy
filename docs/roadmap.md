@@ -1,6 +1,6 @@
 # Roadmap
 
-## v0.1 — vertical slice (current)
+## v0.1 — vertical slice (done)
 
 - Portable C kernel: MeshCore wire packet parse/write, SHA-256 packet hash,
   160-slot dedup, flood/direct forwarding, path append/consume, LoRa airtime and
@@ -18,17 +18,25 @@
 Explicitly **not** in v0.1: SX1262 hardware driver, crypto/signing, adverts,
 group-text encryption, companion transports, OTA, low-power modes, Radio2.
 
-## v0.2 — real radio + persistence + companion TCP
+## v0.2 — real radio + persistence + companion TCP (in progress)
 
-- Radio HAL + SX1262 driver (SPI, DIO1 IRQ, busy, reset, TCXO, RF switch,
-  RX boosted gain, CAD, TX power/region limits).
-- First hardware images: ESP32-S3 `connected` (Heltec V3 / T-Beam class) and
-  RP2040 `kernel` (Waveshare LoRa) using board profiles.
-- Flash persistence for KV/contacts/channels/prefs (LittleFS).
+Done:
+
+- Radio HAL + SX1262 driver + kernel radio loop (tested against a simulated
+  SPI SX1262; see `docs/radio.md`).
+- State snapshots: C save/load, SDK `snapshot()/restore()/save()/load()`.
+- Companion session layer + **TCP transport** + in-memory test transport with
+  native JSON-lines protocol (`sdk/mcmpy/companion.py`, `apps/companion_tcp.py`).
+
+Remaining:
+
+- MicroPython port glue (`machine.SPI`/GPIO HAL) and first hardware images:
+  ESP32-S3 `connected` (Heltec V3 / T-Beam class) and RP2040 `kernel`
+  (Waveshare LoRa) using board profiles; on-air validation.
+- Flash persistence glue (LittleFS auto-save, secure key storage).
 - Protocol crypto and message-level APIs (group text, direct messages, signed
   adverts) plus ACK/request futures.
-- Companion session layer + **TCP transport** + optional USB serial, with
-  MeshCore companion protocol compatibility and in-memory test transport.
+- MeshCore companion binary protocol front-end and optional USB serial.
 - C-side subscription masks so unsubscribed packets do not wake Python.
 - Standard MicroPython REPL integration: USB REPL always; stock WebREPL on
   connected image (off by default); app runtime in a background thread where

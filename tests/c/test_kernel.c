@@ -341,7 +341,55 @@ static void test_timers_and_state(void) {
     mcmpy_kernel_destroy(k);
 }
 
+
+static void test_snapshot(void) {
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    uint8_t pub[32];
+    memset(pub, 0x42, sizeof(pub));
+    mcmpy_kernel_set_identity(k, pub, "snap-node");
+    mcmpy_kernel_set_radio(k, 915000, 125000, 9, 6);
+    uint8_t cpub[32];
+    memset(cpub, 0x99, sizeof(cpub));
+    CHECK(mcmpy_kernel_contact_add(k, cpub, "bob", 2, 1, 12345) == 0);
+    uint8_t psk[16];
+    memset(psk, 0x7A, sizeof(psk));
+    CHECK(mcmpy_kernel_channel_add(k, "home", 0x55, psk, sizeof(psk)) == 0);
+    CHECK(mcmpy_kernel_kv_set(k, "mqtt.topic", (const uint8_t *)"mesh/home", 9) == 0);
+    CHECK(mcmpy_kernel_kv_set(k, "empty", NULL, 0) == 0);
+
+    int need = mcmpy_kernel_save(k, NULL, 0);
+    CHECK(need > 0);
+    uint8_t buf[8192];
+    CHECK(mcmpy_kernel_save(k, buf, 10) == -1);
+    CHECK(mcmpy_kernel_save(k, buf, sizeof(buf)) == need);
+
+    mcmpy_kernel_t *k2 = mcmpy_kernel_create();
+    CHECK(mcmpy_kernel_load(k2, buf, (size_t)need) == 0);
+    mcmpy_contact_t c;
+    CHECK(mcmpy_kernel_contact_count(k2) == 1);
+    CHECK(mcmpy_kernel_contact_get(k2, 0, &c) == 0);
+    CHECK(strcmp(c.name, "bob") == 0 && c.type == 2 && c.flags == 1 && c.last_seen == 12345);
+    mcmpy_channel_t ch;
+    CHECK(mcmpy_kernel_channel_find(k2, "home", &ch) == 0 && ch.hash == 0x55);
+    uint8_t vbuf[32];
+    CHECK(mcmpy_kernel_kv_get(k2, "mqtt.topic", vbuf, sizeof(vbuf)) == 9);
+    CHECK(memcmp(vbuf, "mesh/home", 9) == 0);
+    CHECK(mcmpy_kernel_kv_get(k2, "empty", vbuf, sizeof(vbuf)) == 0);
+
+    /* A bad snapshot must be rejected without changing existing state. */
+    uint8_t bad[64];
+    memcpy(bad, buf, 32);
+    bad[0] = 'X';
+    CHECK(mcmpy_kernel_load(k2, bad, 32) == -1);
+    CHECK(mcmpy_kernel_contact_count(k2) == 1);
+    CHECK(mcmpy_kernel_load(k2, buf, (size_t)need - 1) == -1);
+
+    mcmpy_kernel_destroy(k2);
+    mcmpy_kernel_destroy(k);
+}
+
 int main(void) {
+    test_snapshot();
     test_sha256();
     test_packet();
     test_path_ops();

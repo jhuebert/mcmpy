@@ -17,7 +17,9 @@
 │   airtime + delay scheduler · outbound queue · timers · event ring · │
 │   contacts · channels/PSKs · KV store · stats                        │
 ├──────────────────────────────────────────────────────────────────────┤
-│ Radio HAL (v0.2: SX1262; v0.1: simulated/virtual medium)             │
+│ Radio HAL + SX1262 driver + radio loop (simulated SPI in tests)      │
+├──────────────────────────────────────────────────────────────────────┤
+│ CompanionSession: TCP / in-memory transports, JSON-lines protocol    │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -74,18 +76,18 @@ is never forwarded back into the mesh.
   outbound queue and return immediately. TX completion is observable via `tx`
   events.
 - **Timers**: registered in the C kernel scheduler; callbacks run in the event
-  loop. In v0.1 timer intervals are captured at registration; rescheduling on
+  loop. Currently timer intervals are captured at registration; rescheduling on
   config change is a small follow-up.
 
 ## Memory and flash budget
 
-Measured from the v0.1 build:
+Measured from the current build:
 
 - C kernel state: **20,392 bytes** (`mcmpy_kernel_size()`), static pools for
   32 contacts, 8 channels, 24 KV entries, 32 events, 16 outbound frames,
   32 timers and a 160-entry dedup ring.
 - MicroPython unix standard-port binary with `_mcmpy`, frozen `mcmpy` SDK and
-  asyncio: ~835 KB text + ~77 KB data (unix port includes POSIX/FFI/SSL
+  asyncio: ~848 KB text + ~79 KB data (unix port includes POSIX/FFI/SSL
   machinery that MCU ports do not; ESP32/RP2 numbers will differ).
 - Frozen modules execute from flash and use little heap; user apps live as
   `.mpy` on LittleFS so they can be updated without reflashing.
@@ -101,7 +103,7 @@ Design rules for future work:
 
 ## Port and concurrency model
 
-v0.1 is single-threaded: the host (device main loop or virtual mesh) supplies
+The current kernel is single-threaded: the host (device main loop or virtual mesh) supplies
 time and calls `tick()`, and all events drain on the same thread. This keeps
 the kernel deterministic and testable on the unix port and CPython.
 
@@ -119,16 +121,34 @@ Planned per-port models:
 - Packet wire format, header layout, path hash encoding, packet hash (SHA-256
   truncated to 8 bytes) and airtime/delay math follow MeshCore's definitions so
   forwarding interoperates.
-- v0.1 implements flood/direct forwarding, dedup, timers, core state and raw
+- The current kernel implements flood/direct forwarding, dedup, timers, core state and raw
   custom payloads. Crypto (group text, direct messages, signed adverts),
   companion protocol, region maps and OTA are roadmap items.
 - Compatibility is a tool, not a straitjacket: anything that does not fit a
   hackable MCU runtime may be changed.
 
-## Companion readiness
+## Snapshots
 
-The core APIs needed by a transport-agnostic companion service are already
-present or planned: core-owned identity, contacts, channels, send/reply, event
-subscriptions, command registry and config schema. See
-[companion.md](companion.md) for the TCP/BLE companion design planned for the
-next phase.
+`mcmpy_kernel_save()` / `mcmpy_kernel_load()` serialize and validate identity,
+radio config, contacts, channels (including PSKs) and KV entries into a
+compact binary snapshot (~5 KB max). `Runtime.snapshot()/restore()` and
+`save(path)/load(path)` expose it to apps. Snapshots are validated completely
+before a kernel is modified; flash/LittleFS auto-save and secure key storage
+are next-phase work.
+
+## Radio loop
+
+The SX1262 driver (`src/mcmpy_sx1262.c`) sits behind a tiny HAL of SPI/CS/
+BUSY/reset/clock/antenna callbacks. `mcmpy_radio_loop` wires the kernel's TX
+callback to the driver's TX queue and feeds RX_DONE frames into
+`mcmpy_kernel_rx_frame()`, returning to continuous RX when idle. See
+[radio.md](radio.md).
+
+## Companion service
+
+`mcmpy.companion` implements a transport-agnostic `CompanionSession` over
+line transports with TCP (`asyncio.start_server`) and in-memory pipes today.
+It exposes core state, config/commands, send/reply, snapshots and RX/TX
+subscriptions using a native JSON-lines protocol. See
+[companion.md](companion.md); MeshCore binary companion compatibility and BLE
+transport are the next additions.

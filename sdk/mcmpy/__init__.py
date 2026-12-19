@@ -108,6 +108,11 @@ __all__ = [
 ]
 
 
+def current_runtime():
+    """Return the active Runtime (creating the default one if needed)."""
+    return get_runtime()
+
+
 def on(event, fn=None, types=None, channel=None):
     return get_runtime().on(event, fn, types, channel)
 
@@ -162,6 +167,22 @@ def stats():
 
 def reset_stats():
     return get_runtime().reset_stats()
+
+
+def snapshot():
+    return get_runtime().snapshot()
+
+
+def restore(data):
+    return get_runtime().restore(data)
+
+
+def save_state(path):
+    return get_runtime().save(path)
+
+
+def load_state(path):
+    return get_runtime().load(path)
 
 
 def contacts():

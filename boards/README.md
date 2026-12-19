@@ -53,7 +53,9 @@ Pin numbers in the example profiles are taken from the MeshCore variant
 definitions in this workspace (`variants/heltec_v3`, `variants/waveshare_rp2040_lora`)
 and should be verified against the board schematic before flashing.
 
-## Not in v0.1 yet
+## Status
 
-The profiles document the target model. The radio HAL and the board-profile
-loader are v0.2 work; v0.1 ships the kernel, SDK, simulator and unix-port build.
+The SX1262 driver and kernel radio loop are implemented and tested against a
+simulated SPI radio (`docs/radio.md`). The board-profile loader, MicroPython
+`machine.SPI`/GPIO HAL glue and hardware image build scripts are the remaining
+v0.2 port work.

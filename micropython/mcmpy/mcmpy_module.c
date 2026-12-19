@@ -10,6 +10,7 @@
 
 #include "mcmpy.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static mcmpy_kernel_t *g_kernel = NULL;
@@ -410,6 +411,39 @@ static mp_obj_t mpy_reset_stats(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_reset_stats_obj, mpy_reset_stats);
 
+
+static mp_obj_t mpy_save_state(void) {
+    require_kernel();
+    int need = mcmpy_kernel_save(g_kernel, NULL, 0);
+    if (need <= 0) {
+        return mp_const_none;
+    }
+    uint8_t *buf = (uint8_t *)malloc((size_t)need);
+    if (!buf) {
+        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("snapshot allocation failed"));
+    }
+    int rc = mcmpy_kernel_save(g_kernel, buf, (size_t)need);
+    if (rc < 0) {
+        free(buf);
+        return mp_const_none;
+    }
+    mp_obj_t out = mp_obj_new_bytes(buf, (size_t)rc);
+    free(buf);
+    return out;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpy_save_state_obj, mpy_save_state);
+
+static mp_obj_t mpy_load_state(mp_obj_t data_obj) {
+    require_kernel();
+    const uint8_t *data = NULL;
+    size_t len = 0;
+    if (get_bytes(data_obj, &data, &len) != 0) {
+        mp_raise_TypeError(MP_ERROR_TEXT("snapshot must be bytes-like"));
+    }
+    return mp_obj_new_bool(mcmpy_kernel_load(g_kernel, data, len) == 0);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_load_state_obj, mpy_load_state);
+
 static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR__mcmpy) },
     { MP_ROM_QSTR(MP_QSTR_init), MP_ROM_PTR(&mpy_init_obj) },
@@ -436,6 +470,8 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_kv_list), MP_ROM_PTR(&mpy_kv_list_obj) },
     { MP_ROM_QSTR(MP_QSTR_stats), MP_ROM_PTR(&mpy_stats_obj) },
     { MP_ROM_QSTR(MP_QSTR_reset_stats), MP_ROM_PTR(&mpy_reset_stats_obj) },
+    { MP_ROM_QSTR(MP_QSTR_save_state), MP_ROM_PTR(&mpy_save_state_obj) },
+    { MP_ROM_QSTR(MP_QSTR_load_state), MP_ROM_PTR(&mpy_load_state_obj) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_RX), MP_ROM_INT(MCMPY_EVENT_RX) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_TX), MP_ROM_INT(MCMPY_EVENT_TX) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_TIMER), MP_ROM_INT(MCMPY_EVENT_TIMER) },

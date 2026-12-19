@@ -1,6 +1,7 @@
 import asyncio
 import os
 import sys
+import tempfile
 import time
 import unittest
 
@@ -61,6 +62,33 @@ class BackendTests(unittest.TestCase):
         self.assertTrue(rt.kv_del("a"))
         self.assertIsNone(rt.kv_get("a"))
         self.assertEqual(rt.stats()["tx_total"], 0)
+
+
+    def test_snapshot_roundtrip(self):
+        rt = make_rt("snap-src")
+        rt.add_channel("home", psk=b"secret")
+        rt.add_contact(b"\x02" * 32, "carol", 1, 0)
+        rt.kv_set("persist", b"yes")
+        data = rt.snapshot()
+        self.assertIsNotNone(data)
+        self.assertTrue(data.startswith(b"MCMP"))
+
+        rt2 = make_rt("snap-dst")
+        self.assertTrue(rt2.restore(data))
+        self.assertEqual(rt2.channel("home").hash, 0x2B)
+        self.assertEqual(rt2.contacts()[0].name, "carol")
+        self.assertEqual(rt2.kv_get("persist"), b"yes")
+
+        with tempfile.NamedTemporaryFile(delete=False) as tmp:
+            path = tmp.name
+        try:
+            self.assertTrue(rt.save(path))
+            rt3 = make_rt("snap-file")
+            self.assertTrue(rt3.load(path))
+            self.assertEqual(rt3.kv_get("persist"), b"yes")
+            self.assertFalse(rt3.load(path + ".missing"))
+        finally:
+            os.unlink(path)
 
     def test_gate_and_forward(self):
         rt = make_rt("node")

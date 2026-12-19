@@ -196,6 +196,12 @@ int mcmpy_kernel_kv_key_at(mcmpy_kernel_t *k, int idx, char *out, size_t cap);
 void mcmpy_kernel_stats(mcmpy_kernel_t *k, mcmpy_stats_t *out);
 void mcmpy_kernel_reset_stats(mcmpy_kernel_t *k);
 
+/* State snapshots (identity, radio config, contacts, channels, KV).
+ * save(NULL, 0) returns the required buffer size. load() validates the whole
+ * snapshot before modifying the kernel and returns 0 on success. */
+int mcmpy_kernel_save(const mcmpy_kernel_t *k, uint8_t *buf, size_t cap);
+int mcmpy_kernel_load(mcmpy_kernel_t *k, const uint8_t *buf, size_t len);
+
 /* Packet helpers (exposed for SDK and tests). */
 int mcmpy_packet_parse(const uint8_t *raw, size_t len, mcmpy_packet_t *out);
 int mcmpy_packet_write(const mcmpy_packet_t *pkt, uint8_t *out, size_t cap);

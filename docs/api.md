@@ -95,6 +95,13 @@ Key methods:
 - `start(now_ms=None)`, `step(now_ms=None)`, `run(step_ms=5)`,
   `await run_for(duration_ms, step_ms=5)` (virtual time for tests/simulator).
 - `set_tx_hook(fn)` — `fn(frame_bytes, airtime_ms)` called on every TX.
+- `add_event_listener(fn)` / `remove_event_listener(fn)` — `fn(kind, pkt)` for
+  `"rx"`/`"tx"` events (used by the companion service).
+- `snapshot()` / `restore(data)` — binary core state snapshot; `save(path)` /
+  `load(path)` wrap it with a file. Module-level aliases: `snapshot()`,
+  `restore(data)`, `save_state(path)`, `load_state(path)`.
+- `current_runtime()` (module-level) — active `Runtime` for services/apps that
+  need the object (e.g. `start_tcp_server(mesh.current_runtime(), ...)`).
 
 ## Config
 
@@ -143,3 +150,27 @@ Each node's kernel stats are available via `rt.stats()`.
 - Avoid duplicating core tables in Python; use `contacts()`, `channels()` and
   handles on demand.
 - Prefer `bytes`/`bytearray` over lists of ints in hot paths.
+
+
+## Companion session API
+
+`mcmpy.companion` provides:
+
+- `CompanionSession(runtime, transport, admin=False)` — request/response and
+  event session over any line transport.
+- `StreamTransport(reader, writer)` — asyncio streams (TCP).
+- `MemoryTransport.pair()` — in-memory pipes for tests/embedding.
+- `await start_tcp_server(runtime, host="0.0.0.0", port=5000, admin=False, on_session=None)` —
+  returns the asyncio server.
+
+Requests are JSON lines: `{"id": 1, "cmd": "...", "args": {...}}`; responses
+are `{"id": 1, "ok": true, "result": ...}` or `{"id": 1, "ok": false, "error": "..."}`.
+Commands: `hello`, `ping`, `stats`, `config.schema`, `config.get`,
+`config.set`, `command`, `contacts.list/add/remove`, `channels.list/add/remove`,
+`send`, `reply`, `subscribe` (`["rx","tx"]`), `snapshot`/`restore` (admin only).
+Subscribe events arrive as `{"event": "packet", "kind": "rx"|"tx", "data": {...}}`.
+
+## Radio C API
+
+See [radio.md](radio.md) for the SX1262 HAL/driver/radio-loop API; it is not
+exposed to the MicroPython module yet (board-port glue is next).

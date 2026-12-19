@@ -764,3 +764,243 @@ void mcmpy_kernel_reset_stats(mcmpy_kernel_t *k) {
         memset(&k->stats, 0, sizeof(k->stats));
     }
 }
+
+/* State snapshot ----------------------------------------------------------- */
+
+#define MCMPY_SNAP_VERSION 1
+#define MCMPY_SNAP_FIXED_HEADER 4 + 1 + MCMPY_PUBKEY_SIZE + MCMPY_NAME_SIZE + 4 + 4 + 1 + 1 + 3
+
+typedef struct {
+    uint8_t *buf;
+    const uint8_t *src;
+    size_t len;
+    size_t pos;
+    size_t cap;
+    int writing;
+} snap_cursor_t;
+
+static int snap_put(snap_cursor_t *c, const void *data, size_t n) {
+    if (c->writing) {
+        if (c->buf) {
+            if (c->pos + n > c->cap) {
+                return -1;
+            }
+            memcpy(c->buf + c->pos, data, n);
+        }
+    }
+    c->pos += n;
+    return 0;
+}
+
+static int snap_u8(snap_cursor_t *c, uint8_t v) {
+    return snap_put(c, &v, 1);
+}
+
+static int snap_u16(snap_cursor_t *c, uint16_t v) {
+    uint8_t b[2] = {(uint8_t)(v & 0xFF), (uint8_t)(v >> 8)};
+    return snap_put(c, b, 2);
+}
+
+static int snap_u32(snap_cursor_t *c, uint32_t v) {
+    uint8_t b[4] = {(uint8_t)(v & 0xFF), (uint8_t)((v >> 8) & 0xFF), (uint8_t)((v >> 16) & 0xFF),
+                    (uint8_t)(v >> 24)};
+    return snap_put(c, b, 4);
+}
+
+static int snap_get(snap_cursor_t *c, void *out, size_t n) {
+    if (c->writing) {
+        return -1;
+    }
+    if (c->pos + n > c->len) {
+        return -1;
+    }
+    if (out) {
+        memcpy(out, c->src + c->pos, n);
+    }
+    c->pos += n;
+    return 0;
+}
+
+static int snap_get_u8(snap_cursor_t *c, uint8_t *v) {
+    return snap_get(c, v, 1);
+}
+
+static int snap_get_u16(snap_cursor_t *c, uint16_t *v) {
+    uint8_t b[2];
+    if (snap_get(c, b, 2) != 0) {
+        return -1;
+    }
+    *v = (uint16_t)(b[0] | (b[1] << 8));
+    return 0;
+}
+
+static int snap_get_u32(snap_cursor_t *c, uint32_t *v) {
+    uint8_t b[4];
+    if (snap_get(c, b, 4) != 0) {
+        return -1;
+    }
+    *v = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+    return 0;
+}
+
+static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *dst) {
+    static const uint8_t magic[4] = {'M', 'C', 'M', 'P'};
+    if (c->writing) {
+        if (snap_put(c, magic, 4) != 0 || snap_u8(c, MCMPY_SNAP_VERSION) != 0 ||
+            snap_put(c, k->pubkey, MCMPY_PUBKEY_SIZE) != 0 ||
+            snap_put(c, k->name, MCMPY_NAME_SIZE) != 0 || snap_u32(c, k->freq_khz) != 0 ||
+            snap_u32(c, k->bw_hz) != 0 || snap_u8(c, k->sf) != 0 || snap_u8(c, k->cr) != 0 ||
+            snap_u8(c, k->contact_count) != 0 || snap_u8(c, k->channel_count) != 0 ||
+            snap_u8(c, k->kv_count) != 0) {
+            return -1;
+        }
+        for (int i = 0; i < k->contact_count; i++) {
+            const mcmpy_contact_t *ct = &k->contacts[i];
+            if (snap_put(c, ct->pubkey, MCMPY_PUBKEY_SIZE) != 0 ||
+                snap_put(c, ct->name, MCMPY_NAME_SIZE) != 0 || snap_u8(c, ct->type) != 0 ||
+                snap_u8(c, ct->flags) != 0 || snap_u32(c, ct->last_seen) != 0) {
+                return -1;
+            }
+        }
+        for (int i = 0; i < k->channel_count; i++) {
+            const channel_entry_t *ch = &k->channels[i];
+            if (snap_put(c, ch->name, MCMPY_NAME_SIZE) != 0 || snap_u8(c, ch->hash) != 0 ||
+                snap_u8(c, ch->psk_len) != 0 || snap_put(c, ch->psk, ch->psk_len) != 0) {
+                return -1;
+            }
+        }
+        for (int i = 0; i < k->kv_count; i++) {
+            const kv_entry_t *e = &k->kv[i];
+            size_t klen = strlen(e->key);
+            if (snap_u8(c, (uint8_t)klen) != 0 || snap_put(c, e->key, klen) != 0 ||
+                snap_u16(c, e->len) != 0 || snap_put(c, e->value, e->len) != 0) {
+                return -1;
+            }
+        }
+        return 0;
+    }
+
+    uint8_t got_magic[4], version;
+    uint8_t pubkey[MCMPY_PUBKEY_SIZE], name[MCMPY_NAME_SIZE];
+    uint32_t freq = 0, bw = 0, last_seen = 0;
+    uint8_t sf = 0, cr = 0, cc = 0, hc = 0, kc = 0;
+    if (snap_get(c, got_magic, 4) != 0 || memcmp(got_magic, magic, 4) != 0 ||
+        snap_get_u8(c, &version) != 0 || version != MCMPY_SNAP_VERSION ||
+        snap_get(c, pubkey, MCMPY_PUBKEY_SIZE) != 0 || snap_get(c, name, MCMPY_NAME_SIZE) != 0 ||
+        snap_get_u32(c, &freq) != 0 || snap_get_u32(c, &bw) != 0 || snap_get_u8(c, &sf) != 0 ||
+        snap_get_u8(c, &cr) != 0 || snap_get_u8(c, &cc) != 0 || snap_get_u8(c, &hc) != 0 ||
+        snap_get_u8(c, &kc) != 0) {
+        return -1;
+    }
+    if (cc > MCMPY_MAX_CONTACTS || hc > MCMPY_MAX_CHANNELS || kc > MCMPY_MAX_KV || bw == 0 || sf < 5 ||
+        sf > 12 || cr < 5 || cr > 8) {
+        return -1;
+    }
+    /* First pass: validate every entry and the exact total length. */
+    for (int i = 0; i < cc; i++) {
+        uint8_t tmp[MCMPY_PUBKEY_SIZE + MCMPY_NAME_SIZE];
+        uint8_t t, f;
+        if (snap_get(c, tmp, sizeof(tmp)) != 0 || snap_get_u8(c, &t) != 0 || snap_get_u8(c, &f) != 0 ||
+            snap_get_u32(c, &last_seen) != 0) {
+            return -1;
+        }
+    }
+    for (int i = 0; i < hc; i++) {
+        uint8_t chname[MCMPY_NAME_SIZE], hash, psk_len;
+        if (snap_get(c, chname, sizeof(chname)) != 0 || snap_get_u8(c, &hash) != 0 ||
+            snap_get_u8(c, &psk_len) != 0 || psk_len > MCMPY_MAX_PSK || snap_get(c, NULL, psk_len) != 0) {
+            return -1;
+        }
+    }
+    for (int i = 0; i < kc; i++) {
+        uint8_t klen = 0;
+        uint16_t vlen = 0;
+        if (snap_get_u8(c, &klen) != 0 || klen == 0 || klen >= MCMPY_KV_KEY_SIZE ||
+            snap_get(c, NULL, klen) != 0 || snap_get_u16(c, &vlen) != 0 || vlen > MCMPY_KV_VALUE_SIZE ||
+            snap_get(c, NULL, vlen) != 0) {
+            return -1;
+        }
+    }
+    if (c->pos != c->len) {
+        return -1;
+    }
+    if (!dst) {
+        return 0;
+    }
+    /* Second pass: apply to the destination kernel. */
+    c->pos = 0;
+    if (snap_get(c, got_magic, 4) != 0 || snap_get_u8(c, &version) != 0 ||
+        snap_get(c, dst->pubkey, MCMPY_PUBKEY_SIZE) != 0 || snap_get(c, dst->name, MCMPY_NAME_SIZE) != 0 ||
+        snap_get_u32(c, &dst->freq_khz) != 0 || snap_get_u32(c, &dst->bw_hz) != 0 ||
+        snap_get_u8(c, &dst->sf) != 0 || snap_get_u8(c, &dst->cr) != 0 ||
+        snap_get_u8(c, &dst->contact_count) != 0 || snap_get_u8(c, &dst->channel_count) != 0 ||
+        snap_get_u8(c, &dst->kv_count) != 0) {
+        return -1;
+    }
+    dst->name[MCMPY_NAME_SIZE - 1] = 0;
+    for (int i = 0; i < dst->contact_count; i++) {
+        mcmpy_contact_t *ct = &dst->contacts[i];
+        if (snap_get(c, ct->pubkey, MCMPY_PUBKEY_SIZE) != 0 ||
+            snap_get(c, ct->name, MCMPY_NAME_SIZE) != 0 || snap_get_u8(c, &ct->type) != 0 ||
+            snap_get_u8(c, &ct->flags) != 0 || snap_get_u32(c, &ct->last_seen) != 0) {
+            return -1;
+        }
+        ct->name[MCMPY_NAME_SIZE - 1] = 0;
+    }
+    for (int i = 0; i < dst->channel_count; i++) {
+        channel_entry_t *ch = &dst->channels[i];
+        if (snap_get(c, ch->name, MCMPY_NAME_SIZE) != 0 || snap_get_u8(c, &ch->hash) != 0 ||
+            snap_get_u8(c, &ch->psk_len) != 0 || snap_get(c, ch->psk, ch->psk_len) != 0) {
+            return -1;
+        }
+        ch->name[MCMPY_NAME_SIZE - 1] = 0;
+    }
+    for (int i = 0; i < dst->kv_count; i++) {
+        kv_entry_t *e = &dst->kv[i];
+        uint8_t klen = 0;
+        uint16_t vlen = 0;
+        if (snap_get_u8(c, &klen) != 0 || snap_get(c, e->key, klen) != 0 || snap_get_u16(c, &vlen) != 0 ||
+            snap_get(c, e->value, vlen) != 0) {
+            return -1;
+        }
+        e->key[klen] = 0;
+        e->len = vlen;
+    }
+    return 0;
+}
+
+int mcmpy_kernel_save(const mcmpy_kernel_t *k, uint8_t *buf, size_t cap) {
+    if (!kernel_valid(k)) {
+        return -1;
+    }
+    snap_cursor_t c;
+    memset(&c, 0, sizeof(c));
+    c.writing = 1;
+    c.buf = buf;
+    c.cap = cap;
+    if (snap_walk(&c, k, NULL) != 0) {
+        return -1;
+    }
+    if (!buf) {
+        return (int)c.pos;
+    }
+    return (int)c.pos;
+}
+
+int mcmpy_kernel_load(mcmpy_kernel_t *k, const uint8_t *buf, size_t len) {
+    if (!kernel_valid(k) || !buf || len == 0) {
+        return -1;
+    }
+    snap_cursor_t c;
+    memset(&c, 0, sizeof(c));
+    c.src = buf;
+    c.len = len;
+    if (snap_walk(&c, NULL, NULL) != 0) {
+        return -1;
+    }
+    c.pos = 0;
+    if (snap_walk(&c, NULL, k) != 0) {
+        return -1;
+    }
+    return 0;
+}

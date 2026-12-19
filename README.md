@@ -7,10 +7,12 @@ frozen **MicroPython app layer**. The kernel owns the radio-facing hot path and
 all protocol state; users extend the repeater with ordinary MicroPython files
 and standard APIs (`machine`, `asyncio`, `network`, `ubluetooth`, sensors, ...).
 
-> Status: **v0.1 vertical slice**. The C kernel, frozen SDK, CPython virtual
-> mesh, MicroPython unix-port build and tests work today. The SX1262 radio
-> driver, hardware board images, protocol crypto and companion transports are
-> the next phases (see [docs/roadmap.md](docs/roadmap.md)).
+> Status: **v0.2 in progress**. The C kernel, frozen SDK, CPython virtual mesh,
+> MicroPython unix-port build, SX1262 driver + kernel radio loop (tested
+> against a simulated SPI radio), state snapshots, and a TCP/in-memory
+> companion session with a native JSON-lines protocol work today. Hardware
+> board images, flash storage glue, protocol crypto and MeshCore-companion
+> binary protocol compatibility are next (see [docs/roadmap.md](docs/roadmap.md)).
 
 ## Why this split
 
@@ -118,11 +120,29 @@ docs/                  architecture, API, companion design, roadmap
 tools/                 build helpers
 ```
 
+## Companion TCP endpoint
+
+`apps/companion_tcp.py` exposes a session over TCP using `mcmpy.companion`
+(JSON lines, off by default). The transport-agnostic `CompanionSession` also
+runs over an in-memory pipe for tests, and the same layer is ready for BLE
+and a MeshCore-companion binary front-end later.
+
+```text
+{"id": 1, "cmd": "hello"}
+{"id": 2, "cmd": "subscribe", "args": {"events": ["rx", "tx"]}}
+{"id": 3, "cmd": "command", "args": {"line": "stats"}}
+{"id": 4, "cmd": "send", "args": {"payload": "aabb", "type": 15}}
+```
+
+See [docs/companion.md](docs/companion.md) for the full command list and
+security notes.
+
 ## Design documents
 
 - [Architecture](docs/architecture.md) — kernel/userspace split, ownership, timing, memory.
-- [API guide](docs/api.md) — decorators, handles, config, commands, simulator.
-- [Companion services](docs/companion.md) — next-phase TCP/BLE companion design.
+- [API guide](docs/api.md) — decorators, handles, config, commands, snapshots, simulator.
+- [Radio layer](docs/radio.md) — SX1262 HAL/driver/loop and board wiring.
+- [Companion services](docs/companion.md) — TCP/in-memory session, protocol, next BLE/MeshCore binary work.
 - [Roadmap](docs/roadmap.md) — phases from v0.1 to a hardware repeater runtime.
 
 ## License

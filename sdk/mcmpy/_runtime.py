@@ -117,6 +117,7 @@ class Runtime:
         self._pending_coros = []
         self._errors = []
         self._tx_hook = None
+        self._listeners = []
         self.backend.set_tx_callback(self._on_tx)
 
     def __enter__(self):
@@ -151,6 +152,9 @@ class Runtime:
         if event not in ("rx", "tx", "boot"):
             raise ValueError("unknown event %r" % (event,))
         self._handlers.append((event, fn, self._types(types), channel))
+        if event == "boot" and self.started:
+            with self:
+                self._invoke(fn)
         return fn
 
     def gate(self, event="rx", fn=None, types=None, channel=None, budget_ms=2):
@@ -235,6 +239,17 @@ class Runtime:
 
     def set_tx_hook(self, fn):
         self._tx_hook = fn
+
+    def add_event_listener(self, fn):
+        if fn not in self._listeners:
+            self._listeners.append(fn)
+        return fn
+
+    def remove_event_listener(self, fn):
+        try:
+            self._listeners.remove(fn)
+        except ValueError:
+            pass
 
     def _on_tx(self, frame, airtime_ms):
         if self._tx_hook is not None:
@@ -339,7 +354,14 @@ class Runtime:
             if etype == EVENT_RX and (flags & 0x02):
                 # Gate-dropped packets are not delivered to app handlers.
                 return
-            self._dispatch_simple("rx" if etype == EVENT_RX else "tx", pkt)
+            kind = "rx" if etype == EVENT_RX else "tx"
+            if self._listeners:
+                for listener in list(self._listeners):
+                    try:
+                        listener(kind, pkt)
+                    except Exception as exc:
+                        self._log_error("listener", exc)
+            self._dispatch_simple(kind, pkt)
         elif etype == EVENT_TIMER:
             entry = self._timers.get(detail)
             if entry is not None:
@@ -464,6 +486,28 @@ class Runtime:
 
     def reset_stats(self):
         self.backend.reset_stats()
+
+    def snapshot(self):
+        return self.backend.snapshot()
+
+    def restore(self, data):
+        return self.backend.restore(data)
+
+    def save(self, path):
+        data = self.backend.snapshot()
+        if data is None:
+            return False
+        with open(path, "wb") as f:
+            f.write(data)
+        return True
+
+    def load(self, path):
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            return False
+        return self.backend.restore(data)
 
     def contacts(self):
         return [Contact(*c) for c in self.backend.contacts()]

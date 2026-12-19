@@ -1,0 +1,576 @@
+/* SX1262 LoRa driver for the mcmpy radio HAL. */
+#include "mcmpy_radio.h"
+
+#include <string.h>
+
+#define SX1262_CMD_SET_STANDBY 0x80
+#define SX1262_CMD_SET_SLEEP 0x84
+#define SX1262_CMD_SET_TX 0x83
+#define SX1262_CMD_SET_RX 0x82
+#define SX1262_CMD_SET_PACKET_TYPE 0x8A
+#define SX1262_CMD_SET_RF_FREQUENCY 0x86
+#define SX1262_CMD_SET_PA_CONFIG 0x95
+#define SX1262_CMD_SET_TX_PARAMS 0x8E
+#define SX1262_CMD_SET_MODULATION_PARAMS 0x8B
+#define SX1262_CMD_SET_PACKET_PARAMS 0x8C
+#define SX1262_CMD_SET_BUFFER_BASE 0x8F
+#define SX1262_CMD_SET_DIO2_RF_SWITCH 0x9D
+#define SX1262_CMD_SET_DIO3_TCXO 0x97
+#define SX1262_CMD_CFG_DIO_IRQ 0x08
+#define SX1262_CMD_CLR_IRQ_STATUS 0x02
+#define SX1262_CMD_GET_IRQ_STATUS 0x12
+#define SX1262_CMD_GET_RX_BUFFER_STATUS 0x13
+#define SX1262_CMD_GET_PACKET_STATUS 0x14
+#define SX1262_CMD_GET_STATUS 0xC0
+#define SX1262_CMD_GET_ERROR 0x17
+#define SX1262_CMD_CLR_ERRORS 0x07
+#define SX1262_CMD_READ_BUFFER 0x1E
+#define SX1262_CMD_WRITE_BUFFER 0x0E
+#define SX1262_CMD_READ_REGISTER 0x1D
+#define SX1262_CMD_WRITE_REGISTER 0x0D
+
+#define REG_SYNC_WORD_H 0x0740
+#define REG_SYNC_WORD_L 0x0741
+#define REG_RX_GAIN 0x08AC
+
+#define IRQ_MASK_ALL (MCMPY_IRQ_TX_DONE | MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR | MCMPY_IRQ_HEADER_ERR)
+#define IRQ_MASK_DIO1 (MCMPY_IRQ_TX_DONE | MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR)
+
+#define SX1262_BUSY_TIMEOUT_MS 5000
+#define SX1262_CONTINUOUS_RX 0xFFFFFFUL
+
+static int wait_busy(mcmpy_sx1262_t *dev) {
+    if (!dev->hal.busy) {
+        return MCMPY_RADIO_OK;
+    }
+    uint32_t start = dev->hal.millis ? dev->hal.millis(dev->hal.ctx) : 0;
+    while (dev->hal.busy(dev->hal.ctx)) {
+        uint32_t now = dev->hal.millis ? dev->hal.millis(dev->hal.ctx) : 0;
+        if ((uint32_t)(now - start) >= SX1262_BUSY_TIMEOUT_MS) {
+            return MCMPY_RADIO_ERR_BUSY;
+        }
+        if (dev->hal.delay_ms) {
+            dev->hal.delay_ms(dev->hal.ctx, 1);
+        } else {
+            break;
+        }
+    }
+    return MCMPY_RADIO_OK;
+}
+
+/* Send a command header and optionally clock back read_len response bytes.
+ * rx may alias tx only when read_len == 0; header is copied first. */
+static int spi_cmd(mcmpy_sx1262_t *dev, const uint8_t *tx, size_t tx_len, uint8_t *rx, size_t rx_len) {
+    if (!dev->hal.spi_xfer || !dev->hal.cs) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    int rc = wait_busy(dev);
+    if (rc != MCMPY_RADIO_OK) {
+        return rc;
+    }
+    uint8_t hdr[16];
+    if (tx_len > sizeof(hdr)) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    memcpy(hdr, tx, tx_len);
+    dev->hal.cs(dev->hal.ctx, 0);
+    uint8_t first = 0;
+    uint8_t dummy[16];
+    uint8_t *hdr_rx = rx_len ? dummy : NULL;
+    if (tx_len == 1) {
+        uint8_t b = hdr[0];
+        dev->hal.spi_xfer(dev->hal.ctx, &b, &first, 1);
+    } else {
+        /* Transfer header in one go, capturing the status byte during opcode. */
+        uint8_t hdr_tx[16];
+        memcpy(hdr_tx, hdr, tx_len);
+        dev->hal.spi_xfer(dev->hal.ctx, hdr_tx, hdr_rx, tx_len);
+        first = hdr_rx ? hdr_rx[0] : 0;
+    }
+    (void)first;
+    if (rx_len) {
+        uint8_t zeros[4] = {0, 0, 0, 0};
+        dev->hal.spi_xfer(dev->hal.ctx, zeros, rx, rx_len);
+    }
+    dev->hal.cs(dev->hal.ctx, 1);
+    return MCMPY_RADIO_OK;
+}
+
+static int cmd_write(mcmpy_sx1262_t *dev, uint8_t opcode, const uint8_t *args, size_t n) {
+    uint8_t buf[16];
+    if (n + 1 > sizeof(buf)) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    buf[0] = opcode;
+    if (n) {
+        memcpy(&buf[1], args, n);
+    }
+    return spi_cmd(dev, buf, n + 1, NULL, 0);
+}
+
+static int cmd_write_u8(mcmpy_sx1262_t *dev, uint8_t opcode, uint8_t a) {
+    return cmd_write(dev, opcode, &a, 1);
+}
+
+static int write_register(mcmpy_sx1262_t *dev, uint16_t addr, uint8_t val) {
+    uint8_t args[3] = {(uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF), val};
+    return cmd_write(dev, SX1262_CMD_WRITE_REGISTER, args, 3);
+}
+
+static int set_standby_mode(mcmpy_sx1262_t *dev, uint8_t mode) {
+    return cmd_write_u8(dev, SX1262_CMD_SET_STANDBY, mode);
+}
+
+static int set_packet_type_lora(mcmpy_sx1262_t *dev) {
+    return cmd_write_u8(dev, SX1262_CMD_SET_PACKET_TYPE, 1);
+}
+
+static int set_buffer_base(mcmpy_sx1262_t *dev, uint8_t tx_base, uint8_t rx_base) {
+    uint8_t args[2] = {tx_base, rx_base};
+    return cmd_write(dev, SX1262_CMD_SET_BUFFER_BASE, args, 2);
+}
+
+static int set_packet_params(mcmpy_sx1262_t *dev, uint8_t payload_len) {
+    uint8_t args[6] = {
+        (uint8_t)(dev->cfg.preamble_len >> 8),
+        (uint8_t)(dev->cfg.preamble_len & 0xFF),
+        0, /* explicit header */
+        payload_len,
+        dev->cfg.crc_on ? 1 : 0,
+        dev->cfg.invert_iq ? 1 : 0,
+    };
+    return cmd_write(dev, SX1262_CMD_SET_PACKET_PARAMS, args, sizeof(args));
+}
+
+static int bw_code(uint32_t bw_hz) {
+    switch (bw_hz) {
+        case 7800: return 0x00;
+        case 10400: return 0x08;
+        case 15600: return 0x01;
+        case 20800: return 0x09;
+        case 31250: return 0x02;
+        case 41700: return 0x0A;
+        case 62500: return 0x03;
+        case 125000: return 0x04;
+        case 250000: return 0x05;
+        case 500000: return 0x06;
+        default: return -1;
+    }
+}
+
+static int set_modulation_params(mcmpy_sx1262_t *dev) {
+    int code = bw_code(dev->cfg.bw_hz);
+    if (code < 0 || dev->cfg.sf < 5 || dev->cfg.sf > 12 || dev->cfg.cr < 5 || dev->cfg.cr > 8) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    /* Low data rate optimization is required when symbol time > 16 ms. */
+    uint64_t sym_us_x10 = ((uint64_t)1u << dev->cfg.sf) * 10000000ULL / dev->cfg.bw_hz;
+    uint8_t ldro = (sym_us_x10 > 160000ULL) ? 1 : 0;
+    uint8_t args[4] = {dev->cfg.sf, (uint8_t)code, (uint8_t)(dev->cfg.cr - 4), ldro};
+    return cmd_write(dev, SX1262_CMD_SET_MODULATION_PARAMS, args, sizeof(args));
+}
+
+static int set_rf_frequency(mcmpy_sx1262_t *dev, uint32_t freq_hz) {
+    if (freq_hz == 0) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    uint32_t reg = (uint32_t)(((uint64_t)freq_hz << 25) / 32000000ULL);
+    uint8_t args[4] = {(uint8_t)(reg >> 24), (uint8_t)(reg >> 16), (uint8_t)(reg >> 8), (uint8_t)reg};
+    return cmd_write(dev, SX1262_CMD_SET_RF_FREQUENCY, args, sizeof(args));
+}
+
+static int set_tx_params(mcmpy_sx1262_t *dev) {
+    int8_t p = dev->cfg.tx_power_dbm;
+    if (p > 22) {
+        p = 22;
+    }
+    if (p < -9) {
+        p = -9;
+    }
+    uint8_t duty = 0x04, hp = 0x07;
+    int8_t nominal = p;
+    switch (p) {
+        case 22: duty = 0x04; hp = 0x07; nominal = 22; break;
+        case 20: duty = 0x03; hp = 0x05; nominal = 22; break;
+        case 17: duty = 0x02; hp = 0x03; nominal = 22; break;
+        case 14: duty = 0x02; hp = 0x02; nominal = 22; break;
+        default: break;
+    }
+    uint8_t pa_args[4] = {duty, hp, 0x00, 0x01}; /* SX1262 high-power PA */
+    int rc = cmd_write(dev, SX1262_CMD_SET_PA_CONFIG, pa_args, sizeof(pa_args));
+    if (rc != MCMPY_RADIO_OK) {
+        return rc;
+    }
+    uint8_t tx_args[2] = {(uint8_t)nominal, 0x02}; /* 40 us ramp */
+    return cmd_write(dev, SX1262_CMD_SET_TX_PARAMS, tx_args, sizeof(tx_args));
+}
+
+static int set_irq_config(mcmpy_sx1262_t *dev) {
+    uint8_t args[8] = {
+        (uint8_t)(IRQ_MASK_ALL >> 8), (uint8_t)(IRQ_MASK_ALL & 0xFF),
+        (uint8_t)(IRQ_MASK_DIO1 >> 8), (uint8_t)(IRQ_MASK_DIO1 & 0xFF),
+        0, 0, 0, 0,
+    };
+    int rc = cmd_write(dev, SX1262_CMD_CFG_DIO_IRQ, args, sizeof(args));
+    if (rc != MCMPY_RADIO_OK) {
+        return rc;
+    }
+    uint8_t clear[2] = {0xFF, 0xFF};
+    return cmd_write(dev, SX1262_CMD_CLR_IRQ_STATUS, clear, 2);
+}
+
+static int set_tcxo(mcmpy_sx1262_t *dev) {
+    if (dev->cfg.tcxo_mv == 0) {
+        return MCMPY_RADIO_OK;
+    }
+    if (dev->cfg.tcxo_mv < 1600 || dev->cfg.tcxo_mv > 3300) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    static const uint8_t trims[8] = {16, 17, 18, 22, 24, 27, 30, 33};
+    int dv = dev->cfg.tcxo_mv / 100;
+    int idx = -1;
+    for (int i = 0; i < 8; i++) {
+        if (trims[i] == dv) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0) {
+        for (int i = 7; i >= 0; i--) {
+            if (trims[i] <= dv) {
+                idx = i;
+                break;
+            }
+        }
+    }
+    if (idx < 0) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    uint32_t timeout = (dev->cfg.tcxo_start_us * 1000u + 15624u) / 15625u;
+    if (timeout > 0xFFFFFFu) {
+        timeout = 0xFFFFFFu;
+    }
+    uint8_t args[4] = {(uint8_t)idx, (uint8_t)(timeout >> 16), (uint8_t)(timeout >> 8), (uint8_t)timeout};
+    int rc = cmd_write(dev, SX1262_CMD_SET_DIO3_TCXO, args, sizeof(args));
+    if (rc != MCMPY_RADIO_OK) {
+        return rc;
+    }
+    if (dev->hal.delay_ms) {
+        dev->hal.delay_ms(dev->hal.ctx, 15);
+    }
+    return MCMPY_RADIO_OK;
+}
+
+static int set_rx_gain(mcmpy_sx1262_t *dev) {
+    return write_register(dev, REG_RX_GAIN, dev->cfg.rx_boost ? 0x96 : 0x94);
+}
+
+static int set_sync_word(mcmpy_sx1262_t *dev) {
+    int rc = write_register(dev, REG_SYNC_WORD_H, (uint8_t)(dev->cfg.sync_word >> 8));
+    if (rc != MCMPY_RADIO_OK) {
+        return rc;
+    }
+    return write_register(dev, REG_SYNC_WORD_L, (uint8_t)(dev->cfg.sync_word & 0xFF));
+}
+
+static int apply_radio_config(mcmpy_sx1262_t *dev) {
+    int rc = set_rf_frequency(dev, dev->cfg.freq_hz);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_tx_params(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_modulation_params(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_sync_word(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_rx_gain(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_packet_params(dev, 0xFF);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    return set_buffer_base(dev, 0xFF, 0x00);
+}
+
+static void set_antenna(mcmpy_sx1262_t *dev, int tx) {
+    if (dev->hal.antenna) {
+        dev->hal.antenna(dev->hal.ctx, tx);
+    }
+}
+
+void mcmpy_sx1262_default_config(mcmpy_sx1262_config_t *cfg) {
+    if (!cfg) {
+        return;
+    }
+    memset(cfg, 0, sizeof(*cfg));
+    cfg->freq_hz = 869525000;
+    cfg->bw_hz = 62500;
+    cfg->sf = 8;
+    cfg->cr = 5;
+    cfg->preamble_len = 8;
+    cfg->tx_power_dbm = 22;
+    cfg->sync_word = 0x1424;
+    cfg->crc_on = 1;
+    cfg->invert_iq = 0;
+    cfg->rx_boost = 1;
+    cfg->tcxo_mv = 0;
+    cfg->tcxo_start_us = 5000;
+    cfg->dio2_rf_switch = 1;
+}
+
+int mcmpy_sx1262_init(mcmpy_sx1262_t *dev, const mcmpy_radio_hal_t *hal, const mcmpy_sx1262_config_t *cfg) {
+    if (!dev || !hal || !cfg || !hal->spi_xfer || !hal->cs) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    memset(dev, 0, sizeof(*dev));
+    dev->hal = *hal;
+    dev->cfg = *cfg;
+    if (dev->cfg.bw_hz == 0 || dev->cfg.sf < 5 || dev->cfg.sf > 12 || dev->cfg.cr < 5 || dev->cfg.cr > 8 ||
+        dev->cfg.freq_hz == 0) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    if (dev->hal.reset) {
+        dev->hal.reset(dev->hal.ctx, 0);
+        if (dev->hal.delay_ms) dev->hal.delay_ms(dev->hal.ctx, 1);
+        dev->hal.reset(dev->hal.ctx, 1);
+        if (dev->hal.delay_ms) dev->hal.delay_ms(dev->hal.ctx, 5);
+    } else {
+        int rc = set_standby_mode(dev, 0);
+        if (rc != MCMPY_RADIO_OK) return rc;
+    }
+    int rc = wait_busy(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    uint8_t status = 0;
+    rc = mcmpy_sx1262_get_status(dev, &status);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    if (dev->cfg.dio2_rf_switch) {
+        rc = cmd_write_u8(dev, SX1262_CMD_SET_DIO2_RF_SWITCH, 1);
+        if (rc != MCMPY_RADIO_OK) return rc;
+    }
+    rc = set_tcxo(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = mcmpy_sx1262_clear_error(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_packet_type_lora(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_irq_config(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = apply_radio_config(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    dev->initialized = 1;
+    return mcmpy_sx1262_start_rx(dev, 0);
+}
+
+int mcmpy_sx1262_set_frequency(mcmpy_sx1262_t *dev, uint32_t freq_hz) {
+    if (!dev || !dev->initialized || freq_hz == 0) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    dev->cfg.freq_hz = freq_hz;
+    int was_rx = dev->rx_active;
+    int rc = set_rf_frequency(dev, freq_hz);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    return was_rx ? mcmpy_sx1262_start_rx(dev, 0) : MCMPY_RADIO_OK;
+}
+
+int mcmpy_sx1262_set_modem(mcmpy_sx1262_t *dev, uint32_t bw_hz, uint8_t sf, uint8_t cr) {
+    if (!dev || !dev->initialized || bw_code(bw_hz) < 0 || sf < 5 || sf > 12 || cr < 5 || cr > 8) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    dev->cfg.bw_hz = bw_hz;
+    dev->cfg.sf = sf;
+    dev->cfg.cr = cr;
+    int was_rx = dev->rx_active;
+    int rc = set_modulation_params(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    return was_rx ? mcmpy_sx1262_start_rx(dev, 0) : MCMPY_RADIO_OK;
+}
+
+int mcmpy_sx1262_set_tx_power(mcmpy_sx1262_t *dev, int8_t dbm) {
+    if (!dev || !dev->initialized) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    dev->cfg.tx_power_dbm = dbm;
+    return set_tx_params(dev);
+}
+
+int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
+    if (!dev || !dev->initialized) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    int rc = set_standby_mode(dev, 1);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_buffer_base(dev, 0xFF, 0x00);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_packet_params(dev, 0xFF);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    uint32_t timeout;
+    if (timeout_ms == 0) {
+        timeout = SX1262_CONTINUOUS_RX;
+    } else {
+        timeout = timeout_ms * 64u;
+        if (timeout > 0xFFFFFEu) timeout = 0xFFFFFEu;
+    }
+    uint8_t args[3] = {(uint8_t)(timeout >> 16), (uint8_t)(timeout >> 8), (uint8_t)timeout};
+    rc = cmd_write(dev, SX1262_CMD_SET_RX, args, sizeof(args));
+    if (rc != MCMPY_RADIO_OK) return rc;
+    dev->rx_active = 1;
+    dev->tx_busy = 0;
+    set_antenna(dev, 0);
+    return MCMPY_RADIO_OK;
+}
+
+int mcmpy_sx1262_start_tx(mcmpy_sx1262_t *dev, const uint8_t *data, size_t len) {
+    if (!dev || !dev->initialized || !data || len == 0) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    if (len > MCMPY_SX1262_MAX_PACKET) {
+        return MCMPY_RADIO_ERR_TOO_LONG;
+    }
+    int rc = set_standby_mode(dev, 1);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_packet_params(dev, (uint8_t)len);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_buffer_base(dev, 0x00, 0xFF);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    set_antenna(dev, 1);
+    uint8_t hdr[2] = {SX1262_CMD_WRITE_BUFFER, 0x00};
+    rc = wait_busy(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    dev->hal.cs(dev->hal.ctx, 0);
+    uint8_t status = 0;
+    dev->hal.spi_xfer(dev->hal.ctx, hdr, &status, 2);
+    dev->hal.spi_xfer(dev->hal.ctx, data, NULL, len);
+    dev->hal.cs(dev->hal.ctx, 1);
+    uint8_t tx_args[3] = {0, 0, 0};
+    rc = cmd_write(dev, SX1262_CMD_SET_TX, tx_args, sizeof(tx_args));
+    if (rc != MCMPY_RADIO_OK) return rc;
+    dev->tx_busy = 1;
+    dev->rx_active = 0;
+    return MCMPY_RADIO_OK;
+}
+
+uint16_t mcmpy_sx1262_poll_irq(mcmpy_sx1262_t *dev) {
+    if (!dev || !dev->initialized) {
+        return 0;
+    }
+    uint8_t hdr[1] = {SX1262_CMD_GET_IRQ_STATUS};
+    uint8_t res[3] = {0, 0, 0};
+    if (spi_cmd(dev, hdr, 1, res, 3) != MCMPY_RADIO_OK) {
+        return 0;
+    }
+    uint16_t irq = (uint16_t)((res[1] << 8) | res[2]);
+    if (irq == 0) {
+        return 0;
+    }
+    uint8_t clear[2] = {(uint8_t)(irq >> 8), (uint8_t)(irq & 0xFF)};
+    cmd_write(dev, SX1262_CMD_CLR_IRQ_STATUS, clear, 2);
+    dev->last_irq = irq;
+    if (irq & MCMPY_IRQ_TX_DONE) {
+        dev->tx_busy = 0;
+    }
+    if (irq & (MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR | MCMPY_IRQ_HEADER_ERR)) {
+        dev->rx_active = 0;
+    }
+    return irq;
+}
+
+int mcmpy_sx1262_read_rx(mcmpy_sx1262_t *dev, uint8_t *buf, size_t cap, size_t *out_len, int16_t *snr_q4,
+                         int16_t *rssi) {
+    if (!dev || !dev->initialized || !buf || !out_len) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    uint8_t hdr[1] = {SX1262_CMD_GET_RX_BUFFER_STATUS};
+    uint8_t res[3] = {0, 0, 0};
+    int rc = spi_cmd(dev, hdr, 1, res, 3);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    uint8_t len = res[1];
+    uint8_t ptr = res[2];
+    *out_len = len;
+    if (len > cap) {
+        return MCMPY_RADIO_ERR_TOO_LONG;
+    }
+    uint8_t read_hdr[2] = {SX1262_CMD_READ_BUFFER, ptr};
+    rc = wait_busy(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    dev->hal.cs(dev->hal.ctx, 0);
+    uint8_t status = 0;
+    dev->hal.spi_xfer(dev->hal.ctx, read_hdr, &status, 2);
+    uint8_t sb = 0;
+    dev->hal.spi_xfer(dev->hal.ctx, &sb, &sb, 1); /* status byte before data */
+    if (len) {
+        uint8_t zeros[16];
+        size_t off = 0;
+        while (off < len) {
+            size_t chunk = len - off;
+            if (chunk > sizeof(zeros)) chunk = sizeof(zeros);
+            memset(zeros, 0, chunk);
+            dev->hal.spi_xfer(dev->hal.ctx, zeros, &buf[off], chunk);
+            off += chunk;
+        }
+    }
+    dev->hal.cs(dev->hal.ctx, 1);
+
+    uint8_t pkt_hdr[1] = {SX1262_CMD_GET_PACKET_STATUS};
+    uint8_t pst[4] = {0, 0, 0, 0};
+    rc = spi_cmd(dev, pkt_hdr, 1, pst, 4);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    if (rssi) {
+        *rssi = (int16_t)(-(int)pst[1] / 2);
+    }
+    if (snr_q4) {
+        *snr_q4 = (int16_t)(int8_t)pst[2];
+    }
+    return MCMPY_RADIO_OK;
+}
+
+int mcmpy_sx1262_sleep(mcmpy_sx1262_t *dev, int warm_start) {
+    if (!dev || !dev->initialized) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    int rc = cmd_write_u8(dev, SX1262_CMD_SET_SLEEP, warm_start ? 0x04 : 0x00);
+    if (rc == MCMPY_RADIO_OK) {
+        dev->tx_busy = 0;
+        dev->rx_active = 0;
+    }
+    return rc;
+}
+
+int mcmpy_sx1262_standby(mcmpy_sx1262_t *dev) {
+    if (!dev || !dev->initialized) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    int rc = set_standby_mode(dev, 1);
+    if (rc == MCMPY_RADIO_OK) {
+        dev->tx_busy = 0;
+        dev->rx_active = 0;
+    }
+    return rc;
+}
+
+int mcmpy_sx1262_get_status(mcmpy_sx1262_t *dev, uint8_t *status) {
+    if (!dev || !status) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    uint8_t hdr[1] = {SX1262_CMD_GET_STATUS};
+    uint8_t res = 0;
+    int rc = spi_cmd(dev, hdr, 1, &res, 1);
+    if (rc == MCMPY_RADIO_OK) {
+        *status = res;
+    }
+    return rc;
+}
+
+int mcmpy_sx1262_get_error(mcmpy_sx1262_t *dev, uint16_t *error) {
+    if (!dev || !error) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    uint8_t hdr[1] = {SX1262_CMD_GET_ERROR};
+    uint8_t res[3] = {0, 0, 0};
+    int rc = spi_cmd(dev, hdr, 1, res, 3);
+    if (rc == MCMPY_RADIO_OK) {
+        *error = (uint16_t)((res[1] << 8) | res[2]);
+    }
+    return rc;
+}
+
+int mcmpy_sx1262_clear_error(mcmpy_sx1262_t *dev) {
+    uint8_t args[2] = {0, 0};
+    return cmd_write(dev, SX1262_CMD_CLR_ERRORS, args, 2);
+}

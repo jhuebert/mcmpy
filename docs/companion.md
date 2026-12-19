@@ -1,9 +1,16 @@
-# Companion services (next phase)
+# Companion services
 
-A repeater should also be able to act as a **companion endpoint** that phones,
-desktop apps, `meshcore-cli`, `meshcore_py` or a dashboard can connect to over
-TCP or BLE — similar to what OpenHop exposes over TCP, but on the same MCU that
-runs the repeater. This is planned as the phase after the v0.1 core.
+A repeater can also act as a **companion endpoint** that phones, desktop apps
+or a dashboard can connect to over TCP or BLE — similar to what OpenHop exposes
+over TCP, but on the same MCU that runs the repeater.
+
+**Implemented now:** transport-agnostic `CompanionSession`, TCP transport
+(`asyncio.start_server`), in-memory test transport, native JSON-lines protocol,
+admin role, event subscriptions, send/reply, config/commands, contacts/
+channels and snapshots. The example app is `apps/companion_tcp.py`.
+**Still planned:** MeshCore companion binary protocol front-end (so stock
+MeshCore apps/`meshcore_py`/`meshcore-cli` work), BLE transport, TLS/auth,
+multi-session resource limits and per-session ACLs.
 
 ## What "companion identity" means
 
@@ -41,21 +48,43 @@ in-memory pipe (tests/sim) ─┘        └─► CompanionTransport (read/writ
 
 ### Wire protocol
 
-Two layers, both over the same session:
+Two front-ends share the same session/transport layer:
 
-1. **MeshCore companion protocol compatibility (default).** Framing and
-   command/event codes compatible with the official companion apps and
-   `meshcore_py` / `meshcore-cli` so existing clients work unchanged over TCP
-   and BLE. This is what makes a TCP companion immediately useful.
-2. **Native control protocol (optional, debug/tools).** A small length-prefixed
-   or JSON-lines protocol for custom tools that want direct access to config
-   schema, app supervisor and diagnostics. Not required for v1 of the
-   companion service.
+1. **Native JSON-lines protocol (implemented).** One JSON request/response per
+   line, with optional event pushes. Easy to use from scripts, tests, web
+   tools and the simulator; see the command list below.
+2. **MeshCore companion binary protocol (next).** Framing and command/event
+   codes compatible with official companion apps and `meshcore_py` /
+   `meshcore-cli` so existing clients work unchanged over TCP and BLE. We
+   implement the subset that makes sense for a repeater-companion (device
+   info, contacts, channels, messaging, status, config/CLI) and leave out
+   roles/features that do not fit.
 
-MeshCore compatibility is not an all-or-nothing requirement: we implement the
-subset that makes sense for a repeater-companion (device info, contacts,
-channels, messaging, status, config/CLI) and leave out roles/features that do
-not fit.
+### Native JSON-lines protocol
+
+Request: `{"id": 1, "cmd": "hello"}` (optional `"args": {...}`)
+Response: `{"id": 1, "ok": true, "result": ...}` or `{"id": 1, "ok": false, "error": "..."}`
+Event: `{"event": "packet", "kind": "rx"|"tx", "data": {...}}`
+
+| Command | Args | Result |
+|---|---|---|
+| `hello` | — | name, pubkey hex, version, api_version, admin, commands |
+| `ping` | — | `{"pong": true}` |
+| `stats` | — | kernel counters |
+| `config.schema` | — | apps/fields/defaults/current values |
+| `config.get` / `config.set` | app, key[, value] | value |
+| `command` | line | CLI output (admin flag honored) |
+| `contacts.list/add/remove` | — / pubkey,name,type,flags / prefix | contacts / index / bool |
+| `channels.list/add/remove` | — / name[,psk][,hash] / name | channels (name,hash) / channel / bool |
+| `send` | payload hex[, route, type, path, path_hash_size, delay_ms] | rc |
+| `reply` | packet hex, payload hex[, type, delay_ms] | rc |
+| `subscribe` | events: `["rx","tx"]` or `["packet"]` | subscriptions |
+| `snapshot` / `restore` | — / data hex | admin only |
+
+The TCP listener is disabled by default in `apps/companion_tcp.py`; set
+`companion.enabled`, `companion.host`, `companion.port` and `companion.admin`
+through config/CLI. A non-admin session cannot run admin commands or read/
+restore snapshots (which contain PSKs).
 
 ## TCP transport
 
@@ -81,17 +110,20 @@ not fit.
 - BLE stack RAM is significant on nRF52840; treat BLE as a `connected`-image
   feature and test it there.
 
-## Core API needs
+## Core API needs / next steps
 
-Most primitives exist in v0.1; the next phase adds:
+Already present: identity/pubkey, contacts, channels, send/reply, event
+listeners, config schema, command bridge, snapshots.
 
-- identity getter / public key exposure and message-level crypto (group text,
-  direct messages, signed adverts)
-- message queue + ACK/request futures (not just raw frames)
-- channel lookup by hash (already stored in C) and contact change events
-- subscription masks so sessions only receive events they care about
-- config schema export and command bridge (already present via `run_command`)
-- persistent storage for contacts/channels/config across reboot
+Still needed for full companion parity:
+
+- message-level crypto (group text, direct messages, signed adverts) and
+  ACK/request futures
+- MeshCore binary protocol framing + command/event codes
+- channel lookup by hash and contact change events
+- C-side subscription masks so sessions only receive events they care about
+- flash persistence for snapshots (LittleFS auto-save)
+- BLE transport via `ubluetooth` (MeshCore companion service / NUS)
 
 ## Testing
 

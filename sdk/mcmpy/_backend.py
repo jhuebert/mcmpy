@@ -164,6 +164,10 @@ class CtypesBackend:
         lib.mcmpy_kernel_stats.restype = None
         lib.mcmpy_kernel_reset_stats.argtypes = [c.c_void_p]
         lib.mcmpy_kernel_reset_stats.restype = None
+        lib.mcmpy_kernel_save.argtypes = [c.c_void_p, u8p, c.c_size_t]
+        lib.mcmpy_kernel_save.restype = c.c_int
+        lib.mcmpy_kernel_load.argtypes = [c.c_void_p, u8p, c.c_size_t]
+        lib.mcmpy_kernel_load.restype = c.c_int
 
         self.k = lib.mcmpy_kernel_create()
         if not self.k:
@@ -360,6 +364,22 @@ class CtypesBackend:
     def reset_stats(self):
         self.lib.mcmpy_kernel_reset_stats(self.k)
 
+    def snapshot(self):
+        need = self.lib.mcmpy_kernel_save(self.k, None, 0)
+        if need <= 0:
+            return None
+        buf = (self._ctypes.c_uint8 * need)()
+        rc = self.lib.mcmpy_kernel_save(self.k, buf, need)
+        if rc < 0:
+            return None
+        return bytes(buf[:rc])
+
+    def restore(self, data):
+        arr = self._arr(data)
+        if arr is None:
+            return False
+        return self.lib.mcmpy_kernel_load(self.k, arr, len(data)) == 0
+
 
 class MicroPythonBackend:
     """MicroPython backend talking to the compiled _mcmpy C module."""
@@ -438,6 +458,12 @@ class MicroPythonBackend:
 
     def reset_stats(self):
         self._m.reset_stats()
+
+    def snapshot(self):
+        return self._m.save_state()
+
+    def restore(self, data):
+        return self._m.load_state(data)
 
 
 def make_backend(pubkey, name, freq_khz=869618, bw_hz=62500, sf=8, cr=5, lib_path=None):
