@@ -256,7 +256,7 @@ class ProtocolUnitTests(unittest.TestCase):
         f = self.cmd(CMD_SEND_TXT_MSG, b"\x00" * 12)[0]
         self.assertEqual(f[0], RESP_CODE_ERR)
         self.assertEqual(f[1], ERR_CODE_NOT_FOUND)
-        f = self.cmd(57, b"\x00" * 33)[0]  # SEND_ANON_REQ (not implemented)
+        f = self.cmd(54, b"\x00" * 16)[0]  # SET_FLOOD_SCOPE (not implemented)
         self.assertEqual(f[0], RESP_CODE_ERR)
         self.assertEqual(f[1], ERR_CODE_UNSUPPORTED_CMD)
         self.assertEqual(self.session.handle_payload(b"")[0][0], RESP_CODE_ERR)

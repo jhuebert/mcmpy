@@ -52,19 +52,31 @@ and implemented by OpenHop.
 | 20 | GET_BATT_AND_STORAGE | BATT_AND_STORAGE frame (runtime battery/storage attrs) |
 | 22 | DEVICE_QUERY | DEVICE_INFO (fw code 11, max contacts/channels, model, version, path mode); records app protocol version for V3 message frames |
 | 25 | SEND_RAW_DATA | sends raw custom payload with an encoded direct path, OK |
+| 26 | SEND_LOGIN | encrypted anonymous login request; result pushes LOGIN_SUCCESS/LOGIN_FAIL |
+| 27 | SEND_STATUS_REQ | encrypted status request to a contact; response pushes STATUS_RESPONSE |
 | 36 | SEND_TRACE_PATH | sends a TRACE packet, returns SENT with tag/timeout |
+| 38 | SET_OTHER_PARAMS | stores manual_add/telemetry modes/advert loc policy/multi-acks (reflected in SELF_INFO), OK |
+| 39 | SEND_TELEMETRY_REQ | encrypted telemetry request; response pushes TELEMETRY_RESPONSE (CayenneLPP voltage) |
 | 28 / 29 | HAS_CONNECTION / LOGOUT | OK |
 | 30 | GET_CONTACT_BY_KEY | CONTACT frame or NOT_FOUND |
 | 31 / 32 | GET/SET_CHANNEL | CHANNEL_INFO frames with 32-byte name + 16-byte secret; empty name clears slot |
 | 40 / 41 | GET/SET_CUSTOM_VAR | core KV entries under `custom.*` |
 | 50 | SEND_BINARY_REQ | encrypted REQ to a contact, returns SENT with tag/timeout; response arrives as PUSH_CODE_BINARY_RESPONSE |
+| 52 | SEND_PATH_DISCOVERY_REQ | flood telemetry request forcing flood; response pushes PATH_DISCOVERY_RESPONSE |
+| 55 | SEND_CONTROL_DATA | flood CONTROL packet (first byte must have 0x80 set), OK |
 | 56 | GET_STATS | core/radio/packet stats frames |
+| 57 | SEND_ANON_REQ | anonymous encrypted request to any pubkey (no contact needed); response pushes BINARY_RESPONSE |
+| 58 / 59 | SET/GET_AUTOADD_CONFIG | stores/returns auto-add bitmask (RESP_CODE_AUTOADD_CONFIG) |
+| 61 | SET_PATH_HASH_MODE | stores path hash mode 0..2 (subtype must be 0), reflected in DEVICE_INFO |
 | 62 | SEND_CHANNEL_DATA | encrypted GRP_DATA datagram (flood or direct path), OK |
 | 65 | SEND_RAW_PACKET | `meshcore_py` extension: priority + raw frame → `send_raw` |
 | 66 | RUN_CLI_COMMAND | `meshcore_py` extension: runs `runtime.run_command` (admin only), returns CLI_REPLY (truncated to 168 bytes) |
 
-Unsupported commands (e.g. login, anonymous requests, control data) return
-`RESP_CODE_ERR` with `ERR_CODE_UNSUPPORTED_CMD`.
+Unsupported commands (e.g. flood-scope tuning, advert-path export) return
+`RESP_CODE_ERR` with `ERR_CODE_UNSUPPORTED_CMD`. Built-in request responders
+answer owner-info (`0x07`), status (`0x01`, MeshCore RepeaterStats layout) and
+telemetry (`0x03`, minimal CayenneLPP voltage) requests; apps can subscribe to
+`request` events to answer custom request types.
 
 ### Pushes
 
@@ -75,7 +87,13 @@ Unsupported commands (e.g. login, anonymous requests, control data) return
 - Matched message ACKs push `PUSH_CODE_SEND_CONFIRMED` (0x82) + ack + reserved.
 - Learned contact paths push `PUSH_CODE_PATH_UPDATED` (0x81) + pubkey.
 - Matched binary responses push `PUSH_CODE_BINARY_RESPONSE` (0x8C) + tag + data.
-- Trace, telemetry, login and control pushes arrive with those commands.
+- Status/telemetry/path-discovery requests push `PUSH_CODE_STATUS_RESPONSE`
+  (0x87), `PUSH_CODE_TELEMETRY_RESPONSE` (0x8B) and
+  `PUSH_CODE_PATH_DISCOVERY_RESPONSE` (0x8D); login results push
+  `PUSH_CODE_LOGIN_SUCCESS`/`LOGIN_FAIL` (0x85/0x86).
+- Incoming CONTROL packets push `PUSH_CODE_CONTROL_DATA` (0x8E) + snr/rssi/
+  path_len + payload. TRACE packets emit a `trace` app event (push framing
+  with per-hop SNRs still pending).
 
 ### Notes
 

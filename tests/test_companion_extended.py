@@ -1,0 +1,264 @@
+import asyncio
+import os
+import struct
+import sys
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(ROOT, "sdk"))
+
+import mcmpy as mesh  # noqa: E402
+from mcmpy.sim import VirtualMesh  # noqa: E402
+from mcmpy.meshcore_companion import (  # noqa: E402
+    CMD_APP_START,
+    CMD_DEVICE_QUERY,
+    CMD_GET_AUTOADD_CONFIG,
+    CMD_SEND_ANON_REQ,
+    CMD_SEND_CONTROL_DATA,
+    CMD_SEND_LOGIN,
+    CMD_SEND_PATH_DISCOVERY_REQ,
+    CMD_SEND_STATUS_REQ,
+    CMD_SEND_TELEMETRY_REQ,
+    CMD_SET_AUTOADD_CONFIG,
+    CMD_SET_OTHER_PARAMS,
+    CMD_SET_PATH_HASH_MODE,
+    ERR_CODE_ILLEGAL_ARG,
+    ERR_CODE_NOT_FOUND,
+    PUSH_CODE_BINARY_RESPONSE,
+    PUSH_CODE_CONTROL_DATA,
+    PUSH_CODE_LOGIN_FAIL,
+    PUSH_CODE_LOGIN_SUCCESS,
+    PUSH_CODE_PATH_DISCOVERY_RESPONSE,
+    PUSH_CODE_STATUS_RESPONSE,
+    PUSH_CODE_TELEMETRY_RESPONSE,
+    RESP_CODE_AUTOADD_CONFIG,
+    RESP_CODE_DEVICE_INFO,
+    RESP_CODE_ERR,
+    RESP_CODE_SELF_INFO,
+    RESP_CODE_SENT,
+    MeshCoreCompanionSession,
+    MemoryByteTransport,
+)
+
+LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
+
+
+def frame(payload):
+    return b"<" + struct.pack("<H", len(payload)) + payload
+
+
+async def read_frame(transport):
+    prefix = await asyncio.wait_for(transport.read_exact(1), timeout=2)
+    assert prefix == b">", prefix
+    n = struct.unpack("<H", await asyncio.wait_for(transport.read_exact(2), timeout=2))[0]
+    return await asyncio.wait_for(transport.read_exact(n), timeout=2)
+
+
+def setup_pair():
+    sim = VirtualMesh()
+    a = sim.add_node("alice", lib_path=LIB)
+    b = sim.add_node("bob", lib_path=LIB)
+    a.start(0)
+    b.start(0)
+    a.add_contact(b.pubkey, "bob", 1, 0)
+    b.add_contact(a.pubkey, "alice", 1, 0)
+    return sim, a, b
+
+
+class ExtendedCompanionTests(unittest.TestCase):
+    def test_anon_request_without_contact(self):
+        sim = VirtualMesh()
+        a = sim.add_node("anon-a", lib_path=LIB)
+        b = sim.add_node("anon-b", lib_path=LIB)
+        a.start(0)
+        b.start(0)
+        self.assertIsNone(a.contact_find(b.pubkey))
+        res = a.messaging.send_anon_request(b.pubkey, bytes((7,)), timeout_ms=3000)
+        self.assertIsNotNone(res)
+        self.assertTrue(res.is_flood)
+        fut = a.messaging._pending_requests[res.tag]
+        sim.run_for(2000, step_ms=10)
+        self.assertTrue(fut.done)
+        self.assertTrue(fut.result.startswith(b"mcmpy "), fut.result)
+        # Anonymous request also works when the peer is not a contact.
+        self.assertIsNone(b.contact_find(a.pubkey))
+
+    def test_status_telemetry_and_path_discovery(self):
+        sim, a, b = setup_pair()
+        b.battery_mv = 4100
+        session = MeshCoreCompanionSession(a, None, admin=True)
+        # Status request
+        f = session.handle_payload(bytes((CMD_SEND_STATUS_REQ,)) + b.pubkey)[0]
+        self.assertEqual(f[0], RESP_CODE_SENT)
+        self.assertEqual(f[1], 1)
+        tag = struct.unpack_from("<I", f, 2)[0]
+        fut = a.messaging._pending_requests[tag]
+        self.assertEqual(fut.kind, "status")
+        sim.run_for(1500, step_ms=10)
+        self.assertTrue(fut.done)
+        self.assertGreaterEqual(len(fut.result), 56)
+        self.assertEqual(struct.unpack_from("<H", fut.result, 0)[0], 4100)
+
+        # Telemetry request: reserved(3) + pubkey
+        f = session.handle_payload(bytes((CMD_SEND_TELEMETRY_REQ,)) + b"\x00\x00\x00" + b.pubkey)[0]
+        self.assertEqual(f[0], RESP_CODE_SENT)
+        tag = struct.unpack_from("<I", f, 2)[0]
+        fut = a.messaging._pending_requests[tag]
+        self.assertEqual(fut.kind, "telemetry")
+        sim.run_for(1500, step_ms=10)
+        self.assertTrue(fut.done)
+        self.assertTrue(fut.result.startswith(bytes((1, 0x74)) + struct.pack(">H", 410)), fut.result)
+
+        # Path discovery request: subtype(0) + pubkey
+        f = session.handle_payload(bytes((CMD_SEND_PATH_DISCOVERY_REQ, 0)) + b.pubkey)[0]
+        self.assertEqual(f[0], RESP_CODE_SENT)
+        self.assertEqual(f[1], 1)  # forced flood
+        tag = struct.unpack_from("<I", f, 2)[0]
+        fut = a.messaging._pending_requests[tag]
+        self.assertEqual(fut.kind, "path_discovery")
+        sim.run_for(1500, step_ms=10)
+        self.assertTrue(fut.done)
+        self.assertTrue(fut.result.startswith(b"\x01\x74"))
+
+        # Unknown contact / bad args
+        f = session.handle_payload(bytes((CMD_SEND_STATUS_REQ,)) + b"\x99" * 32)[0]
+        self.assertEqual((f[0], f[1]), (RESP_CODE_ERR, ERR_CODE_NOT_FOUND))
+        f = session.handle_payload(bytes((CMD_SEND_PATH_DISCOVERY_REQ, 1)) + b.pubkey)[0]
+        self.assertEqual((f[0], f[1]), (RESP_CODE_ERR, ERR_CODE_ILLEGAL_ARG))
+
+    def test_config_commands_and_self_info(self):
+        sim, a, b = setup_pair()
+        session = MeshCoreCompanionSession(a, None, admin=True)
+        self.assertEqual(session.handle_payload(bytes((CMD_SET_AUTOADD_CONFIG, 0x1F))), [b"\x00"])
+        f = session.handle_payload(bytes((CMD_GET_AUTOADD_CONFIG,)))[0]
+        self.assertEqual(f, bytes((RESP_CODE_AUTOADD_CONFIG, 0x1F)))
+        self.assertEqual(
+            session.handle_payload(bytes((CMD_SET_PATH_HASH_MODE, 0, 2))), [b"\x00"]
+        )
+        self.assertEqual(session.handle_payload(bytes((CMD_SET_PATH_HASH_MODE, 1, 0)))[0][1], ERR_CODE_ILLEGAL_ARG)
+        self.assertEqual(
+            session.handle_payload(bytes((CMD_SET_OTHER_PARAMS, 1, 0b10101, 1, 1))), [b"\x00"]
+        )
+        f = session.handle_payload(bytes((CMD_DEVICE_QUERY, 3)))[0]
+        self.assertEqual(f[0], RESP_CODE_DEVICE_INFO)
+        self.assertEqual(f[81], 2)  # path hash mode
+        f = session.handle_payload(bytes((CMD_APP_START, 3)))[0]
+        self.assertEqual(f[0], RESP_CODE_SELF_INFO)
+        # multi_acks, loc policy, telemetry packed (env=1, loc=1, base=1), manual_add
+        self.assertEqual(f[44], 1)
+        self.assertEqual(f[45], 1)
+        self.assertEqual(f[46], (1 << 4) | (1 << 2) | 1)
+        self.assertEqual(f[47], 1)
+
+    def test_control_data_send_and_receive(self):
+        sim, a, b = setup_pair()
+        session = MeshCoreCompanionSession(a, None, admin=True)
+        f = session.handle_payload(bytes((CMD_SEND_CONTROL_DATA, 0x80, 1, 2, 3)))[0]
+        self.assertEqual(f, b"\x00")
+        events = []
+        b.messaging.add_listener(lambda kind, obj: events.append((kind, obj)))
+        sim.run_for(1000, step_ms=10)
+        controls = [obj for kind, obj in events if kind == "control"]
+        self.assertEqual(len(controls), 1)
+        self.assertEqual(controls[0]["data"], bytes((0x80, 1, 2, 3)))
+        # Invalid control data (no high bit).
+        f = session.handle_payload(bytes((CMD_SEND_CONTROL_DATA, 0x01, 2)))[0]
+        self.assertEqual((f[0], f[1]), (RESP_CODE_ERR, ERR_CODE_ILLEGAL_ARG))
+
+    def test_login_command_and_push_frames(self):
+        sim, a, b = setup_pair()
+        session = MeshCoreCompanionSession(a, None, admin=True)
+        f = session.handle_payload(bytes((CMD_SEND_LOGIN,)) + b.pubkey + b"password")[0]
+        self.assertEqual(f[0], RESP_CODE_SENT)
+        tag = struct.unpack_from("<I", f, 2)[0]
+        fut = a.messaging._pending_requests[tag]
+        self.assertEqual(fut.kind, "login")
+        sim.run_for(1000, step_ms=10)
+        # Bob receives the anonymous login payload as a request event.
+        # (Built-in login server replies are application-level; test push frames directly.)
+        session._on_message_event(
+            "response", {"kind": "login", "peer": b.pubkey, "tag": 123, "data": b"OK"}
+        )
+        f = session._outbox.pop(0)
+        self.assertEqual(f[0], PUSH_CODE_LOGIN_SUCCESS)
+        self.assertEqual(f[2:8], b.pubkey[:6])
+        self.assertEqual(struct.unpack_from("<I", f, 8)[0], 123)
+        session._on_message_event(
+            "response", {"kind": "login", "peer": b.pubkey, "tag": 124, "data": b"NO"}
+        )
+        f = session._outbox.pop(0)
+        self.assertEqual(f[0], PUSH_CODE_LOGIN_FAIL)
+        self.assertEqual(f[2:8], b.pubkey[:6])
+
+    async def test_extended_pushes_over_memory_transport(self):
+        sim, a, b = setup_pair()
+        b.battery_mv = 4100
+        server_t, client_t = MemoryByteTransport.pair()
+        session = MeshCoreCompanionSession(a, server_t, admin=True)
+        task = asyncio.create_task(session.run())
+        try:
+            await client_t.write(frame(bytes((CMD_APP_START, 3))))
+            self.assertEqual((await read_frame(client_t))[0], RESP_CODE_SELF_INFO)
+
+            # Status request -> SENT then STATUS_RESPONSE push.
+            await client_t.write(frame(bytes((CMD_SEND_STATUS_REQ,)) + b.pubkey))
+            f = await read_frame(client_t)
+            self.assertEqual(f[0], RESP_CODE_SENT)
+            tag = struct.unpack_from("<I", f, 2)[0]
+            sim.run_for(1500, step_ms=10)
+            push = await read_frame(client_t)
+            self.assertEqual(push[0], PUSH_CODE_STATUS_RESPONSE)
+            self.assertEqual(push[2:8], b.pubkey[:6])
+            self.assertEqual(struct.unpack_from("<H", push, 8)[0], 4100)
+
+            # Telemetry request -> TELEMETRY_RESPONSE push.
+            await client_t.write(
+                frame(bytes((CMD_SEND_TELEMETRY_REQ,)) + b"\x00\x00\x00" + b.pubkey)
+            )
+            f = await read_frame(client_t)
+            self.assertEqual(f[0], RESP_CODE_SENT)
+            sim.run_for(1500, step_ms=10)
+            push = await read_frame(client_t)
+            self.assertEqual(push[0], PUSH_CODE_TELEMETRY_RESPONSE)
+            self.assertEqual(push[2:8], b.pubkey[:6])
+            self.assertTrue(push[8:].startswith(bytes((1, 0x74)) + struct.pack(">H", 410)), push)
+
+            # Path discovery -> PATH_DISCOVERY_RESPONSE push.
+            await client_t.write(
+                frame(bytes((CMD_SEND_PATH_DISCOVERY_REQ, 0)) + b.pubkey)
+            )
+            f = await read_frame(client_t)
+            self.assertEqual(f[0], RESP_CODE_SENT)
+            sim.run_for(1500, step_ms=10)
+            push = await read_frame(client_t)
+            self.assertEqual(push[0], PUSH_CODE_PATH_DISCOVERY_RESPONSE)
+            self.assertEqual(push[2:8], b.pubkey[:6])
+
+            # Control data from bob -> CONTROL_DATA push on alice's session.
+            b.send(bytes((0x80, 9, 8, 7)), route=mesh.FLOOD, payload_type=mesh.CONTROL)
+            sim.run_for(1000, step_ms=10)
+            push = await read_frame(client_t)
+            self.assertEqual(push[0], PUSH_CODE_CONTROL_DATA)
+            self.assertEqual(push[4:], bytes((0x80, 9, 8, 7)))
+
+            # Anonymous request -> BINARY_RESPONSE push.
+            await client_t.write(
+                frame(bytes((CMD_SEND_ANON_REQ,)) + b.pubkey + bytes((7,)))
+            )
+            f = await read_frame(client_t)
+            self.assertEqual(f[0], RESP_CODE_SENT)
+            sim.run_for(1500, step_ms=10)
+            push = await read_frame(client_t)
+            self.assertEqual(push[0], PUSH_CODE_BINARY_RESPONSE)
+            self.assertEqual(struct.unpack_from("<I", push, 2)[0], struct.unpack_from("<I", f, 2)[0])
+            self.assertTrue(push[6:].startswith(b"mcmpy "))
+        finally:
+            client_t.close()
+            try:
+                await asyncio.wait_for(task, timeout=1)
+            except Exception:
+                task.cancel()
+
+
+if __name__ == "__main__":
+    unittest.main()

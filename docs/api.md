@@ -60,9 +60,14 @@ The runtime attaches `rt.messaging` (also exposed through module helpers):
 - `mesh.send_advert(adv_type=1, name=None, lat=None, lon=None, feature1=0, feature2=0, flood=True, timestamp=None, delay_ms=0)`
   — signed self advert; `mesh.parse_advert(payload)` and
   `mesh.verify_advert(advert)` decode/verify adverts.
-- `mesh.send_request(peer, request, timeout_ms=8000, delay_ms=0, force_flood=False)`
+- `mesh.send_request(peer, request, timeout_ms=8000, delay_ms=0, force_flood=False, kind="binary")`
   and `await mesh.request(peer, request, ...)` — encrypted request/response
   exchange with a timestamp tag; `mesh.send_response(peer, tag, data)`.
+  `rt.messaging.send_anon_request(pubkey_or_contact, data, ..., kind="binary")`
+  sends an anonymous encrypted `ANON_REQ` to any pubkey (responses matched via
+  pending shared secrets). Built-in responders answer owner-info/status/
+  telemetry requests; subscribe to `@mesh.on("request")` for custom types.
+- Control packets emit `control` events; trace packets emit `trace` events.
 - `mesh.next_message()` / `mesh.pending_messages()` — decrypted inbound message
   queue (also drained by the companion protocol). `mesh.add_message_listener(fn)`
   receives `(kind, obj)` events (`message`, `advert`, `ack`, `path`, `request`,
@@ -77,8 +82,11 @@ named adverts add/update core contacts and are emitted as `advert` events.
 ### Application events
 
 `@mesh.on(event)` supports `"rx"`, `"tx"`, `"boot"`, plus the message-layer
-events `"message"`, `"advert"`, `"ack"`, `"path"`, `"request"` and
-`"response"`. `"message"` handlers can filter with `channel=`.
+events `"message"`, `"advert"`, `"ack"`, `"path"`, `"request"`, `"response"`,
+`"control"` and `"trace"`. `"message"` handlers can filter with `channel=`.
+Runtime fields `path_hash_mode`, `autoadd_config`, `manual_add_contacts`,
+`telemetry_modes`, `advert_loc_policy` and `multi_acks` store companion config
+and are reflected in SELF_INFO/DEVICE_INFO.
 
 ## Decorators
 

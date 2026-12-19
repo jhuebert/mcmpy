@@ -239,11 +239,12 @@ class AckFuture:
 class RequestFuture(AckFuture):
     """Awaitable completion handle for a request/response exchange."""
 
-    __slots__ = ("tag",)
+    __slots__ = ("tag", "kind")
 
-    def __init__(self, tag, created_ms=0):
+    def __init__(self, tag, created_ms=0, kind="binary"):
         AckFuture.__init__(self, tag, created_ms)
         self.tag = tag
+        self.kind = kind
 
 
 class Messenger:
@@ -256,7 +257,10 @@ class Messenger:
         self._listeners = []
         self._pending_acks = {}
         self._pending_requests = {}
+        self._pending_anon = {}
         self._tag_counter = 0
+        self.last_snr = 0.0
+        self.last_rssi = 0
         self.received_adverts = 0
         self.rejected_adverts = 0
         self.decrypted_messages = 0
@@ -393,8 +397,8 @@ class Messenger:
             },
         )
 
-    def _register_request(self, tag):
-        fut = RequestFuture(tag, _now_ms())
+    def _register_request(self, tag, kind="binary"):
+        fut = RequestFuture(tag, _now_ms(), kind)
         self._pending_requests[tag] = fut
         return fut
 
@@ -405,6 +409,11 @@ class Messenger:
                 fut = table[key]
                 if fut.done or now - fut.created_ms > 60000:
                     table.pop(key, None)
+        for key in list(self._pending_anon.keys()):
+            fut = self._pending_anon[key]["fut"]
+            if fut.done or now - fut.created_ms > 60000:
+                self._pending_anon.pop(key, None)
+                self._pending_requests.pop(key, None)
 
     # -- adverts ----------------------------------------------------------
 
@@ -751,7 +760,7 @@ class Messenger:
 
     # -- requests / responses --------------------------------------------
 
-    def send_request(self, peer, request, timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS, delay_ms=0, force_flood=False):
+    def send_request(self, peer, request, timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS, delay_ms=0, force_flood=False, kind="binary"):
         contact = self._resolve_contact(peer)
         if contact is None:
             return None
@@ -773,7 +782,7 @@ class Messenger:
             return None
         if rc != 0:
             return None
-        fut = self._register_request(tag)
+        fut = self._register_request(tag, kind)
         timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + _path_byte_len(contact.out_path_len) * 250)
         return SendResult(
             True,
@@ -806,6 +815,120 @@ class Messenger:
             path_hash_size=hash_size,
         )
 
+    def send_anon_request(
+        self,
+        peer,
+        data=b"",
+        timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS,
+        delay_ms=0,
+        force_flood=False,
+        kind="binary",
+    ):
+        """Send an anonymous encrypted request (ANON_REQ) to a pubkey.
+
+        Works for peers not in the contact table; responses are matched via
+        the pending anonymous shared secret.
+        """
+        rt = self.runtime
+        contact = None
+        if hasattr(peer, "pubkey"):
+            pubkey = bytes(peer.pubkey)
+            contact = rt.contact_find(pubkey)
+        elif isinstance(peer, (bytes, bytearray, memoryview)) and len(peer) == 32:
+            pubkey = bytes(peer)
+            contact = rt.contact_find(pubkey)
+        else:
+            contact = self._resolve_contact(peer)
+            if contact is None:
+                return None
+            pubkey = bytes(contact.pubkey)
+        secret = rt.backend.shared_secret(pubkey)
+        if secret is None:
+            return None
+        tag = self._next_tag()
+        plaintext = struct.pack("<I", tag) + bytes(data or b"")
+        enc = rt.backend.encrypt_then_mac(secret, plaintext)
+        if enc is None:
+            return None
+        payload = bytes((pubkey[0],)) + bytes(rt.pubkey) + enc
+        is_flood = True
+        path = b""
+        hash_size = 1
+        if contact is not None and not force_flood and contact.out_path_len != OUT_PATH_UNKNOWN:
+            is_flood = False
+            path = contact.out_path
+            hash_size = (contact.out_path_len >> 6) + 1
+        route = FLOOD if is_flood else 2
+        rc = rt.send(
+            payload,
+            route=route,
+            payload_type=0x07,  # ANON_REQ
+            path=path,
+            path_hash_size=hash_size,
+            delay_ms=delay_ms,
+        )
+        if rc != 0:
+            return None
+        fut = self._register_request(tag, kind)
+        self._pending_anon[tag] = {"pubkey": pubkey, "secret": secret, "fut": fut}
+        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + _path_byte_len(contact.out_path_len) * 250)
+        return SendResult(
+            True,
+            is_flood=is_flood,
+            ack=tag,
+            timeout_ms=timeout,
+            tag=tag,
+            payload=payload,
+            path=path,
+            path_hash_size=hash_size,
+        )
+
+    def _builtin_request_reply(self, req_data):
+        """Default answers for status/telemetry/owner-info requests."""
+        if not req_data:
+            return None
+        req_type = req_data[0]
+        rt = self.runtime
+        if req_type == REQ_TYPE_GET_OWNER_INFO:
+            from ._constants import VERSION
+
+            return ("mcmpy %s\n%s\n%s" % (VERSION, rt.name, rt.name)).encode()
+        if req_type == REQ_TYPE_GET_STATUS:
+            st = rt.stats()
+            uptime = (rt.now_ms // 1000) & 0xFFFFFFFF
+            snr_q4 = max(-32768, min(32767, int(round(self.last_snr * 4))))
+            rssi = max(-32768, min(32767, int(self.last_rssi)))
+            return struct.pack(
+                "<HHhhIIIIIIIIHhHHII",
+                int(rt.battery_mv) & 0xFFFF,
+                0,
+                0,
+                rssi,
+                st["rx_total"] & 0xFFFFFFFF,
+                st["tx_total"] & 0xFFFFFFFF,
+                (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,
+                uptime,
+                st["tx_total"] & 0xFFFFFFFF,
+                0,
+                st["rx_valid"] & 0xFFFFFFFF,
+                st["rx_direct_forwarded"] & 0xFFFFFFFF,
+                min(len(rt.errors()), 0xFFFF),
+                snr_q4,
+                0,
+                st["rx_dup"] & 0xFFFF,
+                0,
+                0,
+            )
+        if req_type == REQ_TYPE_GET_TELEMETRY_DATA:
+            # Minimal CayenneLPP: channel 1 voltage (0.01 V units).
+            mv = int(rt.battery_mv)
+            if mv < 0:
+                mv = 0
+            elif mv > 655350:
+                mv = 655350
+            return bytes((1, 0x74)) + struct.pack(">H", mv // 10)
+        return None
+
     async def request(self, peer, request, timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS, delay_ms=0):
         """Send a request and await the response bytes (or None on timeout)."""
         res = self.send_request(peer, request, timeout_ms=timeout_ms, delay_ms=delay_ms)
@@ -832,6 +955,8 @@ class Messenger:
 
     def on_rx_packet(self, pkt):
         ptype = pkt.payload_type
+        self.last_snr = pkt.snr
+        self.last_rssi = pkt.rssi
         if ptype == PAYLOAD_ADVERT:
             self._handle_advert(pkt)
         elif ptype in (PAYLOAD_TXT_MSG, PAYLOAD_REQ, PAYLOAD_RESPONSE, PAYLOAD_PATH):
@@ -842,6 +967,38 @@ class Messenger:
             if len(pkt.payload) >= 4:
                 ack_int = struct.unpack_from("<I", pkt.payload, 0)[0]
                 self._resolve_ack(ack_int, pkt.payload[:4], b"")
+        elif ptype == 0x07:  # ANON_REQ
+            self._handle_anon_req(pkt)
+        elif ptype == 0x0B:  # CONTROL
+            is_flood = pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD)
+            path_len = ((pkt.path_hash_size - 1) << 6) | (pkt.path_hash_count & 0x3F) if is_flood else OUT_PATH_UNKNOWN
+            self._emit(
+                "control",
+                {
+                    "data": bytes(pkt.payload),
+                    "snr": pkt.snr,
+                    "rssi": pkt.rssi,
+                    "path_len": path_len,
+                    "raw": pkt.raw,
+                },
+            )
+        elif ptype == 0x09:  # TRACE
+            payload = pkt.payload
+            if len(payload) >= 9:
+                tag, auth = struct.unpack_from("<II", payload, 0)
+                flags = payload[8]
+                self._emit(
+                    "trace",
+                    {
+                        "tag": tag,
+                        "auth": auth,
+                        "flags": flags,
+                        "data": bytes(payload[9:]),
+                        "snr": pkt.snr,
+                        "rssi": pkt.rssi,
+                        "raw": pkt.raw,
+                    },
+                )
 
     def _decrypt_datagram(self, pkt):
         payload = pkt.payload
@@ -860,6 +1017,14 @@ class Messenger:
             dec = self.runtime.backend.mac_then_decrypt(secret, enc)
             if dec is not None:
                 return contact, secret, dec
+        # Anonymous responses: try shared secrets from pending ANON_REQ sends.
+        for tag, entry in list(self._pending_anon.items()):
+            dec = self.runtime.backend.mac_then_decrypt(entry["secret"], enc)
+            if dec is not None:
+                contact = self.runtime.contact_find(entry["pubkey"])
+                if contact is None:
+                    contact = _PeerView(entry["pubkey"], "", b"", OUT_PATH_UNKNOWN)
+                return contact, entry["secret"], dec
         self.decrypt_failures += 1
         return None
 
@@ -988,16 +1153,14 @@ class Messenger:
                     "raw": pkt.raw,
                 },
             )
-            # Built-in owner info request (0x07) is answered automatically.
-            if req_data and req_data[0] == REQ_TYPE_GET_OWNER_INFO:
-                from ._constants import VERSION
-
-                text = ("mcmpy %s\n%s\n%s" % (VERSION, self.runtime.name, self.runtime.name)).encode()
-                reply = struct.pack("<I", tag) + text
+            # Built-in owner-info/status/telemetry requests are answered automatically.
+            reply_data = self._builtin_request_reply(req_data)
+            if reply_data is not None:
+                reply = struct.pack("<I", tag) + reply_data
                 if is_flood:
                     self._send_path_return(pkt, contact, secret, RESPONSE, reply, RESPONSE_DELAY_MS)
                 else:
-                    self.send_response(contact, tag, text, delay_ms=RESPONSE_DELAY_MS)
+                    self.send_response(contact, tag, reply_data, delay_ms=RESPONSE_DELAY_MS)
             return
 
         if ptype == RESPONSE:
@@ -1010,8 +1173,11 @@ class Messenger:
         data = dec[4:]
         self.decrypted_messages += 1
         fut = self._pending_requests.pop(tag, None)
+        self._pending_anon.pop(tag, None)
+        kind = "binary"
         if fut is not None:
             fut.resolve(bytes(data))
+            kind = getattr(fut, "kind", "binary")
         self._emit(
             "response",
             {
@@ -1020,8 +1186,46 @@ class Messenger:
                 "tag": tag,
                 "data": bytes(data),
                 "matched": fut is not None,
+                "kind": kind,
             },
         )
+
+    def _handle_anon_req(self, pkt):
+        payload = pkt.payload
+        if len(payload) < 1 + 32 + 2 + 16:
+            return
+        if payload[0] != self.runtime.pubkey[0]:
+            return
+        sender_pub = bytes(payload[1:33])
+        secret = self.runtime.backend.shared_secret(sender_pub)
+        if secret is None:
+            return
+        dec = self.runtime.backend.mac_then_decrypt(secret, payload[33:])
+        if dec is None or len(dec) < 4:
+            self.decrypt_failures += 1
+            return
+        tag = struct.unpack_from("<I", dec, 0)[0]
+        req_data = dec[4:]
+        self.decrypted_messages += 1
+        contact = self.runtime.contact_find(sender_pub)
+        peer = contact if contact is not None else _PeerView(sender_pub, "", b"", OUT_PATH_UNKNOWN)
+        self._emit(
+            "request",
+            {
+                "peer": sender_pub,
+                "contact": contact,
+                "tag": tag,
+                "data": bytes(req_data),
+                "snr": pkt.snr,
+                "rssi": pkt.rssi,
+                "raw": pkt.raw,
+                "anon": True,
+            },
+        )
+        reply_data = self._builtin_request_reply(req_data)
+        if reply_data is not None:
+            reply = struct.pack("<I", tag) + reply_data
+            self._send_path_return(pkt, peer, secret, RESPONSE, reply, RESPONSE_DELAY_MS)
 
     def _handle_group(self, pkt):
         payload = pkt.payload
@@ -1095,6 +1299,18 @@ class Messenger:
                     is_flood=is_flood,
                 )
             )
+
+
+class _PeerView:
+    """Minimal peer handle for anonymous peers not in the contact table."""
+
+    __slots__ = ("pubkey", "name", "out_path", "out_path_len")
+
+    def __init__(self, pubkey, name="", out_path=b"", out_path_len=OUT_PATH_UNKNOWN):
+        self.pubkey = bytes(pubkey)
+        self.name = name
+        self.out_path = bytes(out_path)
+        self.out_path_len = out_path_len
 
 
 class _ContactView:

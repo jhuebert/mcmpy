@@ -5,11 +5,14 @@ import mcmpy as mesh
 from mcmpy.meshcore_companion import (
     CMD_APP_START,
     CMD_DEVICE_QUERY,
+    CMD_GET_AUTOADD_CONFIG,
     CMD_GET_CHANNEL,
     CMD_GET_CONTACTS,
     CMD_RUN_CLI_COMMAND,
     CMD_SET_ADVERT_NAME,
+    CMD_SET_AUTOADD_CONFIG,
     CMD_SET_CHANNEL,
+    CMD_SET_PATH_HASH_MODE,
     MeshCoreCompanionSession,
     MemoryByteTransport,
     SessionACL,
@@ -101,6 +104,12 @@ def test_acl():
     f = s.handle_payload(bytes((CMD_GET_CHANNEL, 1)))[0]
     assert f[0] == 18 and f[34:50] == b"\x00" * 16, f
     assert rt.name == "mpy-mc"
+    admin = MeshCoreCompanionSession(rt, None, admin=True)
+    assert admin.handle_payload(bytes((CMD_SET_AUTOADD_CONFIG, 0x1F))) == [b"\x00"]
+    assert admin.handle_payload(bytes((CMD_GET_AUTOADD_CONFIG,))) == [bytes((25, 0x1F))]
+    assert admin.handle_payload(bytes((CMD_SET_PATH_HASH_MODE, 0, 2))) == [b"\x00"]
+    f = admin.handle_payload(bytes((CMD_DEVICE_QUERY, 3)))[0]
+    assert f[0] == 13 and f[81] == 2, f
 
 
 asyncio.run(test_memory())

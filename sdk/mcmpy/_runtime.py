@@ -41,8 +41,8 @@ from . import storage as _storage
 _NOARG = object()
 
 # Payload types consumed by the built-in message layer: REQ, RESPONSE, TXT,
-# ACK, ADVERT, GRP_TXT, GRP_DATA, PATH.
-_MESSAGING_RX_MASK = 0x017F
+# ACK, ADVERT, GRP_TXT, GRP_DATA, ANON_REQ, PATH, TRACE, CONTROL.
+_MESSAGING_RX_MASK = 0x0BFF
 _ALL_RX_MASK = 0xFFFF
 
 
@@ -117,6 +117,12 @@ class Runtime:
         self.storage_total_kb = 0
         self.time_offset = 0
         self._dirty = False
+        self.path_hash_mode = 0
+        self.autoadd_config = 0
+        self.manual_add_contacts = 0
+        self.telemetry_modes = 0
+        self.advert_loc_policy = 0
+        self.multi_acks = 0
         if capabilities is None:
             self.capabilities = set(("radio", "config", "commands", "timers"))
         else:

@@ -52,8 +52,9 @@ Remaining:
   kernel-held identity seed, `mcmpy.messaging`, app events, companion commands
   SEND_TXT_MSG/SEND_CHANNEL_TXT_MSG/SEND_CHANNEL_DATA/SEND_SELF_ADVERT/
   SYNC_NEXT_MESSAGE/SEND_BINARY_REQ and message pushes).
-- Remaining companion protocol commands (login/anonymous request, telemetry/
-  status/trace pushes, control data) and optional USB serial.
+- Remaining companion protocol commands (login/anonymous request, status/
+  telemetry/path-discovery, control data, auto-add/path-mode config) — **done**;
+  trace push with per-hop SNRs, flood-scope tuning and USB serial remain.
 - C-side subscription masks so unsubscribed packets do not wake Python — **done**
   (`mcmpy_kernel_set_event_mask`, driven by `Runtime` handler/listener state).
 - Standard MicroPython REPL integration: USB REPL always; stock WebREPL on
