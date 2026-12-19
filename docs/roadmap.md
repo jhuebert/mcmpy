@@ -69,6 +69,12 @@ Remaining:
   connection total per node; extra listeners/connections refused, BLE stays
   dormant while TCP owns the slot), idle timeout and bounded outbound queues —
   **done** (hardware TLS validation on MCU ports remains).
+- Fundamental simple node API — **done**: `mesh.Repeater` / `mesh.Companion`
+  / `mesh.Bot` (declarative constructor, built-in snapshot persistence +
+  auto-save, auto radio init at `run()` from a single `/boards/` profile,
+  optional explicit `mesh.init_radio()` handle) in `sdk/mcmpy/node.py`.
+  Supervisor/app packages remain the advanced path, not required for basic
+  nodes. Kernel region-map filtering by transport code remains future work.
 
 ## v0.3 — BLE companion, low power, more targets
 

@@ -74,18 +74,23 @@ Board profiles in `boards/` describe the pins the HAL glue needs:
 - CS/BUSY/RESET still use `Pin.value()` calls; a future port-specific HAL can
   replace those with direct GPIO register writes if needed.
 
-`mcmpy.boards` validates board profiles, derives radio settings and builds the
-`machine.SPI`/`Pin` objects:
+The simple path needs no radio code at all: a node (`mesh.Repeater(...)`,
+`mesh.Companion(...)`, `mesh.Bot(...)`) auto-initializes the radio at
+`run()`/`start()` from the single board profile in `/boards/`. For explicit
+control, `mesh.init_radio()` returns a `Radio` handle (auto-detects the
+profile; pass an id or dict to be explicit):
 
 ```python
 import mcmpy as mesh
-from mcmpy.boards import find_profile, init_radio
 
-profile = find_profile("heltec_v3", "/boards")
-radio = init_radio(profile)   # machine.SPI + Pin + _mcmpy.radio_init
-mesh.add_channel("home", psk=b"...")
-mesh.run()
+radio = mesh.init_radio()  # machine.SPI + Pin + _mcmpy.radio_init
+radio.set_settings(freq_khz=915000, bw_hz=125000, sf=9, cr=6)
+mesh.Repeater(name="hilltop").run_with_repl()
 ```
+
+Underneath, `mcmpy.boards` validates board profiles, derives radio settings
+and builds the `machine.SPI`/`Pin` objects (`find_profile`, `init_radio`,
+`radio_config`).
 
 `tests/mpy_radio_smoke.py` runs this glue on the MicroPython unix port with
 fake SPI/Pin objects and a simulated SX1262: init sequence, RX -> kernel

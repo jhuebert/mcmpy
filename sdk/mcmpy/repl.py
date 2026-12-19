@@ -11,8 +11,16 @@ full Python access over the network.
 """
 
 
+def _unwrap(runtime):
+    # Accept a fundamental Node (Repeater/Companion/Bot) or a Runtime.
+    if runtime is not None and hasattr(runtime, "runtime"):
+        return runtime.runtime
+    return runtime
+
+
 def run_background(runtime=None, step_ms=5):
     """Start the runtime in a background thread and return its thread handle."""
+    runtime = _unwrap(runtime)
     if runtime is None:
         from . import get_runtime
 
@@ -27,6 +35,7 @@ def run_with_repl(runtime=None, step_ms=5):
     when it ran in the foreground (e.g. interrupted with Ctrl-C to reach a
     maintenance REPL).
     """
+    runtime = _unwrap(runtime)
     if runtime is None:
         from . import get_runtime
 

@@ -71,41 +71,65 @@ shipped, so the node boots to the serial REPL with the radio uninitialized:
 no repeater forwarding, no companion listener, no apps loaded. The firmware
 is the platform; the node's personality is whatever `/main.py` you write
 (you *are* the firmware configuration). Copy a board profile to the device
-(`boards/<id>.json` → `/boards/<id>.json`) if you use `init_radio()` with
-`find_profile()`, or pass a profile dict inline.
+(`boards/<id>.json` → `/boards/<id>.json`); `mesh.init_radio()` auto-detects
+it (pass an id like `"heltec_v3"` if several are present).
 
-**Repeater** — initialize the radio and run the runtime; the C kernel then
-forwards flood/direct traffic on its own, with Python handlers optional:
-
-```python
-import mcmpy as mesh
-from mcmpy.boards import find_profile, init_radio
-
-radio = init_radio(find_profile("waveshare_rp2040_lora", "/boards"))
-mesh.run()  # or mcmpy.repl.run_with_repl() to keep the REPL interactive
-```
-
-**Companion** — same radio/runtime start, plus the companion app (copy
-`apps/companion_tcp.py` / `apps/companion_ble.py` from this repo onto the
-device) enabled before the runtime starts:
+The fundamental API is three node types. Radio bring-up, identity,
+persistence (snapshot load + auto-save), channels/contacts and the run loop
+are built into the node objects. With a single board profile in `/boards/`
+the node initializes the radio itself at `run()` time — the common cases
+are one-liners:
 
 ```python
 import mcmpy as mesh
-import apps.companion_tcp as companion_tcp
-from mcmpy.boards import find_profile, init_radio
 
-radio = init_radio(find_profile("heltec_v3", "/boards"))
-companion_tcp.CONFIG.enabled = True  # TCP 0.0.0.0:5000, MeshCore binary protocol
-mesh.run()
+mesh.Repeater(
+    name="hilltop",
+    seed=bytes.fromhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
+    position=(45.5, -122.5),
+    regions=["#oma"],
+).run_with_repl()
 ```
 
-**Both** — one radio, one runtime started once; import both the apps you
-want (flat imports from `/main.py`, or supervisor packages under
-`/apps/<name>/app.json` loaded via `Supervisor.load_all()` — see
-[docs/apps.md](docs/apps.md)). BLE companion needs a `connected` (ESP32)
-image; the RP2040 `kernel` image has no WiFi/BLE/TLS.
+Omit `seed=` to autogenerate an identity (it is persisted on first boot, so
+it stays stable). Explicit radio control is available when wanted:
+`mesh.init_radio()` returns a handle whose `set_settings(...)` /
+`set_tx_power(...)` values apply to nodes created afterwards (or pass
+`freq_khz=`/`bw_hz=`/`sf=`/`cr=`/`tx_power=` to the node constructor). A
+companion is the same shape, declaratively:
+
+```python
+mesh.Companion(
+    name="my-node",
+    seed=bytes.fromhex("..."),
+    channels={"home": b"public shared secret", "private": b"only the two of us"},
+    contacts=[(bytes.fromhex("aa" * 32), "alice"), (bytes.fromhex("bb" * 32), "bob")],
+).run_with_repl()  # TCP by default; transport="ble" for BLE (ESP32 only)
+```
+
+And a bot is a node with channel commands:
+
+```python
+mesh.Bot(
+    name="botnode", channel="home", psk=b"correct horse battery staple",
+    commands={"!ping": "pong"},
+).run_with_repl()
+```
+
+Each node persists to `/config/state.bin` automatically: state loads on
+construction and dirty state auto-saves every 30s (including contacts added
+later by a connected companion client). The lower-level `Runtime`, the
+`Supervisor` app machinery and the example apps under `apps/` remain
+available for advanced use, but none of them are needed for the cases above.
+BLE needs a `connected` (ESP32) image; the RP2040 `kernel` image has no
+WiFi/BLE/TLS. See [docs/api.md](docs/api.md) ("Simple node API").
 
 ## Write an app
+
+For custom behaviour beyond the node types above, attach handlers to a node
+(`@node.on(...)`, `@node.every(...)`, `node.command(...)`) or use the
+module-level default-runtime helpers below. Config/handlers registered on a
+node live on its runtime (`node.runtime`).
 
 ```python
 # /apps/my_app.py

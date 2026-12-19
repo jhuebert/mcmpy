@@ -89,6 +89,7 @@ from ._constants import (
 from ._model import Channel, Contact, Packet, build_packet, parse_packet
 from ._config import Bool, Config, Field, Float, Int, Str
 from ._runtime import Runtime, get_runtime, use
+from .node import Bot, Companion, Node, Radio, Repeater, init_radio, region_key
 
 __version__ = VERSION
 
@@ -96,6 +97,13 @@ __all__ = [
     "VERSION",
     "API_VERSION",
     "Runtime",
+    "Node",
+    "Repeater",
+    "Companion",
+    "Bot",
+    "Radio",
+    "init_radio",
+    "region_key",
     "use",
     "Channel",
     "Contact",
@@ -147,8 +155,15 @@ def step(now_ms=None):
     return get_runtime().step(now_ms)
 
 
-def run(step_ms=5):
-    return get_runtime().run(step_ms)
+def run(node=None, step_ms=5):
+    """Run a node (``Repeater``/``Companion``/``Bot``), a ``Runtime``, or
+    the default runtime when called as ``run(step_ms)``/``run()``."""
+    if isinstance(node, (int, float)) and not isinstance(node, bool):
+        step_ms = node
+        node = None
+    if node is None:
+        return get_runtime().run(step_ms)
+    return node.run(step_ms)
 
 
 def run_for(duration_ms, step_ms=5):
@@ -163,10 +178,19 @@ def stop():
     return get_runtime().stop()
 
 
-def run_with_repl(step_ms=5):
+def run_with_repl(node=None, step_ms=5):
+    if isinstance(node, (int, float)) and not isinstance(node, bool):
+        step_ms = node
+        node = None
+    if node is None:
+        from .repl import run_with_repl as _run_with_repl
+
+        return _run_with_repl(get_runtime(), step_ms)
+    if hasattr(node, "run_with_repl") and hasattr(node, "runtime"):
+        return node.run_with_repl(step_ms)
     from .repl import run_with_repl as _run_with_repl
 
-    return _run_with_repl(get_runtime(), step_ms)
+    return _run_with_repl(node, step_ms)
 
 
 def send(payload, route=FLOOD, payload_type=RAW_CUSTOM, path=b"", path_hash_size=1, delay_ms=0):
