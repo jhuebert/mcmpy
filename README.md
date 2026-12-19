@@ -63,6 +63,48 @@ tools/build_image.sh waveshare_rp2040_lora
 `build/micropython-src` on first run, or set `MICROPYTHON_DIR` to reuse a
 checkout. Run everything with `make test`.
 
+## What runs by default: nothing
+
+This is intentional. A freshly flashed image contains only MicroPython, the
+`_mcmpy` C kernel/module and the frozen `mcmpy` SDK — no `main.py` is
+shipped, so the node boots to the serial REPL with the radio uninitialized:
+no repeater forwarding, no companion listener, no apps loaded. The firmware
+is the platform; the node's personality is whatever `/main.py` you write
+(you *are* the firmware configuration). Copy a board profile to the device
+(`boards/<id>.json` → `/boards/<id>.json`) if you use `init_radio()` with
+`find_profile()`, or pass a profile dict inline.
+
+**Repeater** — initialize the radio and run the runtime; the C kernel then
+forwards flood/direct traffic on its own, with Python handlers optional:
+
+```python
+import mcmpy as mesh
+from mcmpy.boards import find_profile, init_radio
+
+radio = init_radio(find_profile("waveshare_rp2040_lora", "/boards"))
+mesh.run()  # or mcmpy.repl.run_with_repl() to keep the REPL interactive
+```
+
+**Companion** — same radio/runtime start, plus the companion app (copy
+`apps/companion_tcp.py` / `apps/companion_ble.py` from this repo onto the
+device) enabled before the runtime starts:
+
+```python
+import mcmpy as mesh
+import apps.companion_tcp as companion_tcp
+from mcmpy.boards import find_profile, init_radio
+
+radio = init_radio(find_profile("heltec_v3", "/boards"))
+companion_tcp.CONFIG.enabled = True  # TCP 0.0.0.0:5000, MeshCore binary protocol
+mesh.run()
+```
+
+**Both** — one radio, one runtime started once; import both the apps you
+want (flat imports from `/main.py`, or supervisor packages under
+`/apps/<name>/app.json` loaded via `Supervisor.load_all()` — see
+[docs/apps.md](docs/apps.md)). BLE companion needs a `connected` (ESP32)
+image; the RP2040 `kernel` image has no WiFi/BLE/TLS.
+
 ## Write an app
 
 ```python

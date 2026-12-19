@@ -135,6 +135,12 @@ UART REPL and BLE but needs ESP-IDF to produce the image.
 
 ## Not yet wired
 
+- No autostart by design: images ship no `main.py`, so a flashed node boots
+  to the REPL with the radio uninitialized. The user's `/main.py` chooses
+  the personality (repeater, companion, both, custom apps). Note the build
+  script does not copy board profiles or apps onto the device filesystem —
+  copy `boards/<id>.json` to `/boards/` (or pass a profile dict inline) and
+  any apps you import from `main.py`.
 - On-air validation on real ESP32-S3/RP2040 boards (radio IRQ/TX/RX, TCP
   companion, BLE companion)
 - CAD/LBT and region/duty-cycle enforcement in the kernel
