@@ -54,6 +54,7 @@ test-mpy: mpy
 	$(BUILD_DIR)/micropython tests/mpy_ble_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_ota_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_policy_smoke.py
+	$(BUILD_DIR)/micropython tests/mpy_repl_smoke.py
 
 test: test-c test-py test-mpy
 

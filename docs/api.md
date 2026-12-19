@@ -315,6 +315,24 @@ Commands: `hello`, `ping`, `stats`, `config.*`, `command`, contacts/channels,
 `app rollback <name>`. Stateless crypto helpers live in `mcmpy._backend`:
 `ed25519_public(seed)`, `ed25519_sign(seed, msg)`, `ed25519_verify(pub, msg, sig)`.
 
+## REPL integration
+
+`mcmpy.repl`:
+- `run_background(runtime=None, step_ms=5)` / `rt.run_background(step_ms)` —
+  runs the runtime loop in a `_thread` background thread so the standard
+  USB/UART REPL stays free; `rt.stop()` ends it. Raises `ImportError` on ports
+  without `_thread`. Intended for sync apps/REPL use; avoid running a second
+  asyncio loop in the main thread on MicroPython while the background runtime
+  loop is active.
+- `run_with_repl(runtime=None, step_ms=5)` — background thread if available,
+  otherwise foreground run and drop to maintenance REPL on Ctrl-C (returns
+  True/False).
+- `start_webrepl(password=None, port=8266, cfg_path="webrepl_cfg.py")` —
+  starts stock MicroPython WebREPL (ESP32 connected image), optionally writing
+  `webrepl_cfg.py`. Off by default; grants full Python access over the network.
+- `apps/webrepl.py` — opt-in WebREPL app (`webrepl.enabled` false,
+  `webrepl.password`, `webrepl.port`).
+
 ## Image build tooling
 
 `tools/build_image.sh <profile|unix> [--image kernel|connected] [--output PATH]`

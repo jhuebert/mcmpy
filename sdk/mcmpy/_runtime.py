@@ -173,6 +173,7 @@ class Runtime:
         self._configs = {}  # app name -> Config
         self._channel_cache = {}
         self._policies = []
+        self._running = False
         self._pending_coros = []
         self._errors = []
         self._tx_hook = None
@@ -579,25 +580,62 @@ class Runtime:
 
     async def _main_forever(self, step_ms):
         self.start()
-        while True:
+        while self._running:
             self.now_ms = _now_ms()
             self.step(self.now_ms)
             self._drain_pending()
             await _sleep_ms(step_ms)
 
+    def stop(self):
+        """Ask a running/background runtime loop to stop."""
+        self._running = False
+
+    def is_running(self):
+        return bool(self._running)
+
     def run(self, step_ms=5):
+        self._running = True
         if asyncio is None:
             self.start()
-            while True:
+            while self._running:
                 self.now_ms = _now_ms()
                 self.step(self.now_ms)
-                time.sleep_ms(step_ms)
+                if hasattr(time, "sleep_ms"):
+                    time.sleep_ms(step_ms)
+                else:
+                    time.sleep(step_ms / 1000.0)
         else:
             try:
                 asyncio.run(self._main_forever(step_ms))
             except AttributeError:
                 loop = asyncio.get_event_loop()
                 loop.run_until_complete(self._main_forever(step_ms))
+
+    def run_background(self, step_ms=5):
+        """Run the runtime loop in a _thread background thread.
+
+        Raises ImportError when the port has no _thread module; callers can
+        fall back to a foreground run() / maintenance REPL.
+        """
+        import _thread
+
+        rt = self
+        self._running = True
+
+        def _worker():
+            try:
+                rt.run(step_ms)
+            except Exception as exc:
+                rt._log_error("background", exc)
+            finally:
+                rt._running = False
+
+        try:
+            handle = _thread.start_new_thread(_worker, ())
+        except Exception:
+            self._running = False
+            raise
+        return handle
 
     # -- gate callback ----------------------------------------------------
 

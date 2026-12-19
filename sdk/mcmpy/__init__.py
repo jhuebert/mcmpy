@@ -155,6 +155,20 @@ def run_for(duration_ms, step_ms=5):
     return get_runtime().run_for(duration_ms, step_ms)
 
 
+def run_background(step_ms=5):
+    return get_runtime().run_background(step_ms)
+
+
+def stop():
+    return get_runtime().stop()
+
+
+def run_with_repl(step_ms=5):
+    from .repl import run_with_repl as _run_with_repl
+
+    return _run_with_repl(get_runtime(), step_ms)
+
+
 def send(payload, route=FLOOD, payload_type=RAW_CUSTOM, path=b"", path_hash_size=1, delay_ms=0):
     return get_runtime().send(payload, route, payload_type, path, path_hash_size, delay_ms)
 

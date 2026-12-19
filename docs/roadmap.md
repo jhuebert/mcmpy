@@ -59,7 +59,9 @@ Remaining:
   (`mcmpy_kernel_set_event_mask`, driven by `Runtime` handler/listener state).
 - Standard MicroPython REPL integration: USB REPL always; stock WebREPL on
   connected image (off by default); app runtime in a background thread where
-  `_thread` is available, otherwise maintenance-mode REPL.
+  `_thread` is available, otherwise maintenance-mode REPL — **done**
+  (`mcmpy.repl.run_background/run_with_repl/start_webrepl`, `apps/webrepl.py`,
+  opt-in WebREPL app; tested on CPython and MicroPython unix).
 - Companion TLS, per-session ACLs (read-only, secret masking, fine-grained
   write flags), max-client limits, idle timeout and bounded outbound queues —
   **done** (hardware TLS validation on MCU ports remains).
