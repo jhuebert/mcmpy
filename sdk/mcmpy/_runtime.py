@@ -125,7 +125,6 @@ class Runtime:
         self._listeners = []
         self._current_app = None
         self._owned = {}
-        self.backend.set_tx_callback(self._on_tx)
 
     def __enter__(self):
         global _active_runtime
@@ -426,6 +425,8 @@ class Runtime:
                 # Gate-dropped packets are not delivered to app handlers.
                 return
             kind = "rx" if etype == EVENT_RX else "tx"
+            if etype == EVENT_TX and self._tx_hook is not None:
+                self._on_tx(pkt.raw, pkt.detail)
             if self._listeners:
                 for listener in list(self._listeners):
                     try:

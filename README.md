@@ -8,11 +8,12 @@ all protocol state; users extend the repeater with ordinary MicroPython files
 and standard APIs (`machine`, `asyncio`, `network`, `ubluetooth`, sensors, ...).
 
 > Status: **v0.2 in progress**. The C kernel, frozen SDK, CPython virtual mesh,
-> MicroPython unix-port build, SX1262 driver + kernel radio loop (tested
-> against a simulated SPI radio), state snapshots, and a TCP/in-memory
-> companion session with a native JSON-lines protocol work today. Hardware
-> board images, flash storage glue, protocol crypto and MeshCore-companion
-> binary protocol compatibility are next (see [docs/roadmap.md](docs/roadmap.md)).
+> MicroPython unix-port build, SX1262 driver + kernel radio loop, MicroPython
+> radio glue + board profile loader (tested against a simulated SPI radio),
+> state snapshots, app supervisor with safe mode, and a TCP/in-memory companion
+> session work today. Hardware board images, on-air validation, protocol crypto
+> and MeshCore-companion binary protocol compatibility are next (see
+> [docs/roadmap.md](docs/roadmap.md)).
 
 ## Why this split
 

@@ -55,10 +55,44 @@ Board profiles in `boards/` describe the pins the HAL glue needs:
 - TCXO voltage/start time
 - defaults: frequency, bandwidth, SF, CR
 
+## MicroPython glue
+
+`_mcmpy` now bridges the SX1262 HAL to ordinary MicroPython objects:
+
+- `_mcmpy.radio_init(spi, cs, busy=None, reset=None, antenna=None, freq_hz=..., bw_hz=..., sf=..., cr=..., tx_power=..., tcxo_mv=..., ...)`
+  stores the SPI/Pin objects as GC roots, runs the SX1262 init sequence and
+  starts continuous RX. `_mcmpy.tick(now_ms)` also services the radio loop, so
+  `Runtime.step()`/`mesh.run()` drive RX/TX automatically.
+- `_mcmpy.radio_status()`, `radio_set_frequency()`, `radio_set_modem()`,
+  `radio_set_tx_power()`, `radio_sleep()`, `radio_standby()`, `radio_deinit()`.
+- The HAL calls `spi.write_readinto()`/`spi.write()`, `cs.value()`,
+  `busy.value()`, `reset.value()`, optional `antenna(tx)` and
+  `mp_hal_ticks_ms()/mp_hal_delay_ms()`. This Python SPI bridge is intended for
+  bring-up and low-rate repeaters; a native C SPI HAL per port is the
+  performance follow-up.
+
+`mcmpy.boards` validates board profiles, derives radio settings and builds the
+`machine.SPI`/`Pin` objects:
+
+```python
+import mcmpy as mesh
+from mcmpy.boards import find_profile, init_radio
+
+profile = find_profile("heltec_v3", "/boards")
+radio = init_radio(profile)   # machine.SPI + Pin + _mcmpy.radio_init
+mesh.add_channel("home", psk=b"...")
+mesh.run()
+```
+
+`tests/mpy_radio_smoke.py` runs this glue on the MicroPython unix port with
+fake SPI/Pin objects and a simulated SX1262: init sequence, RX -> kernel
+forwarding -> TX, TX-done -> RX, local send, CRC error ignore, runtime modem/
+frequency/power changes and deinit.
+
 ## Not yet wired
 
-- MicroPython module functions to instantiate the radio from `machine.SPI`
-- board-profile loader and `kernel`/`connected` image build scripts
-- flash persistence of snapshots (C snapshot API + SDK file helpers exist;
-  supervisor auto-save on change and LittleFS integration are next)
+- On-air validation on real ESP32-S3/RP2040 boards and image build scripts
+- flash/LittleFS auto-save for snapshots (SDK helpers + supervisor state path
+  exist; supervisor auto-save on changes is next)
 - CAD/LBT and region/duty-cycle enforcement in the kernel
+- native C SPI HAL per port for high-rate repeaters

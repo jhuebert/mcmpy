@@ -24,6 +24,8 @@ Done:
 
 - Radio HAL + SX1262 driver + kernel radio loop (tested against a simulated
   SPI SX1262; see `docs/radio.md`).
+- MicroPython radio glue (`_mcmpy.radio_init/...`) and board profile loader /
+  `init_radio()` helper, tested with fake SPI/Pin objects on the unix port.
 - State snapshots: C save/load, SDK `snapshot()/restore()/save()/load()`.
 - Companion session layer + **TCP transport** + in-memory test transport with
   native JSON-lines protocol (`sdk/mcmpy/companion.py`, `apps/companion_tcp.py`).
@@ -33,9 +35,8 @@ Done:
 
 Remaining:
 
-- MicroPython port glue (`machine.SPI`/GPIO HAL) and first hardware images:
-  ESP32-S3 `connected` (Heltec V3 / T-Beam class) and RP2040 `kernel`
-  (Waveshare LoRa) using board profiles; on-air validation.
+- First hardware images (ESP32-S3 `connected` / RP2040 `kernel`), on-air
+  validation and a native C SPI HAL per port for high-rate operation.
 - Flash persistence glue (LittleFS auto-save, secure key storage).
 - Protocol crypto and message-level APIs (group text, direct messages, signed
   adverts) plus ACK/request futures.

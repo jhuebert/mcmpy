@@ -184,3 +184,18 @@ with `load_all()`, `discover()`, `reload_app(name)`, `enable_app(name)`,
 `disable_app(name)`, `unload_app(name)`, `mark_healthy()`, `clear_safe_mode()`
 and `status()`. See [apps.md](apps.md) for the manifest format, safe mode and
 commands.
+
+
+## Radio + board profiles
+
+`mcmpy.boards`:
+- `validate_profile(profile)` / `load_profile(path)` / `find_profile(id, boards_dir="boards")`
+- `radio_config(profile)` — derives `_mcmpy.radio_init` keyword arguments
+- `init_radio(profile, machine=None, radio=None)` — builds `machine.SPI`/`Pin`
+  objects and initializes the SX1262 driver; returns the created objects and
+  config. Optional `rxen`/`txen` pins become an `antenna(tx)` callback.
+
+`_mcmpy` radio functions (after `radio_init`):
+`radio_status()`, `radio_set_frequency(hz)`, `radio_set_modem(bw_hz, sf, cr)`,
+`radio_set_tx_power(dbm)`, `radio_sleep(warm_start=True)`, `radio_standby()`,
+`radio_deinit()`. `_mcmpy.tick(now_ms)` polls the radio loop automatically.

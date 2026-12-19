@@ -55,7 +55,7 @@ and should be verified against the board schematic before flashing.
 
 ## Status
 
-The SX1262 driver and kernel radio loop are implemented and tested against a
-simulated SPI radio (`docs/radio.md`). The board-profile loader, MicroPython
-`machine.SPI`/GPIO HAL glue and hardware image build scripts are the remaining
-v0.2 port work.
+The SX1262 driver, kernel radio loop, `_mcmpy` MicroPython radio glue and
+`mcmpy.boards` profile loader/`init_radio()` helper are implemented and tested
+with fake SPI/Pin objects (`docs/radio.md`). Remaining port work: hardware image
+build scripts, on-air validation and a native C SPI HAL for high-rate use.
