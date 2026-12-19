@@ -65,7 +65,9 @@ Remaining:
   (`mcmpy.repl.run_background/run_with_repl/start_webrepl`, `apps/webrepl.py`,
   opt-in WebREPL app; tested on CPython and MicroPython unix).
 - Companion TLS, per-session ACLs (read-only, secret masking, fine-grained
-  write flags), max-client limits, idle timeout and bounded outbound queues —
+  write flags), single-companion-connection enforcement (one TCP *or* BLE
+  connection total per node; extra listeners/connections refused, BLE stays
+  dormant while TCP owns the slot), idle timeout and bounded outbound queues —
   **done** (hardware TLS validation on MCU ports remains).
 
 ## v0.3 — BLE companion, low power, more targets

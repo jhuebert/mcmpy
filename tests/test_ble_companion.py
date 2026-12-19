@@ -26,6 +26,7 @@ from mcmpy.meshcore_companion import (  # noqa: E402
     RESP_CODE_DEVICE_INFO,
     RESP_CODE_END_OF_CONTACTS,
     RESP_CODE_SELF_INFO,
+    MemoryByteTransport,
     MeshCoreCompanionSession,
 )
 
@@ -240,6 +241,41 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(task, timeout=2)
             except Exception:
                 task.cancel()
+
+    async def test_ble_dormant_while_tcp_companion_active(self):
+        # One companion connection total: while a TCP-side session holds the
+        # runtime slot, the BLE service must not advertise; once it frees the
+        # slot, BLE advertising starts and sessions work normally.
+        rt = mesh.Runtime(name="ble-dormant", lib_path=LIB)
+        rt.start(0)
+        srv_t, cli_t = MemoryByteTransport.pair()
+        holder = MeshCoreCompanionSession(rt, srv_t)
+        holder_task = asyncio.create_task(holder.run())
+        ble = FakeBLE()
+        transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
+        service = BleCompanionService(rt, transport)
+        task = asyncio.create_task(service.run())
+        try:
+            await wait_for(lambda: rt.has_companion() and rt.active_companion() is holder)
+            await asyncio.sleep(0.3)
+            self.assertEqual(ble.adv_calls, [])  # dormant: not advertising
+
+            cli_t.close()  # TCP-side companion disconnects, freeing the slot
+            await wait_for(lambda: len(ble.adv_calls) >= 1)
+            ble.connect()
+            ble.client_write(frame(bytes((CMD_APP_START, 3))))
+            await wait_for(lambda: len(parse_frames(ble.outbound_bytes())[0]) >= 1)
+            frames, rest = parse_frames(ble.outbound_bytes())
+            self.assertEqual(rest, b"")
+            self.assertEqual(frames[0][0], RESP_CODE_SELF_INFO)
+        finally:
+            service.stop()
+            cli_t.close()
+            for t in (task, holder_task):
+                try:
+                    await asyncio.wait_for(t, timeout=2)
+                except Exception:
+                    t.cancel()
 
     async def test_service_stop_disconnects_client(self):
         rt = mesh.Runtime(name="ble-stop", lib_path=LIB)

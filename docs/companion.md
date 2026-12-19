@@ -20,7 +20,8 @@ debugging/tools and tests; the TCP app uses the MeshCore protocol by default.
 byte transports and BLE (`mcmpy.ble_companion`); message crypto, adverts,
 channel data, message queue/pushes and signed self adverts; optional TLS,
 per-session ACLs (read-only, secret masking, fine-grained write flags),
-max-client limits, idle timeout and bounded output queues. **Still planned:**
+single-connection enforcement, idle timeout and bounded output queues.
+**Still planned:**
 optional USB serial, login/telemetry/anonymous-request commands and full
 companion command coverage.
 
@@ -125,10 +126,19 @@ Commands: `hello`, `ping`, `stats`, `config.schema/get/set`, `command`,
 - Listens on a configurable port, disabled by default.
 - Read loop feeds `MeshCoreCompanionSession`; writes are queued (bounded) and
   drained so a slow client cannot stall the event loop or the C kernel.
-- `start_meshcore_tcp_server(..., max_clients=4, idle_timeout=None, acl=None,
-  ssl=None)` returns a `CompanionTcpServer` with `sessions`, `active_count()`
-  and `rejected` counters. Excess clients are closed immediately; idle clients
-  are disconnected after `idle_timeout` seconds of no bytes.
+- Only **one companion connection exists at a time per node**, across all
+  transports and listeners: one TCP client *or* one BLE central, never both.
+  The runtime owns a single companion slot (`acquire_companion` /
+  `release_companion` / `has_companion`); `MeshCoreCompanionSession.run()`
+  claims it on connect and releases it on disconnect, and the BLE service
+  stays dormant (does not advertise) while another companion holds it.
+  Additional connection attempts are closed immediately. Multiple TCP
+  listeners on different ports can still be started, but they take turns —
+  useful when different ports carry different ACLs.
+- `start_meshcore_tcp_server(..., idle_timeout=None, acl=None, ssl=None)`
+  returns a `CompanionTcpServer` with `sessions`, `active_count()` and
+  `rejected` counters; idle clients are disconnected after `idle_timeout`
+  seconds of no bytes.
 - `SessionACL(admin, read_only, allow_secrets, allow_writes, ...)` controls
   per-session access: read-only denies all mutations/sends/CLI, secret masking
   returns zeroed 16-byte placeholders from `GET_CHANNEL`, and fine-grained

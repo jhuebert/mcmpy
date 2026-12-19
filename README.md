@@ -13,8 +13,8 @@ and standard APIs (`machine`, `asyncio`, `network`, `ubluetooth`, sensors, ...).
 > state snapshots, app supervisor with safe mode, Ed25519/X25519/AES protocol
 > crypto + encrypted messaging/adverts, atomic snapshot auto-save, C-side
 > event subscriptions, and the MeshCore companion binary protocol over TCP,
-> in-memory and BLE transports, optional TLS, per-session ACLs and client
-> limits, declarative C RX policies, SX1262 low-power duty cycle, signed app
+> in-memory and BLE transports, optional TLS, per-session ACLs and
+> single-companion-connection enforcement, declarative C RX policies, SX1262 low-power duty cycle, signed app
 > bundles with rollback + mesh-native bundle distribution, background runtime/
 > REPL + opt-in WebREPL, and hardware image build scripts
 > (RP2040 kernel `.uf2` builds locally) work today. On-air validation and

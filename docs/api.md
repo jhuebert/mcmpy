@@ -299,7 +299,7 @@ Each node's kernel stats are available via `rt.stats()`.
   `0x3C`/`0x3E` framed MeshCore companion commands, responses and pushes.
 - `SessionACL(admin=False, read_only=False, allow_secrets=True, allow_writes=True, allow_contacts_write=None, allow_channels_write=None, allow_radio_write=None, allow_send=None, allow_config=None, allow_cli=None)` — per-session access control.
 - `StreamByteTransport(reader, writer)` / `MemoryByteTransport.pair()`.
-- `await start_meshcore_tcp_server(runtime, host="0.0.0.0", port=5000, admin=False, on_session=None, max_clients=4, idle_timeout=None, acl=None, ssl=None)` — returns `CompanionTcpServer` (`sockets`, `close()`, `wait_closed()`, `active_count()`, `sessions`, `rejected`).
+- `await start_meshcore_tcp_server(runtime, host="0.0.0.0", port=5000, admin=False, on_session=None, idle_timeout=None, acl=None, ssl=None)` — returns `CompanionTcpServer` (`sockets`, `close()`, `wait_closed()`, `active_count()`, `sessions`, `rejected`). Only one companion connection runs at a time per runtime across all transports/listeners: `MeshCoreCompanionSession.run()` claims the slot via `Runtime.acquire_companion(session)` (released on disconnect; `Runtime.has_companion()` / `active_companion()` inspect it), further connections are refused/closed, and the BLE service stays dormant while the slot is taken.
 - `create_tls_context(cert_path, key_path)` — server-side `ssl.SSLContext`.
 See [companion.md](companion.md) for supported commands, ACLs, TLS and framing.
 

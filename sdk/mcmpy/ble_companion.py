@@ -295,6 +295,12 @@ class BleCompanionService:
 
         self._stopped = False
         while not self._stopped:
+            if self.runtime.has_companion():
+                # One companion connection total: another transport (e.g.
+                # TCP) owns the slot, so stay dormant instead of advertising
+                # into a session that would be refused.
+                await _sleep_ms(100)
+                continue
             self.transport.reset()
             session = MeshCoreCompanionSession(self.runtime, self.transport, admin=self.admin)
             self._current_session = session

@@ -7,9 +7,10 @@ u16 LE length + payload. Disabled by default. Enable with
 CLI command extension. Optional TLS uses `companion.tls_cert` +
 `companion.tls_key` (PEM files). Per-session ACLs are controlled by
 `companion.read_only`, `companion.allow_secrets` and `companion.allow_writes`;
-`companion.max_clients` and `companion.idle_timeout_s` bound resources. On the
-connected image this runs on the asyncio loop started by mcmpy.run(). See
-docs/companion.md.
+`companion.idle_timeout_s` bounds idle connections. Only one companion
+connection exists at a time across all transports (this TCP listener or BLE,
+never both). On the connected image this runs on the asyncio loop started by
+mcmpy.run(). See docs/companion.md.
 """
 import mcmpy as mesh
 
@@ -22,7 +23,6 @@ CONFIG = mesh.Config(
     read_only=mesh.Bool(False, help="deny mutating commands and sends"),
     allow_secrets=mesh.Bool(True, help="return channel secrets from GET_CHANNEL"),
     allow_writes=mesh.Bool(True, help="allow contacts/channels/radio/config writes"),
-    max_clients=mesh.Int(4, min=0, max=32, help="max concurrent clients (0 = unlimited)"),
     idle_timeout_s=mesh.Int(0, min=0, max=86400, help="disconnect idle clients after N seconds (0 = off)"),
     tls_cert=mesh.Str("", help="PEM certificate path (enables TLS with tls_key)"),
     tls_key=mesh.Str("", help="PEM private key path"),
@@ -62,7 +62,6 @@ async def start_companion():
         CONFIG.host,
         CONFIG.port,
         admin=CONFIG.admin,
-        max_clients=CONFIG.max_clients,
         idle_timeout=CONFIG.idle_timeout_s or None,
         acl=acl,
         ssl=ssl_ctx,
@@ -73,13 +72,12 @@ async def start_companion():
 def companion_status(args):
     if _server is None:
         return "stopped"
-    return "listening on %s:%d admin=%s tls=%s read_only=%s clients=%d/%d rejected=%d" % (
+    return "listening on %s:%d admin=%s tls=%s read_only=%s clients=%d rejected=%d" % (
         CONFIG.host,
         CONFIG.port,
         CONFIG.admin,
         _tls,
         CONFIG.read_only,
         _server.active_count(),
-        CONFIG.max_clients,
         _server.rejected,
     )

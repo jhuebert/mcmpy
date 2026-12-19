@@ -325,6 +325,7 @@ class MeshCoreCompanionSession:
         self.last_snr = 0.0
         self.last_rssi = 0
         self.dropped_frames = 0
+        self.rejected = False  # True if run() refused the single companion slot
 
     # -- output -----------------------------------------------------------
 
@@ -1279,6 +1280,14 @@ class MeshCoreCompanionSession:
     # -- session loop -----------------------------------------------------
 
     async def run(self):
+        if not self.runtime.acquire_companion(self):
+            # One companion connection total across all transports/listeners.
+            self.rejected = True
+            try:
+                self.transport.close()
+            except Exception:
+                pass
+            return
         self.runtime.add_event_listener(self._on_runtime_event)
         self.runtime.add_message_listener(self._on_message_event)
         self._writer_task = _create_task(self._writer_loop())
@@ -1313,14 +1322,19 @@ class MeshCoreCompanionSession:
                 self.transport.close()
             except Exception:
                 pass
+            self.runtime.release_companion(self)
 
 
 class CompanionTcpServer:
-    """Wrapper around an asyncio server with session limits/accounting."""
+    """Wrapper around an asyncio server with session accounting.
 
-    def __init__(self, server, max_clients=4):
+    At most one companion session runs per runtime (see
+    ``Runtime.acquire_companion``); connections arriving while the slot is
+    taken are closed and counted in ``rejected``.
+    """
+
+    def __init__(self, server):
         self._server = server
-        self.max_clients = max_clients
         self.sessions = []
         self.rejected = 0
         self._closed = False
@@ -1349,22 +1363,25 @@ async def start_meshcore_tcp_server(
     port=5000,
     admin=False,
     on_session=None,
-    max_clients=4,
     idle_timeout=None,
     acl=None,
     ssl=None,
 ):
     """Start a MeshCore companion frame-protocol TCP endpoint.
 
-    ``max_clients <= 0`` means unlimited. Connections beyond the limit are
-    closed immediately and counted in ``server.rejected``. ``acl`` sets the
-    default SessionACL (derived from ``admin`` if omitted); ``ssl`` is an
-    optional TLS server context passed to ``asyncio.start_server``.
+    Only one companion connection exists at a time per runtime, across all
+    listeners and the BLE service: while a session is active, further
+    connections (to this or any other companion listener on the node) are
+    closed immediately and counted in ``server.rejected``. Multiple
+    listeners on different ports may still be started (e.g. one per ACL),
+    but they take turns owning the connection. ``acl`` sets the default
+    SessionACL (derived from ``admin`` if omitted); ``ssl`` is an optional
+    TLS server context passed to ``asyncio.start_server``.
     """
     wrapper = None
 
     async def _client(reader, writer):
-        if wrapper.max_clients > 0 and len(wrapper.sessions) >= wrapper.max_clients:
+        if runtime.has_companion():
             wrapper.rejected += 1
             try:
                 writer.close()
@@ -1407,5 +1424,5 @@ async def start_meshcore_tcp_server(
         if ssl is not None:
             raise RuntimeError("TLS is not supported by this asyncio implementation")
         server = await asyncio.start_server(_client, host, port)
-    wrapper = CompanionTcpServer(server, max_clients=max_clients)
+    wrapper = CompanionTcpServer(server)
     return wrapper

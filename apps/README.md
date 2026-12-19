@@ -10,8 +10,8 @@ enough to copy and modify.
 | `bot.py` | RX handler + `mesh.reply` + config | raw-custom payloads; group-text crypto is roadmap |
 | `scheduler_demo.py` | `@mesh.every` core timer + config | heartbeat raw packet |
 | `mqtt_bridge.py` | HA discovery + MQTT event publishing skeleton | attach an `umqtt` client from `main.py` |
-| `companion_tcp.py` | MeshCore companion binary protocol over TCP | off by default; enable with `set companion.enabled true`; admin gates CLI extension; optional TLS/ACL/limits |
-| `companion_ble.py` | MeshCore companion binary protocol over BLE (NUS service) | off by default; enable with `set ble.enabled true`; requires `ubluetooth`/connected image |
+| `companion_tcp.py` | MeshCore companion binary protocol over TCP | off by default; enable with `set companion.enabled true`; admin gates CLI extension; optional TLS/ACL/idle-timeout; one companion connection total (TCP xor BLE) |
+| `companion_ble.py` | MeshCore companion binary protocol over BLE (NUS service) | off by default; enable with `set ble.enabled true`; requires `ubluetooth`/connected image; dormant while a TCP companion is connected |
 | `webrepl.py` | stock MicroPython WebREPL (ESP32 connected image) | off by default; set `webrepl.password` then enable; full Python access over network |
 
 Example `main.py` on a connected ESP32 image:

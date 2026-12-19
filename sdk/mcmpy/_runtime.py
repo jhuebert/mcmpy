@@ -184,6 +184,7 @@ class Runtime:
         self._pending_coros = []
         self._errors = []
         self._tx_hook = None
+        self._companion_session = None
         self._listeners = []
         self._current_app = None
         self._owned = {}
@@ -421,6 +422,28 @@ class Runtime:
     def set_tx_hook(self, fn):
         self._tx_hook = fn
         self._sync_event_mask()
+
+    def acquire_companion(self, session):
+        """Claim the single companion slot for ``session``.
+
+        Only one companion connection exists at a time across all
+        transports and listeners (one TCP client *or* one BLE central,
+        never both). Returns True if ``session`` owns the slot.
+        """
+        if self._companion_session is None:
+            self._companion_session = session
+            return True
+        return self._companion_session is session
+
+    def release_companion(self, session):
+        if self._companion_session is session:
+            self._companion_session = None
+
+    def has_companion(self):
+        return self._companion_session is not None
+
+    def active_companion(self):
+        return self._companion_session
 
     def add_event_listener(self, fn):
         if fn not in self._listeners:

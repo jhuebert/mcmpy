@@ -157,9 +157,9 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         pass
 
-    async def test_max_clients_rejects_and_recovers(self):
+    async def test_single_connection_rejects_and_recovers(self):
         rt = make_rt("tcp-limit")
-        server = await start_meshcore_tcp_server(rt, "127.0.0.1", 0, max_clients=1)
+        server = await start_meshcore_tcp_server(rt, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
         r1, w1 = await asyncio.open_connection("127.0.0.1", port)
         try:
@@ -214,11 +214,69 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
             server.close()
             await server.wait_closed()
 
+    async def test_two_listeners_share_single_slot(self):
+        # Multiple companion listeners on different ports may exist, but only
+        # one connection total is served: while port 1 holds the slot, port 2
+        # refuses connections; once port 1 disconnects, port 2 takes over.
+        rt = make_rt("tcp-two-ports")
+        s1 = await start_meshcore_tcp_server(rt, "127.0.0.1", 0)
+        s2 = await start_meshcore_tcp_server(rt, "127.0.0.1", 0)
+        p1 = s1.sockets[0].getsockname()[1]
+        p2 = s2.sockets[0].getsockname()[1]
+        self.assertNotEqual(p1, p2)
+        r1 = w1 = r2 = w2 = None
+        try:
+            r1, w1 = await asyncio.open_connection("127.0.0.1", p1)
+            w1.write(frame(bytes((CMD_APP_START, 3))))
+            await w1.drain()
+            self.assertEqual((await read_frame(r1))[0], RESP_CODE_SELF_INFO)
+            self.assertTrue(rt.has_companion())
+
+            r2, w2 = await asyncio.open_connection("127.0.0.1", p2)
+            data = await asyncio.wait_for(r2.read(1), timeout=1)
+            self.assertEqual(data, b"")  # refused: slot held by port 1 client
+            for _ in range(100):
+                if s2.rejected == 1:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(s2.rejected, 1)
+            self.assertEqual(s1.active_count(), 1)
+            self.assertEqual(s2.active_count(), 0)
+
+            # Existing connection unaffected; disconnect frees port 2.
+            w1.write(frame(bytes((CMD_APP_START, 3))))
+            await w1.drain()
+            self.assertEqual((await read_frame(r1))[0], RESP_CODE_SELF_INFO)
+            w1.close()
+            await w1.wait_closed()
+            w1 = None
+            for _ in range(100):
+                if not rt.has_companion():
+                    break
+                await asyncio.sleep(0.01)
+            self.assertFalse(rt.has_companion())
+
+            w2.close()
+            r2, w2 = await asyncio.open_connection("127.0.0.1", p2)
+            w2.write(frame(bytes((CMD_APP_START, 3))))
+            await w2.drain()
+            self.assertEqual((await read_frame(r2))[0], RESP_CODE_SELF_INFO)
+        finally:
+            for w in (w1, w2):
+                if w is not None:
+                    w.close()
+                    try:
+                        await w.wait_closed()
+                    except Exception:
+                        pass
+            s1.close()
+            s2.close()
+            await s1.wait_closed()
+            await s2.wait_closed()
+
     async def test_idle_timeout_and_activity_keepalive(self):
         rt = make_rt("tcp-idle")
-        server = await start_meshcore_tcp_server(
-            rt, "127.0.0.1", 0, idle_timeout=0.25, max_clients=2
-        )
+        server = await start_meshcore_tcp_server(rt, "127.0.0.1", 0, idle_timeout=0.25)
         port = server.sockets[0].getsockname()[1]
         r, w = await asyncio.open_connection("127.0.0.1", port)
         try:

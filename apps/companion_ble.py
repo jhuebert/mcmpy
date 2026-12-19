@@ -3,8 +3,10 @@
 Exposes the MeshCore/NUS GATT service over MicroPython's ``ubluetooth`` and
 reuses the same companion session/protocol as the TCP endpoint. Disabled by
 default. Enable with `set ble.enabled true`; `ble.admin true` enables admin
-CLI commands. On ESP32/nRF52840 this requires the `connected` image. See
-docs/companion.md.
+CLI commands. Only one companion connection exists at a time across all
+transports: while a TCP companion is connected this service stays dormant
+(it does not advertise) until the TCP client disconnects. On ESP32/nRF52840
+this requires the `connected` image. See docs/companion.md.
 """
 import mcmpy as mesh
 
