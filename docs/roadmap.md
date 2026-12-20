@@ -56,6 +56,9 @@ Done:
   tests and release firmware workflow for RP2, nRF52840 and ESP32-S3 boards.
 - Measured connected-image footprints (pinned MicroPython v1.29.0, ESP-IDF
   v5.4.2) recorded in the README for `xiao_s3_wio`, `heltec_v42` and `t1000e`.
+- Flat JSON key/value config files, MeshCore room login/signed-post sync
+  primitives, and runnable `examples/room_server.py`, `examples/bbs.py` and
+  `examples/python_cli.py` (admin-only MicroPython eval/exec over CLI).
 
 Remaining validation and follow-ups:
 

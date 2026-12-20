@@ -97,6 +97,15 @@ Templates in `templates/` demonstrate the core personalities:
 | `main_repeater_companion.py` | repeater + companion sharing one radio |
 | `main_repeater_remote_admin.py` | repeater with password-protected remote commands |
 
+More complete runnable examples live in `examples/` and can be deployed the
+same way (`--main examples/<name>.py`):
+
+| Example | Use |
+|---|---|
+| `examples/room_server.py` | MeshCore-compatible room server companion (login, posts, push sync, CLI) |
+| `examples/bbs.py` | persistent `#bbs` channel BBS bot |
+| `examples/python_cli.py` | admin-only `py` command over companion/repeater CLI |
+
 `main_repeater.py` and `main_companion.py` mirror what an upstream MeshCore
 firmware flashes with: 869.618 MHz, BW 62.5 kHz, SF 8, CR 5, TX power 22 dBm,
 automatic preamble (32 symbols at SF8), repeater advert type (Repeater), Chat
@@ -119,8 +128,9 @@ ap_ssid=..., ap_password=...)` brings up WiFi STA, AP, or both simultaneously
 when `mesh.run()` starts. Set `WIFI_SSID` / `WIFI_PASSWORD` and/or `AP_SSID` /
 `AP_PASSWORD` in the connected templates, plus channels, regions, ports and
 `COMPANION_ADMIN` as needed. Node identities are generated and persisted
-automatically on first boot if `private_key()` is not called; config and
-learned state live in `/config/<name>.json`.
+automatically on first boot if `private_key()` is not called; flat JSON
+config and learned state live in `/config/<name>.json` (unknown keys are
+ignored on load, new fields get defaults and are saved).
 
 `mesh.run()` runs the asyncio device loop headless. Use
 `mesh.run_with_repl()` to keep the serial REPL interactive on ports with a
@@ -152,6 +162,7 @@ Quick host-side smoke test (stdlib only):
 ```bash
 python3 tools/companion_ping.py 192.168.1.50 --port 5000
 python3 tools/companion_ping.py 192.168.1.50 --port 5000 --cli "stats"
+# examples/python_cli.py also exposes: --cli "py 1 + 2"
 ```
 
 Then connect the MeshCore mobile app (BLE) or `meshcore-cli`/`meshcore_py`

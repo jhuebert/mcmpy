@@ -241,6 +241,20 @@ class ExtendedCompanionTests(unittest.TestCase):
         f = session._outbox.pop(0)
         self.assertEqual(f[0], PUSH_CODE_LOGIN_FAIL)
         self.assertEqual(f[2:8], b.pubkey[:6])
+        # MeshCore room login response: RESP_SERVER_LOGIN_OK, keepalive,
+        # admin/guest flag, ACL permissions, random blob, firmware level.
+        session._on_message_event(
+            "response",
+            {"kind": "login", "peer": b.pubkey, "tag": 555,
+             "data": bytes((0, 0, 1, 3, 1, 2, 3, 4, 1))},
+        )
+        f = session._outbox.pop(0)
+        self.assertEqual(f[0], PUSH_CODE_LOGIN_SUCCESS)
+        self.assertEqual(f[1], 1)  # admin/guest flag
+        self.assertEqual(f[2:8], b.pubkey[:6])
+        self.assertEqual(struct.unpack_from("<I", f, 8)[0], 555)
+        self.assertEqual(f[12], 3)  # ACL permissions
+        self.assertEqual(f[13], 1)  # firmware level
 
     async def test_extended_pushes_over_memory_transport(self):
         sim, a, b = setup_pair()

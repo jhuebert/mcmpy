@@ -160,7 +160,9 @@ Planned per-port models:
 radio config, contacts (with out_path/location/advert metadata), channels
 (including PSKs) and KV entries into a compact binary snapshot (~6 KB max).
 The internal runtime engine and `node.save()` expose persistence; node config
-files autosave dirty changes with atomic write + `.bak` fallback.
+files are flat JSON key/value documents (unknown/deleted keys ignored on load,
+new fields saved with defaults) and autosave dirty changes with atomic write +
+`.bak` fallback.
 Snapshots are validated completely before a kernel is modified; loading also
 clears transient dedup/outbound/event state. The identity seed stays inside the
 C kernel (never exposed as a Python bytes object except via explicit snapshot

@@ -110,7 +110,10 @@ telemetry (`0x03`, minimal CayenneLPP voltage) requests; apps can subscribe to
   Companion endpoints are disabled by default (`port=None, ble=False`); set
   `admin=True` only on trusted networks or configure `tls_cert`/`tls_key` and
   the ACL/read-only/allow-secrets options for untrusted networks.
-- `CMD_RUN_CLI_COMMAND` is disabled unless `companion.admin` is true.
+- `CMD_RUN_CLI_COMMAND` is disabled unless `companion.admin` is true. It
+  dispatches `runtime.run_command` with the session role; `examples/python_cli.py`
+  registers an admin-only `py` eval/exec command (see docs/examples.md §17).
+  `Companion(..., adv_type=ADV_TYPE_ROOM)` reports and advertises the room type.
 
 ## TCP transport
 

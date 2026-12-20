@@ -648,6 +648,104 @@ no boot advert), so the example does not register advert timers. Manual
 `send_advert()` calls and custom `@mesh.every` / `@mesh.after` advert timers
 remain available if you want a different schedule.
 
+## 15. MeshCore room server (fancy companion)
+
+`examples/room_server.py` is a runnable, wire-compatible MeshCore room server
+built on a headless `Companion(cfg, adv_type=mesh.ADV_TYPE_ROOM)`. A room
+server is just a companion that stores posts and uses the room login/sync
+protocol:
+
+- room clients discover it from a `ADV_TYPE_ROOM` advert and log in with an
+  encrypted ANON_REQ carrying timestamp, sync timestamp and password; valid
+  logins get `RESP_SERVER_LOGIN_OK`, permissions, server timestamp and
+  firmware level (admin, guest/read-write and optional read-only modes)
+- logged-in clients send plain contact messages; the room ACKs them, stores
+  the last 32 posts in a ring and pushes unseen posts to other logged-in
+  clients as `TXT_TYPE_SIGNED_PLAIN` messages carrying the original author's
+  4-byte pubkey prefix
+- post pushes are ACKed by clients to advance each client's `sync_since`, and
+  retried on timeout with a failure cap
+- admin clients can send `TXT_TYPE_CLI_COMMAND` over RF; the room replies
+  `TXT_TYPE_CLI_DATA`, and `room.post <text>` publishes a system post from the
+  room identity
+- room login handlers return `True` from `@room.on("request")` to claim the
+  request and suppress mcmpy's built-in request responder
+
+Rooms are companions and never auto-advertise: call `room.send_advert()`, or
+use the built-in `advert` CLI command (`room.run_command("advert zero",
+role="admin")`), or add an explicit `@mesh.every` timer if you want periodic
+adverts. The example keeps posts in RAM (matching MeshCore's 32-post ring);
+change `ADMIN_PASSWORD` / `GUEST_PASSWORD` before deploying.
+
+```bash
+tools/deploy.sh xiao_s3_wio --main examples/room_server.py --port /dev/ttyACM0
+```
+
+## 16. Channel BBS bot
+
+`examples/bbs.py` is a lightweight persistent BBS on a hashtag channel
+(`#bbs` by default). It is a headless `Companion` with channel message
+handlers and a small JSON post file (`/bbs/posts.json`):
+
+```text
+post <text>     add a post
+read [id]       read one post (or the latest 3)
+latest          read the newest post
+del <id>        delete your own post
+help            list commands
+```
+
+Users join `#bbs` with their normal companion/channel setup. It also exposes
+admin CLI commands `bbs.post <text>` and `bbs.clear` (available through an
+admin companion CLI or `node.run_command()`). Posts are stored atomically with
+`mcmpy.storage` and survive restarts.
+
+```bash
+tools/deploy.sh heltec_v42 --main examples/bbs.py --port /dev/ttyACM0
+```
+
+## 17. Execute MicroPython from the companion/repeater CLI
+
+mcmpy's CLI dispatcher is already generic: `@node.command(..., role=...)`
+works for companion `RUN_CLI_COMMAND` frames and for `node.run_command(line)`.
+`examples/python_cli.py` therefore keeps Python execution as an app policy
+rather than baking it into the core:
+
+```python
+# copy examples/python_cli.py next to /main.py
+from python_cli import install_python_command
+
+cfg = mesh.CompanionConfig("shell")
+node = mesh.Companion(cfg, port=5000, ble=False, admin=True)
+install_python_command(node, "py", "admin")
+```
+
+`py` evaluates expressions and executes statements in a persistent namespace
+(`mesh`, `node`, `clock`, `battery`, `radio`, `util`, `net`, `mqtt` are preloaded), captures
+`print()` output, returns the last expression value, and reports exceptions as
+`error: Type: message`. Over TCP/BLE with an admin companion session:
+
+```bash
+python3 tools/companion_ping.py 192.168.1.50 --port 5000 --cli "py 1 + 2"
+python3 tools/companion_ping.py 192.168.1.50 --port 5000 --cli "py x = 5"
+python3 tools/companion_ping.py 192.168.1.50 --port 5000 --cli "py x * 3"
+```
+
+The same function can be attached to a repeater:
+
+```python
+rpt = mesh.Repeater(mesh.RepeaterConfig("hilltop"))
+install_python_command(rpt, "py", "admin")
+# local console/command path: rpt.run_command("py 1 + 2", role="admin")
+```
+
+**Security:** `py` is arbitrary code execution with full hardware/filesystem
+access. It is registered only for `role="admin"`, so non-admin companion
+sessions cannot call it, but only enable `admin=True` on a trusted network or
+behind TLS/ACL controls. For a MeshCore-style RF remote CLI, combine
+`TXT_TYPE_CLI_COMMAND` handling with `node.run_command(cmd, role="admin")`
+(see `examples/room_server.py`).
+
 ## MicroPython networking notes
 
 - **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use

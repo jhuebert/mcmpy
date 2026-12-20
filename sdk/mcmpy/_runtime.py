@@ -137,6 +137,7 @@ class Runtime:
         self.ble_pin = 0
         self.tuning_rx_ms = 0
         self.tuning_af_ms = 0
+        self.adv_type = 1
         self.flood_scope_key = b"\x00" * 16
         self.default_scope_name = ""
         self.default_scope_key = b"\x00" * 16
@@ -638,6 +639,7 @@ class Runtime:
                 _spawn(coro)
 
     def _emit_app_event(self, event, obj):
+        handled = False
         for h_event, fn, types, channel in list(self._handlers):
             if h_event != event:
                 continue
@@ -645,7 +647,9 @@ class Runtime:
                 ch_name = getattr(channel, "name", channel)
                 if getattr(obj, "channel_name", None) != ch_name:
                     continue
-            self._invoke(fn, obj)
+            if self._invoke(fn, obj) is True:
+                handled = True
+        return handled
 
     def _dispatch_simple(self, event, pkt):
         for h_event, fn, types, channel in list(self._handlers):
@@ -1046,9 +1050,11 @@ class Runtime:
         delay_ms=0,
         track_ack=True,
         force_flood=False,
+        signed_prefix=None,
     ):
         return self.messaging.send_contact_text(
-            peer, text, txt_type, attempt, timestamp, delay_ms, track_ack, force_flood
+            peer, text, txt_type, attempt, timestamp, delay_ms, track_ack, force_flood,
+            signed_prefix,
         )
 
     def send_channel_message(
@@ -1062,6 +1068,9 @@ class Runtime:
         return self.messaging.send_channel_data(channel, data_type, data, path, path_hash_size, delay_ms)
 
     def send_advert(self, **kwargs):
+        if kwargs.get("adv_type") is None:
+            kwargs.pop("adv_type", None)
+            kwargs["adv_type"] = getattr(self, "adv_type", 1)
         return self.messaging.send_advert(**kwargs)
 
     def send_request(self, peer, request, timeout_ms=8000, delay_ms=0, force_flood=False):
@@ -1072,6 +1081,9 @@ class Runtime:
 
     def send_response(self, peer, tag, data=b"", delay_ms=300):
         return self.messaging.send_response(peer, tag, data, delay_ms)
+
+    def send_login(self, peer, password, **kwargs):
+        return self.messaging.send_login(peer, password, **kwargs)
 
     def next_message(self):
         return self.messaging.next_message()

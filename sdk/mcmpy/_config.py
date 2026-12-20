@@ -32,7 +32,6 @@ from . import storage as _storage
 from ._constants import PASS, DROP  # re-exported convenience
 
 _UNSET = object()
-_FORMAT_VERSION = 1
 
 
 def _default_path(name):
@@ -459,9 +458,10 @@ class Config:
         for key in self._fields:
             definition = self._fields[key].definition
             data[key] = definition.to_json(self._values[key])
-        return json.dumps(
-            {"format": _FORMAT_VERSION, "name": self.config_name, "fields": data}
-        ).encode()
+        # Flat JSON key/value document: new/removed fields can evolve the
+        # schema without a wrapper format or version header. Unknown keys are
+        # ignored on load and disappear on the next save.
+        return json.dumps(data).encode() + b"\n"
 
     def _load_file(self, path):
         try:
@@ -476,7 +476,9 @@ class Config:
             return False
         data = doc.get("fields")
         if not isinstance(data, dict):
-            data = doc  # tolerate a flat document
+            data = doc  # flat key/value document
+        # Older builds wrote {"format": 1, "name": ..., "fields": {...}};
+        # reading that shape remains supported, new saves are flat.
         for key, bound in self._fields.items():
             if key not in data:
                 continue

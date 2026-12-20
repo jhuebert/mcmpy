@@ -124,6 +124,8 @@ class BaseNode:
         self.runtime.tx_power = rs["tx_power"]
         self.runtime.preamble = rs["preamble"]
         self.runtime.preamble_auto = rs.get("preamble_auto", True)
+        if self._adv_type is not None:
+            self.runtime.adv_type = int(self._adv_type) & 0x0F
         if state:
             if self.runtime.restore(state):
                 self._seed = self._seed  # keep config seed if present
@@ -511,6 +513,9 @@ class BaseNode:
     def send_response(self, peer, tag, data=b"", **kwargs):
         return self.runtime.send_response(peer, tag, data, **kwargs)
 
+    def send_login(self, peer, password, **kwargs):
+        return self.runtime.send_login(peer, password, **kwargs)
+
     def reply(self, pkt, payload, **kwargs):
         return self.runtime.reply(pkt, payload, **kwargs)
 
@@ -690,7 +695,10 @@ class Companion(BaseNode):
         tls_key="",
         role=None,
         lib_path=None,
+        adv_type=None,
     ):
+        if adv_type is not None:
+            self._adv_type = int(adv_type) & 0x0F
         self.port = port
         self.ble = bool(ble)
         self.ble_name = ble_name

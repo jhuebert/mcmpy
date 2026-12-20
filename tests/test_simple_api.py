@@ -98,6 +98,78 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(mesh.Config("filter", path=self.path,
                                     min_snr=mesh.Float(0.0)).min_snr.get(), -1.0)
 
+    def test_flat_json_document_and_schema_evolution(self):
+        cfg = mesh.Config(
+            "filter",
+            path=self.path,
+            min_snr=mesh.Float(-12.0),
+            count=mesh.Int(3),
+            label=mesh.Str("hi"),
+            enabled=mesh.Bool(True),
+            token=mesh.Bytes(b"abc"),
+        )
+        cfg.min_snr.set(-5.0)  # autosave
+        with open(self.path, "r") as f:
+            doc = json.load(f)
+        # Config files are flat JSON key/value documents (no wrapper/header).
+        self.assertEqual(doc["min_snr"], -5.0)
+        self.assertEqual(doc["count"], 3)
+        self.assertEqual(doc["label"], "hi")
+        self.assertIs(doc["enabled"], True)
+        self.assertEqual(doc["token"], "616263")
+        self.assertNotIn("fields", doc)
+        self.assertNotIn("format", doc)
+        self.assertNotIn("name", doc)
+
+        # Unknown/deleted keys are ignored on load; new fields default and are
+        # written on the next save.
+        with open(self.path, "w") as f:
+            json.dump({"min_snr": -4.0, "label": "kept", "obsolete": 123}, f)
+        cfg2 = mesh.Config(
+            "filter",
+            path=self.path,
+            min_snr=mesh.Float(0.0),
+            count=mesh.Int(4),
+            label=mesh.Str("default"),
+            added_later=mesh.Str("new-default"),
+        )
+        self.assertEqual(cfg2.min_snr.get(), -4.0)
+        self.assertEqual(cfg2.label.get(), "kept")
+        self.assertEqual(cfg2.count.get(), 4)
+        self.assertEqual(cfg2.added_later.get(), "new-default")
+        self.assertTrue(cfg2.save())
+        with open(self.path, "r") as f:
+            doc = json.load(f)
+        self.assertEqual(
+            doc,
+            {
+                "min_snr": -4.0,
+                "count": 4,
+                "label": "kept",
+                "added_later": "new-default",
+            },
+        )
+        self.assertNotIn("obsolete", doc)
+
+        # Legacy wrapped documents remain readable; the next save is flat.
+        with open(self.path, "w") as f:
+            json.dump(
+                {"format": 1, "name": "filter", "fields": {"label": "legacy", "min_snr": -2.0}},
+                f,
+            )
+        cfg3 = mesh.Config(
+            "filter",
+            path=self.path,
+            min_snr=mesh.Float(0.0),
+            label=mesh.Str(""),
+        )
+        self.assertEqual(cfg3.label.get(), "legacy")
+        self.assertEqual(cfg3.min_snr.get(), -2.0)
+        cfg3.save()
+        with open(self.path, "r") as f:
+            doc = json.load(f)
+        self.assertEqual(doc, {"min_snr": -2.0, "label": "legacy"})
+
     def test_in_memory_config_and_invalid_fields(self):
         cfg = mesh.Config("mem", a=mesh.Int(1))
         # default path may fail on CPython; values still work in memory
@@ -526,6 +598,14 @@ class NodeApiTests(unittest.TestCase):
         res2 = comp.send_advert(flood=False, timestamp=11)
         adv2 = Messenger.parse_advert(res2.payload)
         self.assertEqual(adv2["adv_type"], 1)  # ADV_TYPE_CHAT
+        room = mesh.Companion(
+            mesh.CompanionConfig("advtype-room", path=self.cfg_path("advtype-room")),
+            port=None, ble=False, lib_path=LIB, adv_type=mesh.ADV_TYPE_ROOM,
+        )
+        res3 = room.send_advert(flood=False, timestamp=12)
+        adv3 = Messenger.parse_advert(res3.payload)
+        self.assertEqual(adv3["adv_type"], 3)  # ADV_TYPE_ROOM
+        self.assertEqual(room.runtime.adv_type, 3)
 
     def test_repeater_forward_gate_and_private_ops_companion(self):
         tmp = self.tmp

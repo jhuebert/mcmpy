@@ -102,12 +102,23 @@ cfg.autosave()          # True by default; .autosave(False) for manual save
 cfg.save()              # immediate persistence (explicit/manual mode)
 ```
 
+Config files are plain flat JSON key/value objects mapping field names to
+values, with no wrapper or metadata header:
+
+```json
+{"min_snr": -5.0, "interval": 60, "label": "home", "enabled": true, "token": "2e2e2e"}
+```
+
 - Field types: `mesh.Str`, `mesh.Int`, `mesh.Float`, `mesh.Bool`,
   `mesh.Bytes` with min/max/length/secret constraints. Programmatic `.set()`
   requires native typed values; CLI/companion parsing uses the schema.
-- Config fields support attribute-level schema evolution via a fixed `version`
-  field on core node configs; unknown persisted keys are ignored on load and
-  missing fields take their defaults.
+  `Bytes` values are stored as hex strings.
+- Schema evolution: unknown/deleted persisted keys are ignored on load and
+  missing fields take their defaults. The next save writes the current schema,
+  so deleted keys disappear and newly added fields (including defaults) are
+  saved. Fixed node configs still carry a `version` field like any other key.
+  Older wrapped documents (`{"format": 1, "name": ..., "fields": {...}}`) are
+  still readable; new saves are always flat.
 - Autosave defaults on: field changes write atomically; explicit `.save()` is
   only needed for immediate durability or standalone configs without a loop.
 - `cfg.config_name`, `cfg.path`; duplicate config field names/methods rejected.
@@ -136,7 +147,7 @@ cConfig = mesh.CompanionConfig("c_config")
 c1 = mesh.Companion(cConfig, port=5000, ble=False,
                     admin=False, read_only=False, allow_secrets=True,
                     idle_timeout_s=0, tls_cert="", tls_key="",
-                    role=None)          # TCP binds 0.0.0.0 only; no host arg
+                    role=None, adv_type=None)  # TCP binds 0.0.0.0 only; no host arg
 bot = mesh.Companion(mesh.CompanionConfig("bot_config"))  # headless defaults
 ```
 
@@ -146,7 +157,9 @@ bot = mesh.Companion(mesh.CompanionConfig("bot_config"))  # headless defaults
   (no `@mesh.boot` handler or manual server calls) and share the same session
   ACL/role options. At most one TCP port per companion; at most one BLE-enabled
   companion per device; one companion connection slot exists per companion
-  across transports. Companions never auto-advertise.
+  across transports. `adv_type` defaults to Chat (`ADV_TYPE_CHAT`); pass
+  `adv_type=mesh.ADV_TYPE_ROOM` for a room-server companion (SELF_INFO and the
+  built-in `advert` CLI command use it). Companions never auto-advertise.
 - `config=None` (or omitting it) creates an in-memory ephemeral config; no
   flash writes. Passing a config already bound to another node raises.
 - Construction loads persisted node state from the config (`state` snapshot,
@@ -176,9 +189,17 @@ Common methods on `BaseNode`:
   `pubkey` is 32 bytes (the old `(pubkey, name)` order is gone);
   `remove_contact(ref)` accepts Contact/name/pubkey prefix; `contact(ref)`,
   `contact_find(prefix)`, `contacts()`.
-- Messaging: `send_channel_message`, `send_message`, `send_channel_data`,
-  `send_advert`, `send_request`, `await request`, `send_response`, `reply`,
-  `send_raw`, `send`.
+- Messaging: `send_channel_message`, `send_message(..., txt_type=...,
+  signed_prefix=None)`, `send_channel_data`, `send_advert`, `send_request`,
+  `await request`, `send_response`, `send_login(peer, password,
+  sync_since=0)`, `reply`, `send_raw`, `send`. `signed_prefix` overrides the
+  4-byte author prefix on `TXT_TYPE_SIGNED_PLAIN` (room-server post pushes).
+  `send_login` sends MeshCore's room (`timestamp, sync_since, password`) or
+  repeater/sensor (`timestamp, password`) ANON_REQ and matches the reply by
+  peer key. Exported wire constants: `ADV_TYPE_CHAT/REPEATER/ROOM/SENSOR`,
+  `TXT_TYPE_PLAIN/CLI_DATA/SIGNED_PLAIN/CLI_COMMAND`,
+  `REQ_TYPE_GET_STATUS/KEEP_ALIVE/GET_TELEMETRY_DATA/GET_OWNER_INFO`,
+  `RESP_SERVER_LOGIN_OK`.
 - Diagnostics: `stats()` (per-node C kernel counters), `reset_stats()`,
   `errors()`, `now_ms()`, `now_seconds()`, `uptime_seconds()`, `sign(data)` ->
   Ed25519 signature, `telemetry_lpp` property (CayenneLPP bytes appended to
@@ -219,6 +240,10 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   `channel` accepts name/`Channel` handle; `kind` filters `Message.kind`
   (`"channel"`, `"channel_data"`, `"contact"`); `contact` filters direct
   contact messages; `verified` filters advert validity.
+  `request` events are dicts with `peer`, `contact`, `tag`, `data`, `snr`,
+  `rssi`, `raw`, `is_flood`, and `anon` for ANON_REQ. Built-in owner-info/
+  status/telemetry replies are sent automatically unless a `request` handler
+  returns `True` (the handler then owns the response, e.g. room-server login).
 - **`@node.gate(event="forward", fn=None, types=None, channel=None, budget_ms=2)`**
   - `"forward"` decides relaying only. The handler receives a node-local
     read-only `Packet` view with decrypted `channel`, `sender`, `text` when
@@ -276,7 +301,8 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
 - **`Message`** fields: `kind`, `text` (body only; the `"sender: "` wire prefix
   is split off), `sender`, `raw_text` (original decoded text), `channel`/
   `channel_name`, `contact`/`pubkey`/`contact_name`, `data`/`data_type` for
-  channel data, `timestamp`, `snr`, `rssi`, `hops`, `path`,
+  channel data (for signed contact text, `data` is the 4-byte author prefix),
+  `timestamp`, `snr`, `rssi`, `hops`, `path`,
   `path_hash_size`, `path_text(...)`, `is_flood`, `txt_type`, `raw`.
   `msg.reply(text, sender_name=None, delay_ms=0, timestamp=None)` replies on
   the same channel/contact (channel replies preserve flood semantics and sender
@@ -284,8 +310,8 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
 
 ### Persistence & memory model
 
-- Node config files are atomic JSON documents (`.tmp` → rename with `.bak`
-  fallback via `mcmpy.storage`). Autosave is default; snapshot state includes
+- Node config files are atomic flat JSON key/value documents (`.tmp` → rename
+  with `.bak` fallback via `mcmpy.storage`). Autosave is default; snapshot state includes
   identity seed/pubkey, name, contacts + learned paths/meta, channels/PSKs,
   KV/regions/admin verifier. Own position is stored in config fields and
   re-applied on load.

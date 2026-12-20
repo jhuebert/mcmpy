@@ -188,6 +188,20 @@ class MessagingTests(unittest.TestCase):
         self.assertEqual(msg.data, self.a.pubkey[:4])
         self.assertEqual(self.a.messaging.acks_received, 1)
 
+    def test_signed_text_custom_author_prefix(self):
+        contact = self.a.contact_find(self.b.pubkey)
+        res = self.a.send_message(
+            contact, "room post", txt_type=TXT_TYPE_SIGNED_PLAIN,
+            timestamp=3001, signed_prefix=b"\x11\x22\x33\x44",
+        )
+        self.assertTrue(res.success)
+        self.sim.run_for(1000, step_ms=10)
+        msg = self.b.next_message()
+        self.assertEqual(msg.txt_type, TXT_TYPE_SIGNED_PLAIN)
+        self.assertEqual(msg.text, "room post")
+        self.assertEqual(msg.data, b"\x11\x22\x33\x44")
+        self.assertEqual(self.a.messaging.acks_received, 1)
+
     def test_channel_data(self):
         res = self.a.send_channel_data("home", 0xFFFF, b"\x01\x02\x03")
         self.assertTrue(res.success)

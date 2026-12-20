@@ -423,13 +423,26 @@ class MeshCoreCompanionSession:
                         + b"\x00"
                     )
                 elif rkind == "login":
-                    ok = data[:2] == b"OK" or (len(data) > 0 and data[0] == 1)
+                    ok = False
+                    perm_flag = 0
+                    acl_perms = 0
+                    fw_level = FIRMWARE_VER_CODE
+                    if data[:2] == b"OK":
+                        ok = True
+                    elif data and data[0] == 0:  # RESP_SERVER_LOGIN_OK
+                        ok = True
+                        if len(data) >= 2:
+                            perm_flag = data[2] if len(data) >= 4 else 0
+                        if len(data) >= 4:
+                            acl_perms = data[3]
+                        if len(data) >= 9:
+                            fw_level = data[8]
                     if ok:
                         frame = (
-                            bytes((PUSH_CODE_LOGIN_SUCCESS, 0))
+                            bytes((PUSH_CODE_LOGIN_SUCCESS, perm_flag))
                             + _pad(peer, 6)
                             + struct.pack("<I", tag)
-                            + bytes((0, FIRMWARE_VER_CODE))
+                            + bytes((acl_perms, fw_level))
                         )
                     else:
                         frame = bytes((PUSH_CODE_LOGIN_FAIL, 0)) + _pad(peer, 6)
@@ -478,7 +491,7 @@ class MeshCoreCompanionSession:
         frame = bytearray(
             (
                 RESP_CODE_SELF_INFO,
-                ADV_TYPE_CHAT,
+                int(getattr(rt, "adv_type", ADV_TYPE_CHAT)) & 0x0F,
                 int(rt.tx_power) & 0xFF,
                 MAX_TX_POWER,
             )
@@ -955,7 +968,10 @@ class MeshCoreCompanionSession:
             return self._deny()
         flood = len(data) >= 1 and data[0] == 1
         try:
-            result = self.runtime.messaging.send_advert(flood=flood)
+            result = self.runtime.messaging.send_advert(
+                adv_type=getattr(self.runtime, "adv_type", ADV_TYPE_CHAT),
+                flood=flood,
+            )
         except Exception:
             return [self._err(ERR_CODE_BAD_STATE)]
         return [self._ok() if result.success else self._err(ERR_CODE_TABLE_FULL)]
@@ -1044,8 +1060,8 @@ class MeshCoreCompanionSession:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         pubkey = bytes(data[:32])
         password = _decode_str(data[32:]).rstrip("\x00")
-        result = self.runtime.messaging.send_anon_request(
-            pubkey, password.encode("utf-8", "replace"), kind="login"
+        result = self.runtime.messaging.send_login(
+            pubkey, password.encode("utf-8", "replace")
         )
         if result is None:
             return [self._err(ERR_CODE_TABLE_FULL)]

@@ -135,9 +135,12 @@ Config is independent and generic: it can be used standalone for user
 settings, has typed field handles (`get/set/schema`), validates `min/max`,
 and autosaves by default (dirty state is flushed at node/device start, on
 mutations, and clean stop; explicit `.save()` is only for immediate durability
-or standalone configs). Node state is persisted in its `RepeaterConfig` /
-`CompanionConfig` file (default `/config/<name>.json`). Messages/packets/queues
-are RAM-only and never written to flash.
+or standalone configs). Config files are flat JSON key/value objects (no
+wrapper/header): unknown/deleted keys are ignored on load and dropped on the
+next save, new fields get defaults and are written, and `Bytes` values are hex
+strings. Node state is persisted in its `RepeaterConfig` / `CompanionConfig`
+file (default `/config/<name>.json`). Messages/packets/queues are RAM-only and
+never written to flash.
 
 ## Device-level vs node-level API
 
@@ -199,6 +202,16 @@ contains focused examples for:
 - repeater + private ops companion sharing one radio
 - client-controlled GPIO companion
 - MQTT command bridge and GPS/NTP time beacon
+
+Runnable examples live in `examples/`:
+- `examples/room_server.py` — MeshCore-compatible room server built as a
+  headless `Companion(..., adv_type=ADV_TYPE_ROOM)`: room login, 32-post ring,
+  signed post pushes/ACK sync, room admin CLI (`room.post`, RF CLI commands).
+- `examples/bbs.py` — lightweight persistent `#bbs` channel BBS bot with
+  `post` / `read` / `latest` / `del` commands.
+- `examples/python_cli.py` — registers an admin-only `py` CLI command that
+  evals/execs MicroPython in a persistent namespace via the companion
+  `RUN_CLI_COMMAND` extension (or `node.run_command`); works on a Repeater too.
 
 MicroPython networking notes: WiFi/`network` is ESP32/port-specific
 (RP2040 Waveshare kernel image has no WiFi/BLE; nRF52840/T1000-E connected

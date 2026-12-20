@@ -63,8 +63,10 @@ MAX_GROUP_DATA_LENGTH = 165
 OUT_PATH_UNKNOWN = 0xFF
 
 REQ_TYPE_GET_STATUS = 0x01
+REQ_TYPE_KEEP_ALIVE = 0x02
 REQ_TYPE_GET_TELEMETRY_DATA = 0x03
 REQ_TYPE_GET_OWNER_INFO = 0x07
+RESP_SERVER_LOGIN_OK = 0
 
 DEFAULT_FLOOD_TIMEOUT_MS = 8000
 DEFAULT_DIRECT_TIMEOUT_MS = 3000
@@ -322,7 +324,9 @@ class Messenger:
         self._pending_acks = {}
         self._pending_requests = {}
         self._pending_anon = {}
+        self._pending_logins = {}
         self._tag_counter = 0
+        self._last_timestamp = 0
         self.last_snr = 0.0
         self.last_rssi = 0
         self.received_adverts = 0
@@ -346,21 +350,25 @@ class Messenger:
             pass
 
     def _emit(self, kind, obj):
+        handled = False
         for fn in list(self._listeners):
             try:
-                fn(kind, obj)
+                if fn(kind, obj) is True:
+                    handled = True
             except Exception as exc:
                 try:
                     self.runtime._log_error("message_listener", exc)
                 except Exception:
                     pass
         try:
-            self.runtime._emit_app_event(kind, obj)
+            if self.runtime._emit_app_event(kind, obj) is True:
+                handled = True
         except Exception as exc:
             try:
                 self.runtime._log_error("message_event", exc)
             except Exception:
                 pass
+        return handled
 
     # -- helpers ----------------------------------------------------------
 
@@ -368,10 +376,16 @@ class Messenger:
         if timestamp is not None:
             return int(timestamp) & 0xFFFFFFFF
         try:
-            now = self.runtime.now_seconds()
+            now = int(self.runtime.now_seconds())
         except Exception:
             now = int(time.time())
-        return int(now) & 0xFFFFFFFF
+        now &= 0xFFFFFFFF
+        # MeshCore's getCurrentTimeUnique(): make rapid same-second packets
+        # hash-unique so the mesh dedup ring does not drop them.
+        if now <= self._last_timestamp:
+            now = (self._last_timestamp + 1) & 0xFFFFFFFF
+        self._last_timestamp = now
+        return now
 
     def _next_tag(self):
         base = self._timestamp()
@@ -478,6 +492,12 @@ class Messenger:
             if fut.done or now - fut.created_ms > 60000:
                 self._pending_anon.pop(key, None)
                 self._pending_requests.pop(key, None)
+        for pubkey, entry in list(self._pending_logins.items()):
+            fut = entry["fut"]
+            if fut.done or now - fut.created_ms > 60000:
+                self._pending_logins.pop(pubkey, None)
+                self._pending_requests.pop(entry["tag"], None)
+                self._pending_anon.pop(entry["tag"], None)
 
     # -- adverts ----------------------------------------------------------
 
@@ -676,6 +696,7 @@ class Messenger:
         delay_ms=0,
         track_ack=True,
         force_flood=False,
+        signed_prefix=None,
     ):
         rt = self.runtime
         contact = self._resolve_contact(peer)
@@ -687,7 +708,10 @@ class Messenger:
             return SendResult(False)
         flags = ((txt_type & 0x3F) << 2) | (attempt & 0x03)
         if txt_type == TXT_TYPE_SIGNED_PLAIN:
-            prefix = bytes(rt.pubkey[:4])
+            if signed_prefix is None:
+                prefix = bytes(rt.pubkey[:4])
+            else:
+                prefix = (bytes(signed_prefix) + b"\x00\x00\x00\x00")[:4]
             base = struct.pack("<IB", ts, flags) + prefix + body
         else:
             base = struct.pack("<IB", ts, flags) + body
@@ -935,6 +959,85 @@ class Messenger:
             return None
         fut = self._register_request(tag, kind)
         self._pending_anon[tag] = {"pubkey": pubkey, "secret": secret, "fut": fut}
+        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + _path_byte_len(contact.out_path_len) * 250)
+        return SendResult(
+            True,
+            is_flood=is_flood,
+            ack=tag,
+            timeout_ms=timeout,
+            tag=tag,
+            payload=payload,
+            path=path,
+            path_hash_size=hash_size,
+        )
+
+    def send_login(
+        self,
+        peer,
+        password,
+        sync_since=0,
+        timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS,
+        delay_ms=0,
+        force_flood=False,
+    ):
+        """Send a MeshCore ANON_REQ login to a room server/repeater/sensor.
+
+        Room servers expect ``timestamp, sync_since, password``; other roles
+        expect ``timestamp, password``. The response is matched by peer key
+        because MeshCore login replies echo the server timestamp instead of the
+        request timestamp.
+        """
+        rt = self.runtime
+        contact = None
+        if hasattr(peer, "pubkey"):
+            pubkey = bytes(peer.pubkey)
+            contact = rt.contact_find(pubkey)
+        elif isinstance(peer, (bytes, bytearray, memoryview)) and len(peer) == 32:
+            pubkey = bytes(peer)
+            contact = rt.contact_find(pubkey)
+        else:
+            contact = self._resolve_contact(peer)
+            if contact is None:
+                return None
+            pubkey = bytes(contact.pubkey)
+        secret = rt.backend.shared_secret(pubkey)
+        if secret is None:
+            return None
+        if isinstance(password, str):
+            password = password.encode("utf-8", "replace")
+        else:
+            password = bytes(password or b"")
+        password = password[:15]
+        tag = self._next_tag()
+        if contact is not None and contact.type == ADV_TYPE_ROOM:
+            plaintext = struct.pack("<II", tag, int(sync_since) & 0xFFFFFFFF) + password
+        else:
+            plaintext = struct.pack("<I", tag) + password
+        enc = rt.backend.encrypt_then_mac(secret, plaintext)
+        if enc is None:
+            return None
+        payload = bytes((pubkey[0],)) + bytes(rt.pubkey) + enc
+        is_flood = True
+        path = b""
+        hash_size = 1
+        if contact is not None and not force_flood and contact.out_path_len != OUT_PATH_UNKNOWN:
+            is_flood = False
+            path = contact.out_path
+            hash_size = (contact.out_path_len >> 6) + 1
+        route = FLOOD if is_flood else 2
+        rc = rt.send(
+            payload,
+            route=route,
+            payload_type=0x07,  # ANON_REQ
+            path=path,
+            path_hash_size=hash_size,
+            delay_ms=delay_ms,
+        )
+        if rc != 0:
+            return None
+        fut = self._register_request(tag, "login")
+        self._pending_anon[tag] = {"pubkey": pubkey, "secret": secret, "fut": fut}
+        self._pending_logins[pubkey] = {"tag": tag, "fut": fut}
         timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + _path_byte_len(contact.out_path_len) * 250)
         return SendResult(
             True,
@@ -1211,7 +1314,7 @@ class Messenger:
             tag = struct.unpack_from("<I", dec, 0)[0]
             req_data = dec[4:]
             self.decrypted_messages += 1
-            self._emit(
+            handled = self._emit(
                 "request",
                 {
                     "peer": contact.pubkey,
@@ -1221,10 +1324,12 @@ class Messenger:
                     "snr": pkt.snr,
                     "rssi": pkt.rssi,
                     "raw": pkt.raw,
+                    "is_flood": is_flood,
                 },
             )
-            # Built-in owner-info/status/telemetry requests are answered automatically.
-            reply_data = self._builtin_request_reply(req_data)
+            # Built-in owner-info/status/telemetry requests are answered
+            # automatically unless an app request handler returns True.
+            reply_data = None if handled else self._builtin_request_reply(req_data)
             if reply_data is not None:
                 reply = struct.pack("<I", tag) + reply_data
                 if is_flood:
@@ -1242,12 +1347,24 @@ class Messenger:
         tag = struct.unpack_from("<I", dec, 0)[0]
         data = dec[4:]
         self.decrypted_messages += 1
-        fut = self._pending_requests.pop(tag, None)
-        self._pending_anon.pop(tag, None)
         kind = "binary"
-        if fut is not None:
-            fut.resolve(bytes(data))
-            kind = getattr(fut, "kind", "binary")
+        login = self._pending_logins.get(contact.pubkey)
+        if login is not None:
+            fut = login["fut"]
+            self._pending_logins.pop(contact.pubkey, None)
+            self._pending_requests.pop(login["tag"], None)
+            self._pending_anon.pop(login["tag"], None)
+            if not fut.done:
+                fut.resolve(bytes(data))
+                kind = "login"
+            else:
+                fut = None
+        else:
+            fut = self._pending_requests.pop(tag, None)
+            self._pending_anon.pop(tag, None)
+            if fut is not None:
+                fut.resolve(bytes(data))
+                kind = getattr(fut, "kind", "binary")
         self._emit(
             "response",
             {
@@ -1279,7 +1396,8 @@ class Messenger:
         self.decrypted_messages += 1
         contact = self.runtime.contact_find(sender_pub)
         peer = contact if contact is not None else _PeerView(sender_pub, "", b"", OUT_PATH_UNKNOWN)
-        self._emit(
+        is_flood = pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD)
+        handled = self._emit(
             "request",
             {
                 "peer": sender_pub,
@@ -1290,9 +1408,10 @@ class Messenger:
                 "rssi": pkt.rssi,
                 "raw": pkt.raw,
                 "anon": True,
+                "is_flood": is_flood,
             },
         )
-        reply_data = self._builtin_request_reply(req_data)
+        reply_data = None if handled else self._builtin_request_reply(req_data)
         if reply_data is not None:
             reply = struct.pack("<I", tag) + reply_data
             self._send_path_return(pkt, peer, secret, RESPONSE, reply, RESPONSE_DELAY_MS)
