@@ -98,7 +98,7 @@ Measured from the current build:
   are shared across device-level consumers and messages carry per-node
   decrypted views over the raw frame.
 - Connected image measurements with pinned MicroPython `v1.29.0`:
-  - `xiao_s3_wio`: app 1,951,648 B of 3 MiB (1,194,080 B free); DIRAM
+  - `xiao_s3_wio`: app 2,002,608 B of 3 MiB (1,143,120 B free); DIRAM
     148,811 B used / 192,949 B free of 341,760 B.
   - `heltec_v42`: app 1,948,032 B of 4 MiB (2,246,272 B free); DIRAM
     145,367 B used / 196,393 B free of 341,760 B.

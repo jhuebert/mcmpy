@@ -245,7 +245,7 @@ Clean build with pinned MicroPython `v1.29.0` (ESP-IDF `v5.4.2`, Arm GCC
 
 | Board | Flash app used / free | Static RAM used / free |
 |---|---|---|
-| `xiao_s3_wio` | 1,951,648 / 1,194,080 B of 3 MiB (full image 2,017,184 B) | DIRAM 148,811 / 192,949 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,002,608 / 1,143,120 B of 3 MiB (full image 2,068,144 B) | DIRAM 148,811 / 192,949 B of 341,760 B; IRAM 16,383 / 1 B |
 | `heltec_v42` | 1,948,032 / 2,246,272 B of 4 MiB (full image 2,013,568 B) | DIRAM 145,367 / 196,393 B of 341,760 B; IRAM 16,383 / 1 B |
 | `t1000e` | 498,716 / 209,892 B of 708,608 B (0xAD000 app slot; UF2 997,888 B) | data+bss 6,276 B used of 204,800 B app RAM (198,524 B free; 8 KiB stack + 190,332 B GC heap) |
 

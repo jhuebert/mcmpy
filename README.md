@@ -234,7 +234,7 @@ Connected-image measurements from a clean build with pinned MicroPython
 
 | Board | Artifact | Flash app used / free | Static RAM used / free |
 |---|---|---|---|
-| `xiao_s3_wio` | `mcmpy-xiao_s3_wio-connected.bin` (2,017,184 B full image) | 1,951,648 / 1,194,080 B (of 3 MiB factory app) | DIRAM 148,811 / 192,949 B (of 341,760 B); IRAM 16,383 / 1 B (of 16,384 B) |
+| `xiao_s3_wio` | `mcmpy-xiao_s3_wio-connected.bin` (2,068,144 B full image) | 2,002,608 / 1,143,120 B (of 3 MiB factory app) | DIRAM 148,811 / 192,949 B (of 341,760 B); IRAM 16,383 / 1 B (of 16,384 B) |
 | `heltec_v42` | `mcmpy-heltec_v42-connected.bin` (2,013,568 B full image) | 1,948,032 / 2,246,272 B (of 4 MiB factory app) | DIRAM 145,367 / 196,393 B (of 341,760 B); IRAM 16,383 / 1 B (of 16,384 B) |
 | `t1000e` | `mcmpy-t1000e-connected.uf2` (997,888 B) | 498,716 / 209,892 B (of 708,608 B / 0xAD000 app slot) | data+bss 6,276 B used of 204,800 B app RAM (198,524 B free; 8 KiB stack + 190,332 B GC heap) |
 
