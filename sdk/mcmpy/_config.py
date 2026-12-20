@@ -370,6 +370,7 @@ class Config:
         object.__setattr__(self, "_listeners", [])
         object.__setattr__(self, "_dirty", False)
         object.__setattr__(self, "_persisted", False)
+        object.__setattr__(self, "_loaded_keys", set())
 
         fixed = self._FIXED_FIELDS
         if fixed is not None:
@@ -482,6 +483,7 @@ class Config:
             except Exception:
                 continue
             self._values[key] = value
+            self._loaded_keys.add(key)
         object.__setattr__(self, "_persisted", True)
         object.__setattr__(self, "_dirty", False)
         return True
@@ -553,6 +555,7 @@ class Config:
         if name in self._fields:
             self._fields[name].definition.validate(value)
             self._values[name] = value
+            self._loaded_keys.add(name)
             object.__setattr__(self, "_persisted", True)
 
     # -- introspection ----------------------------------------------------
@@ -582,6 +585,33 @@ _NODE_FIELDS = {
     "latitude": Float(0.0, min=-90.0, max=90.0, help="node latitude in degrees"),
     "longitude": Float(0.0, min=-180.0, max=180.0, help="node longitude in degrees"),
     "multi_acks": Bool(False, help="send two ACKs for direct messages (multipart + final)"),
+    "repeat": Bool(False, help="client repeat mode enabled (companion radio)"),
+    "path_hash_mode": Int(0, min=0, max=2, help="path hash size mode 0..2"),
+    "autoadd_config": Int(0, min=0, max=255, help="contact auto-add bitmask"),
+    "autoadd_max_hops": Int(0, min=0, max=64, help="contact auto-add max hop count"),
+    "manual_add_contacts": Int(0, min=0, max=255, help="manual contact add flags"),
+    "telemetry_modes": Int(0, min=0, max=63, help="packed telemetry mode flags"),
+    "advert_loc_policy": Int(0, min=0, max=2, help="advert location policy"),
+    "ble_pin": Int(0, min=0, max=999999, help="BLE pairing PIN"),
+    "tuning_rx_ms": Int(0, min=0, help="rx delay tuning in ms"),
+    "tuning_af_ms": Int(1000, min=0, help="airtime factor tuning in ms"),
+    "default_scope_name": Str("", max_len=31, help="default flood scope name"),
+    "default_scope_key": Bytes(b"", max_len=16, help="default flood scope transport key"),
+    "guest_password": Str("", max_len=15, help="guest password"),
+    "read_only_password": Str("", max_len=15, help="read-only password"),
+    "allow_read_only": Bool(False, help="allow read-only logins"),
+    "owner_info": Str("", max_len=120, help="owner info text"),
+    "flood_max": Int(64, min=0, max=64, help="max flood hops"),
+    "flood_max_unscoped": Int(64, min=0, max=64, help="max unscoped flood hops"),
+    "flood_max_advert": Int(8, min=0, max=64, help="max flood hops for adverts"),
+    "loop_detect": Int(1, min=0, max=3, help="flood loop detection mode"),
+    "airtime_factor": Float(1.0, min=0.0, max=9.0, help="airtime budget factor"),
+    "rx_delay_base": Float(0.0, min=0.0, max=20.0, help="flood rx delay base"),
+    "tx_delay_factor": Float(0.5, min=0.0, max=2.0, help="flood tx delay factor"),
+    "direct_tx_delay_factor": Float(0.2, min=0.0, max=2.0, help="direct tx delay factor"),
+    "int_thresh": Int(0, min=0, max=255, help="interference threshold"),
+    "agc_reset_interval": Int(0, min=0, max=1020, help="AGC reset interval seconds"),
+    "cad_enabled": Bool(False, help="hardware CAD before TX"),
     "state": Bytes(b"", secret=True, help="opaque core node state snapshot"),
 }
 

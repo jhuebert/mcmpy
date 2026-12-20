@@ -44,5 +44,4 @@ net.configure(
 # def weak_filter(pkt):
 #     return mesh.DROP if pkt.snr < -15.0 else mesh.PASS
 
-if __name__ == "__main__":
-    mesh.run()
+mesh.run()

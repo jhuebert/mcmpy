@@ -28,9 +28,9 @@ extern "C" {
 #define MCMPY_MAX_CONTACTS 32
 #define MCMPY_MAX_CHANNELS 8
 #define MCMPY_MAX_PSK 32
-#define MCMPY_MAX_KV 24
+#define MCMPY_MAX_KV 48
 #define MCMPY_KV_KEY_SIZE 24
-#define MCMPY_KV_VALUE_SIZE 64
+#define MCMPY_KV_VALUE_SIZE 128
 #define MCMPY_MAX_EVENTS 32
 #define MCMPY_MAX_OUTBOUND 16
 #define MCMPY_MAX_TIMERS 32
@@ -142,6 +142,7 @@ typedef struct {
     int32_t lat;          /* microdegrees */
     int32_t lon;          /* microdegrees */
     uint32_t last_advert;
+    uint32_t sync_since;  /* room-server post sync timestamp */
 } mcmpy_contact_t;
 
 typedef struct {
@@ -183,6 +184,10 @@ void mcmpy_kernel_destroy(mcmpy_kernel_t *k);
 void mcmpy_kernel_set_identity(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE], const char *name);
 /* Derive and store an Ed25519 keypair from a 32-byte seed (for signing/ECDH). */
 void mcmpy_kernel_set_identity_seed(mcmpy_kernel_t *k, const uint8_t seed[32], const char *name);
+/* Import a MeshCore 64-byte private key (clamped scalar + prefix) directly. */
+int mcmpy_kernel_set_identity_private(mcmpy_kernel_t *k, const uint8_t priv[64], const char *name);
+/* Export the MeshCore 64-byte private key. Returns 0 on success. */
+int mcmpy_kernel_export_private_key(mcmpy_kernel_t *k, uint8_t out[64]);
 void mcmpy_kernel_get_pubkey(mcmpy_kernel_t *k, uint8_t out[MCMPY_PUBKEY_SIZE]);
 int mcmpy_kernel_can_sign(mcmpy_kernel_t *k);
 /* Ed25519 sign / ECDH with the kernel-held private key. Return 0 on success. */
@@ -238,6 +243,8 @@ int mcmpy_kernel_contact_remove(mcmpy_kernel_t *k, const uint8_t *prefix, size_t
 int mcmpy_kernel_contact_set_meta(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],
                                   const uint8_t *out_path, uint8_t out_path_len, int32_t lat, int32_t lon,
                                   uint32_t last_advert);
+int mcmpy_kernel_contact_set_sync_since(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],
+                                        uint32_t sync_since);
 
 int mcmpy_kernel_channel_add(mcmpy_kernel_t *k, const char *name, uint8_t hash, const uint8_t *psk, size_t psk_len);
 int mcmpy_kernel_channel_count(mcmpy_kernel_t *k);

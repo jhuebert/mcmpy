@@ -47,5 +47,4 @@ def direct_admin(msg):
 # The Repeater core runs periodic adverts automatically; the "advert" command
 # above sends one explicitly when an operator requests it.
 
-if __name__ == "__main__":
-    mesh.run()
+mesh.run()

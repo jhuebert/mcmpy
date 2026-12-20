@@ -82,8 +82,8 @@ class FakeBLE:
     def gatts_notify(self, conn_handle, value_handle, data):
         self.notifications.append((conn_handle, value_handle, bytes(data)))
 
-    def gap_advertise(self, interval_us, adv_data=None):
-        self.adv_calls.append((interval_us, adv_data))
+    def gap_advertise(self, interval_us, adv_data=None, resp_data=None):
+        self.adv_calls.append((interval_us, adv_data, resp_data))
 
     def gap_disconnect(self, conn_handle):
         self.disconnects.append(conn_handle)
@@ -255,6 +255,8 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(adv), 31)
         self.assertIn(bytes.fromhex("9ecadc240ee5a9e093f3a3b50100406e"), adv)
         self.assertIn(b"mcmpy-te", adv)
+        rsp = bytes(ble.adv_calls[-1][2])
+        self.assertIn(b"mcmpy-test", rsp)
         self.assertEqual(transport._rx_handle, ble.rx_handle)
         self.assertEqual(transport._tx_handle, ble.tx_handle)
 
@@ -303,7 +305,7 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             await wait_for(lambda: len(ble.adv_calls) >= 1)
             ble.connect()
             # Split one APP_START frame across 1-byte writes.
-            wire = frame(bytes((CMD_APP_START, 3)))
+            wire = frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6)
             for b in wire:
                 ble.client_write(bytes((b,)))
             await wait_for(lambda: len(parse_frames(ble.outbound_bytes())[0]) >= 1)
@@ -374,7 +376,7 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             cli_t.close()  # TCP-side companion disconnects, freeing the slot
             await wait_for(lambda: len(ble.adv_calls) >= 1)
             ble.connect()
-            ble.client_write(frame(bytes((CMD_APP_START, 3))))
+            ble.client_write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
             await wait_for(lambda: len(parse_frames(ble.outbound_bytes())[0]) >= 1)
             frames, rest = parse_frames(ble.outbound_bytes())
             self.assertEqual(rest, b"")
@@ -437,7 +439,7 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             periph = upy.peripherals[0]
             periph.connect(2)
             rx_char, tx_char = periph.services[0].chars
-            wire = frame(bytes((CMD_APP_START, 3)))
+            wire = frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6)
             for b in wire:
                 periph.write_handle(rx_char.handle, bytes((b,)))
             await wait_for(lambda: len(parse_frames(b"".join(tx_char.writes))[0]) >= 1)

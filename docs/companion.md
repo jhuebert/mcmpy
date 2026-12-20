@@ -18,16 +18,17 @@ framing and command/response codes as MeshCore companion firmware and OpenHop's
 
 - inbound (app → radio): `0x3C` (`<`) + u16 LE length + payload
 - outbound (radio → app): `0x3E` (`>`) + u16 LE length + payload
-- max frame size 172, max payload 169
+- max frame size 176, max payload 176
 
 **Implemented now:** MeshCore companion binary protocol over TCP, in-memory
 byte transports and BLE (`mcmpy.ble_companion`); message crypto, adverts,
-channel data, message queue/pushes and signed self adverts; optional TLS,
-per-session ACLs (read-only, secret masking, fine-grained write flags),
-single-connection enforcement, idle timeout and bounded output queues.
-**Still planned:** optional USB serial, trace push framing with per-hop SNRs,
-contact export/import/share, and hardware validation of BLE/TLS/pairing on
-MCU ports.
+channel data, message queue/pushes and signed self adverts; contact
+export/import/share, trace pushes with per-hop SNRs, node discovery control
+traffic, private-key export/import, signing, radio/config persistence,
+optional TLS, per-session ACLs (read-only, secret masking, fine-grained write
+flags), single-connection enforcement, idle timeout and bounded output queues.
+**Still planned:** optional USB serial and hardware validation of BLE/TLS/
+pairing on MCU ports.
 
 ## MeshCore companion binary protocol
 
@@ -39,70 +40,81 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 
 | CMD | Name | Behavior |
 |---|---|---|
-| 1 | APP_START | returns SELF_INFO (adv type, tx power, pubkey, lat/lon, radio params, name) |
-| 2 | SEND_TXT_MSG | encrypts and sends contact text; returns SENT with flood flag, expected ACK and timeout |
-| 3 | SEND_CHANNEL_TXT_MSG | encrypts and sends group text (`"<name>: <text>"`), OK |
+| 1 | APP_START | returns SELF_INFO (adv type, tx power, pubkey, lat/lon, multi-acks/loc-policy/telemetry/manual-add, radio params, name) |
+| 2 | SEND_TXT_MSG | sends PLAIN/CLI_DATA/CLI_COMMAND contact text; returns SENT with flood flag, expected ACK and timeout |
+| 3 | SEND_CHANNEL_TXT_MSG | sends group text (`"<name>: <text>"`), OK |
 | 4 | GET_CONTACTS | CONTACTS_START + CONTACT frames + END_OF_CONTACTS (optional `since` filter) |
-| 5 / 6 | GET/SET_DEVICE_TIME | CURR_TIME / OK (session offset) |
+| 5 / 6 | GET/SET_DEVICE_TIME | CURR_TIME / OK (monotonic; backwards rejected) |
 | 7 | SEND_SELF_ADVERT | signed self advert (flood if arg 1, else zero-hop), OK |
 | 8 | SET_ADVERT_NAME | updates node name, OK |
 | 9 | ADD_UPDATE_CONTACT | adds/updates core contact including path/lat-lon/timestamps, OK |
 | 10 | SYNC_NEXT_MESSAGE | returns next queued CONTACT_MSG_RECV[_V3], CHANNEL_MSG_RECV[_V3] or CHANNEL_DATA_RECV, else NO_MORE_MESSAGES |
-| 11 | SET_RADIO_PARAMS | validates and updates kernel + radio driver, OK |
+| 11 | SET_RADIO_PARAMS | validates frequency/bandwidth/SF/CR, optional repeat flag + allowed repeat frequency, updates radio, OK |
 | 12 | SET_RADIO_TX_POWER | validates and updates radio power, OK |
 | 13 | RESET_PATH | clears a contact's learned out_path, OK/NOT_FOUND |
 | 14 | SET_ADVERT_LATLON | stores microdegree lat/lon, OK |
 | 15 | REMOVE_CONTACT | removes by full pubkey, OK/NOT_FOUND |
-| 20 | GET_BATT_AND_STORAGE | BATT_AND_STORAGE frame (runtime battery/storage attrs) |
-| 22 | DEVICE_QUERY | DEVICE_INFO (fw code 11, max contacts/channels, model, version, path mode); records app protocol version for V3 message frames |
+| 16 | SHARE_CONTACT | zero-hop share of the stored advert blob, OK/NOT_FOUND/TABLE_FULL |
+| 17 | EXPORT_CONTACT | raw advert frame (self when no pubkey), RESP_CODE_EXPORT_CONTACT |
+| 18 | IMPORT_CONTACT | verifies/imports a raw advert frame, OK/ILLEGAL_ARG |
+| 19 | REBOOT | persists and reboots (requires `reboot` argument) |
+| 20 | GET_BATT_AND_STORAGE | BATT_AND_STORAGE frame (battery/storage) |
+| 21 / 43 | SET/GET_TUNING_PARAMS | stores rx/airtime tuning ms values and returns them |
+| 22 | DEVICE_QUERY | DEVICE_INFO (fw code 14, max contacts/channels, BLE PIN, model/version, repeat, path hash mode); records app protocol version for V3 message frames |
+| 23 / 24 | EXPORT/IMPORT_PRIVATE_KEY | 64-byte Ed25519 private key export/import with MeshCore key validation |
 | 25 | SEND_RAW_DATA | sends raw custom payload with an encoded direct path, OK |
-| 26 | SEND_LOGIN | encrypted anonymous login request; result pushes LOGIN_SUCCESS/LOGIN_FAIL |
+| 26 | SEND_LOGIN | anonymous login (room contacts use stored sync_since); pushes LOGIN_SUCCESS/LOGIN_FAIL |
 | 27 | SEND_STATUS_REQ | encrypted status request to a contact; response pushes STATUS_RESPONSE |
-| 36 | SEND_TRACE_PATH | sends a TRACE packet, returns SENT with tag/timeout |
-| 37 | SET_DEVICE_PIN | stores 32-bit BLE PIN (reflected in DEVICE_INFO), OK |
-| 38 | SET_OTHER_PARAMS | stores manual_add/telemetry modes/advert loc policy/multi-acks (reflected in SELF_INFO and persisted in the node config), OK |
-| 39 | SEND_TELEMETRY_REQ | encrypted telemetry request; response pushes TELEMETRY_RESPONSE (CayenneLPP voltage) |
-| 28 / 29 | HAS_CONNECTION / LOGOUT | OK |
+| 28 / 29 | HAS_CONNECTION / LOGOUT | active room connection check/logout (32-byte pubkey) |
 | 30 | GET_CONTACT_BY_KEY | CONTACT frame or NOT_FOUND |
 | 31 / 32 | GET/SET_CHANNEL | CHANNEL_INFO frames with 32-byte name + 16-byte secret; empty name clears slot |
+| 33 / 34 / 35 | SIGN_START / SIGN_DATA / SIGN_FINISH | incremental Ed25519 signing (up to 8192 bytes) |
+| 36 | SEND_TRACE_PATH | sends a TRACE packet, returns SENT with tag/timeout |
+| 37 | SET_DEVICE_PIN | stores 32-bit BLE PIN (0 or 6 digits, reflected in DEVICE_INFO), OK |
+| 38 | SET_OTHER_PARAMS | stores manual_add/telemetry modes/advert loc policy/multi-acks (reflected in SELF_INFO and persisted), OK |
+| 39 | SEND_TELEMETRY_REQ | self telemetry (3 reserved bytes) or encrypted remote telemetry request; pushes TELEMETRY_RESPONSE |
 | 40 / 41 | GET/SET_CUSTOM_VAR | core KV entries under `custom.*` |
-| 42 / 43 | GET_ADVERT_PATH / GET_TUNING_PARAMS | returns advert path/timestamp or tuning params |
-| 21 | SET_TUNING_PARAMS | stores rx/airtime tuning ms values, OK |
+| 42 | GET_ADVERT_PATH | returns the RAM advert-path cache entry (receive timestamp + encoded path), NOT_FOUND if unseen |
 | 50 | SEND_BINARY_REQ | encrypted REQ to a contact, returns SENT with tag/timeout; response arrives as PUSH_CODE_BINARY_RESPONSE |
+| 51 | FACTORY_RESET | erases node config/ACL and reboots (requires `reset` argument) |
 | 52 | SEND_PATH_DISCOVERY_REQ | flood telemetry request forcing flood; response pushes PATH_DISCOVERY_RESPONSE |
-| 55 | SEND_CONTROL_DATA | flood CONTROL packet (first byte must have 0x80 set), OK |
+| 54 | SET_FLOOD_SCOPE | stores/clears the 16-byte flood scope key or forces unscoped, OK |
+| 55 | SEND_CONTROL_DATA | zero-hop CONTROL packet (first byte must have 0x80 set), OK |
 | 56 | GET_STATS | core/radio/packet stats frames |
-| 54 | SET_FLOOD_SCOPE | stores/clears the 16-byte flood scope key, OK |
-| 57 | SEND_ANON_REQ | anonymous encrypted request to any pubkey (no contact needed); response pushes BINARY_RESPONSE |
-| 58 / 59 | SET/GET_AUTOADD_CONFIG | stores/returns auto-add bitmask (RESP_CODE_AUTOADD_CONFIG) |
+| 57 | SEND_ANON_REQ | anonymous encrypted request to any pubkey (unknown peers use zero-hop direct); response pushes BINARY_RESPONSE |
+| 58 / 59 | SET/GET_AUTOADD_CONFIG | stores/returns auto-add bitmask + max hops (RESP_CODE_AUTOADD_CONFIG) |
+| 60 | GET_ALLOWED_REPEAT_FREQ | returns allowed client-repeat frequency ranges |
 | 61 | SET_PATH_HASH_MODE | stores path hash mode 0..2 (subtype must be 0), reflected in DEVICE_INFO |
 | 62 | SEND_CHANNEL_DATA | encrypted GRP_DATA datagram (flood or direct path), OK |
 | 63 / 64 | SET/GET_DEFAULT_FLOOD_SCOPE | stores name (31 bytes) + 16-byte key or returns it (empty frame when unset) |
-| 65 | SEND_RAW_PACKET | `meshcore_py` extension: priority + raw frame → `send_raw` |
-| 66 | RUN_CLI_COMMAND | `meshcore_py` extension: runs `runtime.run_command` (admin only), returns CLI_REPLY (truncated to 168 bytes) |
+| 65 | SEND_RAW_PACKET | priority + raw frame → `send_raw` |
+| 66 | RUN_CLI_COMMAND | runs `runtime.run_command` (admin sessions), returns CLI_REPLY (truncated to 168 bytes) |
 
-Unsupported commands (e.g. flood-scope tuning, advert-path export) return
-`RESP_CODE_ERR` with `ERR_CODE_UNSUPPORTED_CMD`. Built-in request responders
-answer owner-info (`0x07`), status (`0x01`, MeshCore RepeaterStats layout) and
-telemetry (`0x03`, minimal CayenneLPP voltage) requests; apps can subscribe to
-`request` events to answer custom request types.
+Unknown commands return `RESP_CODE_ERR` with `ERR_CODE_UNSUPPORTED_CMD`;
+command argument/length validation follows MeshCore firmware error codes.
+Built-in request responders answer owner-info (`0x07`), status (`0x01`,
+RepeaterStats layout, or ServerStats for room-type companions) and telemetry
+(`0x03`, CayenneLPP voltage plus `telemetry_lpp`) requests; apps can subscribe
+to `request` events to answer custom request types.
 
 ### Pushes
 
-- RX advert packets push `PUSH_CODE_ADVERT` (0x80) + 32-byte pubkey; valid
-  signed named adverts also push `PUSH_CODE_NEW_ADVERT` (0x8A) with the full
-  contact frame and update the contact table.
+- Valid signed named adverts push `PUSH_CODE_NEW_ADVERT` (0x8A) with the full
+  contact frame for new contacts, or `PUSH_CODE_ADVERT` (0x80) + 32-byte pubkey
+  for known contacts; stale/replayed adverts are ignored.
+- Every received RF frame pushes `PUSH_CODE_LOG_RX_DATA` (0x88) + snr/rssi +
+  raw frame; direct RAW_CUSTOM frames push `PUSH_CODE_RAW_DATA` (0x84).
 - New decrypted messages queue and push `PUSH_CODE_MSG_WAITING` (0x83).
-- Matched message ACKs push `PUSH_CODE_SEND_CONFIRMED` (0x82) + ack + reserved.
+- Matched message ACKs push `PUSH_CODE_SEND_CONFIRMED` (0x82) + ack + trip time.
 - Learned contact paths push `PUSH_CODE_PATH_UPDATED` (0x81) + pubkey.
 - Matched binary responses push `PUSH_CODE_BINARY_RESPONSE` (0x8C) + tag + data.
 - Status/telemetry/path-discovery requests push `PUSH_CODE_STATUS_RESPONSE`
   (0x87), `PUSH_CODE_TELEMETRY_RESPONSE` (0x8B) and
   `PUSH_CODE_PATH_DISCOVERY_RESPONSE` (0x8D); login results push
   `PUSH_CODE_LOGIN_SUCCESS`/`LOGIN_FAIL` (0x85/0x86).
-- Incoming CONTROL packets push `PUSH_CODE_CONTROL_DATA` (0x8E) + snr/rssi/
-  path_len + payload. TRACE packets emit a `trace` app event (push framing
-  with per-hop SNRs still pending).
+- Zero-hop direct CONTROL packets push `PUSH_CODE_CONTROL_DATA` (0x8E) +
+  snr/rssi/path_len + payload. TRACE packets push `PUSH_CODE_TRACE_DATA` (0x89)
+  with the per-hop hashes and SNRs and final SNR.
 
 ### Notes
 
@@ -119,6 +131,9 @@ telemetry (`0x03`, minimal CayenneLPP voltage) requests; apps can subscribe to
   dispatches `runtime.run_command` with the session role; `examples/python_cli.py`
   registers an admin-only `py` eval/exec command (see docs/examples.md §17).
   `Companion(..., adv_type=ADV_TYPE_ROOM)` reports and advertises the room type.
+- Contact advert blobs used by `SHARE_CONTACT` / `EXPORT_CONTACT` are persisted
+  next to the node config (`<name>.adverts.json`) so they survive reboot;
+  `GET_ADVERT_PATH` matches MeshCore's RAM-only advert-path cache.
 
 ## TCP transport
 
@@ -172,22 +187,27 @@ legacy `ubluepy` API (T1000-E):
   buffer, and disconnects runaway clients.
 - `BleCompanionService` runs `MeshCoreCompanionSession` per connection and
   re-advertises after disconnects.
+- BLE advertising mirrors MeshCore firmware: the 31-byte advertising packet
+  carries the 128-bit service UUID and the first 8 characters of the name
+  (`MeshCore-...` by default for companions); the complete GAP name is sent in
+  the scan response. Optional fixed-passkey pairing (default 123456 unless a
+  6-digit `ble_pin` is configured) is configured when the BLE stack supports
+  pairing/bonding.
 - On nRF52840 the `_UbluepyBle` adapter maps `Peripheral`/`Service`/
   `Characteristic` onto the same transport, advertises the 128-bit service
   UUID (with an 8-byte name limit to fit the 31-byte advertising packet) and
   filters CCCD writes using the characteristic handles.
 - Tested on CPython and the MicroPython unix port with fake `bluetooth` and
-  fake `ubluepy` objects (service registration, chunking, re-advertising,
-  disconnect, CCCD filtering). Real ESP32 / nRF52840 BLE bring-up and
-  pairing/PIN are hardware-validation work; BLE RAM is significant, so treat
-  it as a `connected`-image feature.
+  fake `ubluepy` objects (service registration, scan response, chunking,
+  re-advertising, disconnect, CCCD filtering). Real ESP32 / nRF52840 BLE
+  bring-up and pairing are hardware-validation work; BLE RAM is significant,
+  so treat it as a `connected`-image feature.
 
 ## Next steps
 
 - Hardware validation of BLE pairing/PIN and TLS on MCU ports
   (MicroPython `ssl`/mbedtls server support varies).
-- Optional USB serial companion transport, trace push with per-hop SNRs,
-  contact export/import/share.
+- Optional USB serial companion transport.
 - Token-based auth if needed beyond TLS.
 
 ## Testing

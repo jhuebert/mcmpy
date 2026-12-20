@@ -6,9 +6,14 @@ sys.path.insert(0, "sdk")
 sys.path.insert(0, "examples")
 
 import mcmpy as mesh
+
+_orig_run = mesh.run
+mesh.run = lambda *a, **k: None
 import bbs
 import python_cli
 import room_server
+mesh.run = _orig_run
+mesh.reset()
 
 ROOT = "/tmp/mcmpy-mpy-examples"
 try:

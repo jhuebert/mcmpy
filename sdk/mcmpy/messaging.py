@@ -33,15 +33,17 @@ from ._constants import (
     PAYLOAD_PATH,
     PAYLOAD_REQ,
     PAYLOAD_RESPONSE,
+    PAYLOAD_TRACE,
     PAYLOAD_TXT_MSG,
     PATH,
     REQ,
     RESPONSE,
+    ROUTE_DIRECT,
     ROUTE_FLOOD,
     ROUTE_TRANSPORT_FLOOD,
     TXT,
 )
-from ._model import Advert, format_path, split_channel_text
+from ._model import Advert, Packet, build_packet, format_path, split_channel_text
 
 TXT_TYPE_PLAIN = 0
 TXT_TYPE_CLI_DATA = 1
@@ -58,15 +60,19 @@ ADV_FEAT1_MASK = 0x20
 ADV_FEAT2_MASK = 0x40
 ADV_NAME_MASK = 0x80
 
-MAX_ADVERT_DATA_SIZE = 96
-MAX_TEXT_LEN = 133
+MAX_ADVERT_DATA_SIZE = 32
+MAX_TEXT_LEN = 160
 MAX_GROUP_DATA_LENGTH = 165
 OUT_PATH_UNKNOWN = 0xFF
 
 REQ_TYPE_GET_STATUS = 0x01
 REQ_TYPE_KEEP_ALIVE = 0x02
 REQ_TYPE_GET_TELEMETRY_DATA = 0x03
+REQ_TYPE_GET_ACCESS_LIST = 0x05
+REQ_TYPE_GET_NEIGHBOURS = 0x06
 REQ_TYPE_GET_OWNER_INFO = 0x07
+REQ_TYPE_SUBSCRIBE = 0x08
+REQ_TYPE_UNSUBSCRIBE = 0x09
 RESP_SERVER_LOGIN_OK = 0
 
 DEFAULT_FLOOD_TIMEOUT_MS = 8000
@@ -336,6 +342,7 @@ class Messenger:
         self.decrypt_failures = 0
         self.acks_received = 0
         self.paths_learned = 0
+        self._advert_blobs = {}
 
     # -- listeners / events ----------------------------------------------
 
@@ -464,8 +471,10 @@ class Messenger:
     def _resolve_ack(self, ack_int, ack_bytes, from_pubkey=b""):
         self.acks_received += 1
         fut = self._pending_acks.pop(ack_int, None)
+        trip_ms = 0
         if fut is not None:
             fut.resolve(ack_bytes)
+            trip_ms = max(0, int(_now_ms() - fut.created_ms)) & 0xFFFFFFFF
         self._emit(
             "ack",
             {
@@ -473,6 +482,7 @@ class Messenger:
                 "ack_bytes": bytes(ack_bytes),
                 "peer": bytes(from_pubkey),
                 "matched": fut is not None,
+                "trip_ms": trip_ms,
             },
         )
 
@@ -605,31 +615,70 @@ class Messenger:
         flood=True,
         timestamp=None,
         delay_ms=0,
+        has_location=None,
     ):
         rt = self.runtime
         if adv_type is None:
-            adv_type = ADV_TYPE_CHAT
+            adv_type = getattr(rt, "adv_type", ADV_TYPE_CHAT)
         if name is None:
             name = rt.name
         if lat is None:
             lat = rt.latitude
         if lon is None:
             lon = rt.longitude
+        if has_location is None:
+            has_location = bool(getattr(rt, "advert_loc_policy", 0))
         ts = self._timestamp(timestamp)
-        appdata = self.encode_advert_data(adv_type, name, lat, lon, feature1, feature2)
+        appdata = self.encode_advert_data(
+            adv_type, name, lat, lon, feature1, feature2, has_location=has_location
+        )
         body = bytes(rt.pubkey) + struct.pack("<I", ts) + appdata
         sig = rt.backend.sign(body)
         if sig is None:
             raise RuntimeError("identity has no private key")
         payload = bytes(rt.pubkey) + struct.pack("<I", ts) + bytes(sig) + appdata
-        route = FLOOD if flood else 2  # DIRECT (zero-hop when path is empty)
-        rc = rt.send(payload, route=route, payload_type=ADVERT, delay_ms=delay_ms)
+        route = FLOOD if flood else ROUTE_DIRECT
+        if flood:
+            # MeshCore self-adverts always use the default flood scope (not
+            # the temporary per-message scope override).
+            rc = rt.send(
+                payload,
+                route=route,
+                payload_type=ADVERT,
+                delay_ms=delay_ms,
+                scope_key=bytes(getattr(rt, "default_scope_key", b"") or b""),
+            )
+        else:
+            rc = rt.send(payload, route=route, payload_type=ADVERT, delay_ms=delay_ms)
         return SendResult(rc == 0, is_flood=bool(flood), payload=payload, timeout_ms=0)
+
+    def _advert_allowed(self, adv_type, path_count):
+        rt = self.runtime
+        manual = int(getattr(rt, "manual_add_contacts", 0)) & 1
+        if manual:
+            bit = 0
+            if adv_type == ADV_TYPE_CHAT:
+                bit = 0x02
+            elif adv_type == ADV_TYPE_REPEATER:
+                bit = 0x04
+            elif adv_type == ADV_TYPE_ROOM:
+                bit = 0x08
+            elif adv_type == ADV_TYPE_SENSOR:
+                bit = 0x10
+            if not bit or not (int(getattr(rt, "autoadd_config", 0)) & bit):
+                return False
+        max_hops = int(getattr(rt, "autoadd_max_hops", 0))
+        if max_hops > 0 and path_count >= max_hops:
+            return False
+        return True
 
     def _handle_advert(self, pkt):
         try:
             adv = self.parse_advert(pkt.payload)
         except Exception:
+            return
+        if bytes(adv["pubkey"]) == bytes(self.runtime.pubkey):
+            # MeshCore drops adverts from our own identity before verification.
             return
         adv["verified"] = self.verify_advert(adv)
         adv["snr"] = pkt.snr
@@ -640,22 +689,114 @@ class Messenger:
             self._emit("advert", adv)
             return
         self.received_adverts += 1
+        rt = self.runtime
+        if adv["adv_type"] == 0:
+            adv["ignored"] = True
+            self._emit("advert", adv)
+            return
         if adv["name"]:
-            rt = self.runtime
             existing = rt.contact_find(adv["pubkey"])
-            flags = existing.flags if existing is not None else 0
+            if existing is not None and existing.last_advert and adv["timestamp"] <= existing.last_advert:
+                # Replay/stale advert: keep existing contact untouched.
+                adv["contact"] = existing
+                adv["is_new"] = False
+                adv["stale"] = True
+                self._emit("advert", adv)
+                return
             now = self._timestamp()
-            rt.add_contact(
-                adv["pubkey"],
-                adv["name"],
-                adv["adv_type"],
-                flags,
-                last_seen=now,
-                latitude=adv["lat"] if adv["has_location"] else 0,
-                longitude=adv["lon"] if adv["has_location"] else 0,
-                last_advert=adv["timestamp"],
-            )
-            adv["contact"] = rt.contact_find(adv["pubkey"])
+            is_new = existing is None
+            added = False
+            if existing is not None or self._advert_allowed(adv["adv_type"], pkt.path_hash_count):
+                flags = existing.flags if existing is not None else 0
+                rc = rt.add_contact(
+                    adv["pubkey"],
+                    adv["name"],
+                    adv["adv_type"],
+                    flags,
+                    last_seen=now,
+                    latitude=adv["lat"] if adv["has_location"] else (existing.latitude if existing else 0),
+                    longitude=adv["lon"] if adv["has_location"] else (existing.longitude if existing else 0),
+                    last_advert=adv["timestamp"],
+                )
+                added = rc >= 0
+            if added:
+                adv["contact"] = rt.contact_find(adv["pubkey"])
+                # Remember the raw signed advert for contact export/share.
+                try:
+                    if not hasattr(self, "_advert_blobs"):
+                        self._advert_blobs = {}
+                    self._advert_blobs[bytes(adv["pubkey"])] = build_packet(
+                        ROUTE_FLOOD,
+                        PAYLOAD_ADVERT,
+                        pkt.payload,
+                        pkt.path,
+                        pkt.path_hash_size,
+                    )
+                    if hasattr(rt, "persist_advert_blobs"):
+                        rt.persist_advert_blobs()
+                except Exception:
+                    pass
+            else:
+                from ._model import Contact
+
+                adv["contact"] = existing if existing is not None else Contact(
+                    adv["pubkey"],
+                    adv["name"],
+                    adv["adv_type"],
+                    0,
+                    now,
+                    b"",
+                    OUT_PATH_UNKNOWN,
+                    adv["lat"] if adv["has_location"] else 0,
+                    adv["lon"] if adv["has_location"] else 0,
+                    adv["timestamp"],
+                )
+            adv["is_new"] = is_new
+            # Remember the advert path (for companion GET_ADVERT_PATH).
+            try:
+                hs = int(getattr(pkt, "path_hash_size", 1) or 1)
+                cnt = int(getattr(pkt, "path_hash_count", 0) or 0)
+                if 1 <= hs <= 3 and cnt * hs <= 64:
+                    enc = ((hs - 1) << 6) | (cnt & 0x3F)
+                    table = getattr(rt, "advert_paths", None)
+                    if table is None:
+                        table = {}
+                        rt.advert_paths = table
+                    key = bytes(adv["pubkey"][:7])
+                    if key not in table and len(table) >= 16:
+                        oldest = None
+                        for k, v in table.items():
+                            if oldest is None or v.get("recv_timestamp", 0) < table[oldest].get("recv_timestamp", 0):
+                                oldest = k
+                        if oldest is not None:
+                            table.pop(oldest, None)
+                    table[key] = {
+                        "pubkey": bytes(adv["pubkey"]),
+                        "name": adv["name"],
+                        "path_len": enc,
+                        "path": bytes(pkt.path)[: cnt * hs],
+                        "recv_timestamp": int(rt.now_seconds()) & 0xFFFFFFFF,
+                    }
+            except Exception:
+                pass
+            # Track zero-hop repeater neighbours (for GET_NEIGHBOURS / CLI).
+            # Shared contacts (transport-direct codes {0,0}) are not neighbours.
+            is_share = pkt.route == 3 and bytes(pkt.transport) == b"\x00\x00\x00\x00"
+            if adv["adv_type"] == ADV_TYPE_REPEATER and pkt.path_hash_count == 0 and not is_share:
+                if bytes(adv["pubkey"]) != bytes(rt.pubkey):
+                    try:
+                        neighbors = getattr(rt, "neighbors", None)
+                        if neighbors is None:
+                            neighbors = {}
+                            rt.neighbors = neighbors
+                        neighbors[bytes(adv["pubkey"])] = {
+                            "pubkey": bytes(adv["pubkey"]),
+                            "advert_timestamp": int(adv["timestamp"]) & 0xFFFFFFFF,
+                            "heard_timestamp": int(rt.now_seconds()) & 0xFFFFFFFF,
+                            "snr_q4": int(round(adv["snr"] * 4)),
+                        }
+                    except Exception:
+                        pass
         self._emit("advert", adv)
 
     # -- sending messages -------------------------------------------------
@@ -666,7 +807,43 @@ class Messenger:
             return False, contact.out_path, hash_size
         return True, b"", 1
 
-    def _send_encrypted(self, contact, payload_type, plaintext, delay_ms=0):
+    def _reply_scope_key(self, pkt):
+        """Transport key for a flooded reply, mirroring MeshCore RoutingPolicy."""
+        rt = self.runtime
+        dk = bytes(getattr(rt, "default_scope_key", b"") or b"")
+        default_key = dk[:16] if len(dk) >= 16 and any(dk[:16]) else b""
+        if pkt.route == ROUTE_FLOOD:
+            # Unscoped inbound flood: mirror unscoped (wildcard allowed).
+            return b""
+        if pkt.route == ROUTE_TRANSPORT_FLOOD and len(pkt.transport) >= 2:
+            code = struct.unpack_from("<H", pkt.transport, 0)[0]
+            if code == 0:
+                return b""
+            denied = set()
+            try:
+                raw = rt.kv_get("sys.region_denied")
+                if raw:
+                    denied = set(x for x in bytes(raw).decode().split(",") if x)
+            except Exception:
+                pass
+            keys = []
+            for name, key in getattr(rt, "_regions", {}).items():
+                if name in denied:
+                    continue
+                if len(key) >= 16 and any(key[:16]) and key[:16] not in keys:
+                    keys.append(key[:16])
+            if default_key and default_key not in keys:
+                keys.append(default_key)
+            for key in keys:
+                try:
+                    if rt._transport_code(key, pkt.payload_type, pkt.payload) == code:
+                        return key
+                except Exception:
+                    continue
+            return default_key
+        return default_key
+
+    def _send_encrypted(self, contact, payload_type, plaintext, delay_ms=0, scope_key=None):
         rt = self.runtime
         secret = rt.backend.shared_secret(contact.pubkey)
         if secret is None:
@@ -682,8 +859,9 @@ class Messenger:
             route=route,
             payload_type=payload_type,
             path=path,
-            path_hash_size=hash_size,
+            path_hash_size=None if is_flood else hash_size,
             delay_ms=delay_ms,
+            scope_key=scope_key if is_flood else None,
         )
         return rc, payload, is_flood, path, hash_size, secret
 
@@ -707,6 +885,13 @@ class Messenger:
         body = text.encode("utf-8", "replace") if isinstance(text, str) else bytes(text)
         if txt_type not in (TXT_TYPE_PLAIN, TXT_TYPE_CLI_DATA, TXT_TYPE_SIGNED_PLAIN, TXT_TYPE_CLI_COMMAND):
             return SendResult(False)
+        if txt_type == TXT_TYPE_SIGNED_PLAIN:
+            if len(body) > MAX_TEXT_LEN - 9:
+                return SendResult(False)
+        else:
+            max_len = MAX_TEXT_LEN - (2 if attempt > 3 else 0)
+            if len(body) > max_len:
+                return SendResult(False)
         flags = ((txt_type & 0x3F) << 2) | (attempt & 0x03)
         if txt_type == TXT_TYPE_SIGNED_PLAIN:
             if signed_prefix is None:
@@ -769,7 +954,12 @@ class Messenger:
             sender_name = rt.name
         if isinstance(text, str):
             text = text.encode("utf-8", "replace")
-        content = ("%s: " % sender_name).encode("utf-8", "replace") + bytes(text)
+        prefix = ("%s: " % sender_name).encode("utf-8", "replace")
+        text = bytes(text)
+        room = MAX_TEXT_LEN - len(prefix)
+        if room < 0:
+            room = 0
+        content = prefix + text[:room]
         plaintext = struct.pack("<IB", ts, 0) + content
         secret = _channel_secret32(psk)
         enc = rt.backend.encrypt_then_mac(secret, plaintext)
@@ -857,7 +1047,7 @@ class Messenger:
             req_data = bytes((request & 0xFF,))
         else:
             req_data = bytes(request)
-        if len(req_data) > 160:
+        if len(req_data) > 168:
             return None
         tag = self._next_tag()
         plaintext = struct.pack("<I", tag) + req_data
@@ -884,14 +1074,65 @@ class Messenger:
             path_hash_size=hash_size,
         )
 
-    def send_response(self, peer, tag, data=b"", delay_ms=RESPONSE_DELAY_MS):
+    def _send_direct_response(self, peer, secret, plaintext, path, path_enc, delay_ms=RESPONSE_DELAY_MS):
+        rt = self.runtime
+        enc = rt.backend.encrypt_then_mac(secret, bytes(plaintext))
+        if enc is None:
+            return False
+        payload = bytes((peer.pubkey[0], rt.pubkey[0])) + enc
+        hash_size = (path_enc >> 6) + 1
+        route = ROUTE_DIRECT
+        return rt.send(
+            payload,
+            route=route,
+            payload_type=RESPONSE,
+            path=bytes(path),
+            path_hash_size=hash_size,
+            delay_ms=delay_ms,
+        ) == 0
+
+    def send_response(self, peer, tag, data=b"", delay_ms=RESPONSE_DELAY_MS, request=None):
         contact = self._resolve_contact(peer)
+        if contact is None and request is not None:
+            contact = request.get("contact")
         if contact is None:
-            return SendResult(False)
+            pubkey = peer.pubkey if hasattr(peer, "pubkey") else bytes(peer)
+            contact = _PeerView(pubkey, "", b"", OUT_PATH_UNKNOWN)
         plaintext = struct.pack("<I", tag & 0xFFFFFFFF) + bytes(data or b"")
+        if request is not None:
+            route = int(request.get("route", ROUTE_FLOOD))
+            if route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD):
+                pkt = Packet(request["raw"]) if request.get("raw") else None
+                if pkt is not None:
+                    secret = self.runtime.backend.shared_secret(contact.pubkey)
+                    if secret is not None:
+                        return SendResult(
+                            self._send_path_return(
+                                pkt, contact, secret, RESPONSE, plaintext, delay_ms
+                            )
+                        )
+            rpe = request.get("reply_path_enc")
+            if rpe is not None:
+                secret = self.runtime.backend.shared_secret(contact.pubkey)
+                if secret is not None:
+                    rc = self._send_direct_response(
+                        contact,
+                        secret,
+                        plaintext,
+                        request.get("reply_path", b""),
+                        int(rpe),
+                        delay_ms,
+                    )
+                    return SendResult(bool(rc))
+        scope_key = None
+        if request is not None and request.get("raw"):
+            try:
+                scope_key = self._reply_scope_key(Packet(request["raw"]))
+            except Exception:
+                scope_key = None
         try:
             rc, payload, is_flood, path, hash_size, secret = self._send_encrypted(
-                contact, RESPONSE, plaintext, delay_ms
+                contact, RESPONSE, plaintext, delay_ms, scope_key=scope_key
             )
         except Exception:
             return SendResult(False)
@@ -912,6 +1153,7 @@ class Messenger:
         delay_ms=0,
         force_flood=False,
         kind="binary",
+        zero_hop=False,
     ):
         """Send an anonymous encrypted request (ANON_REQ) to a pubkey.
 
@@ -947,20 +1189,25 @@ class Messenger:
             is_flood = False
             path = contact.out_path
             hash_size = (contact.out_path_len >> 6) + 1
+        elif zero_hop and not force_flood:
+            is_flood = False
+            path = b""
+            hash_size = 1
         route = FLOOD if is_flood else 2
         rc = rt.send(
             payload,
             route=route,
             payload_type=0x07,  # ANON_REQ
             path=path,
-            path_hash_size=hash_size,
+            path_hash_size=None if is_flood else hash_size,
             delay_ms=delay_ms,
         )
         if rc != 0:
             return None
         fut = self._register_request(tag, kind)
         self._pending_anon[tag] = {"pubkey": pubkey, "secret": secret, "fut": fut}
-        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + _path_byte_len(contact.out_path_len) * 250)
+        path_enc = contact.out_path_len if contact is not None else 0
+        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + _path_byte_len(path_enc) * 250)
         return SendResult(
             True,
             is_flood=is_flood,
@@ -976,7 +1223,7 @@ class Messenger:
         self,
         peer,
         password,
-        sync_since=0,
+        sync_since=None,
         timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS,
         delay_ms=0,
         force_flood=False,
@@ -1009,6 +1256,8 @@ class Messenger:
         else:
             password = bytes(password or b"")
         password = password[:15]
+        if sync_since is None:
+            sync_since = int(getattr(contact, "sync_since", 0) or 0) if contact is not None else 0
         tag = self._next_tag()
         if contact is not None and contact.type == ADV_TYPE_ROOM:
             plaintext = struct.pack("<II", tag, int(sync_since) & 0xFFFFFFFF) + password
@@ -1031,7 +1280,7 @@ class Messenger:
             route=route,
             payload_type=0x07,  # ANON_REQ
             path=path,
-            path_hash_size=hash_size,
+            path_hash_size=None if is_flood else hash_size,
             delay_ms=delay_ms,
         )
         if rc != 0:
@@ -1039,7 +1288,8 @@ class Messenger:
         fut = self._register_request(tag, "login")
         self._pending_anon[tag] = {"pubkey": pubkey, "secret": secret, "fut": fut}
         self._pending_logins[pubkey] = {"tag": tag, "fut": fut}
-        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + _path_byte_len(contact.out_path_len) * 250)
+        path_enc = contact.out_path_len if contact is not None else 0
+        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + _path_byte_len(path_enc) * 250)
         return SendResult(
             True,
             is_flood=is_flood,
@@ -1051,23 +1301,17 @@ class Messenger:
             path_hash_size=hash_size,
         )
 
-    def _builtin_request_reply(self, req_data):
-        """Default answers for status/telemetry/owner-info requests."""
-        if not req_data:
-            return None
-        req_type = req_data[0]
-        rt = self.runtime
-        if req_type == REQ_TYPE_GET_OWNER_INFO:
-            from ._constants import VERSION
-
-            return ("mcmpy %s\n%s\n%s" % (VERSION, rt.name, rt.name)).encode()
-        if req_type == REQ_TYPE_GET_STATUS:
-            st = rt.stats()
-            uptime = (rt.now_ms // 1000) & 0xFFFFFFFF
-            snr_q4 = max(-32768, min(32767, int(round(self.last_snr * 4))))
-            rssi = max(-32768, min(32767, int(self.last_rssi)))
+    def _generic_status_payload(self, rt, is_room=False):
+        st = rt.stats()
+        uptime = (rt.now_ms // 1000) & 0xFFFFFFFF
+        snr_q4 = max(-32768, min(32767, int(round(self.last_snr * 4))))
+        rssi = max(-32768, min(32767, int(self.last_rssi)))
+        err_events = min(len(rt.errors()), 0xFFFF)
+        if is_room:
+            # ServerStats: same as RepeaterStats but ends with posted/push counts
+            # (16-bit) instead of rx_airtime/recv_errors.
             return struct.pack(
-                "<HHhhIIIIIIIIHhHHII",
+                "<HHhhIIIIIIIIHhHHHH",
                 int(rt.battery_mv) & 0xFFFF,
                 0,
                 0,
@@ -1080,23 +1324,95 @@ class Messenger:
                 0,
                 st["rx_valid"] & 0xFFFFFFFF,
                 st["rx_direct_forwarded"] & 0xFFFFFFFF,
-                min(len(rt.errors()), 0xFFFF),
+                err_events,
                 snr_q4,
-                0,
                 st["rx_dup"] & 0xFFFF,
                 0,
                 0,
+                0,
+            )
+        return struct.pack(
+            "<HHhhIIIIIIIIHhHHII",
+            int(rt.battery_mv) & 0xFFFF,
+            0,
+            0,
+            rssi,
+            st["rx_total"] & 0xFFFFFFFF,
+            st["tx_total"] & 0xFFFFFFFF,
+            (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,
+            uptime,
+            st["tx_total"] & 0xFFFFFFFF,
+            0,
+            st["rx_valid"] & 0xFFFFFFFF,
+            st["rx_direct_forwarded"] & 0xFFFFFFFF,
+            err_events,
+            snr_q4,
+            st["rx_dup"] & 0xFFFF,
+            0,
+            0,
+            0,
+        )
+
+    def _telemetry_payload(self, rt, req_data=None):
+        mv = int(rt.battery_mv)
+        if mv < 0:
+            mv = 0
+        elif mv > 655350:
+            mv = 655350
+        extra = getattr(rt, "telemetry_lpp", b"") or b""
+        return bytes((1, 0x74)) + struct.pack(">H", mv // 10) + bytes(extra)
+
+    def _builtin_request_reply(self, req_data, contact=None, pkt=None, req=None, anon=False, tag=0):
+        """Default answers for status/telemetry/owner-info/login requests.
+
+        Returns the full response plaintext (including any 4-byte timestamp/tag
+        prefix) or None when no response should be sent.
+        """
+        rt = self.runtime
+        server = getattr(rt, "_server", None)
+        if server is not None:
+            try:
+                if anon and hasattr(server, "handle_anon_request"):
+                    return server.handle_anon_request(req)
+                if not anon and hasattr(server, "handle_request"):
+                    return server.handle_request(req)
+            except Exception as exc:
+                try:
+                    rt._log_error("server_request", exc)
+                except Exception:
+                    pass
+                return None
+        if not req_data:
+            return None
+        req_type = req_data[0]
+        if req_type == REQ_TYPE_GET_OWNER_INFO:
+            from ._constants import VERSION
+
+            body = ("mcmpy %s\n%s\n%s" % (VERSION, rt.name, rt.name)).encode()
+            return struct.pack("<I", tag & 0xFFFFFFFF) + body
+        if req_type == REQ_TYPE_GET_STATUS:
+            is_room = getattr(rt, "adv_type", 0) == ADV_TYPE_ROOM
+            return struct.pack("<I", tag & 0xFFFFFFFF) + self._generic_status_payload(
+                rt, is_room=is_room
             )
         if req_type == REQ_TYPE_GET_TELEMETRY_DATA:
-            # Minimal CayenneLPP: channel 1 voltage (0.01 V units).
-            mv = int(rt.battery_mv)
-            if mv < 0:
-                mv = 0
-            elif mv > 655350:
-                mv = 655350
-            extra = getattr(rt, "telemetry_lpp", b"") or b""
-            return bytes((1, 0x74)) + struct.pack(">H", mv // 10) + bytes(extra)
+            return struct.pack("<I", tag & 0xFFFFFFFF) + self._telemetry_payload(rt, req_data)
+        if req_type == REQ_TYPE_KEEP_ALIVE:
+            return struct.pack("<I", tag & 0xFFFFFFFF)
         return None
+
+    def _send_plain_response(self, pkt, peer, secret, plaintext, delay_ms=RESPONSE_DELAY_MS):
+        if pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD):
+            return self._send_path_return(pkt, peer, secret, RESPONSE, plaintext, delay_ms)
+        contact = self.runtime.contact_find(peer.pubkey)
+        target = contact if contact is not None else peer
+        try:
+            rc, _payload, _flood, _path, _hs, _secret = self._send_encrypted(
+                target, RESPONSE, plaintext, delay_ms, scope_key=self._reply_scope_key(pkt)
+            )
+            return rc == 0
+        except Exception:
+            return False
 
     async def request(self, peer, request, timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS, delay_ms=0):
         """Send a request and await the response bytes (or None on timeout)."""
@@ -1146,35 +1462,84 @@ class Messenger:
         elif ptype == 0x07:  # ANON_REQ
             self._handle_anon_req(pkt)
         elif ptype == 0x0B:  # CONTROL
-            is_flood = pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD)
-            path_len = ((pkt.path_hash_size - 1) << 6) | (pkt.path_hash_count & 0x3F) if is_flood else OUT_PATH_UNKNOWN
-            self._emit(
-                "control",
-                {
-                    "data": bytes(pkt.payload),
-                    "snr": pkt.snr,
-                    "rssi": pkt.rssi,
-                    "path_len": path_len,
-                    "raw": pkt.raw,
-                },
-            )
-        elif ptype == 0x09:  # TRACE
-            payload = pkt.payload
-            if len(payload) >= 9:
-                tag, auth = struct.unpack_from("<II", payload, 0)
-                flags = payload[8]
-                self._emit(
-                    "trace",
-                    {
-                        "tag": tag,
-                        "auth": auth,
-                        "flags": flags,
-                        "data": bytes(payload[9:]),
-                        "snr": pkt.snr,
-                        "rssi": pkt.rssi,
-                        "raw": pkt.raw,
-                    },
-                )
+            # Only direct zero-hop control packets with the 0x80 bit set are
+            # delivered/acted on (matches Mesh::onRecvPacket()).
+            if (
+                pkt.route not in (ROUTE_DIRECT, 3)
+                or pkt.path_hash_count != 0
+                or not pkt.payload
+                or (pkt.payload[0] & 0x80) == 0
+            ):
+                return
+            path_len = ((pkt.path_hash_size - 1) << 6) | (pkt.path_hash_count & 0x3F)
+            req = {
+                "data": bytes(pkt.payload),
+                "snr": pkt.snr,
+                "rssi": pkt.rssi,
+                "snr_q4": pkt.snr_q4,
+                "path_len": path_len,
+                "raw": pkt.raw,
+                "route": pkt.route,
+                "path": bytes(pkt.path),
+                "path_hash_count": pkt.path_hash_count,
+                "path_hash_size": pkt.path_hash_size,
+            }
+            self._emit("control", req)
+            server = getattr(self.runtime, "_server", None)
+            if server is not None and hasattr(server, "handle_control"):
+                try:
+                    server.handle_control(req)
+                except Exception as exc:
+                    try:
+                        self.runtime._log_error("server_control", exc)
+                    except Exception:
+                        pass
+        elif ptype == PAYLOAD_TRACE:
+            self._handle_trace(pkt)
+
+    def _handle_trace(self, pkt):
+        payload = pkt.payload
+        if len(payload) < 9:
+            return
+        if pkt.route not in (ROUTE_DIRECT, 3):
+            return
+        tag, auth = struct.unpack_from("<II", payload, 0)
+        flags = payload[8]
+        path_sz = flags & 0x03
+        hash_size = 1 << path_sz
+        trace_path = bytes(payload[9:])
+        count = int(pkt.path_hash_count)
+        offset = count * hash_size
+        rt = self.runtime
+        if offset < len(trace_path):
+            if trace_path[offset : offset + hash_size] == bytes(rt.pubkey[:hash_size]):
+                if getattr(rt, "_forwarding_enabled", True) or getattr(rt, "repeat_en", 0):
+                    new_path = bytes(pkt.path) + bytes((int(pkt.snr_q4) & 0xFF,))
+                    rt.send(
+                        payload,
+                        route=ROUTE_DIRECT,
+                        payload_type=PAYLOAD_TRACE,
+                        path=new_path,
+                        path_hash_size=1,
+                    )
+            return
+        self._emit(
+            "trace",
+            {
+                "tag": tag,
+                "auth": auth,
+                "flags": flags,
+                "data": trace_path,
+                "path_hashes": trace_path,
+                "path_snrs": bytes(pkt.path[:count]),
+                "path_len": len(trace_path),
+                "path_snr_len": count,
+                "final_snr_q4": int(pkt.snr_q4),
+                "snr": pkt.snr,
+                "rssi": pkt.rssi,
+                "raw": pkt.raw,
+            },
+        )
 
     def _decrypt_datagram(self, pkt):
         payload = pkt.payload
@@ -1212,7 +1577,14 @@ class Messenger:
         if enc is None:
             return False
         payload = bytes((contact.pubkey[0], rt.pubkey[0])) + enc
-        return rt.send(payload, route=FLOOD, payload_type=PATH, delay_ms=delay_ms) == 0
+        return rt.send(
+            payload,
+            route=FLOOD,
+            payload_type=PATH,
+            path_hash_size=pkt.path_hash_size,
+            delay_ms=delay_ms,
+            scope_key=self._reply_scope_key(pkt),
+        ) == 0
 
     def _send_ack(self, pkt, contact, secret, ack_bytes, delay_ms=ACK_DELAY_MS):
         if pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD):
@@ -1250,6 +1622,16 @@ class Messenger:
             out_path = dec[1 : 1 + nbytes]
             extra_type = dec[1 + nbytes] & 0x0F if len(dec) > 1 + nbytes else 0
             extra = dec[2 + nbytes :] if len(dec) > 2 + nbytes else b""
+            try:
+                self.runtime.add_contact(
+                    contact.pubkey,
+                    contact.name,
+                    contact.type,
+                    contact.flags,
+                    last_seen=self._timestamp(),
+                )
+            except Exception:
+                pass
             self.runtime.set_contact_meta(
                 contact.pubkey, out_path=out_path, out_path_len=path_len_enc
             )
@@ -1269,7 +1651,10 @@ class Messenger:
                 ack_int = struct.unpack_from("<I", extra, 0)[0]
                 self._resolve_ack(ack_int, extra[:4], contact.pubkey)
             elif extra_type == RESPONSE and len(extra) >= 4:
-                self._handle_response(contact, extra)
+                in_path_enc = ((pkt.path_hash_size - 1) << 6) | (pkt.path_hash_count & 0x3F)
+                self._handle_response(
+                    contact, extra, in_path=bytes(pkt.path), in_path_len_enc=in_path_enc
+                )
             return
 
         if ptype == TXT:
@@ -1313,7 +1698,56 @@ class Messenger:
             )
             if signed_prefix is not None:
                 msg.data = bytes(signed_prefix)
-            self._queue_message(msg)
+                if txt_type == TXT_TYPE_SIGNED_PLAIN:
+                    try:
+                        prev_sync = int(getattr(contact, "sync_since", 0) or 0)
+                        self.runtime.add_contact(
+                            contact.pubkey,
+                            contact.name,
+                            contact.type,
+                            contact.flags,
+                            last_seen=self._timestamp(),
+                        )
+                        if ts > prev_sync:
+                            self.runtime.set_contact_meta(contact.pubkey, sync_since=ts)
+                    except Exception:
+                        pass
+            elif txt_type == TXT_TYPE_PLAIN:
+                try:
+                    self.runtime.add_contact(
+                        contact.pubkey,
+                        contact.name,
+                        contact.type,
+                        contact.flags,
+                        last_seen=self._timestamp(),
+                    )
+                except Exception:
+                    pass
+            handled_text = False
+            server = getattr(self.runtime, "_server", None)
+            if server is not None and hasattr(server, "handle_text"):
+                try:
+                    handled_text = bool(
+                        server.handle_text(
+                            {
+                                "contact": contact,
+                                "peer": contact.pubkey,
+                                "txt_type": txt_type,
+                                "text": text,
+                                "timestamp": ts,
+                                "attempt": attempt,
+                                "is_flood": is_flood,
+                                "raw": pkt.raw,
+                            }
+                        )
+                    )
+                except Exception as exc:
+                    try:
+                        self.runtime._log_error("server_text", exc)
+                    except Exception:
+                        pass
+            if not handled_text:
+                self._queue_message(msg)
             if txt_type == TXT_TYPE_PLAIN:
                 ack_base = struct.pack("<IB", ts, flags) + raw_text
                 ack = hashlib.sha256(ack_base + bytes(contact.pubkey)).digest()[:4]
@@ -1345,19 +1779,30 @@ class Messenger:
             )
             # Built-in owner-info/status/telemetry requests are answered
             # automatically unless an app request handler returns True.
-            reply_data = None if handled else self._builtin_request_reply(req_data)
-            if reply_data is not None:
-                reply = struct.pack("<I", tag) + reply_data
+            req_info = {
+                "peer": contact.pubkey,
+                "contact": contact,
+                "tag": tag,
+                "data": bytes(req_data),
+                "snr": pkt.snr,
+                "rssi": pkt.rssi,
+                "raw": pkt.raw,
+                "is_flood": is_flood,
+            }
+            reply = None if handled else self._builtin_request_reply(
+                req_data, contact, pkt, req_info, False, tag
+            )
+            if reply is not None:
                 if is_flood:
                     self._send_path_return(pkt, contact, secret, RESPONSE, reply, RESPONSE_DELAY_MS)
                 else:
-                    self.send_response(contact, tag, reply_data, delay_ms=RESPONSE_DELAY_MS)
+                    self._send_plain_response(pkt, contact, secret, reply, RESPONSE_DELAY_MS)
             return
 
         if ptype == RESPONSE:
             self._handle_response(contact, dec)
 
-    def _handle_response(self, contact, dec):
+    def _handle_response(self, contact, dec, in_path=b"", in_path_len_enc=0):
         if len(dec) < 4:
             return
         tag = struct.unpack_from("<I", dec, 0)[0]
@@ -1390,6 +1835,8 @@ class Messenger:
                 "data": bytes(data),
                 "matched": fut is not None,
                 "kind": kind,
+                "in_path": bytes(in_path),
+                "in_path_len_enc": in_path_len_enc,
             },
         )
 
@@ -1413,24 +1860,47 @@ class Messenger:
         contact = self.runtime.contact_find(sender_pub)
         peer = contact if contact is not None else _PeerView(sender_pub, "", b"", OUT_PATH_UNKNOWN)
         is_flood = pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD)
-        handled = self._emit(
-            "request",
-            {
-                "peer": sender_pub,
-                "contact": contact,
-                "tag": tag,
-                "data": bytes(req_data),
-                "snr": pkt.snr,
-                "rssi": pkt.rssi,
-                "raw": pkt.raw,
-                "anon": True,
-                "is_flood": is_flood,
-            },
+        reply_path_enc = None
+        reply_path = b""
+        if req_data and req_data[0] in (1, 2, 3) and len(req_data) >= 2:
+            enc = req_data[1]
+            if enc < 0xC0:
+                hs = (enc >> 6) + 1
+                cnt = enc & 0x3F
+                nbytes = hs * cnt
+                if nbytes <= 64 and len(req_data) >= 2 + nbytes:
+                    reply_path_enc = enc
+                    reply_path = bytes(req_data[2 : 2 + nbytes])
+        req_info = {
+            "peer": sender_pub,
+            "contact": contact,
+            "tag": tag,
+            "data": bytes(req_data),
+            "snr": pkt.snr,
+            "rssi": pkt.rssi,
+            "raw": pkt.raw,
+            "anon": True,
+            "is_flood": is_flood,
+            "path": bytes(pkt.path),
+            "path_hash_size": pkt.path_hash_size,
+            "path_hash_count": pkt.path_hash_count,
+            "route": pkt.route,
+            "reply_path_enc": reply_path_enc,
+            "reply_path": reply_path,
+        }
+        handled = self._emit("request", dict(req_info))
+        req_info["_reply_path_enc"] = reply_path_enc
+        req_info["_reply_path"] = reply_path
+        reply = None if handled else self._builtin_request_reply(
+            req_data, contact, pkt, req_info, True, tag
         )
-        reply_data = None if handled else self._builtin_request_reply(req_data)
-        if reply_data is not None:
-            reply = struct.pack("<I", tag) + reply_data
-            self._send_path_return(pkt, peer, secret, RESPONSE, reply, RESPONSE_DELAY_MS)
+        if reply is not None:
+            if reply_path_enc is not None and not is_flood:
+                self._send_direct_response(
+                    peer, secret, reply, reply_path, reply_path_enc, RESPONSE_DELAY_MS
+                )
+            else:
+                self._send_plain_response(pkt, peer, secret, reply, RESPONSE_DELAY_MS)
 
     def _handle_group(self, pkt):
         payload = pkt.payload

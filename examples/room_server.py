@@ -58,6 +58,7 @@ def make_room(config_path=None):
     if cfg.is_empty():
         room.name(ROOM_NAME)
         room.admin_password(ADMIN_PASSWORD)
+        room.advert_loc_policy(2)
 
     state = {
         "posts": [],
@@ -88,7 +89,7 @@ def make_room(config_path=None):
     def login_permissions(password):
         if room.check_admin_password(password):
             return PERM_ADMIN
-        if GUEST_PASSWORD and password == GUEST_PASSWORD:
+        if password == GUEST_PASSWORD:
             return PERM_READ_WRITE
         if ALLOW_READ_ONLY:
             return PERM_GUEST
@@ -103,23 +104,33 @@ def make_room(config_path=None):
             return True
         sync_since = struct.unpack_from("<I", data, 0)[0]
         password = data[4:].split(b"\x00")[0].decode("utf-8", "replace")
-        perm = login_permissions(password)
-        if perm is None:
-            return True  # invalid password: MeshCore rooms stay silent
+        sender_ts = int(req.get("tag", 0)) & 0xFFFFFFFF
         peer = bytes(req["peer"])
-        if room.contact_find(peer) is None:
-            room.add_contact("client-" + peer[:4].hex(), peer, type=0)
-        old = state["clients"].get(peer)
-        if old is not None and old.get("pending_ack"):
-            state["pending"].pop(old["pending_ack"], None)
-        state["clients"][peer] = {
-            "permissions": perm,
-            "sync_since": sync_since,
-            "pending_ack": 0,
-            "pending_ts": 0,
-            "pending_at": 0,
-            "failures": 0,
-        }
+        client = state["clients"].get(peer)
+        if password == "" and client is not None:
+            # Blank password for an already-known ACL client keeps its state.
+            perm = client["permissions"]
+        else:
+            perm = login_permissions(password)
+            if perm is None:
+                return True  # invalid password: MeshCore rooms stay silent
+            if client is not None and sender_ts <= client.get("last_login_ts", 0):
+                return True  # replay
+            if room.contact_find(peer) is None:
+                room.add_contact("client-" + peer[:4].hex(), peer, type=0)
+            if client is not None and client.get("pending_ack"):
+                state["pending"].pop(client["pending_ack"], None)
+            client = {
+                "permissions": perm,
+                "sync_since": sync_since,
+                "last_login_ts": sender_ts,
+                "last_msg_ts": 0,
+                "pending_ack": 0,
+                "pending_ts": 0,
+                "pending_at": 0,
+                "failures": 0,
+            }
+            state["clients"][peer] = client
         server_ts = _unique_time(state)
         perm_flag = 1 if perm == PERM_ADMIN else (2 if perm == PERM_GUEST else 0)
         try:
@@ -130,14 +141,21 @@ def make_room(config_path=None):
         body = bytes(
             (mesh.RESP_SERVER_LOGIN_OK, 0, perm_flag, perm)
         ) + rnd + bytes((FIRMWARE_VER_LEVEL,))
-        room.send_response(peer, server_ts, body)
+        room.send_response(peer, server_ts, body, request=req)
         return True
 
     @room.dm
     def on_message(msg):
         client = state["clients"].get(msg.pubkey)
-        if msg.txt_type == mesh.TXT_TYPE_CLI_COMMAND:
+        if msg.txt_type in (mesh.TXT_TYPE_CLI_COMMAND, mesh.TXT_TYPE_CLI_DATA):
             if client is None or client["permissions"] != PERM_ADMIN:
+                return
+            ts = int(msg.timestamp) & 0xFFFFFFFF
+            if ts < client.get("last_msg_ts", 0):
+                return
+            is_retry = ts == client.get("last_msg_ts", 0)
+            client["last_msg_ts"] = ts
+            if is_retry:
                 return
             out = room.run_command(msg.text, admin=True, role="admin")
             if isinstance(out, bytes):
@@ -151,6 +169,13 @@ def make_room(config_path=None):
         if msg.txt_type != mesh.TXT_TYPE_PLAIN:
             return
         if client is None or (client["permissions"] & 3) < PERM_READ_WRITE:
+            return
+        ts = int(msg.timestamp) & 0xFFFFFFFF
+        if ts < client.get("last_msg_ts", 0):
+            return
+        is_retry = ts == client.get("last_msg_ts", 0)
+        client["last_msg_ts"] = ts
+        if is_retry:
             return
         store_post(msg.pubkey, msg.text)
 
@@ -212,6 +237,5 @@ def make_room(config_path=None):
     return room
 
 
-if __name__ == "__main__":
-    make_room()
-    mesh.run()
+make_room()
+mesh.run()

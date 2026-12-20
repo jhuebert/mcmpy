@@ -365,6 +365,7 @@ class Contact:
         "latitude",
         "longitude",
         "last_advert",
+        "sync_since",
     )
 
     def __init__(
@@ -379,6 +380,7 @@ class Contact:
         latitude=0,
         longitude=0,
         last_advert=0,
+        sync_since=0,
     ):
         self.pubkey = bytes(pubkey)
         self.name = name
@@ -390,6 +392,7 @@ class Contact:
         self.latitude = latitude
         self.longitude = longitude
         self.last_advert = last_advert
+        self.sync_since = sync_since
 
     @property
     def pubkey_prefix(self):

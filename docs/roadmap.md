@@ -74,8 +74,8 @@ Remaining validation and follow-ups:
 - Convert remaining static C kernel pools (channels, event ring, dedup,
   outbound) to lazily allocated tables; add flash-backed lazy contact storage
   so unused companions consume less RAM.
-- Companion extensions still open: optional USB serial transport, trace push
-  framing with per-hop SNRs, contact export/import/share, BLE pairing/PIN.
+- Companion extensions still open: optional USB serial transport and hardware
+  validation of BLE pairing/PIN.
 - Low-power deep-sleep wake-on-radio (RX duty cycle is done).
 - Base-firmware A/B OTA/rollback (previously app bundles are no longer part of
   the public API).

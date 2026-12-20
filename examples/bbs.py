@@ -171,6 +171,5 @@ def make_bbs(config_path=None, posts_path=POSTS_PATH):
     return node
 
 
-if __name__ == "__main__":
-    make_bbs()
-    mesh.run()
+make_bbs()
+mesh.run()

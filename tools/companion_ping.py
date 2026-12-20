@@ -117,7 +117,7 @@ def main(argv=None):
         print("connect failed: %s" % exc, file=sys.stderr)
         return 2
     try:
-        info = parse_self_info(request(sock, bytes((CMD_APP_START, 3)), RESP_SELF_INFO, args.timeout))
+        info = parse_self_info(request(sock, bytes((CMD_APP_START, 3)) + b"\x00" * 6, RESP_SELF_INFO, args.timeout))
         dev = parse_device_info(request(sock, bytes((CMD_DEVICE_QUERY, 3)), RESP_DEVICE_INFO, args.timeout))
         print("connected: %s (%s)" % (info["name"], info["pubkey"]))
         print("radio: %d kHz bw=%d sf=%d cr=%d tx=%d dBm" % (

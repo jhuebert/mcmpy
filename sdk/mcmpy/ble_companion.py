@@ -139,7 +139,7 @@ class _UbluepyBle:
             raise OSError("BLE not connected")
         self._tx_char.write(bytes(data))
 
-    def gap_advertise(self, interval_us, adv_data=None):
+    def gap_advertise(self, interval_us, adv_data=None, resp_data=None):
         if adv_data is None:
             self._periph.advertise_stop()
             return
@@ -232,7 +232,7 @@ def _load_bt_module():
 class BleByteTransport:
     """Byte transport over a MeshCore/NUS-style BLE GATT service."""
 
-    def __init__(self, ble=None, name="mcmpy", uuid_cls=None, bt_module=None):
+    def __init__(self, ble=None, name="mcmpy", uuid_cls=None, bt_module=None, passkey=0):
         self._bt = bt_module
         if self._bt is None and (ble is None or uuid_cls is None):
             self._bt = _load_bt_module()
@@ -254,6 +254,12 @@ class BleByteTransport:
         self._irq_disconnect = getattr(self._bt, "_IRQ_CENTRAL_DISCONNECT", 2) if self._bt else 2
         self._irq_write = getattr(self._bt, "_IRQ_GATTS_WRITE", 3) if self._bt else 3
         self._irq_mtu = getattr(self._bt, "_IRQ_MTU_EXCHANGED", None) if self._bt else None
+        self._irq_passkey = getattr(self._bt, "_IRQ_PASSKEY_ACTION", 31) if self._bt else 31
+        self._irq_encryption = getattr(self._bt, "_IRQ_ENCRYPTION_UPDATE", 28) if self._bt else 28
+        self._irq_get_secret = getattr(self._bt, "_IRQ_GET_SECRET", 29) if self._bt else 29
+        self._irq_set_secret = getattr(self._bt, "_IRQ_SET_SECRET", 30) if self._bt else 30
+        self.passkey = int(passkey or 0)
+        self._security_configured = False
         self._flag_write = getattr(self._bt, "FLAG_WRITE", 0x0008) if self._bt else 0x0008
         self._flag_write_nr = getattr(self._bt, "FLAG_WRITE_NO_RESPONSE", 0x0004) if self._bt else 0x0004
         self._flag_notify = getattr(self._bt, "FLAG_NOTIFY", 0x0010) if self._bt else 0x0010
@@ -299,30 +305,56 @@ class BleByteTransport:
         self._tx_handle = handles[1]
         self._registered = True
 
+    def _short_name(self):
+        # MeshCore advertises only the first 8 chars in adv data and puts the
+        # complete GAP name in the scan response (128-bit service UUID leaves
+        # 10 bytes for the name AD).
+        name = self.name.encode("utf-8", "replace")[:8]
+        return name.decode("utf-8", "ignore").encode("utf-8")
+
     def _adv_payload(self):
+        short_name = self._short_name()
         adv_fn = getattr(self._bt, "advertising_payload", None) if self._bt else None
         if adv_fn is not None:
             try:
-                return adv_fn(name=self.name, services=[self.service_uuid])
+                return adv_fn(name=short_name, services=[self.service_uuid])
             except Exception:
-                try:
-                    return adv_fn(name=self.name)
-                except Exception:
-                    pass
-        # flags (3) + 128-bit service UUID (18) leave 10 bytes for the name AD.
+                pass
         service_ad = bytes((0x11, 0x07)) + _SERVICE_UUID_LE
-        name = self.name.encode("utf-8")
-        if len(name) > 8:
-            name = name[:8].decode("utf-8", "ignore").encode("utf-8")
-        if name:
-            return bytes((0x02, 0x01, 0x06, len(name) + 1, 0x09)) + name + service_ad
+        if short_name:
+            return bytes((0x02, 0x01, 0x06, len(short_name) + 1, 0x09)) + short_name + service_ad
         return bytes((0x02, 0x01, 0x06)) + service_ad
+
+    def _scan_rsp_payload(self):
+        name = self.name.encode("utf-8", "replace")[:29]
+        if not name:
+            return b""
+        return bytes((len(name) + 1, 0x09)) + name
+
+    def _configure_security(self):
+        if self._security_configured or self.passkey == 0:
+            return
+        self._security_configured = True
+        try:
+            self.ble.config(gap_name=self.name)
+        except Exception:
+            pass
+        try:
+            self.ble.config(
+                io=0,  # _IO_CAPABILITY_DISPLAY_ONLY
+                mitm=True,
+                le_secure=True,
+                bond=True,
+            )
+        except Exception:
+            pass
 
     def start(self):
         """Register the GATT service, install the IRQ handler and advertise."""
         self._closing = False
         self._stopped = False
         self._register()
+        self._configure_security()
         self.ble.irq(self._irq)
         self._advertise()
         return self
@@ -334,15 +366,23 @@ class BleByteTransport:
         self._conn_handle = None
         self._rx = bytearray()
         self._register()
+        self._configure_security()
         self.ble.irq(self._irq)
         self._advertise()
         return self
 
     def _advertise(self):
         adv_data = self._adv_payload()
+        rsp_data = self._scan_rsp_payload()
         try:
-            self.ble.gap_advertise(100000, adv_data=adv_data)
+            self.ble.gap_advertise(100000, adv_data=adv_data, resp_data=rsp_data)
             self._adv_running = True
+        except TypeError:
+            try:
+                self.ble.gap_advertise(100000, adv_data=adv_data)
+                self._adv_running = True
+            except Exception:
+                self._adv_running = False
         except Exception:
             self._adv_running = False
         return self._adv_running
@@ -411,6 +451,22 @@ class BleByteTransport:
             except Exception:
                 pass
             return
+        if event == self._irq_passkey:
+            try:
+                conn_handle, action = data[0], data[1]
+                if action == 3 and self.passkey:  # display
+                    self.ble.gap_passkey(conn_handle, action, self.passkey)
+                elif action == 4:  # numeric comparison
+                    self.ble.gap_passkey(conn_handle, action, 1)
+                elif action == 2 and self.passkey:  # input
+                    self.ble.gap_passkey(conn_handle, action, self.passkey)
+            except Exception:
+                pass
+            return
+        if event == self._irq_get_secret:
+            return None
+        if event == self._irq_set_secret:
+            return False
 
     def _disconnect(self, conn_handle=None):
         if conn_handle is None:

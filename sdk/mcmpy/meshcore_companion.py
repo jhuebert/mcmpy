@@ -22,6 +22,7 @@ try:
 except ImportError:  # pragma: no cover
     asyncio = None
 
+import os
 import struct
 import time
 
@@ -37,11 +38,12 @@ except ImportError:  # pragma: no cover
 
 
 from ._constants import VERSION
+from ._model import Packet, build_packet, parse_packet
 
 FRAME_INBOUND_PREFIX = 0x3C
 FRAME_OUTBOUND_PREFIX = 0x3E
-MAX_FRAME_SIZE = 172
-MAX_PAYLOAD_SIZE = 169
+MAX_FRAME_SIZE = 176
+MAX_PAYLOAD_SIZE = 176
 
 # Commands (app -> radio)
 CMD_APP_START = 1
@@ -59,35 +61,44 @@ CMD_SET_RADIO_TX_POWER = 12
 CMD_RESET_PATH = 13
 CMD_SET_ADVERT_LATLON = 14
 CMD_REMOVE_CONTACT = 15
+CMD_SHARE_CONTACT = 16
+CMD_EXPORT_CONTACT = 17
+CMD_IMPORT_CONTACT = 18
+CMD_REBOOT = 19
 CMD_GET_BATT_AND_STORAGE = 20
 CMD_SET_TUNING_PARAMS = 21
 CMD_DEVICE_QUERY = 22
+CMD_EXPORT_PRIVATE_KEY = 23
+CMD_IMPORT_PRIVATE_KEY = 24
 CMD_SEND_RAW_DATA = 25
 CMD_SEND_LOGIN = 26
 CMD_SEND_STATUS_REQ = 27
-CMD_SEND_TRACE_PATH = 36
-CMD_SET_DEVICE_PIN = 37
-CMD_SET_OTHER_PARAMS = 38
-CMD_SEND_TELEMETRY_REQ = 39
-CMD_GET_ADVERT_PATH = 42
-CMD_GET_TUNING_PARAMS = 43
-CMD_SEND_BINARY_REQ = 50
-CMD_SEND_PATH_DISCOVERY_REQ = 52
-CMD_SET_FLOOD_SCOPE = 54
-CMD_SEND_CONTROL_DATA = 55
 CMD_HAS_CONNECTION = 28
 CMD_LOGOUT = 29
 CMD_GET_CONTACT_BY_KEY = 30
 CMD_GET_CHANNEL = 31
 CMD_SET_CHANNEL = 32
+CMD_SIGN_START = 33
+CMD_SIGN_DATA = 34
+CMD_SIGN_FINISH = 35
+CMD_SEND_TRACE_PATH = 36
+CMD_SET_DEVICE_PIN = 37
+CMD_SET_OTHER_PARAMS = 38
+CMD_SEND_TELEMETRY_REQ = 39
 CMD_GET_CUSTOM_VARS = 40
 CMD_SET_CUSTOM_VAR = 41
+CMD_GET_ADVERT_PATH = 42
+CMD_GET_TUNING_PARAMS = 43
 CMD_SEND_BINARY_REQ = 50
+CMD_FACTORY_RESET = 51
+CMD_SEND_PATH_DISCOVERY_REQ = 52
+CMD_SET_FLOOD_SCOPE = 54
+CMD_SEND_CONTROL_DATA = 55
 CMD_GET_STATS = 56
-CMD_SEND_CHANNEL_DATA = 62
 CMD_SEND_ANON_REQ = 57
 CMD_SET_AUTOADD_CONFIG = 58
 CMD_GET_AUTOADD_CONFIG = 59
+CMD_GET_ALLOWED_REPEAT_FREQ = 60
 CMD_SET_PATH_HASH_MODE = 61
 CMD_SEND_CHANNEL_DATA = 62
 CMD_SET_DEFAULT_FLOOD_SCOPE = 63
@@ -107,16 +118,22 @@ RESP_CODE_CONTACT_MSG_RECV = 7
 RESP_CODE_CHANNEL_MSG_RECV = 8
 RESP_CODE_CURR_TIME = 9
 RESP_CODE_NO_MORE_MESSAGES = 10
+RESP_CODE_EXPORT_CONTACT = 11
 RESP_CODE_BATT_AND_STORAGE = 12
 RESP_CODE_DEVICE_INFO = 13
+RESP_CODE_PRIVATE_KEY = 14
+RESP_CODE_DISABLED = 15
 RESP_CODE_CONTACT_MSG_RECV_V3 = 16
 RESP_CODE_CHANNEL_MSG_RECV_V3 = 17
 RESP_CODE_CHANNEL_INFO = 18
+RESP_CODE_SIGN_START = 19
+RESP_CODE_SIGNATURE = 20
 RESP_CODE_CUSTOM_VARS = 21
 RESP_CODE_ADVERT_PATH = 22
 RESP_CODE_TUNING_PARAMS = 23
 RESP_CODE_STATS = 24
 RESP_CODE_AUTOADD_CONFIG = 25
+RESP_CODE_ALLOWED_REPEAT_FREQ = 26
 RESP_CODE_CHANNEL_DATA_RECV = 27
 RESP_CODE_DEFAULT_FLOOD_SCOPE = 28
 RESP_CODE_CLI_REPLY = 29
@@ -126,34 +143,42 @@ PUSH_CODE_ADVERT = 0x80
 PUSH_CODE_PATH_UPDATED = 0x81
 PUSH_CODE_SEND_CONFIRMED = 0x82
 PUSH_CODE_MSG_WAITING = 0x83
+PUSH_CODE_RAW_DATA = 0x84
 PUSH_CODE_LOGIN_SUCCESS = 0x85
 PUSH_CODE_LOGIN_FAIL = 0x86
 PUSH_CODE_STATUS_RESPONSE = 0x87
+PUSH_CODE_LOG_RX_DATA = 0x88
 PUSH_CODE_TRACE_DATA = 0x89
 PUSH_CODE_NEW_ADVERT = 0x8A
 PUSH_CODE_TELEMETRY_RESPONSE = 0x8B
 PUSH_CODE_BINARY_RESPONSE = 0x8C
 PUSH_CODE_PATH_DISCOVERY_RESPONSE = 0x8D
 PUSH_CODE_CONTROL_DATA = 0x8E
+PUSH_CODE_CONTACT_DELETED = 0x8F
+PUSH_CODE_CONTACTS_FULL = 0x90
 
 # Error codes
 ERR_CODE_UNSUPPORTED_CMD = 1
 ERR_CODE_NOT_FOUND = 2
 ERR_CODE_TABLE_FULL = 3
 ERR_CODE_BAD_STATE = 4
+ERR_CODE_FILE_IO_ERROR = 5
 ERR_CODE_ILLEGAL_ARG = 6
 
-FIRMWARE_VER_CODE = 11
+FIRMWARE_VER_CODE = 14
 ADV_TYPE_CHAT = 1
-MAX_CONTACTS = 510  # protocol max represented by DEVICE_INFO byte*2; C table grows dynamically
+MAX_CONTACTS = 100
 MAX_CHANNELS = 8
 MAX_TX_POWER = 22
-MAX_CHANNEL_DATA_LENGTH = 160
-MAX_TEXT_LEN = 133
+MAX_CHANNEL_DATA_LENGTH = 167
+MAX_GROUP_DATA_LENGTH = 165
+MAX_TEXT_LEN = 160
+MAX_SIGN_DATA_LEN = 8192
 OUT_PATH_UNKNOWN = 0xFF
 STATS_TYPE_CORE = 0
 STATS_TYPE_RADIO = 1
 STATS_TYPE_PACKETS = 2
+REPEAT_FREQ_RANGES = ((433000, 433000), (869495, 869495), (918000, 918000))
 
 
 def _pad(data, n):
@@ -177,6 +202,13 @@ def _clamp(v, lo, hi):
 
 def _signed_byte(b):
     return b - 256 if b >= 128 else b
+
+
+def _rand4():
+    try:
+        return bytes(os.urandom(4))
+    except Exception:
+        return struct.pack("<I", int(time.time()) & 0xFFFFFFFF)
 
 
 async def _sleep_ms(ms):
@@ -345,6 +377,8 @@ class MeshCoreCompanionSession:
         self.last_rssi = 0
         self.dropped_frames = 0
         self.rejected = False  # True if run() refused the single companion slot
+        self._sign_buf = None
+        self._connections = {}
 
     # -- output -----------------------------------------------------------
 
@@ -378,24 +412,50 @@ class MeshCoreCompanionSession:
         if kind == "rx":
             self.last_snr = pkt.snr
             self.last_rssi = pkt.rssi
-            # Short advert push: 0x80 + 32-byte pubkey.
-            if pkt.payload_type == 0x04 and len(pkt.payload) >= 32:
-                self._enqueue(bytes((PUSH_CODE_ADVERT,)) + bytes(pkt.payload[:32]), drop_oldest=True)
+            snr_b = _clamp(int(round(pkt.snr * 4)), -128, 127) & 0xFF
+            rssi_b = _clamp(int(pkt.rssi), -128, 127) & 0xFF
+            # RF log push: 0x88 + snr/rssi + raw frame (official logRxRaw).
+            raw = bytes(pkt.raw)
+            if len(raw) + 3 <= MAX_PAYLOAD_SIZE:
+                self._enqueue(
+                    bytes((PUSH_CODE_LOG_RX_DATA, snr_b, rssi_b)) + raw,
+                    drop_oldest=True,
+                )
+            # Raw custom payload push: 0x84 + snr/rssi/0xFF + payload.
+            # MeshCore only delivers direct-route RAW_CUSTOM packets to the host.
+            if pkt.payload_type == 0x0F and pkt.is_direct:
+                data = bytes(pkt.payload)[: MAX_PAYLOAD_SIZE - 4]
+                self._enqueue(
+                    bytes((PUSH_CODE_RAW_DATA, snr_b, rssi_b, 0xFF)) + data,
+                    drop_oldest=True,
+                )
 
     def _on_message_event(self, kind, obj):
         if kind == "message":
             self._enqueue(bytes((PUSH_CODE_MSG_WAITING,)), drop_oldest=True)
         elif kind == "advert":
             contact = obj.get("contact") if isinstance(obj, dict) else None
-            if obj.get("verified") and contact is not None:
-                frame = bytearray(self._contact_frame(contact))
-                frame[0] = PUSH_CODE_NEW_ADVERT
-                self._enqueue(bytes(frame), drop_oldest=True)
+            if (
+                obj.get("verified")
+                and contact is not None
+                and not obj.get("ignored")
+                and not obj.get("stale")
+            ):
+                if obj.get("is_new"):
+                    frame = bytearray(self._contact_frame(contact))
+                    frame[0] = PUSH_CODE_NEW_ADVERT
+                    self._enqueue(bytes(frame), drop_oldest=True)
+                else:
+                    self._enqueue(
+                        bytes((PUSH_CODE_ADVERT,)) + _pad(contact.pubkey, 32),
+                        drop_oldest=True,
+                    )
         elif kind == "ack":
             if isinstance(obj, dict) and obj.get("matched"):
                 ack = int(obj.get("ack", 0)) & 0xFFFFFFFF
+                trip = int(obj.get("trip_ms", 0)) & 0xFFFFFFFF
                 self._enqueue(
-                    bytes((PUSH_CODE_SEND_CONFIRMED,)) + struct.pack("<II", ack, 0),
+                    bytes((PUSH_CODE_SEND_CONFIRMED,)) + struct.pack("<II", ack, trip),
                     drop_oldest=True,
                 )
         elif kind == "path":
@@ -414,30 +474,42 @@ class MeshCoreCompanionSession:
                     frame = bytes((PUSH_CODE_TELEMETRY_RESPONSE, 0)) + _pad(peer, 6) + data
                 elif rkind == "path_discovery":
                     contact = self.runtime.contact_find(obj.get("peer", b""))
-                    out_path = contact.out_path if contact is not None and contact.out_path_len != OUT_PATH_UNKNOWN else b""
+                    if contact is not None and contact.out_path_len != OUT_PATH_UNKNOWN:
+                        out_enc = contact.out_path_len & 0xFF
+                        hs = (out_enc >> 6) + 1
+                        cnt = out_enc & 0x3F
+                        out_path = bytes(contact.out_path)[: hs * cnt]
+                    else:
+                        out_enc = 0
+                        out_path = b""
+                    in_path = bytes(obj.get("in_path", b""))
+                    in_enc = int(obj.get("in_path_len_enc", 0)) & 0xFF
                     frame = (
                         bytes((PUSH_CODE_PATH_DISCOVERY_RESPONSE, 0))
                         + _pad(peer, 6)
-                        + bytes((len(out_path) & 0xFF,))
+                        + bytes((out_enc,))
                         + out_path
-                        + b"\x00"
+                        + bytes((in_enc,))
+                        + in_path
                     )
                 elif rkind == "login":
-                    ok = False
-                    perm_flag = 0
-                    acl_perms = 0
-                    fw_level = FIRMWARE_VER_CODE
-                    if data[:2] == b"OK":
-                        ok = True
-                    elif data and data[0] == 0:  # RESP_SERVER_LOGIN_OK
-                        ok = True
-                        if len(data) >= 2:
-                            perm_flag = data[2] if len(data) >= 4 else 0
-                        if len(data) >= 4:
-                            acl_perms = data[3]
-                        if len(data) >= 9:
-                            fw_level = data[8]
-                    if ok:
+                    legacy_ok = data[:2] == b"OK"
+                    server_ok = (not legacy_ok) and bool(data) and data[0] == 0
+                    if legacy_ok:
+                        frame = (
+                            bytes((PUSH_CODE_LOGIN_SUCCESS, 0))
+                            + _pad(peer, 6)
+                        )
+                    elif server_ok:
+                        perm_flag = data[2] if len(data) >= 4 else 0
+                        acl_perms = data[3] if len(data) >= 4 else 0
+                        fw_level = data[8] if len(data) >= 9 else FIRMWARE_VER_CODE
+                        keepalive = (data[1] * 16) if len(data) >= 2 else 0
+                        pubkey = bytes(obj.get("peer", b""))
+                        if keepalive > 0:
+                            self._connections[pubkey] = (
+                                self.runtime.now_ms + keepalive * 1000
+                            )
                         frame = (
                             bytes((PUSH_CODE_LOGIN_SUCCESS, perm_flag))
                             + _pad(peer, 6)
@@ -448,6 +520,26 @@ class MeshCoreCompanionSession:
                         frame = bytes((PUSH_CODE_LOGIN_FAIL, 0)) + _pad(peer, 6)
                 else:
                     frame = bytes((PUSH_CODE_BINARY_RESPONSE, 0)) + struct.pack("<I", tag) + data
+                self._enqueue(frame, drop_oldest=True)
+        elif kind == "trace":
+            if isinstance(obj, dict):
+                flags = int(obj.get("flags", 0)) & 0xFF
+                path_hashes = bytes(obj.get("path_hashes", obj.get("data", b"")))
+                path_snrs = bytes(obj.get("path_snrs", b""))
+                path_len = int(obj.get("path_len", len(path_hashes))) & 0xFF
+                tag = int(obj.get("tag", 0)) & 0xFFFFFFFF
+                auth = int(obj.get("auth", 0)) & 0xFFFFFFFF
+                final_snr = int(obj.get("final_snr_q4", 0)) & 0xFF
+                snr_len = len(path_snrs)
+                if 12 + len(path_hashes) + snr_len + 1 > MAX_PAYLOAD_SIZE:
+                    return
+                frame = (
+                    bytes((PUSH_CODE_TRACE_DATA, 0, path_len & 0xFF, flags))
+                    + struct.pack("<II", tag, auth)
+                    + path_hashes
+                    + path_snrs
+                    + bytes((final_snr,))
+                )
                 self._enqueue(frame, drop_oldest=True)
         elif kind == "control":
             if isinstance(obj, dict):
@@ -528,7 +620,14 @@ class MeshCoreCompanionSession:
         frame.extend(_pad(b"2026-12-18", 12))
         frame.extend(_pad(b"mcmpy", 40))
         frame.extend(_pad(VERSION.encode("utf-8", "replace"), 20))
-        frame.extend(bytes((0, int(getattr(self.runtime, "path_hash_mode", 0)) & 0xFF)))
+        frame.extend(
+            bytes(
+                (
+                    1 if getattr(self.runtime, "repeat_en", 0) else 0,
+                    int(getattr(self.runtime, "path_hash_mode", 0)) & 0xFF,
+                )
+            )
+        )
         return bytes(frame)
 
     def _contact_frame(self, c):
@@ -552,8 +651,6 @@ class MeshCoreCompanionSession:
         frame.extend(_pad(name, 32))
         lastmod = int(c.last_seen) & 0xFFFFFFFF
         last_advert = int(getattr(c, "last_advert", 0) or 0) & 0xFFFFFFFF
-        if last_advert == 0:
-            last_advert = lastmod
         lat = int(getattr(c, "latitude", 0) or 0)
         lon = int(getattr(c, "longitude", 0) or 0)
         frame.extend(struct.pack("<IiiI", last_advert, lat, lon, lastmod))
@@ -581,7 +678,19 @@ class MeshCoreCompanionSession:
             return int(self.runtime.now_ms // 1000)
 
     def _device_time(self):
-        return (self._base_time() + self._time_offset) & 0xFFFFFFFF
+        try:
+            return int(self.runtime.now_seconds()) & 0xFFFFFFFF
+        except Exception:
+            return (self._base_time() + self._time_offset) & 0xFFFFFFFF
+
+    def _persist(self):
+        try:
+            self.runtime.persist_settings()
+        except Exception:
+            try:
+                self.runtime.mark_dirty()
+            except Exception:
+                pass
 
     # -- command dispatch -------------------------------------------------
 
@@ -600,22 +709,96 @@ class MeshCoreCompanionSession:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
 
     def _cmd_1(self, data):  # APP_START
+        if len(data) < 7:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         return [self._self_info_frame()]
+
+    def _cmd_2(self, data):  # SEND_TXT_MSG
+        if not self.acl.allow_send:
+            return self._deny()
+        if len(data) < 13:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        txt_type = data[0]
+        attempt = data[1]
+        timestamp = struct.unpack_from("<I", data, 2)[0]
+        prefix = bytes(data[6:12])
+        text = _decode_str(data[12:]).rstrip("\x00")
+        contact = self.runtime.contact_find(prefix)
+        if contact is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        if txt_type not in (0, 1, 3):
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        if txt_type in (1, 3):
+            result = self.runtime.messaging.send_contact_text(
+                contact,
+                text,
+                txt_type=txt_type,
+                attempt=attempt,
+                timestamp=None,
+                track_ack=False,
+            )
+            expected_ack = 0
+        else:
+            result = self.runtime.messaging.send_contact_text(
+                contact,
+                text,
+                txt_type=txt_type,
+                attempt=attempt,
+                timestamp=timestamp,
+                track_ack=True,
+            )
+            expected_ack = result.ack
+        if not result.success:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        return [
+            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
+            + struct.pack(
+                "<II",
+                expected_ack & 0xFFFFFFFF,
+                result.timeout_ms & 0xFFFFFFFF,
+            )
+        ]
+
+    def _cmd_3(self, data):  # SEND_CHANNEL_TXT_MSG
+        if not self.acl.allow_send:
+            return self._deny()
+        if len(data) < 6:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        txt_type = data[0]
+        channel_idx = data[1]
+        timestamp = struct.unpack_from("<I", data, 2)[0]
+        text = _decode_str(data[6:]).rstrip("\x00")
+        if txt_type != 0:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        info = self.runtime.channel_at(channel_idx)
+        if info is None or not info[0]:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        result = self.runtime.messaging.send_channel_text(
+            channel_idx, text, timestamp=timestamp
+        )
+        return [self._ok() if result.success else self._err(ERR_CODE_NOT_FOUND)]
 
     def _cmd_4(self, data):  # GET_CONTACTS
         since = struct.unpack("<I", data[:4])[0] if len(data) >= 4 else 0
+        all_contacts = self.runtime.contacts()
         contacts = []
-        for c in self.runtime.contacts():
+        for c in all_contacts:
             if since and c.last_seen <= since:
                 continue
             contacts.append(c)
-        frames = [bytes((RESP_CODE_CONTACTS_START,)) + struct.pack("<I", len(contacts))]
+        frames = [
+            bytes((RESP_CODE_CONTACTS_START,))
+            + struct.pack("<I", len(all_contacts))
+        ]
         most_recent = 0
         for c in contacts:
             frames.append(self._contact_frame(c))
             if c.last_seen > most_recent:
                 most_recent = c.last_seen
-        frames.append(bytes((RESP_CODE_END_OF_CONTACTS,)) + struct.pack("<I", most_recent & 0xFFFFFFFF))
+        frames.append(
+            bytes((RESP_CODE_END_OF_CONTACTS,))
+            + struct.pack("<I", most_recent & 0xFFFFFFFF)
+        )
         return frames
 
     def _cmd_5(self, data):  # GET_DEVICE_TIME
@@ -627,22 +810,53 @@ class MeshCoreCompanionSession:
         if len(data) < 4:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         secs = struct.unpack("<I", data[:4])[0]
+        if secs < self._device_time():
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
         self._time_offset = (secs - self._base_time()) & 0xFFFFFFFF
         if self._time_offset >= 0x80000000:
             self._time_offset -= 0x100000000
+        try:
+            self.runtime.time_offset = (secs - int(time.time())) & 0xFFFFFFFF
+            if self.runtime.time_offset >= 0x80000000:
+                self.runtime.time_offset -= 0x100000000
+        except Exception:
+            pass
+        try:
+            from . import clock
+
+            clock.set_unix(secs)
+        except Exception:
+            pass
         return [self._ok()]
+
+    def _cmd_7(self, data):  # SEND_SELF_ADVERT
+        if not self.acl.allow_send:
+            return self._deny()
+        flood = len(data) >= 1 and data[0] == 1
+        try:
+            result = self.runtime.messaging.send_advert(
+                adv_type=getattr(self.runtime, "adv_type", ADV_TYPE_CHAT),
+                flood=flood,
+            )
+        except Exception:
+            return [self._err(ERR_CODE_BAD_STATE)]
+        return [self._ok() if result.success else self._err(ERR_CODE_TABLE_FULL)]
 
     def _cmd_8(self, data):  # SET_ADVERT_NAME
         if not self.acl.allow_config:
             return self._deny()
-        self.runtime.set_name(_decode_str(data))
+        if len(data) < 1:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        name = _decode_str(data)[:31]
+        self.runtime.set_name(name)
+        self._persist()
         return [self._ok()]
 
     def _cmd_9(self, data):  # ADD_UPDATE_CONTACT
         if not self.acl.allow_contacts_write:
             return self._deny()
-        if len(data) < 36:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        if len(data) < 35:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         pubkey = bytes(data[0:32])
         adv_type = data[32]
         flags = data[33]
@@ -656,29 +870,39 @@ class MeshCoreCompanionSession:
                 out_path = bytes(data[35 : 35 + nbytes])
         name_start = 35 + 64
         name = _decode_str(data[name_start : name_start + 32]) if len(data) > name_start else ""
+        has_extra = len(data) >= name_start + 36
         last_advert = 0
-        if len(data) >= name_start + 36:
+        if has_extra:
             last_advert = struct.unpack_from("<I", data, name_start + 32)[0]
+        has_latlon = len(data) >= name_start + 44
         lat = 0
         lon = 0
-        if len(data) >= name_start + 44:
+        if has_latlon:
             lat, lon = struct.unpack_from("<ii", data, name_start + 36)
         lastmod = None
         if len(data) >= name_start + 48:
             lastmod = struct.unpack_from("<I", data, name_start + 44)[0]
-        rc = self.runtime.add_contact(
-            pubkey,
-            name,
-            adv_type,
-            flags,
-            last_seen=self._device_time() if lastmod is None else lastmod,
-            out_path=out_path,
-            out_path_len=opl,
-            latitude=lat,
-            longitude=lon,
-            last_advert=last_advert,
-        )
-        return [self._ok() if rc >= 0 else self._err(ERR_CODE_TABLE_FULL)]
+        existing = self.runtime.contact_find(pubkey)
+        meta_kwargs = {
+            "last_seen": self._device_time() if lastmod is None else lastmod,
+            "out_path": out_path,
+            "out_path_len": opl,
+        }
+        if has_extra:
+            meta_kwargs["last_advert"] = last_advert
+        elif existing is not None:
+            meta_kwargs["last_advert"] = existing.last_advert
+        if has_latlon:
+            meta_kwargs["latitude"] = lat
+            meta_kwargs["longitude"] = lon
+        elif existing is not None:
+            meta_kwargs["latitude"] = existing.latitude
+            meta_kwargs["longitude"] = existing.longitude
+        rc = self.runtime.add_contact(pubkey, name, adv_type, flags, **meta_kwargs)
+        if rc < 0:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        self._persist()
+        return [self._ok()]
 
     def _cmd_10(self, data):  # SYNC_NEXT_MESSAGE
         msg = self.runtime.next_message()
@@ -707,7 +931,10 @@ class MeshCoreCompanionSession:
                 + payload
             )
         if msg.kind == "channel":
-            if msg.sender:
+            raw_text = getattr(msg, "raw_text", None)
+            if raw_text is not None and raw_text != "":
+                text = raw_text.encode("utf-8", "replace")
+            elif msg.sender:
                 text = (msg.sender + ": " + msg.text).encode("utf-8", "replace")
             else:
                 text = msg.text.encode("utf-8", "replace")
@@ -753,8 +980,30 @@ class MeshCoreCompanionSession:
         if len(data) < 10:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         freq_khz, bw, sf, cr = struct.unpack("<IIBB", data[:10])
-        ok = self.runtime.set_radio_params(freq_khz, bw, sf, cr)
-        return [self._ok() if ok else self._err(ERR_CODE_ILLEGAL_ARG)]
+        repeat = data[10] if len(data) >= 11 else 0
+        if not (150000 <= freq_khz <= 2500000 and 7000 <= bw <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        if repeat:
+            allowed = False
+            for lo, hi in REPEAT_FREQ_RANGES:
+                if lo <= freq_khz <= hi:
+                    allowed = True
+                    break
+            if not allowed:
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        if not self.runtime.set_radio_params(freq_khz, bw, sf, cr):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        self.runtime.repeat_en = 1 if repeat else 0
+        try:
+            self.runtime.set_forwarding(bool(self.runtime.repeat_en))
+        except Exception:
+            pass
+        try:
+            self.runtime.sync_radio_module()
+        except Exception:
+            pass
+        self._persist()
+        return [self._ok()]
 
     def _cmd_12(self, data):  # SET_RADIO_TX_POWER
         if not self.acl.allow_radio_write:
@@ -762,16 +1011,41 @@ class MeshCoreCompanionSession:
         if len(data) < 1:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         power = _signed_byte(data[0])
-        ok = self.runtime.set_tx_power(power)
-        return [self._ok() if ok else self._err(ERR_CODE_ILLEGAL_ARG)]
+        if power < -9 or power > MAX_TX_POWER:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        if not self.runtime.set_tx_power(power):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        try:
+            self.runtime.sync_radio_module()
+        except Exception:
+            pass
+        self._persist()
+        return [self._ok()]
+
+    def _cmd_13(self, data):  # RESET_PATH
+        if not self.acl.allow_contacts_write:
+            return self._deny()
+        if len(data) < 32:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        pubkey = bytes(data[:32])
+        contact = self.runtime.contact_find(pubkey)
+        if contact is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        ok = self.runtime.set_contact_meta(pubkey, out_path=b"", out_path_len=OUT_PATH_UNKNOWN)
+        if ok:
+            self._persist()
+        return [self._ok() if ok else self._err(ERR_CODE_NOT_FOUND)]
 
     def _cmd_14(self, data):  # SET_ADVERT_LATLON
         if not self.acl.allow_config:
             return self._deny()
         if len(data) < 8:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         lat, lon = struct.unpack("<ii", data[:8])
+        if lat < -90000000 or lat > 90000000 or lon < -180000000 or lon > 180000000:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
         self.runtime.set_position_microdegrees(lat, lon)
+        self._persist()
         return [self._ok()]
 
     def _cmd_15(self, data):  # REMOVE_CONTACT
@@ -779,10 +1053,113 @@ class MeshCoreCompanionSession:
             return self._deny()
         if len(data) < 32:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        ok = self.runtime.remove_contact(bytes(data[:32]))
+        pubkey = bytes(data[:32])
+        ok = self.runtime.remove_contact(pubkey)
+        if ok:
+            try:
+                self.runtime.messaging._advert_blobs.pop(pubkey, None)
+                if hasattr(self.runtime, "persist_advert_blobs"):
+                    self.runtime.persist_advert_blobs()
+            except Exception:
+                pass
+            self._persist()
         return [self._ok() if ok else self._err(ERR_CODE_NOT_FOUND)]
 
+    def _cmd_16(self, data):  # SHARE_CONTACT
+        if not self.acl.allow_send:
+            return self._deny()
+        if len(data) < 32:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        pubkey = bytes(data[:32])
+        if self.runtime.contact_find(pubkey) is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        blob = self.runtime.messaging._advert_blobs.get(pubkey)
+        if not blob:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        try:
+            payload = parse_packet(blob)["payload"]
+            header = (3 & 0x03) | ((0x04 & 0x0F) << 2)
+            frame = bytes((header,)) + b"\x00\x00\x00\x00\x00" + payload
+            rc = self.runtime.send_raw(frame)
+        except Exception:
+            rc = -1
+        return [self._ok() if rc == 0 else self._err(ERR_CODE_TABLE_FULL)]
+
+    def _cmd_17(self, data):  # EXPORT_CONTACT
+        if len(data) < 32:
+            # Export SELF as a flood advert packet.
+            try:
+                rt = self.runtime
+                ts = rt.messaging._timestamp()
+                adv_type = getattr(rt, "adv_type", ADV_TYPE_CHAT)
+                has_loc = bool(getattr(rt, "advert_loc_policy", 0))
+                appdata = rt.messaging.encode_advert_data(
+                    adv_type, rt.name, rt.latitude, rt.longitude, has_location=has_loc
+                )
+                body = bytes(rt.pubkey) + struct.pack("<I", ts) + appdata
+                sig = rt.backend.sign(body)
+                if sig is None:
+                    return [self._err(ERR_CODE_TABLE_FULL)]
+                payload = bytes(rt.pubkey) + struct.pack("<I", ts) + bytes(sig) + appdata
+                frame = build_packet(1, 0x04, payload)
+            except Exception:
+                return [self._err(ERR_CODE_TABLE_FULL)]
+            return [bytes((RESP_CODE_EXPORT_CONTACT,)) + frame]
+        pubkey = bytes(data[:32])
+        if self.runtime.contact_find(pubkey) is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        blob = self.runtime.messaging._advert_blobs.get(pubkey)
+        if not blob:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        return [bytes((RESP_CODE_EXPORT_CONTACT,)) + bytes(blob)]
+
+    def _cmd_18(self, data):  # IMPORT_CONTACT
+        if not self.acl.allow_contacts_write:
+            return self._deny()
+        if len(data) < 98:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        try:
+            raw = bytes(data)
+            parsed = parse_packet(raw)
+            if parsed["payload_type"] != 0x04:
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            # MeshCore importContact() feeds the raw advert through its
+            # normal flood-advert receive path (loopback).
+            if parsed["route"] != 1:
+                header = (1 & 0x03) | ((0x04 & 0x0F) << 2) | ((parsed["payload_version"] & 0x03) << 6)
+                enc = ((parsed["path_hash_size"] - 1) << 6) | (parsed["path_hash_count"] & 0x3F)
+                raw = (
+                    bytes((header, enc))
+                    + bytes(parsed["path"])
+                    + bytes(parsed["payload"])
+                )
+            self.runtime.messaging._handle_advert(Packet(raw))
+            self._persist()
+        except Exception:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        return [self._ok()]
+
+    def _cmd_19(self, data):  # REBOOT
+        if not self.acl.allow_config:
+            return self._deny()
+        if len(data) < 6 or bytes(data[:6]) != b"reboot":
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        self._persist()
+        try:
+            self.runtime.reboot()
+        except Exception:
+            pass
+        return []
+
     def _cmd_20(self, data):  # GET_BATT_AND_STORAGE
+        try:
+            from . import battery
+
+            mv = battery.voltage_mv()
+            if mv is not None and not self.runtime.battery_mv:
+                self.runtime.battery_mv = int(mv)
+        except Exception:
+            pass
         frame = bytes((RESP_CODE_BATT_AND_STORAGE,)) + struct.pack(
             "<HII",
             int(self.runtime.battery_mv) & 0xFFFF,
@@ -791,15 +1168,144 @@ class MeshCoreCompanionSession:
         )
         return [frame]
 
-    def _cmd_22(self, data):  # DEVICE_QUERY
-        if len(data) >= 1:
-            self.app_target_ver = data[0]
-        return [self._device_info_frame()]
-
-    def _cmd_28(self, data):  # HAS_CONNECTION
+    def _cmd_21(self, data):  # SET_TUNING_PARAMS
+        if not self.acl.allow_config:
+            return self._deny()
+        if len(data) < 8:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        rx_ms, af_ms = struct.unpack_from("<II", data, 0)
+        self.runtime.tuning_rx_ms = rx_ms
+        self.runtime.tuning_af_ms = af_ms
+        self.runtime.rx_delay_base = rx_ms / 1000.0
+        self.runtime.airtime_factor = af_ms / 1000.0
+        self._persist()
         return [self._ok()]
 
+    def _cmd_22(self, data):  # DEVICE_QUERY
+        if len(data) < 1:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        self.app_target_ver = data[0]
+        return [self._device_info_frame()]
+
+    def _cmd_23(self, data):  # EXPORT_PRIVATE_KEY
+        if not self.acl.allow_secrets:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        key = self.runtime.export_private_key()
+        if not key or len(key) != 64:
+            return [bytes((RESP_CODE_DISABLED,))]
+        return [bytes((RESP_CODE_PRIVATE_KEY,)) + bytes(key)]
+
+    def _cmd_24(self, data):  # IMPORT_PRIVATE_KEY
+        if not self.acl.allow_config:
+            return self._deny()
+        if len(data) < 64:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        try:
+            key = bytes(data[:64])
+            backend = self.runtime.backend
+            pub = backend.ed25519_public_from_private(key)
+            if pub is None or pub[0] in (0x00, 0xFF):
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            # MeshCore LocalIdentity::validatePrivateKey consistency check.
+            test_prv = bytes.fromhex(
+                "7065e18fd9fabb70c1ed90dca19907de698c88b709ea146eafd93d9b830c7b60"
+                "c4681193c79bbc39945ba8064104bb618f8fd7a84a0af6f57033d6e8ddcd6471"
+            )
+            test_pub = bytes.fromhex(
+                "1ec77175b0918ed206f9ae04ec136d6d5d4315bb26305427f645b492e9350c10"
+            )
+            ss1 = backend.ed25519_shared_secret_from_private(key, test_pub)
+            ss2 = backend.ed25519_shared_secret_from_private(test_prv, pub)
+            if ss1 is None or ss2 is None or ss1 != ss2 or not any(ss1):
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            if not self.runtime.set_identity_private_key(key, self.runtime.name):
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            self._persist()
+        except Exception:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        return [self._ok()]
+
+    def _cmd_25(self, data):  # SEND_RAW_DATA
+        if not self.acl.allow_send:
+            return self._deny()
+        if len(data) < 5:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        path_len_enc = data[0]
+        if path_len_enc == OUT_PATH_UNKNOWN or path_len_enc >= 0xC0:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        hash_size = (path_len_enc >> 6) + 1
+        count = path_len_enc & 0x3F
+        nbytes = hash_size * count
+        if nbytes > 64:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        if 1 + nbytes + 4 > len(data):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        path = bytes(data[1 : 1 + nbytes])
+        payload = bytes(data[1 + nbytes :])
+        rc = self.runtime.send(
+            payload,
+            route=2,
+            payload_type=0x0F,
+            path=path,
+            path_hash_size=hash_size,
+        )
+        return [self._ok() if rc == 0 else self._err(ERR_CODE_TABLE_FULL)]
+
+    def _cmd_26(self, data):  # SEND_LOGIN
+        if not self.acl.allow_send:
+            return self._deny()
+        if len(data) < 32:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        pubkey = bytes(data[:32])
+        contact = self.runtime.contact_find(pubkey)
+        if contact is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        password = _decode_str(data[32:]).rstrip("\x00")
+        sync_since = int(getattr(contact, "sync_since", 0) or 0)
+        result = self.runtime.messaging.send_login(
+            contact,
+            password.encode("utf-8", "replace"),
+            sync_since=sync_since,
+        )
+        if result is None:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        tag = struct.unpack("<I", pubkey[:4])[0]
+        return [
+            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
+            + struct.pack("<II", tag, result.timeout_ms & 0xFFFFFFFF)
+        ]
+
+    def _cmd_27(self, data):  # SEND_STATUS_REQ
+        if not self.acl.allow_send:
+            return self._deny()
+        if len(data) < 32:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        contact = self.runtime.contact_find(bytes(data[:32]))
+        if contact is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        req = bytes((1, 0, 0, 0, 0)) + _rand4()
+        result = self.runtime.messaging.send_request(contact, req, kind="status")
+        if result is None:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        return [
+            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
+            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
+        ]
+
+    def _cmd_28(self, data):  # HAS_CONNECTION
+        if len(data) < 32:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        pubkey = bytes(data[:32])
+        until = self._connections.get(pubkey, 0)
+        if until and self.runtime.now_ms <= until:
+            return [self._ok()]
+        self._connections.pop(pubkey, None)
+        return [self._err(ERR_CODE_NOT_FOUND)]
+
     def _cmd_29(self, data):  # LOGOUT
+        if len(data) < 32:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        self._connections.pop(bytes(data[:32]), None)
         return [self._ok()]
 
     def _cmd_30(self, data):  # GET_CONTACT_BY_KEY
@@ -829,25 +1335,124 @@ class MeshCoreCompanionSession:
     def _cmd_32(self, data):  # SET_CHANNEL
         if not self.acl.allow_channels_write:
             return self._deny()
-        if len(data) < 34:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        if len(data) >= 65:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        if len(data) < 49:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         idx = data[0]
-        name = _decode_str(data[1:33]).strip()
-        try:
-            if len(data) >= 97:
-                secret = _unhex(data[33:97].decode("ascii"))
-            elif len(data) >= 65:
-                secret = bytes(data[33:65])
-            elif len(data) >= 49:
-                secret = bytes(data[33:49])
-            else:
-                return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        except Exception:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        name = _decode_str(data[1:33])
+        secret = bytes(data[33:49])
         if idx >= MAX_CHANNELS:
             return [self._err(ERR_CODE_NOT_FOUND)]
         ok = self.runtime.set_channel_at(idx, name, secret)
-        return [self._ok() if ok else [self._err(ERR_CODE_NOT_FOUND)][0]]
+        if ok:
+            self._persist()
+        return [self._ok() if ok else self._err(ERR_CODE_NOT_FOUND)]
+
+    def _cmd_33(self, data):  # SIGN_START
+        self._sign_buf = bytearray()
+        return [
+            bytes((RESP_CODE_SIGN_START, 0))
+            + struct.pack("<I", MAX_SIGN_DATA_LEN)
+        ]
+
+    def _cmd_34(self, data):  # SIGN_DATA
+        if self._sign_buf is None:
+            return [self._err(ERR_CODE_BAD_STATE)]
+        if len(data) < 1:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        if len(self._sign_buf) + len(data) > MAX_SIGN_DATA_LEN:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        self._sign_buf.extend(data)
+        return [self._ok()]
+
+    def _cmd_35(self, data):  # SIGN_FINISH
+        if self._sign_buf is None:
+            return [self._err(ERR_CODE_BAD_STATE)]
+        buf = bytes(self._sign_buf)
+        self._sign_buf = None
+        sig = self.runtime.backend.sign(buf)
+        if sig is None:
+            return [self._err(ERR_CODE_BAD_STATE)]
+        return [bytes((RESP_CODE_SIGNATURE,)) + bytes(sig)]
+
+    def _cmd_36(self, data):  # SEND_TRACE_PATH
+        if not self.acl.allow_send:
+            return self._deny()
+        if len(data) < 10:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        if len(data) - 9 >= 179:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        tag, auth_code = struct.unpack_from("<II", data, 0)
+        flags = data[8]
+        path_bytes = bytes(data[9:])
+        path_sz = flags & 0x03
+        hash_size = 1 << path_sz
+        if len(path_bytes) % hash_size != 0 or (len(path_bytes) >> path_sz) > 64:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        payload = struct.pack("<IIB", tag, auth_code, flags) + path_bytes
+        rc = self.runtime.send(payload, route=2, payload_type=0x09)
+        if rc != 0:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        timeout_ms = 5000 + len(path_bytes) * 200
+        return [
+            bytes((RESP_CODE_SENT, 0)) + struct.pack("<II", tag & 0xFFFFFFFF, timeout_ms)
+        ]
+
+    def _cmd_37(self, data):  # SET_DEVICE_PIN
+        if not self.acl.allow_config:
+            return self._deny()
+        if len(data) < 4:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        pin = struct.unpack_from("<I", data, 0)[0]
+        if pin != 0 and not (100000 <= pin <= 999999):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        self.runtime.ble_pin = pin
+        self._persist()
+        return [self._ok()]
+
+    def _cmd_38(self, data):  # SET_OTHER_PARAMS
+        if not self.acl.allow_config:
+            return self._deny()
+        if len(data) < 1:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        rt = self.runtime
+        rt.manual_add_contacts = data[0] & 0xFF
+        if len(data) >= 2:
+            rt.telemetry_modes = data[1] & 0x3F
+        if len(data) >= 3:
+            rt.advert_loc_policy = data[2] & 0xFF
+        if len(data) >= 4:
+            rt.multi_acks = 1 if data[3] else 0
+        self._persist()
+        return [self._ok()]
+
+    def _cmd_39(self, data):  # SEND_TELEMETRY_REQ
+        if not self.acl.allow_send:
+            return self._deny()
+        if len(data) == 3:
+            # 'self' telemetry request
+            lpp = self.runtime.messaging._telemetry_payload(self.runtime)
+            frame = (
+                bytes((PUSH_CODE_TELEMETRY_RESPONSE, 0))
+                + _pad(self.runtime.pubkey, 6)
+                + lpp
+            )
+            return [frame]
+        if len(data) < 35:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        pubkey = bytes(data[3:35])
+        contact = self.runtime.contact_find(pubkey)
+        if contact is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        req = bytes((3, 0, 0, 0, 0)) + _rand4()
+        result = self.runtime.messaging.send_request(contact, req, kind="telemetry")
+        if result is None:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        return [
+            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
+            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
+        ]
 
     def _cmd_40(self, data):  # GET_CUSTOM_VARS
         parts = []
@@ -862,15 +1467,126 @@ class MeshCoreCompanionSession:
     def _cmd_41(self, data):  # SET_CUSTOM_VAR
         if not self.acl.allow_config:
             return self._deny()
+        if len(data) < 3:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         text = _decode_str(data)
         sep = text.find(":")
         if sep < 1:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        self.runtime.kv_set("custom." + text[:sep], text[sep + 1 :].encode())
+        if not self.runtime.kv_set("custom." + text[:sep], text[sep + 1 :].encode()):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        self._persist()
         return [self._ok()]
 
+    def _cmd_42(self, data):  # GET_ADVERT_PATH
+        if len(data) < 33:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        prefix = bytes(data[1:33])
+        table = getattr(self.runtime, "advert_paths", None) or {}
+        entry = table.get(prefix[:7])
+        if entry is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        plen = int(entry.get("path_len", 0)) & 0xFF
+        path = bytes(entry.get("path", b""))
+        recv_ts = int(entry.get("recv_timestamp", 0)) & 0xFFFFFFFF
+        frame = bytes((RESP_CODE_ADVERT_PATH,)) + struct.pack("<I", recv_ts) + bytes((plen,)) + path
+        return [frame]
+
+    def _cmd_43(self, data):  # GET_TUNING_PARAMS
+        frame = bytes((RESP_CODE_TUNING_PARAMS,)) + struct.pack(
+            "<II",
+            int(float(getattr(self.runtime, "rx_delay_base", 0.0)) * 1000) & 0xFFFFFFFF,
+            int(float(getattr(self.runtime, "airtime_factor", 0.0)) * 1000) & 0xFFFFFFFF,
+        )
+        return [frame]
+
+    def _cmd_50(self, data):  # SEND_BINARY_REQ
+        if not self.acl.allow_send:
+            return self._deny()
+        if len(data) < 33:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        pubkey = bytes(data[:32])
+        req_data = bytes(data[32:])
+        contact = self.runtime.contact_find(pubkey)
+        if contact is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        result = self.runtime.messaging.send_request(contact, req_data)
+        if result is None:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        return [
+            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
+            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
+        ]
+
+    def _cmd_51(self, data):  # FACTORY_RESET
+        if not self.acl.allow_config:
+            return self._deny()
+        if len(data) < 5 or bytes(data[:5]) != b"reset":
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        try:
+            path = getattr(self.runtime, "config_path", None)
+            if path:
+                base = path[:-5] if path.endswith(".json") else path
+                for target in (path, base + ".acl.json", base + ".adverts.json"):
+                    try:
+                        os.remove(target)
+                    except Exception:
+                        pass
+            self.runtime.after(1.0, self.runtime.reboot)
+        except Exception:
+            pass
+        return [self._ok()]
+
+    def _cmd_52(self, data):  # SEND_PATH_DISCOVERY_REQ
+        if not self.acl.allow_send:
+            return self._deny()
+        if len(data) < 33 or data[0] != 0:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        contact = self.runtime.contact_find(bytes(data[1:33]))
+        if contact is None:
+            return [self._err(ERR_CODE_NOT_FOUND)]
+        req = bytes((3, 0xFE, 0, 0, 0)) + _rand4()
+        result = self.runtime.messaging.send_request(
+            contact, req, force_flood=True, kind="path_discovery"
+        )
+        if result is None:
+            return [self._err(ERR_CODE_TABLE_FULL)]
+        return [
+            bytes((RESP_CODE_SENT, 1))
+            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
+        ]
+
+    def _cmd_54(self, data):  # SET_FLOOD_SCOPE
+        if not self.acl.allow_config:
+            return self._deny()
+        if len(data) < 1:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        subtype = data[0]
+        if subtype == 0:
+            if len(data) >= 17:
+                key = bytes(data[1:17])
+            else:
+                key = b"\x00" * 16
+            self.runtime.flood_scope_key = _pad(key, 16)
+            self.runtime.send_unscoped = False
+        elif subtype == 1:
+            self.runtime.send_unscoped = True
+        else:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        return [self._ok()]
+
+    def _cmd_55(self, data):  # SEND_CONTROL_DATA
+        if not self.acl.allow_send:
+            return self._deny()
+        if len(data) < 1 or (data[0] & 0x80) == 0:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        rc = self.runtime.send(bytes(data), route=2, payload_type=0x0B)
+        return [self._ok() if rc == 0 else self._err(ERR_CODE_TABLE_FULL)]
+
     def _cmd_56(self, data):  # GET_STATS
-        stats_type = data[0] if len(data) >= 1 else STATS_TYPE_PACKETS
+        if len(data) < 1:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        stats_type = data[0]
         st = self.runtime.stats()
         if stats_type == STATS_TYPE_CORE:
             uptime = (self.runtime.now_ms // 1000) & 0xFFFFFFFF
@@ -905,253 +1621,28 @@ class MeshCoreCompanionSession:
                 STATS_TYPE_PACKETS,
                 st["rx_total"] & 0xFFFFFFFF,
                 st["tx_total"] & 0xFFFFFFFF,
+                st["tx_total"] & 0xFFFFFFFF,
                 0,
-                0,
-                0,
-                0,
+                st["rx_valid"] & 0xFFFFFFFF,
+                st["rx_direct_forwarded"] & 0xFFFFFFFF,
                 0,
             )
             return [frame]
         return [self._err(ERR_CODE_ILLEGAL_ARG)]
 
-    def _cmd_2(self, data):  # SEND_TXT_MSG
-        if not self.acl.allow_send:
-            return self._deny()
-        if len(data) < 12:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        txt_type = data[0]
-        attempt = data[1]
-        timestamp = struct.unpack_from("<I", data, 2)[0]
-        prefix = bytes(data[6:12])
-        text = _decode_str(data[12:]).rstrip("\x00")
-        if txt_type not in (0, 1, 2, 3):
-            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
-        contact = self.runtime.contact_find(prefix)
-        if contact is None:
-            return [self._err(ERR_CODE_NOT_FOUND)]
-        result = self.runtime.messaging.send_contact_text(
-            contact,
-            text,
-            txt_type=txt_type,
-            attempt=attempt,
-            timestamp=timestamp,
-            track_ack=txt_type in (0, 2),
-        )
-        if not result.success:
-            return [self._err(ERR_CODE_TABLE_FULL)]
-        return [
-            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
-            + struct.pack("<II", result.ack & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
-        ]
-
-    def _cmd_3(self, data):  # SEND_CHANNEL_TXT_MSG
-        if not self.acl.allow_send:
-            return self._deny()
-        if len(data) < 6:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        txt_type = data[0]
-        channel_idx = data[1]
-        timestamp = struct.unpack_from("<I", data, 2)[0]
-        text = _decode_str(data[6:]).rstrip("\x00")
-        if txt_type != 0:
-            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
-        info = self.runtime.channel_at(channel_idx)
-        if info is None or not info[0]:
-            return [self._err(ERR_CODE_NOT_FOUND)]
-        result = self.runtime.messaging.send_channel_text(
-            channel_idx, text, timestamp=timestamp
-        )
-        return [self._ok() if result.success else self._err(ERR_CODE_TABLE_FULL)]
-
-    def _cmd_7(self, data):  # SEND_SELF_ADVERT
-        if not self.acl.allow_send:
-            return self._deny()
-        flood = len(data) >= 1 and data[0] == 1
-        try:
-            result = self.runtime.messaging.send_advert(
-                adv_type=getattr(self.runtime, "adv_type", ADV_TYPE_CHAT),
-                flood=flood,
-            )
-        except Exception:
-            return [self._err(ERR_CODE_BAD_STATE)]
-        return [self._ok() if result.success else self._err(ERR_CODE_TABLE_FULL)]
-
-    def _cmd_13(self, data):  # RESET_PATH
-        if not self.acl.allow_contacts_write:
-            return self._deny()
-        if len(data) < 32:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        pubkey = bytes(data[:32])
-        contact = self.runtime.contact_find(pubkey)
-        if contact is None:
-            return [self._err(ERR_CODE_NOT_FOUND)]
-        ok = self.runtime.set_contact_meta(pubkey, out_path=b"", out_path_len=OUT_PATH_UNKNOWN)
-        return [self._ok() if ok else self._err(ERR_CODE_NOT_FOUND)]
-
-    def _cmd_25(self, data):  # SEND_RAW_DATA
-        if not self.acl.allow_send:
-            return self._deny()
-        if len(data) < 6:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        path_len_enc = data[0]
-        if path_len_enc == OUT_PATH_UNKNOWN or path_len_enc >= 0xC0:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        hash_size = (path_len_enc >> 6) + 1
-        count = path_len_enc & 0x3F
-        nbytes = hash_size * count
-        if 1 + nbytes + 4 > len(data):
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        path = bytes(data[1 : 1 + nbytes])
-        payload = bytes(data[1 + nbytes :])
-        rc = self.runtime.send(
-            payload,
-            route=2,
-            payload_type=0x0F,
-            path=path,
-            path_hash_size=hash_size,
-        )
-        return [self._ok() if rc == 0 else self._err(ERR_CODE_TABLE_FULL)]
-
-    def _cmd_36(self, data):  # SEND_TRACE_PATH
-        if not self.acl.allow_send:
-            return self._deny()
-        if len(data) < 9:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        tag, auth_code = struct.unpack_from("<II", data, 0)
-        flags = data[8]
-        path_bytes = bytes(data[9:])
-        path_sz = flags & 0x03
-        hash_size = 1 << path_sz
-        if hash_size > 3 and len(path_bytes) > 0:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        if len(path_bytes) % hash_size != 0 or (len(path_bytes) // hash_size) > 63:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        payload = struct.pack("<IIB", tag, auth_code, flags) + path_bytes
-        rc = self.runtime.send(payload, route=2, payload_type=0x09)
-        if rc != 0:
-            return [self._err(ERR_CODE_TABLE_FULL)]
-        timeout_ms = 5000 + len(path_bytes) * 200
-        return [
-            bytes((RESP_CODE_SENT, 0)) + struct.pack("<II", tag & 0xFFFFFFFF, timeout_ms)
-        ]
-
-    def _cmd_50(self, data):  # SEND_BINARY_REQ
-        if not self.acl.allow_send:
-            return self._deny()
-        if len(data) < 33:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        pubkey = bytes(data[:32])
-        req_data = bytes(data[32:])
-        contact = self.runtime.contact_find(pubkey)
-        if contact is None:
-            return [self._err(ERR_CODE_NOT_FOUND)]
-        result = self.runtime.messaging.send_request(contact, req_data)
-        if result is None:
-            return [self._err(ERR_CODE_TABLE_FULL)]
-        return [
-            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
-            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
-        ]
-
-    def _cmd_26(self, data):  # SEND_LOGIN
-        if not self.acl.allow_send:
-            return self._deny()
-        if len(data) < 32:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        pubkey = bytes(data[:32])
-        password = _decode_str(data[32:]).rstrip("\x00")
-        result = self.runtime.messaging.send_login(
-            pubkey, password.encode("utf-8", "replace")
-        )
-        if result is None:
-            return [self._err(ERR_CODE_TABLE_FULL)]
-        return [
-            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
-            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
-        ]
-
-    def _cmd_27(self, data):  # SEND_STATUS_REQ
-        if not self.acl.allow_send:
-            return self._deny()
-        if len(data) < 32:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        contact = self.runtime.contact_find(bytes(data[:32]))
-        if contact is None:
-            return [self._err(ERR_CODE_NOT_FOUND)]
-        req = bytes((1, 0, 0, 0, 0, 0, 0, 0, 0))
-        result = self.runtime.messaging.send_request(contact, req, kind="status")
-        if result is None:
-            return [self._err(ERR_CODE_TABLE_FULL)]
-        return [
-            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
-            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
-        ]
-
-    def _cmd_38(self, data):  # SET_OTHER_PARAMS
-        if not self.acl.allow_config:
-            return self._deny()
-        if len(data) < 1:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        rt = self.runtime
-        rt.manual_add_contacts = data[0]
-        rt.telemetry_modes = data[1] if len(data) >= 2 else 0
-        rt.advert_loc_policy = data[2] if len(data) >= 3 else 0
-        rt.multi_acks = 1 if (len(data) >= 4 and data[3]) else 0
-        rt.mark_dirty()
-        return [self._ok()]
-
-    def _cmd_39(self, data):  # SEND_TELEMETRY_REQ
-        if not self.acl.allow_send:
-            return self._deny()
-        if len(data) < 35:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        pubkey = bytes(data[3:35])
-        contact = self.runtime.contact_find(pubkey)
-        if contact is None:
-            return [self._err(ERR_CODE_NOT_FOUND)]
-        req = bytes((3, 0, 0, 0, 0, 0, 0, 0, 0))
-        result = self.runtime.messaging.send_request(contact, req, kind="telemetry")
-        if result is None:
-            return [self._err(ERR_CODE_TABLE_FULL)]
-        return [
-            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
-            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
-        ]
-
-    def _cmd_52(self, data):  # SEND_PATH_DISCOVERY_REQ
-        if not self.acl.allow_send:
-            return self._deny()
-        if len(data) < 33 or data[0] != 0:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        contact = self.runtime.contact_find(bytes(data[1:33]))
-        if contact is None:
-            return [self._err(ERR_CODE_NOT_FOUND)]
-        req = bytes((3, 0xFE, 0, 0, 0, 0, 0, 0, 0))
-        result = self.runtime.messaging.send_request(
-            contact, req, force_flood=True, kind="path_discovery"
-        )
-        if result is None:
-            return [self._err(ERR_CODE_TABLE_FULL)]
-        return [
-            bytes((RESP_CODE_SENT, 1))
-            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
-        ]
-
-    def _cmd_55(self, data):  # SEND_CONTROL_DATA
-        if not self.acl.allow_send:
-            return self._deny()
-        if len(data) < 2 or (data[0] & 0x80) == 0:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        rc = self.runtime.send(bytes(data), route=1, payload_type=0x0B)
-        return [self._ok() if rc == 0 else self._err(ERR_CODE_TABLE_FULL)]
-
     def _cmd_57(self, data):  # SEND_ANON_REQ
         if not self.acl.allow_send:
             return self._deny()
         if len(data) < 33:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         pubkey = bytes(data[:32])
-        result = self.runtime.messaging.send_anon_request(pubkey, bytes(data[32:]), kind="binary")
+        contact = self.runtime.contact_find(pubkey)
+        result = self.runtime.messaging.send_anon_request(
+            pubkey,
+            bytes(data[32:]),
+            kind="binary",
+            zero_hop=(contact is None),
+        )
         if result is None:
             return [self._err(ERR_CODE_TABLE_FULL)]
         return [
@@ -1164,99 +1655,42 @@ class MeshCoreCompanionSession:
             return self._deny()
         if len(data) < 1:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        self.runtime.autoadd_config = data[0]
-        self.runtime.mark_dirty()
+        self.runtime.autoadd_config = data[0] & 0xFF
+        if len(data) >= 2:
+            hops = data[1]
+            if hops > 64:
+                hops = 64
+            self.runtime.autoadd_max_hops = hops
+        self._persist()
         return [self._ok()]
 
     def _cmd_59(self, data):  # GET_AUTOADD_CONFIG
         return [
-            bytes((RESP_CODE_AUTOADD_CONFIG, int(getattr(self.runtime, "autoadd_config", 0)) & 0xFF))
+            bytes(
+                (
+                    RESP_CODE_AUTOADD_CONFIG,
+                    int(getattr(self.runtime, "autoadd_config", 0)) & 0xFF,
+                    int(getattr(self.runtime, "autoadd_max_hops", 0)) & 0xFF,
+                )
+            )
         ]
+
+    def _cmd_60(self, data):  # GET_ALLOWED_REPEAT_FREQ
+        frame = bytearray((RESP_CODE_ALLOWED_REPEAT_FREQ,))
+        for lo, hi in REPEAT_FREQ_RANGES:
+            frame.extend(struct.pack("<II", lo, hi))
+        return [bytes(frame)]
 
     def _cmd_61(self, data):  # SET_PATH_HASH_MODE
         if not self.acl.allow_config:
             return self._deny()
-        if len(data) < 2 or data[0] != 0 or data[1] >= 3:
+        if len(data) < 2 or data[0] != 0:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
+        if data[1] >= 3:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         self.runtime.path_hash_mode = data[1]
-        self.runtime.mark_dirty()
+        self._persist()
         return [self._ok()]
-
-    def _cmd_21(self, data):  # SET_TUNING_PARAMS
-        if not self.acl.allow_config:
-            return self._deny()
-        if len(data) < 8:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        rx_ms, af_ms = struct.unpack_from("<II", data, 0)
-        self.runtime.tuning_rx_ms = rx_ms
-        self.runtime.tuning_af_ms = af_ms
-        self.runtime.mark_dirty()
-        return [self._ok()]
-
-    def _cmd_37(self, data):  # SET_DEVICE_PIN
-        if not self.acl.allow_config:
-            return self._deny()
-        if len(data) < 4:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        self.runtime.ble_pin = struct.unpack_from("<I", data, 0)[0]
-        self.runtime.mark_dirty()
-        return [self._ok()]
-
-    def _cmd_42(self, data):  # GET_ADVERT_PATH
-        if len(data) < 33:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        contact = self.runtime.contact_find(bytes(data[1:33]))
-        if contact is None:
-            return [self._err(ERR_CODE_NOT_FOUND)]
-        plen = contact.out_path_len & 0xFF
-        path = b"" if plen == OUT_PATH_UNKNOWN else bytes(contact.out_path)
-        recv_ts = int(contact.last_advert or contact.last_seen) & 0xFFFFFFFF
-        frame = bytes((RESP_CODE_ADVERT_PATH,)) + struct.pack("<I", recv_ts) + bytes((plen,)) + path
-        return [frame]
-
-    def _cmd_43(self, data):  # GET_TUNING_PARAMS
-        frame = bytes((RESP_CODE_TUNING_PARAMS,)) + struct.pack(
-            "<II",
-            int(getattr(self.runtime, "tuning_rx_ms", 0)) & 0xFFFFFFFF,
-            int(getattr(self.runtime, "tuning_af_ms", 0)) & 0xFFFFFFFF,
-        )
-        return [frame]
-
-    def _cmd_54(self, data):  # SET_FLOOD_SCOPE
-        if not self.acl.allow_config:
-            return self._deny()
-        key = bytes(data[1:17]) if len(data) >= 17 else b"\x00" * 16
-        self.runtime.flood_scope_key = _pad(key, 16)
-        self.runtime.mark_dirty()
-        return [self._ok()]
-
-    def _cmd_63(self, data):  # SET_DEFAULT_FLOOD_SCOPE
-        if not self.acl.allow_config:
-            return self._deny()
-        if len(data) < 47:
-            self.runtime.default_scope_name = ""
-            self.runtime.default_scope_key = b"\x00" * 16
-            self.runtime.mark_dirty()
-            return [self._ok()]
-        name = _decode_str(data[:31]).strip()
-        key = bytes(data[31:47])
-        if not name or len(name) >= 31:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        self.runtime.default_scope_name = name
-        self.runtime.default_scope_key = _pad(key, 16)
-        self.runtime.mark_dirty()
-        return [self._ok()]
-
-    def _cmd_64(self, data):  # GET_DEFAULT_FLOOD_SCOPE
-        name = getattr(self.runtime, "default_scope_name", "")
-        if not name:
-            return [bytes((RESP_CODE_DEFAULT_FLOOD_SCOPE,))]
-        frame = (
-            bytes((RESP_CODE_DEFAULT_FLOOD_SCOPE,))
-            + _pad(name.encode("utf-8", "replace"), 31)
-            + _pad(getattr(self.runtime, "default_scope_key", b""), 16)
-        )
-        return [frame]
 
     def _cmd_62(self, data):  # SEND_CHANNEL_DATA
         if not self.acl.allow_send:
@@ -1277,7 +1711,7 @@ class MeshCoreCompanionSession:
             hash_size = (path_len_enc >> 6) + 1
             count = path_len_enc & 0x3F
             nbytes = hash_size * count
-            if len(data) < offset + nbytes + 2:
+            if nbytes > 64 or len(data) < offset + nbytes + 2:
                 return [self._err(ERR_CODE_ILLEGAL_ARG)]
             path = bytes(data[offset : offset + nbytes])
             offset += nbytes
@@ -1285,7 +1719,9 @@ class MeshCoreCompanionSession:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         data_type = struct.unpack_from("<H", data, offset)[0]
         payload = bytes(data[offset + 2 :])
-        if data_type == 0 or len(payload) > MAX_CHANNEL_DATA_LENGTH:
+        if data_type == 0:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        if len(payload) > MAX_GROUP_DATA_LENGTH:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         result = self.runtime.messaging.send_channel_data(
             channel_idx,
@@ -1296,19 +1732,53 @@ class MeshCoreCompanionSession:
         )
         return [self._ok() if result.success else self._err(ERR_CODE_TABLE_FULL)]
 
-    def _cmd_65(self, data):  # SEND_RAW_PACKET (meshcore_py extension)
+    def _cmd_63(self, data):  # SET_DEFAULT_FLOOD_SCOPE
+        if not self.acl.allow_config:
+            return self._deny()
+        if len(data) < 47:
+            self.runtime.default_scope_name = ""
+            self.runtime.default_scope_key = b"\x00" * 16
+            self._persist()
+            return [self._ok()]
+        name = _decode_str(data[:31])
+        key = bytes(data[31:47])
+        if not name or len(name) >= 31:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        self.runtime.default_scope_name = name
+        self.runtime.default_scope_key = _pad(key, 16)
+        self._persist()
+        return [self._ok()]
+
+    def _cmd_64(self, data):  # GET_DEFAULT_FLOOD_SCOPE
+        name = getattr(self.runtime, "default_scope_name", "")
+        if not name:
+            return [bytes((RESP_CODE_DEFAULT_FLOOD_SCOPE,))]
+        frame = (
+            bytes((RESP_CODE_DEFAULT_FLOOD_SCOPE,))
+            + _pad(name.encode("utf-8", "replace"), 31)
+            + _pad(getattr(self.runtime, "default_scope_key", b""), 16)
+        )
+        return [frame]
+
+    def _cmd_65(self, data):  # SEND_RAW_PACKET
         if not self.acl.allow_send:
             return self._deny()
-        if len(data) < 2:
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        if len(data) < 3:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         priority = data[0]
         raw = bytes(data[1:])
+        try:
+            parse_packet(raw)
+        except Exception:
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
         rc = self.runtime.send_raw(raw, priority=priority)
         return [self._ok() if rc == 0 else self._err(ERR_CODE_TABLE_FULL)]
 
-    def _cmd_66(self, data):  # RUN_CLI_COMMAND (meshcore_py extension)
+    def _cmd_66(self, data):  # RUN_CLI_COMMAND
         if not self.acl.allow_cli:
             return self._deny()
+        if len(data) < 2:
+            return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         line = _decode_str(data)
         out = self.runtime.run_command(line, admin=self.admin, role=self.role)
         if isinstance(out, str):

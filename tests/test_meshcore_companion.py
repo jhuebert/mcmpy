@@ -80,6 +80,7 @@ async def read_frame(transport):
 
 class ProtocolUnitTests(unittest.TestCase):
     def setUp(self):
+        self._radio_before = mesh.radio.status()
         self.rt = make_rt()
         self.rt.set_radio_params(869525, 62500, 8, 5)
         self.rt.set_tx_power(22)
@@ -87,6 +88,14 @@ class ProtocolUnitTests(unittest.TestCase):
         self.rt.add_contact(b"\x11" * 32, "alice", 1, 0, last_seen=100)
         self.rt.start(0)
         self.session = MeshCoreCompanionSession(self.rt, None, admin=True)
+
+    def tearDown(self):
+        b = self._radio_before
+        mesh.radio.settings(
+            freq_khz=b["freq_khz"], bw_hz=b["bw_hz"], sf=b["sf"], cr=b["cr"],
+            tx_power=b["tx_power"],
+            preamble="auto" if b["preamble_auto"] else b["preamble"],
+        )
 
     def cmd(self, cmd, data=b""):
         return self.session.handle_payload(bytes((cmd,)) + data)
@@ -111,8 +120,8 @@ class ProtocolUnitTests(unittest.TestCase):
     def test_device_query(self):
         f = self.cmd(CMD_DEVICE_QUERY, b"\x03")[0]
         self.assertEqual(f[0], RESP_CODE_DEVICE_INFO)
-        self.assertEqual(f[1], 11)
-        self.assertEqual(f[2], 255)
+        self.assertEqual(f[1], 14)
+        self.assertEqual(f[2], 50)
         self.assertEqual(f[3], 8)
         self.assertEqual(len(f), 82)
         self.assertEqual(f[8:20].rstrip(b"\x00"), b"2026-12-18")
@@ -124,13 +133,16 @@ class ProtocolUnitTests(unittest.TestCase):
         f = self.cmd(CMD_GET_DEVICE_TIME)[0]
         self.assertEqual(f[0], RESP_CODE_CURR_TIME)
         self.assertEqual(len(f), 5)
-        self.assertEqual(self.cmd(CMD_SET_DEVICE_TIME, struct.pack("<I", 1234567890))[0], b"\x00")
+        cur = struct.unpack("<I", self.cmd(CMD_GET_DEVICE_TIME)[0][1:5])[0]
+        future = (cur + 1000) & 0xFFFFFFFF
+        self.assertEqual(self.cmd(CMD_SET_DEVICE_TIME, struct.pack("<I", future))[0], b"\x00")
         f = self.cmd(CMD_GET_DEVICE_TIME)[0]
         got = struct.unpack("<I", f[1:5])[0]
-        self.assertTrue(abs(got - 1234567890) <= 2, got)
+        self.assertTrue(abs(got - future) <= 2, got)
+        self.assertEqual(self.cmd(CMD_SET_DEVICE_TIME, struct.pack("<I", cur))[0][0], RESP_CODE_ERR)
         self.assertEqual(self.cmd(CMD_SET_ADVERT_NAME, b"renamed\x00")[0], b"\x00")
         self.assertEqual(self.rt.name, "renamed")
-        self.assertTrue(self.cmd(CMD_APP_START, b"\x03")[0].endswith(b"renamed"))
+        self.assertTrue(self.cmd(CMD_APP_START, b"\x03" + b"\x00" * 6)[0].endswith(b"renamed"))
         self.assertEqual(self.cmd(CMD_SET_ADVERT_LATLON, struct.pack("<ii", 40712800, -74006000))[0], b"\x00")
         self.assertEqual(self.rt.latitude, 40712800)
         self.assertEqual(self.rt.longitude, -74006000)
@@ -200,7 +212,7 @@ class ProtocolUnitTests(unittest.TestCase):
         params = struct.pack("<IIBB", 915000, 125000, 9, 6)
         self.assertEqual(self.cmd(CMD_SET_RADIO_PARAMS, params)[0], b"\x00")
         self.assertEqual((self.rt.freq_khz, self.rt.bw_hz, self.rt.sf, self.rt.cr), (915000, 125000, 9, 6))
-        f = self.cmd(CMD_APP_START, b"\x03")[0]
+        f = self.cmd(CMD_APP_START, b"\x03" + b"\x00" * 6)[0]
         self.assertEqual(struct.unpack_from("<II", f, 48), (915000, 125000))
         self.assertEqual((f[56], f[57]), (9, 6))
         bad = struct.pack("<IIBB", 915000, 125000, 13, 6)
@@ -226,8 +238,9 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(self.cmd(CMD_GET_STATS, b"\x09")[0][0], RESP_CODE_ERR)
 
         self.assertEqual(self.cmd(CMD_SYNC_NEXT_MESSAGE)[0], bytes((RESP_CODE_NO_MORE_MESSAGES,)))
-        self.assertEqual(self.cmd(CMD_HAS_CONNECTION)[0], b"\x00")
-        self.assertEqual(self.cmd(CMD_LOGOUT)[0], b"\x00")
+        pub = b"\x11" * 32
+        self.assertEqual(self.cmd(CMD_HAS_CONNECTION, pub)[0], bytes((RESP_CODE_ERR, ERR_CODE_NOT_FOUND)))
+        self.assertEqual(self.cmd(CMD_LOGOUT, pub)[0], b"\x00")
 
     def test_raw_cli_custom_vars_unsupported(self):
         raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"raw")
@@ -254,10 +267,16 @@ class ProtocolUnitTests(unittest.TestCase):
 
         # Sending to an unknown contact is NOT_FOUND; an actually unsupported
         # command still returns UNSUPPORTED_CMD.
-        f = self.cmd(CMD_SEND_TXT_MSG, b"\x00" * 12)[0]
+        f = self.cmd(CMD_SEND_TXT_MSG, b"\x00" * 12 + b"x")[0]
         self.assertEqual(f[0], RESP_CODE_ERR)
         self.assertEqual(f[1], ERR_CODE_NOT_FOUND)
-        f = self.cmd(17, b"\x00" * 32)[0]  # EXPORT_CONTACT (not implemented)
+        f = self.cmd(CMD_SEND_TXT_MSG, b"\x00" * 12)[0]
+        self.assertEqual(f[0], RESP_CODE_ERR)
+        self.assertEqual(f[1], ERR_CODE_UNSUPPORTED_CMD)
+        f = self.cmd(17, b"\x00" * 32)[0]  # EXPORT_CONTACT unknown contact
+        self.assertEqual(f[0], RESP_CODE_ERR)
+        self.assertEqual(f[1], ERR_CODE_NOT_FOUND)
+        f = self.cmd(99)[0]
         self.assertEqual(f[0], RESP_CODE_ERR)
         self.assertEqual(f[1], ERR_CODE_UNSUPPORTED_CMD)
         self.assertEqual(self.session.handle_payload(b"")[0][0], RESP_CODE_ERR)
@@ -272,20 +291,20 @@ class ProtocolTransportTests(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(session.run())
         try:
             # Leading junk + two concatenated frames in one write.
-            await client_t.write(b"\x99\x88" + frame(bytes((CMD_APP_START, 3))) + frame(bytes((CMD_DEVICE_QUERY, 3))))
+            await client_t.write(b"\x99\x88" + frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6) + frame(bytes((CMD_DEVICE_QUERY, 3))))
             r1 = await read_frame(client_t)
             r2 = await read_frame(client_t)
             self.assertEqual(r1[0], RESP_CODE_SELF_INFO)
             self.assertEqual(r2[0], RESP_CODE_DEVICE_INFO)
 
-            # Advert RX pushes 0x80 + pubkey.
+            # Raw RX log push (0x88) is emitted for every received frame.
             pub = b"\xAB" * 32
             raw = build_packet(mesh.FLOOD, mesh.ADVERT, pub + b"\x00" * 8)
             rt.backend.inject_rx(raw, 0, -50, 0)
             rt.step(0)
             push = await read_frame(client_t)
-            self.assertEqual(push[0], 0x80)
-            self.assertEqual(push[1:33], pub)
+            self.assertEqual(push[0], 0x88)
+            self.assertEqual(push[3:], raw)
         finally:
             client_t.close()
             try:
@@ -300,7 +319,7 @@ class ProtocolTransportTests(unittest.IsolatedAsyncioTestCase):
         port = server.sockets[0].getsockname()[1]
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         try:
-            writer.write(frame(bytes((CMD_APP_START, 3))))
+            writer.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
             await writer.drain()
             prefix = await asyncio.wait_for(reader.readexactly(1), timeout=2)
             self.assertEqual(prefix, b">")

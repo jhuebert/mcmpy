@@ -49,7 +49,7 @@ async def test_memory():
     session = MeshCoreCompanionSession(rt, server_t, admin=True)
     task = asyncio.create_task(session.run())
 
-    await client_t.write(frame(bytes((CMD_APP_START, 3))))
+    await client_t.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
     f = await read_frame(client_t)
     assert f[0] == 5 and f[4:36] == rt.pubkey and f[58:] == b"mpy-mc", f
     assert struct.unpack("<II", f[48:56]) == (869525, 62500)
@@ -57,7 +57,7 @@ async def test_memory():
 
     await client_t.write(frame(bytes((CMD_DEVICE_QUERY, 3))))
     f = await read_frame(client_t)
-    assert f[0] == 13 and f[1] == 11 and f[2] == 255 and f[3] == 8 and len(f) == 82
+    assert f[0] == 13 and f[1] == 14 and f[2] == 50 and f[3] == 8 and len(f) == 82
 
     secret = bytes(range(16))
     name = b"chan1" + b"\x00" * 27
@@ -90,7 +90,7 @@ async def test_memory():
 async def test_tcp():
     server = await start_meshcore_tcp_server(rt, "127.0.0.1", 54322, admin=False)
     reader, writer = await asyncio.open_connection("127.0.0.1", 54322)
-    writer.write(frame(bytes((CMD_APP_START, 3))))
+    writer.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
     await writer.drain()
     assert await reader.readexactly(1) == b">"
     n = struct.unpack("<H", await reader.readexactly(2))[0]
@@ -112,13 +112,13 @@ def test_acl():
     assert rt.name == "mpy-mc"
     admin = MeshCoreCompanionSession(rt, None, admin=True)
     assert admin.handle_payload(bytes((CMD_SET_AUTOADD_CONFIG, 0x1F))) == [b"\x00"]
-    assert admin.handle_payload(bytes((CMD_GET_AUTOADD_CONFIG,))) == [bytes((25, 0x1F))]
+    assert admin.handle_payload(bytes((CMD_GET_AUTOADD_CONFIG,))) == [bytes((25, 0x1F, 0))]
     assert admin.handle_payload(bytes((CMD_SET_PATH_HASH_MODE, 0, 2))) == [b"\x00"]
     f = admin.handle_payload(bytes((CMD_DEVICE_QUERY, 3)))[0]
     assert f[0] == 13 and f[81] == 2, f
-    assert admin.handle_payload(bytes((CMD_SET_DEVICE_PIN,)) + struct.pack("<I", 4242)) == [b"\x00"]
+    assert admin.handle_payload(bytes((CMD_SET_DEVICE_PIN,)) + struct.pack("<I", 123456)) == [b"\x00"]
     f = admin.handle_payload(bytes((CMD_DEVICE_QUERY, 3)))[0]
-    assert struct.unpack_from("<I", f, 4)[0] == 4242
+    assert struct.unpack_from("<I", f, 4)[0] == 123456
     assert admin.handle_payload(bytes((CMD_SET_TUNING_PARAMS,)) + struct.pack("<II", 1000, 250)) == [b"\x00"]
     f = admin.handle_payload(bytes((CMD_GET_TUNING_PARAMS,)))[0]
     assert f[0] == 23 and struct.unpack_from("<II", f, 1) == (1000, 250)

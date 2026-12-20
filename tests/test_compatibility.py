@@ -1,0 +1,360 @@
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(ROOT, "sdk"))
+
+import mcmpy as mesh  # noqa: E402
+from mcmpy._model import build_packet  # noqa: E402
+from mcmpy._runtime import Runtime  # noqa: E402
+from mcmpy.meshcore_companion import (  # noqa: E402
+    CMD_EXPORT_CONTACT,
+    CMD_EXPORT_PRIVATE_KEY,
+    CMD_GET_ADVERT_PATH,
+    CMD_IMPORT_CONTACT,
+    CMD_IMPORT_PRIVATE_KEY,
+    CMD_SEND_ANON_REQ,
+    CMD_SEND_BINARY_REQ,
+    CMD_SEND_LOGIN,
+    CMD_SEND_STATUS_REQ,
+    CMD_SEND_TXT_MSG,
+    CMD_SEND_TRACE_PATH,
+    CMD_SET_ADVERT_NAME,
+    RESP_CODE_ADVERT_PATH,
+    RESP_CODE_ERR,
+    RESP_CODE_EXPORT_CONTACT,
+    RESP_CODE_SENT,
+    MeshCoreCompanionSession,
+)
+from tests.virtual_mesh import VirtualMesh  # noqa: E402
+
+LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
+
+
+class RepeaterProtocolTests(unittest.TestCase):
+    def setUp(self):
+        mesh.reset()
+        mesh.clock.set_unix(1700000000)
+        mesh.clock._set_now_ms(0)
+        self.tmp = tempfile.mkdtemp(prefix="mcmpy-compat-")
+
+    def tearDown(self):
+        mesh.reset()
+        mesh.clock._set_now_ms(None)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _pair(self):
+        rcfg = mesh.RepeaterConfig("rpt", path=os.path.join(self.tmp, "rpt.json"))
+        rpt = mesh.Repeater(rcfg, lib_path=LIB)
+        if rcfg.is_empty():
+            rpt.name("rpt")
+            rpt.admin_password("secret")
+            rpt.guest_password("guest")
+            rpt.read_only_password("ro")
+            rpt.owner_info("owner here")
+            rpt.add_region("#test")
+        ccfg = mesh.CompanionConfig("cli", path=os.path.join(self.tmp, "cli.json"))
+        cli = mesh.Companion(ccfg, port=None, ble=False, lib_path=LIB)
+        if ccfg.is_empty():
+            cli.name("cli")
+            cli.add_contact("rpt", rpt.pubkey, type=2)
+        dev = mesh.get_device()
+        dev.simulate_air = True
+        dev.start(0)
+        events = []
+        cli.runtime.messaging.add_listener(lambda k, o: events.append((k, o)))
+        session = MeshCoreCompanionSession(cli.runtime, None, admin=True)
+        return dev, rpt, cli, session, events
+
+    def test_login_requests_cli_and_discovery(self):
+        dev, rpt, cli, session, events = self._pair()
+        # Admin login over flood; response is PATH-returned and matched by peer.
+        f = session.handle_payload(bytes((CMD_SEND_LOGIN,)) + rpt.pubkey + b"secret")[0]
+        self.assertEqual(f[0], RESP_CODE_SENT)
+        dev.run_for(1500, step_ms=20)
+        logins = [o for k, o in events if k == "response" and o.get("kind") == "login"]
+        self.assertEqual(len(logins), 1)
+        self.assertEqual(logins[0]["data"][0], mesh.RESP_SERVER_LOGIN_OK)
+        self.assertEqual(logins[0]["data"][3] & 3, 3)
+        self.assertIn(cli.pubkey, rpt.server.clients)
+        self.assertEqual(rpt.server.clients[cli.pubkey]["permissions"], 3)
+        # Status request.
+        events.clear()
+        f = session.handle_payload(bytes((CMD_SEND_STATUS_REQ,)) + rpt.pubkey)[0]
+        self.assertEqual(f[0], RESP_CODE_SENT)
+        dev.run_for(1500, step_ms=20)
+        statuses = [o for k, o in events if k == "response" and o.get("kind") == "status"]
+        self.assertEqual(len(statuses), 1)
+        self.assertGreaterEqual(len(statuses[0]["data"]), 56)
+        # ACL request (admin only).
+        events.clear()
+        f = session.handle_payload(
+            bytes((CMD_SEND_BINARY_REQ,)) + rpt.pubkey + bytes((5, 0, 0))
+        )[0]
+        self.assertEqual(f[0], RESP_CODE_SENT)
+        dev.run_for(1500, step_ms=20)
+        acls = [o["data"] for k, o in events if k == "response" and o.get("kind") == "binary"]
+        self.assertEqual(len(acls), 1)
+        self.assertIn(cli.pubkey[:6] + bytes((3,)), acls[0])
+        # Remote CLI over RF TXT_TYPE_CLI_DATA.
+        events.clear()
+        cli.runtime.messaging.clear_inbox()
+        f = session.handle_payload(
+            bytes((CMD_SEND_TXT_MSG, 1, 0))
+            + struct.pack("<I", 1234)
+            + rpt.pubkey[:6]
+            + b"get name"
+        )[0]
+        self.assertEqual(f[0], RESP_CODE_SENT)
+        dev.run_for(2500, step_ms=20)
+        msg = cli.runtime.next_message()
+        self.assertIsNotNone(msg)
+        self.assertEqual(msg.txt_type, mesh.TXT_TYPE_CLI_DATA)
+        self.assertEqual(msg.text, "> rpt")
+        # CLI config change persists and is reflected by the next get.
+        f = session.handle_payload(
+            bytes((CMD_SEND_TXT_MSG, 1, 0))
+            + struct.pack("<I", 1235)
+            + rpt.pubkey[:6]
+            + b"set name rpt2"
+        )[0]
+        dev.run_for(2500, step_ms=20)
+        while cli.runtime.next_message() is not None:
+            pass
+        self.assertEqual(rpt.name(), "rpt2")
+        # Anonymous discovery requests (zero-hop direct, reply path 0).
+        events.clear()
+        f = session.handle_payload(
+            bytes((CMD_SEND_ANON_REQ,)) + rpt.pubkey + bytes((2, 0))
+        )[0]
+        self.assertEqual(f[0], RESP_CODE_SENT)
+        self.assertEqual(f[1], 0)
+        dev.run_for(1500, step_ms=20)
+        replies = [o["data"] for k, o in events if k == "response"]
+        self.assertEqual(len(replies), 1)
+        self.assertIn(b"rpt2\nowner here", replies[0])
+        events.clear()
+        session.handle_payload(bytes((CMD_SEND_ANON_REQ,)) + rpt.pubkey + bytes((1, 0)))
+        dev.run_for(1500, step_ms=20)
+        replies = [o["data"] for k, o in events if k == "response"]
+        self.assertEqual(len(replies), 1)
+        self.assertIn(b"*,test", replies[0])
+        events.clear()
+        session.handle_payload(bytes((CMD_SEND_ANON_REQ,)) + rpt.pubkey + bytes((3, 0)))
+        dev.run_for(1500, step_ms=20)
+        replies = [o["data"] for k, o in events if k == "response"]
+        self.assertEqual(len(replies), 1)
+        self.assertGreaterEqual(len(replies[0]), 9)  # sender_ts + clock + features (+ padding)
+
+    def test_repeater_default_password_and_repeat_persistence(self):
+        path = os.path.join(self.tmp, "defaults.json")
+        r = mesh.Repeater(mesh.RepeaterConfig("defaults", path=path), lib_path=LIB)
+        r.name("defaults")
+        self.assertTrue(r.check_admin_password("password"))
+        self.assertTrue(r.repeat())
+        self.assertTrue(r.runtime._forwarding_enabled)
+        r.repeat(False)
+        r.admin_password("newpass")
+        self.assertTrue(r.check_admin_password("newpass"))
+        self.assertFalse(r.check_admin_password("password"))
+        mesh.reset()
+        r2 = mesh.Repeater(mesh.RepeaterConfig("defaults", path=path), lib_path=LIB)
+        self.assertFalse(r2.repeat())
+        self.assertFalse(r2.runtime._forwarding_enabled)
+        self.assertTrue(r2.check_admin_password("newpass"))
+        self.assertFalse(r2.check_admin_password("password"))
+        # Explicitly clearing the password disables the default too.
+        r2.admin_password(None)
+        mesh.reset()
+        r3 = mesh.Repeater(mesh.RepeaterConfig("defaults", path=path), lib_path=LIB)
+        self.assertFalse(r3.check_admin_password("password"))
+        self.assertFalse(r3.check_admin_password(""))
+
+    def test_region_cli_and_discovery_filter(self):
+        dev, rpt, cli, session, events = self._pair()
+        self.assertEqual(rpt.server.execute_cli("region denyf test"), "OK")
+        cli.runtime.set_contact_meta(rpt.pubkey, out_path=b"", out_path_len=0)
+        events.clear()
+        f = session.handle_payload(
+            bytes((CMD_SEND_ANON_REQ,)) + rpt.pubkey + bytes((1, 0))
+        )[0]
+        self.assertEqual(f[0], RESP_CODE_SENT)
+        dev.run_for(1500, step_ms=20)
+        replies = [o["data"] for k, o in events if k == "response"]
+        self.assertEqual(len(replies), 1)
+        self.assertNotIn(b"test", replies[0])
+        self.assertEqual(rpt.server.execute_cli("region get test"), " #test")
+        self.assertEqual(rpt.server.execute_cli("region list allowed"), "*")
+        self.assertEqual(rpt.server.execute_cli("region list denied"), "test")
+        self.assertEqual(rpt.server.execute_cli("region allowf test"), "OK")
+        self.assertEqual(rpt.server.execute_cli("region get test"), " #test F")
+        self.assertEqual(rpt.server.execute_cli("region list allowed"), "*,test")
+        self.assertEqual(rpt.server.execute_cli("region list denied"), "-none-")
+
+    def test_companion_private_key_import_validation(self):
+        cfg = mesh.CompanionConfig("keys", path=os.path.join(self.tmp, "keys.json"))
+        comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
+        session = MeshCoreCompanionSession(comp.runtime, None, admin=True)
+        f = session.handle_payload(bytes((CMD_EXPORT_PRIVATE_KEY,)))[0]
+        self.assertEqual(f[0], 14)
+        key = f[1:]
+        self.assertEqual(len(key), 64)
+        pub = comp.pubkey
+        bad = bytearray(key)
+        bad[0] ^= 1
+        f = session.handle_payload(bytes((CMD_IMPORT_PRIVATE_KEY,)) + bytes(bad))[0]
+        self.assertEqual(f, bytes((RESP_CODE_ERR, 6)))
+        f = session.handle_payload(bytes((CMD_IMPORT_PRIVATE_KEY,)) + key)[0]
+        self.assertEqual(f, b"\x00")
+        self.assertEqual(comp.pubkey, pub)
+
+    def test_app_config_persists_across_reload(self):
+        path = os.path.join(self.tmp, "persist.json")
+        cfg = mesh.CompanionConfig("persist", path=path)
+        comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
+        comp.name("mynode")
+        session = MeshCoreCompanionSession(comp.runtime, None, admin=True)
+        from mcmpy.meshcore_companion import (
+            CMD_SET_AUTOADD_CONFIG,
+            CMD_SET_DEFAULT_FLOOD_SCOPE,
+            CMD_SET_OTHER_PARAMS,
+            CMD_SET_PATH_HASH_MODE,
+            CMD_SET_RADIO_PARAMS,
+            CMD_SET_RADIO_TX_POWER,
+        )
+
+        session.handle_payload(
+            bytes((CMD_SET_RADIO_PARAMS,)) + struct.pack("<IIBB", 869495, 125000, 9, 6) + b"\x01"
+        )
+        session.handle_payload(bytes((CMD_SET_RADIO_TX_POWER,)) + bytes((17,)))
+        session.handle_payload(bytes((CMD_SET_OTHER_PARAMS, 1, 0b001001, 1, 1)))
+        session.handle_payload(bytes((CMD_SET_AUTOADD_CONFIG, 0x1F, 5)))
+        session.handle_payload(bytes((CMD_SET_PATH_HASH_MODE, 0, 2)))
+        session.handle_payload(
+            bytes((CMD_SET_DEFAULT_FLOOD_SCOPE,)) + b"#home".ljust(31, b"\x00") + bytes(range(16))
+        )
+        self.assertEqual(comp.channels()[0].name, "Public")
+        # Template defaults are applied before reload; persisted state wins.
+        mesh.reset()
+        mesh.radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
+        comp2 = mesh.Companion(
+            mesh.CompanionConfig("persist", path=path), port=None, ble=False, lib_path=LIB
+        )
+        rt = comp2.runtime
+        self.assertEqual(comp2.name(), "mynode")
+        self.assertEqual((rt.freq_khz, rt.bw_hz, rt.sf, rt.cr, rt.tx_power), (869495, 125000, 9, 6, 17))
+        self.assertTrue(rt.repeat_en)
+        self.assertTrue(rt.multi_acks)
+        self.assertEqual(rt.advert_loc_policy, 1)
+        self.assertEqual(rt.autoadd_config, 0x1F)
+        self.assertEqual(rt.autoadd_max_hops, 5)
+        self.assertEqual(rt.path_hash_mode, 2)
+        self.assertEqual(rt.default_scope_name, "#home")
+        self.assertEqual(rt.default_scope_key, bytes(range(16)))
+        self.assertEqual([c.name for c in comp2.channels()], ["Public"])
+        self.assertTrue(comp2.runtime._forwarding_enabled)
+
+
+    def test_imported_advert_blob_persists_across_reboot(self):
+        path = os.path.join(self.tmp, "blob.json")
+        cfg = mesh.CompanionConfig("blob", path=path)
+        comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
+        comp.name("blob")
+        peer = Runtime(name="peer", lib_path=LIB)
+        ts = 1234
+        appdata = peer.messaging.encode_advert_data(1, "peer", 0, 0, has_location=False)
+        body = peer.pubkey + struct.pack("<I", ts) + appdata
+        payload = peer.pubkey + struct.pack("<I", ts) + peer.backend.sign(body) + appdata
+        raw = build_packet(1, 0x04, payload)
+        session = MeshCoreCompanionSession(comp.runtime, None, admin=True)
+        self.assertEqual(
+            session.handle_payload(bytes((CMD_IMPORT_CONTACT,)) + raw)[0], b"\x00"
+        )
+        self.assertIsNotNone(comp.contact_find(peer.pubkey))
+        f = session.handle_payload(bytes((CMD_EXPORT_CONTACT,)) + peer.pubkey)[0]
+        self.assertEqual(f[0], RESP_CODE_EXPORT_CONTACT)
+        self.assertEqual(f[1:], raw)
+        sidecar = path[:-5] + ".adverts.json"
+        self.assertTrue(os.path.exists(sidecar))
+        # Reboot: contact + advert blob are restored from config + sidecar.
+        mesh.reset()
+        comp2 = mesh.Companion(
+            mesh.CompanionConfig("blob", path=path), port=None, ble=False, lib_path=LIB
+        )
+        self.assertIsNotNone(comp2.contact_find(peer.pubkey))
+        session2 = MeshCoreCompanionSession(comp2.runtime, None, admin=True)
+        f = session2.handle_payload(bytes((CMD_EXPORT_CONTACT,)) + peer.pubkey)[0]
+        self.assertEqual(f[0], RESP_CODE_EXPORT_CONTACT)
+        self.assertEqual(f[1:], raw)
+
+
+class TraceAndAdvertPushTests(unittest.TestCase):
+    def test_anon_request_to_unknown_peer_zero_hop(self):
+        sim = VirtualMesh()
+        a = sim.add_node("anon-a", lib_path=LIB)
+        b = sim.add_node("anon-b", lib_path=LIB)
+        a.start(0)
+        b.start(0)
+        self.assertIsNone(a.contact_find(b.pubkey))
+        events = []
+        a.messaging.add_listener(lambda k, o: events.append((k, o)))
+        session = MeshCoreCompanionSession(a, None, admin=True)
+        f = session.handle_payload(
+            bytes((CMD_SEND_ANON_REQ,)) + b.pubkey + bytes((7,))
+        )[0]
+        self.assertEqual(f[0], RESP_CODE_SENT)
+        self.assertEqual(f[1], 0)  # unknown peer -> zero-hop direct
+        sim.run_for(2000, step_ms=10)
+        responses = [o for k, o in events if k == "response"]
+        self.assertEqual(len(responses), 1)
+        self.assertTrue(responses[0]["data"].startswith(b"mcmpy "), responses[0]["data"])
+
+    def test_trace_push_frame(self):
+        sim = VirtualMesh()
+        a = sim.add_node("a", lib_path=LIB)
+        b = sim.add_node("b", lib_path=LIB)
+        a.start(0)
+        b.start(0)
+        a.set_forwarding(True)
+        b.set_forwarding(1)
+        events = []
+        a.messaging.add_listener(lambda k, o: events.append((k, o)))
+        session = MeshCoreCompanionSession(a, None, admin=True)
+        tag = 0x11223344
+        auth = 0x55667788
+        f = session.handle_payload(
+            bytes((CMD_SEND_TRACE_PATH,))
+            + struct.pack("<II", tag, auth)
+            + bytes((0,))
+            + b.pubkey[:1]
+        )[0]
+        self.assertEqual(f[0], RESP_CODE_SENT)
+        sim.run_for(1000, step_ms=10)
+        traces = [o for k, o in events if k == "trace"]
+        self.assertEqual(len(traces), 1)
+        tr = traces[0]
+        self.assertEqual(tr["tag"], tag)
+        self.assertEqual(tr["auth"], auth)
+        self.assertEqual(tr["path_hashes"], b.pubkey[:1])
+        self.assertEqual(tr["path_len"], 1)
+        self.assertEqual(len(tr["path_snrs"]), 1)
+        # The companion push is emitted with the official TRACE_DATA layout.
+        session._outbox.clear()
+        session._on_message_event("trace", tr)
+        frame = session._outbox[0]
+        self.assertEqual(frame[0], 0x89)
+        self.assertEqual(frame[1], 0)
+        self.assertEqual(frame[2], 1)
+        self.assertEqual(frame[3], 0)
+        self.assertEqual(struct.unpack_from("<II", frame, 4), (tag, auth))
+        self.assertEqual(frame[12:13], b.pubkey[:1])
+        self.assertEqual(frame[13], tr["path_snrs"][0])
+        self.assertEqual(frame[14], tr["final_snr_q4"] & 0xFF)
+
+
+if __name__ == "__main__":
+    unittest.main()

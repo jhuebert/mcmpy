@@ -76,6 +76,7 @@ class CtypesBackend:
                 ("lat", c.c_int32),
                 ("lon", c.c_int32),
                 ("last_advert", c.c_uint32),
+                ("sync_since", c.c_uint32),
             ]
 
         class Channel(c.Structure):
@@ -129,6 +130,10 @@ class CtypesBackend:
         lib.mcmpy_kernel_set_identity.restype = None
         lib.mcmpy_kernel_set_identity_seed.argtypes = [c.c_void_p, u8p, c.c_char_p]
         lib.mcmpy_kernel_set_identity_seed.restype = None
+        lib.mcmpy_kernel_set_identity_private.argtypes = [c.c_void_p, u8p, c.c_char_p]
+        lib.mcmpy_kernel_set_identity_private.restype = c.c_int
+        lib.mcmpy_kernel_export_private_key.argtypes = [c.c_void_p, u8p]
+        lib.mcmpy_kernel_export_private_key.restype = c.c_int
         lib.mcmpy_kernel_get_pubkey.argtypes = [c.c_void_p, u8p]
         lib.mcmpy_kernel_get_pubkey.restype = None
         lib.mcmpy_kernel_can_sign.argtypes = [c.c_void_p]
@@ -197,6 +202,8 @@ class CtypesBackend:
         lib.mcmpy_kernel_contact_remove.restype = c.c_int
         lib.mcmpy_kernel_contact_set_meta.argtypes = [c.c_void_p, u8p, u8p, c.c_uint8, c.c_int32, c.c_int32, c.c_uint32]
         lib.mcmpy_kernel_contact_set_meta.restype = c.c_int
+        lib.mcmpy_kernel_contact_set_sync_since.argtypes = [c.c_void_p, u8p, c.c_uint32]
+        lib.mcmpy_kernel_contact_set_sync_since.restype = c.c_int
         lib.mcmpy_kernel_channel_add.argtypes = [c.c_void_p, c.c_char_p, c.c_uint8, u8p, c.c_size_t]
         lib.mcmpy_kernel_channel_add.restype = c.c_int
         lib.mcmpy_kernel_channel_count.argtypes = [c.c_void_p]
@@ -328,6 +335,22 @@ class CtypesBackend:
         self.pubkey = self.get_pubkey()
         return True
 
+    def set_identity_private(self, priv, name):
+        priv = bytes(priv)
+        if len(priv) != 64:
+            return False
+        arr = self._arr(priv)
+        if self.lib.mcmpy_kernel_set_identity_private(self.k, arr, str(name).encode()) != 0:
+            return False
+        self.pubkey = self.get_pubkey()
+        return True
+
+    def export_private_key(self):
+        out = (self._ctypes.c_uint8 * 64)()
+        if self.lib.mcmpy_kernel_export_private_key(self.k, out) != 0:
+            return None
+        return bytes(out)
+
     def set_event_mask(self, rx_type_mask, tx_enabled):
         self.lib.mcmpy_kernel_set_event_mask(
             self.k, int(rx_type_mask) & 0xFFFF, 1 if tx_enabled else 0
@@ -420,6 +443,7 @@ class CtypesBackend:
             c.lat,
             c.lon,
             c.last_advert,
+            c.sync_since,
         )
 
     def contact_add(self, pubkey, name, type, flags, now_ms):
@@ -461,6 +485,14 @@ class CtypesBackend:
             self.k, pub, path, out_path_len & 0xFF, int(lat), int(lon), int(last_advert) & 0xFFFFFFFF
         )
         return rc == 0
+
+    def contact_set_sync_since(self, pubkey, sync_since):
+        pub = self._arr(pubkey)
+        if pub is None:
+            return False
+        return self.lib.mcmpy_kernel_contact_set_sync_since(
+            self.k, pub, int(sync_since) & 0xFFFFFFFF
+        ) == 0
 
     def _channel_tuple(self, ch):
         return (ch.name.decode(), ch.hash)
@@ -580,6 +612,25 @@ class CtypesBackend:
         self.lib.mcmpy_crypto_ed25519_keypair(self._arr(seed), pub, priv)
         return bytes(pub)
 
+    def ed25519_public_from_private(self, priv):
+        priv = bytes(priv)
+        if len(priv) != 64:
+            return None
+        pub = (self._ctypes.c_uint8 * 32)()
+        self.lib.mcmpy_crypto_ed25519_public(self._arr(priv), pub)
+        return bytes(pub)
+
+    def ed25519_shared_secret_from_private(self, priv, peer_pub):
+        priv = bytes(priv)
+        peer_pub = bytes(peer_pub)
+        if len(priv) != 64 or len(peer_pub) != 32:
+            return None
+        out = (self._ctypes.c_uint8 * 32)()
+        self.lib.mcmpy_crypto_ed25519_shared_secret(
+            self._arr(priv), self._arr(peer_pub), out
+        )
+        return bytes(out)
+
     def ed25519_sign(self, seed, msg):
         seed = bytes(seed)
         msg = bytes(msg)
@@ -693,11 +744,11 @@ class CtypesBackend:
 _KERNEL_BOUND = frozenset(
     (
         "set_tx_callback", "set_gate", "set_forward_gate", "set_forwarding",
-        "set_identity_seed", "set_event_mask", "policy_add", "policy_clear",
+        "set_identity_seed", "set_identity_private", "export_private_key", "set_event_mask", "policy_add", "policy_clear",
         "policy_count", "set_battery_mv", "set_time_of_day", "inject_rx", "tick",
         "pop_event", "send_raw", "send_packet", "timer_add", "timer_cancel",
         "contact_add", "contacts", "contact_find", "contact_remove",
-        "contact_set_meta", "channels", "channel_find", "channel_add",
+        "contact_set_meta", "contact_set_sync_since", "channels", "channel_find", "channel_add",
         "channel_remove", "channel_get_at", "channel_set_at", "set_name",
         "get_name", "set_radio", "set_preamble", "kv_set", "kv_get", "kv_del", "kv_list",
         "stats", "reset_stats", "save_state", "load_state", "pubkey",
@@ -774,6 +825,17 @@ class MicroPythonBackend:
         self.pubkey = self._m.pubkey()
         return True
 
+    def set_identity_private(self, priv, name):
+        priv = bytes(priv)
+        if len(priv) != 64:
+            return False
+        self._m.set_identity_private(priv, name)
+        self.pubkey = self._m.pubkey()
+        return True
+
+    def export_private_key(self):
+        return self._m.export_private_key()
+
     def set_event_mask(self, rx_type_mask, tx_enabled):
         self._m.set_event_mask(int(rx_type_mask) & 0xFFFF, 1 if tx_enabled else 0)
 
@@ -842,6 +904,9 @@ class MicroPythonBackend:
     def contact_set_meta(self, pubkey, out_path, out_path_len, lat, lon, last_advert):
         return self._m.contact_set_meta(pubkey, out_path, out_path_len, lat, lon, last_advert)
 
+    def contact_set_sync_since(self, pubkey, sync_since):
+        return self._m.contact_set_sync_since(pubkey, sync_since)
+
     def get_pubkey(self):
         return self._m.pubkey()
 
@@ -868,6 +933,14 @@ class MicroPythonBackend:
 
     def ed25519_public(self, seed):
         return self._m.crypto_ed25519_public(bytes(seed))
+
+    def ed25519_public_from_private(self, priv):
+        return self._m.crypto_ed25519_public_from_private(bytes(priv))
+
+    def ed25519_shared_secret_from_private(self, priv, peer_pub):
+        return self._m.crypto_ed25519_shared_secret_from_private(
+            bytes(priv), bytes(peer_pub)
+        )
 
     def ed25519_sign(self, seed, msg):
         return self._m.crypto_ed25519_sign(bytes(seed), bytes(msg))

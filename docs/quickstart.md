@@ -88,7 +88,8 @@ restore S140 7.3.0 before the app).
 
 ## 3. Pick or edit a starter `main.py`
 
-Templates in `templates/` demonstrate the core personalities:
+Templates in `templates/` run at top level (no `if __name__ == "__main__"`
+guard; copy them directly to `/main.py`) and demonstrate the core personalities:
 
 | Template | Use |
 |---|---|
@@ -184,8 +185,12 @@ app-level timers using `@mesh.every` / `@mesh.after` remain fully supported
 a client can request an advert explicitly (`SEND_SELF_ADVERT`), or app code
 can call `rpt.send_advert()` on demand. Let the client learn/add the repeater
 contact from an advert, then send direct messages or requests.
-Built-in status, telemetry and path-discovery requests are answered
-automatically; custom remote commands can be handled in app code — see
+The repeater core implements the MeshCore repeater server protocol: password
+logins (admin/read-only/guest), status/telemetry/owner-info/ACL/neighbours
+requests, anonymous owner/regions/clock discovery, discovery control traffic,
+and remote CLI commands (`get`/`set` radio, name, owner, regions, advert,
+password, etc.) so the official client apps can configure it over RF. Custom
+remote commands can also be handled in app code — see
 `templates/main_repeater_remote_admin.py` for a password-gated direct-message
 command handler (`"<password> status"`, etc.).
 

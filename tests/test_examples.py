@@ -24,7 +24,13 @@ def load_example(filename, module_name):
     path = os.path.join(ROOT, "examples", filename)
     spec = importlib.util.spec_from_file_location(module_name, path)
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    orig_run = mesh.run
+    mesh.run = lambda *a, **k: None
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        mesh.run = orig_run
+        mesh.reset()
     return mod
 
 
@@ -55,6 +61,8 @@ class ExampleBehaviourTests(unittest.TestCase):
 
     def test_python_cli_example(self):
         mod = load_example("python_cli.py", "example_python_cli")
+        self.dev = mesh.get_device()
+        self.dev.simulate_air = True
         node = mod.make_python_cli(
             config_path=os.path.join(self.tmp, "python_cli.json"), port=None
         )
@@ -82,6 +90,8 @@ class ExampleBehaviourTests(unittest.TestCase):
 
     def test_bbs_example_dm_commands_and_persistence(self):
         mod = load_example("bbs.py", "example_bbs")
+        self.dev = mesh.get_device()
+        self.dev.simulate_air = True
         cfg_path = os.path.join(self.tmp, "bbs.json")
         posts_path = os.path.join(self.tmp, "bbs", "posts.json")
         node = mod.make_bbs(config_path=cfg_path, posts_path=posts_path)
@@ -119,6 +129,8 @@ class ExampleBehaviourTests(unittest.TestCase):
 
     def test_room_server_example_login_post_push_and_cli(self):
         mod = load_example("room_server.py", "example_room_server")
+        self.dev = mesh.get_device()
+        self.dev.simulate_air = True
         room = mod.make_room(config_path=os.path.join(self.tmp, "room.json"))
 
         def make_client(name):

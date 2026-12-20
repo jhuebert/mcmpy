@@ -504,13 +504,14 @@ static void test_kernel_identity(void) {
     CHECK(mcmpy_kernel_contact_add(k, cpub, "meta", 1, 2, 50) == 0);
     uint8_t path[2] = {0xAA, 0xBB};
     CHECK(mcmpy_kernel_contact_set_meta(k, cpub, path, 0x02, 123456, -654321, 777) == 0);
+    CHECK(mcmpy_kernel_contact_set_sync_since(k, cpub, 888) == 0);
     need = mcmpy_kernel_save(k, NULL, 0);
     CHECK(mcmpy_kernel_save(k, buf, sizeof(buf)) == need);
     CHECK(mcmpy_kernel_load(k2, buf, (size_t)need) == 0);
     mcmpy_contact_t ct;
     CHECK(mcmpy_kernel_contact_find_prefix(k2, cpub, 32, &ct) == 0);
     CHECK(ct.out_path_len == 0x02 && ct.out_path[0] == 0xAA && ct.out_path[1] == 0xBB);
-    CHECK(ct.lat == 123456 && ct.lon == -654321 && ct.last_advert == 777);
+    CHECK(ct.lat == 123456 && ct.lon == -654321 && ct.last_advert == 777 && ct.sync_since == 888);
     mcmpy_kernel_destroy(k2);
     mcmpy_kernel_destroy(k);
 }

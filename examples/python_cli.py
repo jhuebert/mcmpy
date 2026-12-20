@@ -105,6 +105,5 @@ def make_python_cli(config_path=None, port=PORT, ble=False, admin=ADMIN):
     return node
 
 
-if __name__ == "__main__":
-    make_python_cli()
-    mesh.run()
+make_python_cli()
+mesh.run()

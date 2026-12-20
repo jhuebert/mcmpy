@@ -334,6 +334,30 @@ static mp_obj_t mpy_set_identity_seed(mp_obj_t seed_obj, mp_obj_t name_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(mpy_set_identity_seed_obj, mpy_set_identity_seed);
 
+static mp_obj_t mpy_set_identity_private(mp_obj_t priv_obj, mp_obj_t name_obj) {
+    require_kernel();
+    const uint8_t *priv = NULL;
+    size_t priv_len = 0;
+    if (get_bytes(priv_obj, &priv, &priv_len) != 0 || priv_len != 64) {
+        mp_raise_ValueError(MP_ERROR_TEXT("private key must be 64 bytes"));
+    }
+    if (mcmpy_kernel_set_identity_private(g_kernel, priv, mp_obj_str_get_str(name_obj)) != 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("invalid private key"));
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mpy_set_identity_private_obj, mpy_set_identity_private);
+
+static mp_obj_t mpy_export_private_key(void) {
+    require_kernel();
+    uint8_t out[64];
+    if (mcmpy_kernel_export_private_key(g_kernel, out) != 0) {
+        return mp_const_none;
+    }
+    return mp_obj_new_bytes(out, sizeof(out));
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpy_export_private_key_obj, mpy_export_private_key);
+
 static mp_obj_t mpy_set_event_mask(mp_obj_t mask_obj, mp_obj_t tx_obj) {
     require_kernel();
     mcmpy_kernel_set_event_mask(g_kernel, (uint32_t)mp_obj_get_int(mask_obj) & 0xFFFFu,
@@ -439,7 +463,7 @@ static mp_obj_t mpy_timer_cancel(mp_obj_t id_obj) {
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_timer_cancel_obj, mpy_timer_cancel);
 
 static mp_obj_t contact_to_tuple(const mcmpy_contact_t *c) {
-    mp_obj_t items[10];
+    mp_obj_t items[11];
     items[0] = mp_obj_new_bytes(c->pubkey, MCMPY_PUBKEY_SIZE);
     items[1] = mp_obj_new_str(c->name, strlen(c->name));
     items[2] = mp_obj_new_int(c->type);
@@ -450,7 +474,8 @@ static mp_obj_t contact_to_tuple(const mcmpy_contact_t *c) {
     items[7] = mp_obj_new_int(c->lat);
     items[8] = mp_obj_new_int(c->lon);
     items[9] = mp_obj_new_int_from_uint(c->last_advert);
-    return mp_obj_new_tuple(10, items);
+    items[10] = mp_obj_new_int_from_uint(c->sync_since);
+    return mp_obj_new_tuple(11, items);
 }
 
 static mp_obj_t mpy_contact_add(size_t n_args, const mp_obj_t *args) {
@@ -525,6 +550,18 @@ static mp_obj_t mpy_contact_set_meta(size_t n_args, const mp_obj_t *args) {
     return mp_obj_new_bool(rc == 0);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mpy_contact_set_meta_obj, 6, 6, mpy_contact_set_meta);
+
+static mp_obj_t mpy_contact_set_sync_since(mp_obj_t pub_obj, mp_obj_t sync_obj) {
+    require_kernel();
+    const uint8_t *pub = NULL;
+    size_t pub_len = 0;
+    if (get_bytes(pub_obj, &pub, &pub_len) != 0 || pub_len != MCMPY_PUBKEY_SIZE) {
+        mp_raise_ValueError(MP_ERROR_TEXT("pubkey must be 32 bytes"));
+    }
+    int rc = mcmpy_kernel_contact_set_sync_since(g_kernel, pub, (uint32_t)mp_obj_get_int(sync_obj));
+    return mp_obj_new_bool(rc == 0);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mpy_contact_set_sync_since_obj, mpy_contact_set_sync_since);
 
 static mp_obj_t mpy_channel_add(mp_obj_t name_obj, mp_obj_t hash_obj, mp_obj_t psk_obj) {
     require_kernel();
@@ -1348,6 +1385,35 @@ static mp_obj_t mpy_crypto_ed25519_public(mp_obj_t seed_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_crypto_ed25519_public_obj, mpy_crypto_ed25519_public);
 
+static mp_obj_t mpy_crypto_ed25519_public_from_private(mp_obj_t priv_obj) {
+    const uint8_t *priv = NULL;
+    size_t priv_len = 0;
+    if (get_bytes(priv_obj, &priv, &priv_len) != 0 || priv_len != 64) {
+        mp_raise_ValueError(MP_ERROR_TEXT("private key must be 64 bytes"));
+    }
+    uint8_t pub[32];
+    mcmpy_crypto_ed25519_public(priv, pub);
+    return mp_obj_new_bytes(pub, sizeof(pub));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_crypto_ed25519_public_from_private_obj,
+                                  mpy_crypto_ed25519_public_from_private);
+
+static mp_obj_t mpy_crypto_ed25519_shared_secret_from_private(mp_obj_t priv_obj, mp_obj_t peer_obj) {
+    const uint8_t *priv = NULL, *peer = NULL;
+    size_t priv_len = 0, peer_len = 0;
+    if (get_bytes(priv_obj, &priv, &priv_len) != 0 || priv_len != 64) {
+        mp_raise_ValueError(MP_ERROR_TEXT("private key must be 64 bytes"));
+    }
+    if (get_bytes(peer_obj, &peer, &peer_len) != 0 || peer_len != 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("peer pubkey must be 32 bytes"));
+    }
+    uint8_t out[32];
+    mcmpy_crypto_ed25519_shared_secret(priv, peer, out);
+    return mp_obj_new_bytes(out, sizeof(out));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_ed25519_shared_secret_from_private_obj,
+                                  mpy_crypto_ed25519_shared_secret_from_private);
+
 static mp_obj_t mpy_crypto_ed25519_sign(mp_obj_t seed_obj, mp_obj_t msg_obj) {
     const uint8_t *seed = NULL, *msg = NULL;
     size_t seed_len = 0, len = 0;
@@ -1390,6 +1456,8 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_set_forward_gate), MP_ROM_PTR(&mpy_set_forward_gate_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_forwarding), MP_ROM_PTR(&mpy_set_forwarding_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_identity_seed), MP_ROM_PTR(&mpy_set_identity_seed_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_identity_private), MP_ROM_PTR(&mpy_set_identity_private_obj) },
+    { MP_ROM_QSTR(MP_QSTR_export_private_key), MP_ROM_PTR(&mpy_export_private_key_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_event_mask), MP_ROM_PTR(&mpy_set_event_mask_obj) },
     { MP_ROM_QSTR(MP_QSTR_inject_rx), MP_ROM_PTR(&mpy_inject_rx_obj) },
     { MP_ROM_QSTR(MP_QSTR_tick), MP_ROM_PTR(&mpy_tick_obj) },
@@ -1403,6 +1471,7 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_contact_find), MP_ROM_PTR(&mpy_contact_find_obj) },
     { MP_ROM_QSTR(MP_QSTR_contact_remove), MP_ROM_PTR(&mpy_contact_remove_obj) },
     { MP_ROM_QSTR(MP_QSTR_contact_set_meta), MP_ROM_PTR(&mpy_contact_set_meta_obj) },
+    { MP_ROM_QSTR(MP_QSTR_contact_set_sync_since), MP_ROM_PTR(&mpy_contact_set_sync_since_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel_add), MP_ROM_PTR(&mpy_channel_add_obj) },
     { MP_ROM_QSTR(MP_QSTR_channels), MP_ROM_PTR(&mpy_channels_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel_find), MP_ROM_PTR(&mpy_channel_find_obj) },
@@ -1445,6 +1514,8 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_crypto_hmac_sha256), MP_ROM_PTR(&mpy_crypto_hmac_sha256_obj) },
     { MP_ROM_QSTR(MP_QSTR_crypto_verify), MP_ROM_PTR(&mpy_crypto_verify_obj) },
     { MP_ROM_QSTR(MP_QSTR_crypto_ed25519_public), MP_ROM_PTR(&mpy_crypto_ed25519_public_obj) },
+    { MP_ROM_QSTR(MP_QSTR_crypto_ed25519_public_from_private), MP_ROM_PTR(&mpy_crypto_ed25519_public_from_private_obj) },
+    { MP_ROM_QSTR(MP_QSTR_crypto_ed25519_shared_secret_from_private), MP_ROM_PTR(&mpy_crypto_ed25519_shared_secret_from_private_obj) },
     { MP_ROM_QSTR(MP_QSTR_crypto_ed25519_sign), MP_ROM_PTR(&mpy_crypto_ed25519_sign_obj) },
     { MP_ROM_QSTR(MP_QSTR_crypto_ed25519_shared_secret), MP_ROM_PTR(&mpy_crypto_ed25519_shared_secret_obj) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_RX), MP_ROM_INT(MCMPY_EVENT_RX) },

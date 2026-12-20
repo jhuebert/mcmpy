@@ -456,11 +456,13 @@ class CompanionMessagingTests(unittest.IsolatedAsyncioTestCase):
         session = MeshCoreCompanionSession(b, server_t, admin=True)
         task = asyncio.create_task(session.run())
         try:
-            await client_t.write(frame(bytes((CMD_APP_START, 3))))
+            await client_t.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
             self.assertEqual((await read_frame(client_t))[0], 5)  # SELF_INFO
-            # Alice sends a message -> bob pushes MSG_WAITING.
+            # Alice sends a message -> bob pushes LOG_RX_DATA then MSG_WAITING.
             a.send_message(a.contact_find(b.pubkey), "wake up", timestamp=99)
             sim.run_for(1000, step_ms=10)
+            push = await read_frame(client_t)
+            self.assertEqual(push[0], 0x88)
             push = await read_frame(client_t)
             self.assertEqual(push[0], PUSH_CODE_MSG_WAITING)
             # Alice's ACK push arrives on a separate session for alice.
@@ -472,15 +474,14 @@ class CompanionMessagingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(f[8], 0)
             self.assertEqual(struct.unpack_from("<I", f, 9)[0], 99)
             self.assertEqual(f[13:], b"wake up")
-            # Alice sends an advert -> Bob gets short 0x80 push then 0x8A full frame.
+            # Existing contact advert -> LOG_RX_DATA then 0x80 pubkey push.
             a.send_advert(timestamp=123)
             sim.run_for(1000, step_ms=10)
             p1 = await read_frame(client_t)
-            self.assertEqual(p1[0], 0x80)
+            self.assertEqual(p1[0], 0x88)
             p2 = await read_frame(client_t)
-            self.assertEqual(p2[0], PUSH_CODE_NEW_ADVERT)
+            self.assertEqual(p2[0], 0x80)
             self.assertEqual(p2[1:33], a.pubkey)
-            self.assertEqual(p2[100:132].rstrip(b"\x00"), b"alice")
         finally:
             client_t.close()
             try:
@@ -500,17 +501,19 @@ class CompanionMessagingTests(unittest.IsolatedAsyncioTestCase):
         session = MeshCoreCompanionSession(a, server_t, admin=True)
         task = asyncio.create_task(session.run())
         try:
-            await client_t.write(frame(bytes((CMD_APP_START, 3))))
+            await client_t.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
             await read_frame(client_t)
             res = a.send_message(a.contact_find(b.pubkey), "push me", timestamp=5)
             sim.run_for(1000, step_ms=10)
             # Expect PATH_UPDATED (path learned) then SEND_CONFIRMED (ACK).
             got = []
-            for _ in range(3):
+            for _ in range(10):
                 try:
-                    got.append(await asyncio.wait_for(read_frame(client_t), timeout=0.3))
+                    f = await asyncio.wait_for(read_frame(client_t), timeout=0.3)
                 except Exception:
                     break
+                if f and f[0] != 0x88:
+                    got.append(f)
             codes = [g[0] for g in got]
             self.assertIn(PUSH_CODE_PATH_UPDATED, codes)
             self.assertIn(PUSH_CODE_SEND_CONFIRMED, codes)

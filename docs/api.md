@@ -128,8 +128,12 @@ values, with no wrapper or metadata header:
 **Fixed node configs** — `mesh.RepeaterConfig("name", path=None)` and
 `mesh.CompanionConfig("name", path=None)` have closed core schemas
 (`version`, `name`, `private_key`, `public_key`, `latitude`, `longitude`,
-`multi_acks`, `state`). Users may only choose name/path; extra field kwargs
-raise `TypeError`.
+`multi_acks`, radio/companion/repeater settings such as `repeat`,
+`path_hash_mode`, `autoadd_config`, `autoadd_max_hops`,
+`manual_add_contacts`, `telemetry_modes`, `advert_loc_policy`, `ble_pin`,
+tuning/flood settings, `guest_password`, `read_only_password`,
+`allow_read_only`, `owner_info`, `default_scope_*`, and `state`). Users may
+only choose name/path; extra field kwargs raise `TypeError`.
 `Repeater` requires a `RepeaterConfig`; `Companion` requires `CompanionConfig`.
 Core node implementations own writes to those fields; user code uses node
 methods. User-specific settings always use separate generic `Config` objects.
@@ -168,12 +172,14 @@ bot = mesh.Companion(mesh.CompanionConfig("bot_config"))  # headless defaults
 
 Common methods on `BaseNode`:
 
-- Identity: `name()` getter / `name("hilltop")` setter; `private_key(seed)`
-  setter only (32-byte seed or 64-byte MeshCore private key, first 32 used);
+- Identity: `name()` getter / `name("hilltop")` setter; `private_key(key)`
+  setter only (32-byte seed or 64-byte MeshCore Ed25519 private key);
   `pubkey` read-only bytes property; `position()` getter returning
   `(lat, lon)` degrees / `position(lat, lon)` setter;
   `set_position_microdegrees(lat, lon)`; `admin_password(pw)` setter only
-  (stores a salted verifier; `None` clears).
+  (stores a salted verifier; `None` clears); `guest_password(pw)`,
+  `read_only_password(pw)`, `owner_info(text)`, `allow_read_only(bool)`
+  getters/setters for repeater/server access control.
 - Regions: `add_region(name, psk=None)` (canonicalises `#`; derived key
   `sha256(name)[:16]`, sets default flood scope, registers region channel and
   region metadata for `pkt.region`), `remove_region(name)`, `regions` list of
@@ -192,7 +198,8 @@ Common methods on `BaseNode`:
   signed_prefix=None)`, `send_dm(contact, text, **kwargs)` (alias for a
   contact DM to a specific Contact/name/pubkey), `send_channel_data`,
   `send_advert`, `send_request`, `await request`, `send_response`,
-  `send_login(peer, password, sync_since=0)`, `reply`, `send_raw`, `send`.
+  `send_login(peer, password, sync_since=None)` (defaults to the contact's
+  stored room sync timestamp), `reply`, `send_raw`, `send`.
   `send_message`/`send_dm` return a `SendResult` with the expected `ack` and
   track DM ACKs; matched ACKs emit `ack` events and companion
   `PUSH_CODE_SEND_CONFIRMED`. `signed_prefix` overrides the 4-byte author
@@ -203,12 +210,15 @@ Common methods on `BaseNode`:
   `TXT_TYPE_PLAIN/CLI_DATA/SIGNED_PLAIN/CLI_COMMAND`,
   `REQ_TYPE_GET_STATUS/KEEP_ALIVE/GET_TELEMETRY_DATA/GET_OWNER_INFO`,
   `RESP_SERVER_LOGIN_OK`.
-- DM ACK configuration: `node.multi_acks()` gets/sets the persisted
-  `multi_acks` config boolean (also reflected in companion SELF_INFO and
-  settable via `CMD_SET_OTHER_PARAMS`). When enabled, a direct-routed DM ACK
-  sends a MeshCore multipart ACK (`PAYLOAD_TYPE_MULTIPART` with
-  `(1<<4)|PAYLOAD_TYPE_ACK` and the ACK bytes) first and the normal final ACK
-  300 ms later; flood DMs keep a single path-return ACK.
+- Companion/repeater settings: `node.multi_acks(bool)`,
+  `node.repeat(bool)`, `node.path_hash_mode(0..2)`, and
+  `node.advert_loc_policy(0..2)` get/set persisted core fields. `repeat`
+  toggles companion forwarding; `path_hash_mode` selects the flood path hash
+  size (1/2/3 bytes); `advert_loc_policy` controls whether adverts include
+  position. With `multi_acks` enabled, a direct-routed DM ACK sends a MeshCore
+  multipart ACK (`PAYLOAD_TYPE_MULTIPART` with `(1<<4)|PAYLOAD_TYPE_ACK` and
+  the ACK bytes) first and the normal final ACK 300 ms later; flood DMs keep a
+  single path-return ACK.
 - Diagnostics: `stats()` (per-node C kernel counters), `reset_stats()`,
   `errors()`, `now_ms()`, `now_seconds()`, `uptime_seconds()`, `sign(data)` ->
   Ed25519 signature, `telemetry_lpp` property (CayenneLPP bytes appended to
@@ -331,7 +341,10 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   with `.bak` fallback via `mcmpy.storage`). Autosave is default; snapshot state includes
   identity seed/pubkey, name, contacts + learned paths/meta, channels/PSKs,
   KV/regions/admin verifier. Own position is stored in config fields and
-  re-applied on load.
+  re-applied on load. Contact advert blobs for companion export/share are
+  stored in a flat `<name>.adverts.json` sidecar (pubkey hex → raw advert hex)
+  so shared/exported contacts survive reboot; Repeater ACL state uses
+  `<name>.acl.json`.
 - Ephemeral/RAM-only, never written to flash: RX/TX packets, message inbox
   (no fixed count cap by default; optional `Messenger(max_inbox=N)`),
   pending ACK/request futures, dedup/seen caches, companion session/outbox

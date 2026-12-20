@@ -231,6 +231,26 @@ void mcmpy_kernel_set_identity_seed(mcmpy_kernel_t *k, const uint8_t seed[32], c
     copy_str(k->name, sizeof(k->name), name);
 }
 
+int mcmpy_kernel_set_identity_private(mcmpy_kernel_t *k, const uint8_t priv[64], const char *name) {
+    if (!kernel_valid(k) || !priv) {
+        return -1;
+    }
+    memset(k->seed, 0, sizeof(k->seed));
+    memcpy(k->ed_priv, priv, sizeof(k->ed_priv));
+    mcmpy_crypto_ed25519_public(k->ed_priv, k->pubkey);
+    k->has_priv = 1;
+    copy_str(k->name, sizeof(k->name), name);
+    return 0;
+}
+
+int mcmpy_kernel_export_private_key(mcmpy_kernel_t *k, uint8_t out[64]) {
+    if (!kernel_valid(k) || !out || !k->has_priv) {
+        return -1;
+    }
+    memcpy(out, k->ed_priv, sizeof(k->ed_priv));
+    return 0;
+}
+
 void mcmpy_kernel_get_pubkey(mcmpy_kernel_t *k, uint8_t out[MCMPY_PUBKEY_SIZE]) {
     if (!kernel_valid(k) || !out) {
         return;
@@ -605,6 +625,11 @@ int mcmpy_kernel_send_packet(mcmpy_kernel_t *k, uint32_t now_ms, uint8_t route, 
         }
         pkt.path_len = (uint8_t)(((path_hash_size - 1) << 6) | count);
         memcpy(pkt.path, path, path_bytes);
+    } else if (route == MCMPY_ROUTE_FLOOD || route == MCMPY_ROUTE_TRANSPORT_FLOOD) {
+        if (path_hash_size < 1 || path_hash_size > 3) {
+            return -1;
+        }
+        pkt.path_len = (uint8_t)((path_hash_size - 1) << 6);
     }
     uint8_t raw[MCMPY_MAX_FRAME];
     int len = mcmpy_packet_write(&pkt, raw, sizeof(raw));
@@ -710,7 +735,8 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
         return MCMPY_RX_LOCAL;
     }
 
-    if (allow_forward && (route == MCMPY_ROUTE_DIRECT || route == MCMPY_ROUTE_TRANSPORT_DIRECT)) {
+    if (allow_forward && payload_type != MCMPY_PAYLOAD_TRACE &&
+        (route == MCMPY_ROUTE_DIRECT || route == MCMPY_ROUTE_TRANSPORT_DIRECT)) {
         uint8_t hash_size = mcmpy_packet_path_hash_size(&pkt);
         if (mcmpy_packet_consume_path_hash(&pkt, k->pubkey, hash_size)) {
             uint8_t out_raw[MCMPY_MAX_FRAME];
@@ -935,6 +961,20 @@ int mcmpy_kernel_contact_set_meta(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_
     found->lon = lon;
     found->last_advert = last_advert;
     return 0;
+}
+
+int mcmpy_kernel_contact_set_sync_since(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],
+                                        uint32_t sync_since) {
+    if (!kernel_valid(k) || !pubkey) {
+        return -1;
+    }
+    for (int i = 0; i < k->contact_count; i++) {
+        if (memcmp(k->contacts[i].pubkey, pubkey, MCMPY_PUBKEY_SIZE) == 0) {
+            k->contacts[i].sync_since = sync_since;
+            return 0;
+        }
+    }
+    return -1;
 }
 
 int mcmpy_kernel_contact_remove(mcmpy_kernel_t *k, const uint8_t *prefix, size_t prefix_len) {
@@ -1193,7 +1233,7 @@ void mcmpy_kernel_reset_stats(mcmpy_kernel_t *k) {
 
 /* State snapshot ----------------------------------------------------------- */
 
-#define MCMPY_SNAP_VERSION 3
+#define MCMPY_SNAP_VERSION 4
 #define MCMPY_SNAP_MAGIC "MCMP"
 
 typedef struct {
@@ -1300,6 +1340,7 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
         if (snap_put(c, magic, 4) != 0 || snap_u8(c, MCMPY_SNAP_VERSION) != 0 ||
             snap_put(c, k->seed, 32) != 0 || snap_u8(c, k->has_priv) != 0 ||
             snap_put(c, k->pubkey, MCMPY_PUBKEY_SIZE) != 0 ||
+            snap_put(c, k->ed_priv, MCMPY_CRYPTO_PRIV_SIZE) != 0 ||
             snap_put(c, k->name, MCMPY_NAME_SIZE) != 0 || snap_u32(c, k->freq_khz) != 0 ||
             snap_u32(c, k->bw_hz) != 0 || snap_u8(c, k->sf) != 0 || snap_u8(c, k->cr) != 0 ||
             snap_u16(c, k->preamble_len) != 0 ||
@@ -1314,7 +1355,7 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
                 snap_u8(c, ct->flags) != 0 || snap_u32(c, ct->last_seen) != 0 ||
                 snap_put(c, ct->out_path, MCMPY_MAX_PATH) != 0 || snap_u8(c, ct->out_path_len) != 0 ||
                 snap_i32(c, ct->lat) != 0 || snap_i32(c, ct->lon) != 0 ||
-                snap_u32(c, ct->last_advert) != 0) {
+                snap_u32(c, ct->last_advert) != 0 || snap_u32(c, ct->sync_since) != 0) {
                 return -1;
             }
         }
@@ -1337,15 +1378,17 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
     }
 
     uint8_t got_magic[4], version;
-    uint8_t seed[32], has_priv, pubkey[MCMPY_PUBKEY_SIZE], name[MCMPY_NAME_SIZE];
-    uint32_t freq = 0, bw = 0, last_seen = 0, last_advert = 0;
+    uint8_t seed[32], has_priv, pubkey[MCMPY_PUBKEY_SIZE], ed_priv[MCMPY_CRYPTO_PRIV_SIZE];
+    uint8_t name[MCMPY_NAME_SIZE];
+    uint32_t freq = 0, bw = 0, last_seen = 0, last_advert = 0, sync_since = 0;
     int32_t lat = 0, lon = 0;
     uint8_t sf = 0, cr = 0, cc = 0, hc = 0, kc = 0;
     uint16_t preamble = 0;
     if (snap_get(c, got_magic, 4) != 0 || memcmp(got_magic, magic, 4) != 0 ||
         snap_get_u8(c, &version) != 0 || version != MCMPY_SNAP_VERSION ||
         snap_get(c, seed, 32) != 0 || snap_get_u8(c, &has_priv) != 0 || has_priv > 1 ||
-        snap_get(c, pubkey, MCMPY_PUBKEY_SIZE) != 0 || snap_get(c, name, MCMPY_NAME_SIZE) != 0 ||
+        snap_get(c, pubkey, MCMPY_PUBKEY_SIZE) != 0 || snap_get(c, ed_priv, sizeof(ed_priv)) != 0 ||
+        snap_get(c, name, MCMPY_NAME_SIZE) != 0 ||
         snap_get_u32(c, &freq) != 0 || snap_get_u32(c, &bw) != 0 || snap_get_u8(c, &sf) != 0 ||
         snap_get_u8(c, &cr) != 0 || snap_get_u16(c, &preamble) != 0 ||
         snap_get_u8(c, &cc) != 0 || snap_get_u8(c, &hc) != 0 || snap_get_u8(c, &kc) != 0) {
@@ -1356,8 +1399,8 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
         return -1;
     }
     if (has_priv) {
-        uint8_t derived_pub[MCMPY_PUBKEY_SIZE], derived_priv[MCMPY_CRYPTO_PRIV_SIZE];
-        mcmpy_crypto_ed25519_keypair(seed, derived_pub, derived_priv);
+        uint8_t derived_pub[MCMPY_PUBKEY_SIZE];
+        mcmpy_crypto_ed25519_public(ed_priv, derived_pub);
         if (memcmp(derived_pub, pubkey, MCMPY_PUBKEY_SIZE) != 0) {
             return -1;
         }
@@ -1370,7 +1413,7 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
             snap_get_u8(c, &f) != 0 || snap_get_u32(c, &last_seen) != 0 ||
             snap_get(c, tmp, MCMPY_MAX_PATH) != 0 || snap_get_u8(c, &out_len) != 0 ||
             !valid_out_path_len(out_len) || snap_get_i32(c, &lat) != 0 || snap_get_i32(c, &lon) != 0 ||
-            snap_get_u32(c, &last_advert) != 0) {
+            snap_get_u32(c, &last_advert) != 0 || snap_get_u32(c, &sync_since) != 0) {
             return -1;
         }
     }
@@ -1400,7 +1443,9 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
     c->pos = 0;
     if (snap_get(c, got_magic, 4) != 0 || snap_get_u8(c, &version) != 0 ||
         snap_get(c, dst->seed, 32) != 0 || snap_get_u8(c, &dst->has_priv) != 0 ||
-        snap_get(c, dst->pubkey, MCMPY_PUBKEY_SIZE) != 0 || snap_get(c, dst->name, MCMPY_NAME_SIZE) != 0 ||
+        snap_get(c, dst->pubkey, MCMPY_PUBKEY_SIZE) != 0 ||
+        snap_get(c, dst->ed_priv, sizeof(dst->ed_priv)) != 0 ||
+        snap_get(c, dst->name, MCMPY_NAME_SIZE) != 0 ||
         snap_get_u32(c, &dst->freq_khz) != 0 || snap_get_u32(c, &dst->bw_hz) != 0 ||
         snap_get_u8(c, &dst->sf) != 0 || snap_get_u8(c, &dst->cr) != 0 ||
         snap_get_u16(c, &dst->preamble_len) != 0 ||
@@ -1409,9 +1454,7 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
         return -1;
     }
     dst->name[MCMPY_NAME_SIZE - 1] = 0;
-    if (dst->has_priv) {
-        mcmpy_crypto_ed25519_keypair(dst->seed, dst->pubkey, dst->ed_priv);
-    } else {
+    if (!dst->has_priv) {
         memset(dst->ed_priv, 0, sizeof(dst->ed_priv));
     }
     if (contact_reserve(dst, dst->contact_count) != 0) {
@@ -1424,7 +1467,7 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
             snap_get_u8(c, &ct->flags) != 0 || snap_get_u32(c, &ct->last_seen) != 0 ||
             snap_get(c, ct->out_path, MCMPY_MAX_PATH) != 0 || snap_get_u8(c, &ct->out_path_len) != 0 ||
             snap_get_i32(c, &ct->lat) != 0 || snap_get_i32(c, &ct->lon) != 0 ||
-            snap_get_u32(c, &ct->last_advert) != 0) {
+            snap_get_u32(c, &ct->last_advert) != 0 || snap_get_u32(c, &ct->sync_since) != 0) {
             return -1;
         }
         ct->name[MCMPY_NAME_SIZE - 1] = 0;

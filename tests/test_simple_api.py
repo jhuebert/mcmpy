@@ -873,7 +873,7 @@ class CompanionServeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("listening", comp.status())
             reader, writer = await asyncio.open_connection("127.0.0.1", port)
             try:
-                writer.write(frame(bytes((1, 3))))  # APP_START v3
+                writer.write(frame(bytes((1, 3)) + b"\x00" * 6))  # APP_START v3
                 await writer.drain()
                 prefix = await asyncio.wait_for(reader.readexactly(1), timeout=2)
                 self.assertEqual(prefix, b">")

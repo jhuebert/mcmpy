@@ -18,6 +18,7 @@ class TemplateTests(unittest.TestCase):
                 source = f.read()
             compile(source, path, "exec")
             self.assertIn("mesh.run()", source)
+            self.assertNotIn("__main__", source)
             if os.path.basename(path) in ("main_repeater.py", "main_companion.py"):
                 self.assertIn("freq_khz=869618", source)
                 self.assertIn("bw_hz=62500", source)

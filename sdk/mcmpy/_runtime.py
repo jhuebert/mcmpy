@@ -130,18 +130,44 @@ class Runtime:
         self._dirty = False
         self.path_hash_mode = 0
         self.autoadd_config = 0
+        self.autoadd_max_hops = 0
         self.manual_add_contacts = 0
         self.telemetry_modes = 0
-        self.advert_loc_policy = 0
+        self.advert_loc_policy = 1
         self.multi_acks = 0
         self.ble_pin = 0
         self.tuning_rx_ms = 0
-        self.tuning_af_ms = 0
+        self.tuning_af_ms = 1000
         self.adv_type = 1
+        self.repeat_en = 0
+        self.guest_password = ""
+        self.read_only_password = ""
+        self.allow_read_only = 0
+        self.owner_info = ""
+        self.flood_max = 64
+        self.flood_max_unscoped = 64
+        self.flood_max_advert = 8
+        self.loop_detect = 1
+        self.airtime_factor = 1.0
+        self.rx_delay_base = 0.0
+        self.tx_delay_factor = 0.5
+        self.direct_tx_delay_factor = 0.2
+        self.int_thresh = 0
+        self.agc_reset_interval = 0
+        self.cad_enabled = 0
+        self.discovery_mod_timestamp = 0
         self.flood_scope_key = b"\x00" * 16
+        self.send_unscoped = False
         self.default_scope_name = ""
         self.default_scope_key = b"\x00" * 16
         self.telemetry_lpp = b""
+        self.neighbors = {}
+        self.advert_paths = {}
+        self._server = None
+        self._save_node_config = None
+        self._save_advert_blobs = None
+        self._identity_changed = None
+        self._priv = None
         if capabilities is None:
             self.capabilities = set(("radio", "config", "commands", "timers"))
         else:
@@ -1079,8 +1105,8 @@ class Runtime:
     async def request(self, peer, request, timeout_ms=8000, delay_ms=0):
         return await self.messaging.request(peer, request, timeout_ms, delay_ms)
 
-    def send_response(self, peer, tag, data=b"", delay_ms=300):
-        return self.messaging.send_response(peer, tag, data, delay_ms)
+    def send_response(self, peer, tag, data=b"", **kwargs):
+        return self.messaging.send_response(peer, tag, data, **kwargs)
 
     def send_login(self, peer, password, **kwargs):
         return self.messaging.send_login(peer, password, **kwargs)
@@ -1100,9 +1126,54 @@ class Runtime:
     def send_raw(self, frame, delay_ms=0, priority=0):
         return self.backend.send_raw(frame, self.now_ms, delay_ms, priority)
 
-    def send(self, payload, route=FLOOD, payload_type=RAW_CUSTOM, path=b"", path_hash_size=1, delay_ms=0):
+    def _transport_code(self, key, payload_type, payload):
+        data = bytes((int(payload_type) & 0xFF,)) + bytes(payload)
+        digest = self.backend.hmac_sha256(bytes(key), data)
+        code = digest[0] | (digest[1] << 8)
+        if code == 0:
+            code = 1
+        elif code == 0xFFFF:
+            code = 0xFFFE
+        return code
+
+    def send(self, payload, route=FLOOD, payload_type=RAW_CUSTOM, path=b"", path_hash_size=None, delay_ms=0, scope_key=None):
+        payload = bytes(payload)
+        path = bytes(path)
+        if route == ROUTE_FLOOD:
+            if path_hash_size is None:
+                hs = int(getattr(self, "path_hash_mode", 0)) + 1
+            else:
+                hs = int(path_hash_size)
+            if hs < 1 or hs > 3:
+                hs = 1
+            key = None
+            if scope_key is not None:
+                sk = bytes(scope_key or b"")
+                if len(sk) >= 16 and any(sk[:16]):
+                    key = sk[:16]
+            elif not getattr(self, "send_unscoped", False):
+                fk = getattr(self, "flood_scope_key", b"") or b""
+                if len(fk) >= 16 and any(fk[:16]):
+                    key = fk[:16]
+                else:
+                    dk = getattr(self, "default_scope_key", b"") or b""
+                    if len(dk) >= 16 and any(dk[:16]):
+                        key = dk[:16]
+            if key is not None:
+                code = self._transport_code(key, payload_type, payload)
+                header = (ROUTE_TRANSPORT_FLOOD & 0x03) | ((int(payload_type) & 0x0F) << 2)
+                raw = (
+                    bytes((header,))
+                    + struct.pack("<HH", code, 0)
+                    + bytes((((hs - 1) << 6) & 0xFF,))
+                    + payload
+                )
+                return self.backend.send_raw(raw, self.now_ms, delay_ms, 1)
+            return self.backend.send_packet(
+                ROUTE_FLOOD, payload_type, payload, b"", hs, self.now_ms, delay_ms
+            )
         return self.backend.send_packet(
-            route, payload_type, payload, path, path_hash_size, self.now_ms, delay_ms
+            route, payload_type, payload, path, path_hash_size or 1, self.now_ms, delay_ms
         )
 
     def reply(self, pkt, payload, payload_type=RAW_CUSTOM, delay_ms=0):
@@ -1137,8 +1208,10 @@ class Runtime:
             self.pubkey = bytes(self.backend.get_pubkey())
             self.name = self.backend.get_name()
             self._seed = None
+            self._priv = None
             self._dirty = False
             self._channel_cache = {}
+            self._channel_psk_cache = None
         return ok
 
     def save(self, path):
@@ -1169,6 +1242,7 @@ class Runtime:
             lat,
             lon,
             last_advert,
+            sync_since,
         ) = t
         if out_path_len == 0xFF:
             out_path = b""
@@ -1177,7 +1251,8 @@ class Runtime:
             count = out_path_len & 0x3F
             out_path = bytes(raw_path[: hash_size * count])
         return Contact(
-            pubkey, name, ctype, flags, last_seen, out_path, out_path_len, lat, lon, last_advert
+            pubkey, name, ctype, flags, last_seen, out_path, out_path_len, lat, lon, last_advert,
+            sync_since,
         )
 
     def contacts(self):
@@ -1199,14 +1274,17 @@ class Runtime:
         latitude=None,
         longitude=None,
         last_advert=None,
+        sync_since=None,
     ):
         rc = self.backend.contact_add(
-            pubkey, name, type, flags, self.now_ms if last_seen is None else last_seen
+            pubkey, name, type, flags,
+            int(self.now_seconds()) if last_seen is None else last_seen,
         )
         if rc >= 0:
             self.mark_dirty()
             if any(
-                v is not None for v in (out_path, out_path_len, latitude, longitude, last_advert)
+                v is not None
+                for v in (out_path, out_path_len, latitude, longitude, last_advert, sync_since)
             ):
                 self.set_contact_meta(
                     pubkey,
@@ -1215,6 +1293,7 @@ class Runtime:
                     latitude=latitude,
                     longitude=longitude,
                     last_advert=last_advert,
+                    sync_since=sync_since,
                 )
         return rc
 
@@ -1226,6 +1305,7 @@ class Runtime:
         latitude=None,
         longitude=None,
         last_advert=None,
+        sync_since=None,
     ):
         current = self.backend.contact_find(pubkey)
         if current is None:
@@ -1247,13 +1327,22 @@ class Runtime:
             cur.longitude if longitude is None else longitude,
             cur.last_advert if last_advert is None else last_advert,
         )
+        if ok and sync_since is not None:
+            ok = self.backend.contact_set_sync_since(pubkey, sync_since)
         if ok:
             self.mark_dirty()
         return ok
 
     def remove_contact(self, prefix):
+        contact = self.contact_find(prefix)
         ok = self.backend.contact_remove(prefix)
         if ok:
+            if contact is not None:
+                try:
+                    self.messaging._advert_blobs.pop(contact.pubkey, None)
+                    self.persist_advert_blobs()
+                except Exception:
+                    pass
             self.mark_dirty()
         return ok
 
@@ -1314,10 +1403,101 @@ class Runtime:
         if not self.backend.set_identity_seed(seed, name):
             return False
         self._seed = seed
+        self._priv = None
         self.name = name
         self.pubkey = bytes(self.backend.get_pubkey())
         self.mark_dirty()
+        if self._identity_changed is not None:
+            try:
+                self._identity_changed()
+            except Exception:
+                pass
         return True
+
+    def set_identity_private_key(self, priv, name=None):
+        priv = bytes(priv)
+        if len(priv) != 64:
+            raise ValueError("private key must be 64 bytes")
+        if name is None:
+            name = self.name
+        if not self.backend.set_identity_private(priv, name):
+            return False
+        self._seed = None
+        self._priv = priv
+        self.name = name
+        self.pubkey = bytes(self.backend.get_pubkey())
+        self.mark_dirty()
+        if self._identity_changed is not None:
+            try:
+                self._identity_changed()
+            except Exception:
+                pass
+        return True
+
+    def export_private_key(self):
+        return self.backend.export_private_key()
+
+    def sync_radio_module(self):
+        try:
+            from . import radio as _radio_mod
+
+            _radio_mod.settings(
+                freq_khz=int(self.freq_khz),
+                bw_hz=int(self.bw_hz),
+                sf=int(self.sf),
+                cr=int(self.cr),
+                tx_power=int(self.tx_power),
+                preamble="auto" if getattr(self, "preamble_auto", True) else int(self.preamble),
+            )
+        except Exception:
+            return
+        # Radio settings are device-global: keep every node's persisted config
+        # in sync so whichever node boots first restores the same parameters.
+        try:
+            from ._device import get_device
+
+            dev = get_device()
+            for node in list(getattr(dev, "nodes", []) or []):
+                try:
+                    node._sync_config(save=True, include_state=True)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def persist_settings(self):
+        cb = getattr(self, "_save_node_config", None)
+        if cb is not None:
+            try:
+                cb()
+                return
+            except Exception:
+                pass
+        self.mark_dirty()
+
+    def persist_advert_blobs(self):
+        cb = getattr(self, "_save_advert_blobs", None)
+        if cb is not None:
+            try:
+                cb()
+            except Exception:
+                pass
+
+    def reboot(self):
+        cb = getattr(self, "_save_node_config", None)
+        if cb is not None:
+            try:
+                cb()
+            except Exception:
+                pass
+        try:
+            import machine
+
+            reset = getattr(machine, "reset", None)
+            if reset is not None:
+                reset()
+        except Exception:
+            pass
 
     def is_dirty(self):
         return bool(self._dirty)

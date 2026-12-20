@@ -23,8 +23,14 @@ channels, contacts, messaging and node-local handlers/gates/commands.
 import hashlib
 import os
 
+try:
+    import json
+except ImportError:  # pragma: no cover - older MicroPython builds
+    import ujson as json
+
 from . import clock as _clock
 from . import radio as _radio
+from . import storage as _storage
 from ._config import CompanionConfig, RepeaterConfig
 from ._device import get_device
 from ._model import Channel, Contact
@@ -55,15 +61,13 @@ def _canonical_region(name):
     return name
 
 
-def _coerce_seed(value):
+def _coerce_key(value):
     if isinstance(value, str):
         raise TypeError("private_key expects bytes")
     if not isinstance(value, (bytes, bytearray, memoryview)):
         raise TypeError("private_key expects bytes")
     value = bytes(value)
-    if len(value) == 64:
-        value = value[:32]
-    if len(value) != 32:
+    if len(value) not in (32, 64):
         raise ValueError("private_key must be a 32-byte seed or 64-byte MeshCore private key")
     return value
 
@@ -92,13 +96,14 @@ class BaseNode:
 
         # Identity/seed: config first, otherwise a generated seed.
         raw_key = config.private_key.get() if "private_key" in config._fields else b""
-        if raw_key:
-            if len(raw_key) == 64:
-                raw_key = raw_key[:32]
-            if len(raw_key) == 32:
-                self._seed = bytes(raw_key)
+        self._priv = None
+        self._seed = None
+        if len(raw_key) == 64:
+            self._priv = bytes(raw_key)
+        elif len(raw_key) == 32:
+            self._seed = bytes(raw_key)
         state = config.state.get() if "state" in config._fields else b""
-        if self._seed is None and not state:
+        if self._seed is None and self._priv is None and not state:
             try:
                 self._seed = bytes(os.urandom(32))
             except Exception:
@@ -109,9 +114,10 @@ class BaseNode:
         name = name or "mcmpy"
         rs = _radio.status()
         seed_for_init = self._seed
-        if seed_for_init is None and state:
-            # restore() replaces identity; Runtime needs some seed to build a kernel
-            seed_for_init = hashlib.sha256(b"mcmpy-restore:" + name.encode()).digest()
+        if seed_for_init is None:
+            seed_for_init = hashlib.sha256(
+                b"mcmpy-restore:" + name.encode() + bytes(self._priv or b"")
+            ).digest()
         self.runtime = Runtime(
             name=name,
             seed=seed_for_init,
@@ -121,6 +127,10 @@ class BaseNode:
             cr=rs["cr"],
             lib_path=lib_path,
         )
+        self.runtime.config_path = getattr(config, "path", None)
+        self.runtime._node = self
+        if self._priv is not None:
+            self.runtime.set_identity_private_key(self._priv, name)
         self.runtime.tx_power = rs["tx_power"]
         self.runtime.preamble = rs["preamble"]
         self.runtime.preamble_auto = rs.get("preamble_auto", True)
@@ -128,29 +138,46 @@ class BaseNode:
             self.runtime.adv_type = int(self._adv_type) & 0x0F
         if "multi_acks" in config._fields:
             self.runtime.multi_acks = 1 if config.multi_acks.get() else 0
+        # Per-role defaults (official firmware) before applying persisted fields.
+        if isinstance(self, Repeater):
+            self.runtime.repeat_en = 1
+            self.runtime.advert_loc_policy = 2
+            self.runtime.direct_tx_delay_factor = 0.3
+        else:
+            self.runtime.repeat_en = 0
+            self.runtime.advert_loc_policy = 0
+            self.runtime.direct_tx_delay_factor = 0.2
+        restored = False
         if state:
             if self.runtime.restore(state):
-                self._seed = self._seed  # keep config seed if present
+                restored = True
+                # Keep config identity references in sync with restored state.
+                if self._seed is not None:
+                    self.runtime._seed = self._seed
+                if self._priv is not None:
+                    self.runtime._priv = self._priv
                 name = config.name.get() or self.runtime.name
                 if name:
                     self.runtime.set_name(name)
             else:
                 # Corrupt/unknown state: start from the config fields.
                 pass
-        # Own position is not part of the kernel snapshot on older builds;
-        # config fields are authoritative for it.
+        # Restore persisted config fields (radio + node settings).
+        self._load_node_settings(restored)
+        self.runtime.set_forwarding(bool(self.runtime.repeat_en))
         if "latitude" in config._fields:
             self.runtime.latitude = int(round(config.latitude.get() * 1000000))
             self.runtime.longitude = int(round(config.longitude.get() * 1000000))
         if self._seed is not None:
             self.runtime._seed = self._seed
-        # Apply device-global radio settings (nodes do not own radio config).
-        self._apply_radio_settings()
         # Restore persisted region metadata (stored in core KV/snapshot).
         self.regions = []
         self._load_regions()
-
         self.runtime._on_dirty = self._mark_runtime_dirty
+        self.runtime._save_node_config = self._save_now
+        self.runtime._save_advert_blobs = self._save_advert_blobs
+        self.runtime._identity_changed = self._identity_changed
+        self._load_advert_blobs()
         # Populate in-memory config fields without writing to flash yet.
         self._sync_config(save=False, include_state=False)
         get_device().add_node(self)
@@ -179,6 +206,198 @@ class BaseNode:
         except Exception:
             pass
 
+    def _advert_blob_path(self):
+        path = getattr(self.config, "path", None)
+        if not path:
+            return None
+        base = path[:-5] if path.endswith(".json") else path
+        return base + ".adverts.json"
+
+    def _load_advert_blobs(self):
+        path = self._advert_blob_path()
+        if not path:
+            return
+        try:
+            if not _storage._exists(path):
+                return
+            raw = _storage.read_file(path)
+            doc = json.loads(raw.decode())
+        except Exception:
+            return
+        if not isinstance(doc, dict):
+            return
+        blobs = self.runtime.messaging._advert_blobs
+        for key, value in doc.items():
+            try:
+                pub = bytes.fromhex(key)
+                blob = bytes.fromhex(value)
+            except Exception:
+                continue
+            if len(pub) == 32 and 99 <= len(blob) <= 184:
+                blobs[pub] = blob
+
+    def _save_advert_blobs(self):
+        path = self._advert_blob_path()
+        if not path:
+            return
+        doc = {}
+        for pub, blob in self.runtime.messaging._advert_blobs.items():
+            if len(pub) == 32 and blob:
+                doc[bytes(pub).hex()] = bytes(blob).hex()
+        try:
+            _storage.atomic_write(path, json.dumps(doc).encode() + b"\n")
+        except Exception:
+            pass
+
+    def _load_node_settings(self, restored):
+        cfg = self.config
+        rt = self.runtime
+        loaded = getattr(cfg, "_loaded_keys", set())
+        # Radio settings are device-global but persisted in the node snapshot KV
+        # so app/CLI changes survive reboot over template defaults.
+        radio_loaded = self._load_radio_settings()
+        if not radio_loaded:
+            self._apply_radio_settings()
+        # Non-radio settings stored as typed node config fields.
+        simple = (
+            ("repeat", "repeat_en", int),
+            ("path_hash_mode", "path_hash_mode", int),
+            ("autoadd_config", "autoadd_config", int),
+            ("autoadd_max_hops", "autoadd_max_hops", int),
+            ("manual_add_contacts", "manual_add_contacts", int),
+            ("telemetry_modes", "telemetry_modes", int),
+            ("advert_loc_policy", "advert_loc_policy", int),
+            ("ble_pin", "ble_pin", int),
+            ("tuning_rx_ms", "tuning_rx_ms", int),
+            ("tuning_af_ms", "tuning_af_ms", int),
+            ("flood_max", "flood_max", int),
+            ("flood_max_unscoped", "flood_max_unscoped", int),
+            ("flood_max_advert", "flood_max_advert", int),
+            ("loop_detect", "loop_detect", int),
+            ("int_thresh", "int_thresh", int),
+            ("agc_reset_interval", "agc_reset_interval", int),
+        )
+        for key, attr, typ in simple:
+            if key in cfg._fields and key in loaded:
+                try:
+                    setattr(rt, attr, typ(cfg._fields[key].get()))
+                except Exception:
+                    pass
+        if "allow_read_only" in cfg._fields and "allow_read_only" in loaded:
+            rt.allow_read_only = 1 if cfg.allow_read_only.get() else 0
+        if "cad_enabled" in cfg._fields and "cad_enabled" in loaded:
+            rt.cad_enabled = 1 if cfg.cad_enabled.get() else 0
+        for key, attr in (
+            ("guest_password", "guest_password"),
+            ("read_only_password", "read_only_password"),
+            ("owner_info", "owner_info"),
+            ("default_scope_name", "default_scope_name"),
+        ):
+            if key in cfg._fields and key in loaded:
+                try:
+                    setattr(rt, attr, cfg._fields[key].get())
+                except Exception:
+                    pass
+        if "default_scope_key" in cfg._fields and "default_scope_key" in loaded:
+            val = cfg.default_scope_key.get()
+            if len(val) == 16:
+                rt.default_scope_key = bytes(val)
+        for key, attr in (
+            ("airtime_factor", "airtime_factor"),
+            ("rx_delay_base", "rx_delay_base"),
+            ("tx_delay_factor", "tx_delay_factor"),
+            ("direct_tx_delay_factor", "direct_tx_delay_factor"),
+        ):
+            if key in cfg._fields and key in loaded:
+                try:
+                    setattr(rt, attr, float(cfg._fields[key].get()))
+                except Exception:
+                    pass
+        if "tuning_rx_ms" in cfg._fields and "tuning_rx_ms" in loaded:
+            rt.rx_delay_base = rt.tuning_rx_ms / 1000.0
+        if "tuning_af_ms" in cfg._fields and "tuning_af_ms" in loaded:
+            rt.airtime_factor = rt.tuning_af_ms / 1000.0
+        if "multi_acks" in cfg._fields and "multi_acks" in loaded:
+            rt.multi_acks = 1 if cfg.multi_acks.get() else 0
+
+    def _radio_kv_int(self, key, default):
+        raw = self.runtime.kv_get(key)
+        if not raw:
+            return default
+        try:
+            return int(bytes(raw))
+        except Exception:
+            return default
+
+    def _load_radio_settings(self):
+        rt = self.runtime
+        if self.runtime.kv_get("sys.freq") is None:
+            return False
+        try:
+            freq = self._radio_kv_int("sys.freq", int(rt.freq_khz))
+            bw = self._radio_kv_int("sys.bw", int(rt.bw_hz))
+            sf = self._radio_kv_int("sys.sf", int(rt.sf))
+            cr = self._radio_kv_int("sys.cr", int(rt.cr))
+            txp = self._radio_kv_int("sys.tx_power", int(rt.tx_power))
+            preamble = self._radio_kv_int("sys.preamble", int(rt.preamble))
+            auto_raw = self.runtime.kv_get("sys.preamble_auto")
+            auto = True if auto_raw is None else bool(int(bytes(auto_raw)))
+        except Exception:
+            return False
+        if not (100000 <= freq <= 2500000 and 7000 <= bw <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
+            return False
+        if not (-9 <= txp <= 29):
+            txp = int(rt.tx_power)
+        if auto:
+            preamble = 32 if sf <= 8 else 16
+        if not (1 <= preamble <= 65535):
+            preamble = 32 if sf <= 8 else 16
+        rt.freq_khz = freq
+        rt.bw_hz = bw
+        rt.sf = sf
+        rt.cr = cr
+        rt.preamble = preamble
+        rt.preamble_auto = auto
+        rt.tx_power = txp
+        try:
+            rt.backend.set_radio_params(freq, bw, sf, cr)
+            rt.backend.set_preamble(preamble)
+            rt.backend.set_tx_power(txp)
+        except Exception:
+            pass
+        # Make the persisted radio parameters the device-global settings too
+        # (overrides template radio.settings defaults).
+        rt.sync_radio_module()
+        return True
+
+    def _save_radio_settings(self):
+        rt = self.runtime
+        try:
+            self.runtime.kv_set("sys.freq", str(int(rt.freq_khz)).encode())
+            self.runtime.kv_set("sys.bw", str(int(rt.bw_hz)).encode())
+            self.runtime.kv_set("sys.sf", str(int(rt.sf)).encode())
+            self.runtime.kv_set("sys.cr", str(int(rt.cr)).encode())
+            self.runtime.kv_set("sys.preamble", str(int(rt.preamble)).encode())
+            self.runtime.kv_set("sys.preamble_auto", b"1" if rt.preamble_auto else b"0")
+            self.runtime.kv_set("sys.tx_power", str(int(rt.tx_power)).encode())
+        except Exception:
+            pass
+
+    def _save_now(self):
+        try:
+            self.runtime.discovery_mod_timestamp = int(self.runtime.now_seconds()) & 0xFFFFFFFF
+        except Exception:
+            pass
+        self._sync_config(save=True, include_state=True)
+
+    def _identity_changed(self):
+        try:
+            self._priv = getattr(self.runtime, "_priv", None)
+            self._seed = getattr(self.runtime, "_seed", None)
+            self._sync_config(save=False, include_state=True)
+        except Exception:
+            pass
+
     def _set_cfg(self, key, value):
         if key not in self.config._fields:
             return
@@ -193,7 +412,9 @@ class BaseNode:
         rt = self.runtime
         self._set_cfg("version", 1)
         self._set_cfg("name", rt.name)
-        if self._seed is not None:
+        if self._priv is not None:
+            self._set_cfg("private_key", bytes(self._priv))
+        elif self._seed is not None:
             self._set_cfg("private_key", bytes(self._seed))
         elif cfg.private_key.get():
             # Restored state with a configured key: keep field intact.
@@ -202,6 +423,42 @@ class BaseNode:
         self._set_cfg("latitude", round(rt.latitude / 1000000.0, 6))
         self._set_cfg("longitude", round(rt.longitude / 1000000.0, 6))
         self._set_cfg("multi_acks", bool(rt.multi_acks))
+        self._set_cfg("repeat", bool(rt.repeat_en))
+        self._set_cfg("path_hash_mode", int(rt.path_hash_mode) & 0xFF)
+        self._set_cfg("autoadd_config", int(rt.autoadd_config) & 0xFF)
+        self._set_cfg("autoadd_max_hops", int(rt.autoadd_max_hops) & 0xFF)
+        self._set_cfg("manual_add_contacts", int(rt.manual_add_contacts) & 0xFF)
+        self._set_cfg("telemetry_modes", int(rt.telemetry_modes) & 0xFF)
+        self._set_cfg("advert_loc_policy", int(rt.advert_loc_policy) & 0xFF)
+        self._set_cfg("ble_pin", int(rt.ble_pin) & 0xFFFFFFFF)
+        self._set_cfg(
+            "tuning_rx_ms",
+            int(round(float(getattr(rt, "rx_delay_base", 0.0)) * 1000)) & 0xFFFFFFFF,
+        )
+        self._set_cfg(
+            "tuning_af_ms",
+            int(round(float(getattr(rt, "airtime_factor", 1.0)) * 1000)) & 0xFFFFFFFF,
+        )
+        self._set_cfg("default_scope_name", str(getattr(rt, "default_scope_name", "") or ""))
+        key = bytes(getattr(rt, "default_scope_key", b"") or b"")
+        if len(key) == 16:
+            self._set_cfg("default_scope_key", key)
+        self._set_cfg("guest_password", str(getattr(rt, "guest_password", "") or ""))
+        self._set_cfg("read_only_password", str(getattr(rt, "read_only_password", "") or ""))
+        self._set_cfg("allow_read_only", bool(getattr(rt, "allow_read_only", 0)))
+        self._set_cfg("owner_info", str(getattr(rt, "owner_info", "") or ""))
+        self._set_cfg("flood_max", int(getattr(rt, "flood_max", 64)) & 0xFF)
+        self._set_cfg("flood_max_unscoped", int(getattr(rt, "flood_max_unscoped", 64)) & 0xFF)
+        self._set_cfg("flood_max_advert", int(getattr(rt, "flood_max_advert", 8)) & 0xFF)
+        self._set_cfg("loop_detect", int(getattr(rt, "loop_detect", 1)) & 0xFF)
+        self._set_cfg("airtime_factor", float(getattr(rt, "airtime_factor", 1.0)))
+        self._set_cfg("rx_delay_base", float(getattr(rt, "rx_delay_base", 0.0)))
+        self._set_cfg("tx_delay_factor", float(getattr(rt, "tx_delay_factor", 0.5)))
+        self._set_cfg("direct_tx_delay_factor", float(getattr(rt, "direct_tx_delay_factor", 0.2)))
+        self._set_cfg("int_thresh", int(getattr(rt, "int_thresh", 0)) & 0xFF)
+        self._set_cfg("agc_reset_interval", int(getattr(rt, "agc_reset_interval", 0)) & 0xFFFF)
+        self._set_cfg("cad_enabled", bool(getattr(rt, "cad_enabled", 0)))
+        self._save_radio_settings()
         if include_state:
             try:
                 state = rt.snapshot()
@@ -245,9 +502,15 @@ class BaseNode:
         return self
 
     def private_key(self, value):
-        seed = _coerce_seed(value)
-        self.runtime.set_identity_seed(seed, self.runtime.name)
-        self._seed = seed
+        key = _coerce_key(value)
+        if len(key) == 64:
+            self.runtime.set_identity_private_key(key, self.runtime.name)
+            self._priv = key
+            self._seed = None
+        else:
+            self.runtime.set_identity_seed(key, self.runtime.name)
+            self._seed = key
+            self._priv = None
         self._sync_config()
         return self
 
@@ -272,9 +535,13 @@ class BaseNode:
         self._sync_config()
         return self
 
+    _default_admin_password = None
+
     def admin_password(self, password):
         if password is None:
-            self.runtime.kv_del("sys.admin")
+            # Explicitly cleared (distinct from never configured, which uses
+            # the role default for Repeaters, matching MeshCore firmware).
+            self.runtime.kv_set("sys.admin", b"")
         elif isinstance(password, str) and password:
             verifier = hashlib.sha256(b"mcmpy-admin:" + password.encode()).digest()
             self.runtime.kv_set("sys.admin", verifier)
@@ -284,11 +551,86 @@ class BaseNode:
         return self
 
     def check_admin_password(self, password):
+        if not isinstance(password, str):
+            return False
         stored = self.runtime.kv_get("sys.admin")
-        if stored is None or not isinstance(password, str):
+        if stored is None:
+            if self._default_admin_password is None:
+                return False
+            stored = hashlib.sha256(
+                b"mcmpy-admin:" + self._default_admin_password.encode()
+            ).digest()
+        elif not stored:
             return False
         verifier = hashlib.sha256(b"mcmpy-admin:" + password.encode()).digest()
         return verifier == stored
+
+    def guest_password(self, password=_UNSET):
+        if password is _UNSET:
+            return self.runtime.guest_password
+        if password is None:
+            password = ""
+        if not isinstance(password, str) or len(password) > 15:
+            raise ValueError("guest password must be a string up to 15 characters")
+        self.runtime.guest_password = password
+        self._sync_config()
+        return self
+
+    def read_only_password(self, password=_UNSET):
+        if password is _UNSET:
+            return self.runtime.read_only_password
+        if password is None:
+            password = ""
+        if not isinstance(password, str) or len(password) > 15:
+            raise ValueError("read-only password must be a string up to 15 characters")
+        self.runtime.read_only_password = password
+        self._sync_config()
+        return self
+
+    def owner_info(self, text=_UNSET):
+        if text is _UNSET:
+            return self.runtime.owner_info
+        if text is None:
+            text = ""
+        if not isinstance(text, str) or len(text) > 120:
+            raise ValueError("owner info must be a string up to 120 characters")
+        self.runtime.owner_info = text
+        self._sync_config()
+        return self
+
+    def allow_read_only(self, enabled=_UNSET):
+        if enabled is _UNSET:
+            return bool(self.runtime.allow_read_only)
+        self.runtime.allow_read_only = 1 if enabled else 0
+        self._sync_config()
+        return self
+
+    def repeat(self, enabled=_UNSET):
+        if enabled is _UNSET:
+            return bool(self.runtime.repeat_en)
+        self.runtime.repeat_en = 1 if enabled else 0
+        self.runtime.set_forwarding(bool(self.runtime.repeat_en))
+        self._sync_config()
+        return self
+
+    def path_hash_mode(self, mode=_UNSET):
+        if mode is _UNSET:
+            return int(self.runtime.path_hash_mode)
+        if isinstance(mode, bool) or not isinstance(mode, int) or mode not in (0, 1, 2):
+            raise ValueError("path hash mode must be 0, 1 or 2")
+        self.runtime.path_hash_mode = mode
+        self._sync_config()
+        return self
+
+    def advert_loc_policy(self, policy=_UNSET):
+        """Get/set advert location policy (0=none, 1=share, 2=prefs)."""
+        if policy is _UNSET:
+            return int(getattr(self.runtime, "advert_loc_policy", 0))
+        if isinstance(policy, bool) or not isinstance(policy, int) or policy not in (0, 1, 2):
+            raise ValueError("advert location policy must be 0, 1 or 2")
+        self.runtime.advert_loc_policy = policy
+        self._sync_config()
+        return self
 
     def multi_acks(self, enabled=_UNSET):
         """Get/set whether direct messages trigger two ACKs (MeshCore multi_ack).
@@ -423,6 +765,7 @@ class BaseNode:
         ok = self.runtime.remove_contact(prefix)
         if ok:
             self._sync_config()
+            self._save_advert_blobs()
         return ok
 
     def _contact_prefix(self, ref):
@@ -641,6 +984,7 @@ class Repeater(BaseNode):
 
     _config_type = RepeaterConfig
     _adv_type = 2  # MeshCore ADV_TYPE_REPEATER
+    _default_admin_password = "password"
     DEFAULT_ADVERT_INTERVAL_S = 120
     DEFAULT_FLOOD_ADVERT_INTERVAL_S = 47 * 60 * 60
     _KV_ADVERT_INTERVAL = "sys.advert_interval"
@@ -656,6 +1000,10 @@ class Repeater(BaseNode):
         )
         self._advert_timer_fns = []
         self._sync_advert_timers()
+        from ._server import RepeaterServer
+
+        self.server = RepeaterServer(self)
+        self.runtime._server = self.server
 
     def _load_interval(self, key, default):
         raw = self.runtime.kv_get(key)
@@ -763,11 +1111,15 @@ class Companion(BaseNode):
         self._ble_service = None
         self._ble_task = None
         super().__init__(config, lib_path=lib_path)
-        self.runtime.set_forwarding(False)
+        self.runtime.set_forwarding(bool(self.runtime.repeat_en))
+        if not self.runtime.channels():
+            self.runtime.add_channel(
+                "Public", psk=bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72")
+            )
         if self.port is not None or self.ble:
             self.runtime.on("boot", self._start_companion)
         if self.ble and not self.ble_name:
-            self.ble_name = self.runtime.name
+            self.ble_name = "MeshCore-" + self.runtime.name
 
     async def _start_companion(self):
         from .meshcore_companion import SessionACL, _create_task, create_tls_context
@@ -798,7 +1150,10 @@ class Companion(BaseNode):
         if self.ble:
             from .ble_companion import BleByteTransport, BleCompanionService
 
-            transport = BleByteTransport(name=self.ble_name)
+            transport = BleByteTransport(
+                name=self.ble_name,
+                passkey=int(getattr(self.runtime, "ble_pin", 0) or 0) or 123456,
+            )
             self._ble_service = BleCompanionService(
                 self.runtime,
                 transport,

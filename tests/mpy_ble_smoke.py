@@ -38,8 +38,8 @@ class FakeBLE:
         assert len(data) <= 20
         self.notifications.append(bytes(data))
 
-    def gap_advertise(self, interval, adv_data=None):
-        self.adv.append((interval, adv_data))
+    def gap_advertise(self, interval, adv_data=None, resp_data=None):
+        self.adv.append((interval, adv_data, resp_data))
 
     def gap_disconnect(self, conn):
         self.disconnects.append(conn)
@@ -180,7 +180,7 @@ async def main():
     task = asyncio.create_task(service.run())
     await wait_for(lambda: len(ble.adv) >= 1)
     ble.connect()
-    wire = frame(bytes((1, 3)))
+    wire = frame(bytes((1, 3)) + b"\x00" * 6)
     for b in wire:
         ble.client_write(bytes((b,)))
     await wait_for(lambda: len(ble.outbound()) >= 3 + 5)
@@ -205,7 +205,7 @@ async def main():
     periph = UPERIPHS[0]
     periph.connect(2)
     rx_char, tx_char = periph.services[0].chars
-    wire = frame(bytes((1, 3)))
+    wire = frame(bytes((1, 3)) + b"\x00" * 6)
     # CCCD enable write must be ignored before RX data.
     periph.write_handle(tx_char.cccd_handle, b"\x01\x00")
     for b in wire:

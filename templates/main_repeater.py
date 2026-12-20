@@ -28,5 +28,4 @@ if rcfg.is_empty():
 #   rpt.advert_interval(120)          # 0 disables zero-hop adverts
 #   rpt.flood_advert_interval(47*3600)  # 0 disables flood adverts
 
-if __name__ == "__main__":
-    mesh.run()
+mesh.run()

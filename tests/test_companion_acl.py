@@ -115,7 +115,7 @@ class SessionACLTests(unittest.TestCase):
         self.assertEqual(s.handle_payload(bytes((CMD_GET_CONTACTS,)))[0][0], RESP_CODE_CONTACTS_START)
         self.assertEqual(s.handle_payload(bytes((CMD_GET_CHANNEL, 0)))[0][0], RESP_CODE_CHANNEL_INFO)
         self.assertEqual(s.handle_payload(bytes((CMD_GET_STATS, 2)))[0][0], RESP_CODE_STATS)
-        self.assertEqual(s.handle_payload(bytes((CMD_APP_START, 3)))[0][0], RESP_CODE_SELF_INFO)
+        self.assertEqual(s.handle_payload(bytes((CMD_APP_START, 3)) + b"\x00" * 6)[0][0], RESP_CODE_SELF_INFO)
         self.assertEqual(s.handle_payload(bytes((CMD_DEVICE_QUERY, 3)))[0][0], RESP_CODE_DEVICE_INFO)
         self.assertEqual(s.handle_payload(bytes((10,)))[0][0], RESP_CODE_NO_MORE_MESSAGES)
 
@@ -186,7 +186,7 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(server.rejected, 1)
             self.assertEqual(server.active_count(), 1)
             # Existing client still works.
-            w1.write(frame(bytes((CMD_APP_START, 3))))
+            w1.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
             await w1.drain()
             self.assertEqual((await read_frame(r1))[0], RESP_CODE_SELF_INFO)
             w1.close()
@@ -202,7 +202,7 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
             # Slot is free again.
             r3, w3 = await asyncio.open_connection("127.0.0.1", port)
             try:
-                w3.write(frame(bytes((CMD_APP_START, 3))))
+                w3.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
                 await w3.drain()
                 self.assertEqual((await read_frame(r3))[0], RESP_CODE_SELF_INFO)
             finally:
@@ -228,7 +228,7 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
         r1 = w1 = r2 = w2 = None
         try:
             r1, w1 = await asyncio.open_connection("127.0.0.1", p1)
-            w1.write(frame(bytes((CMD_APP_START, 3))))
+            w1.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
             await w1.drain()
             self.assertEqual((await read_frame(r1))[0], RESP_CODE_SELF_INFO)
             self.assertTrue(rt.has_companion())
@@ -245,7 +245,7 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(s2.active_count(), 0)
 
             # Existing connection unaffected; disconnect frees port 2.
-            w1.write(frame(bytes((CMD_APP_START, 3))))
+            w1.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
             await w1.drain()
             self.assertEqual((await read_frame(r1))[0], RESP_CODE_SELF_INFO)
             w1.close()
@@ -259,7 +259,7 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
 
             w2.close()
             r2, w2 = await asyncio.open_connection("127.0.0.1", p2)
-            w2.write(frame(bytes((CMD_APP_START, 3))))
+            w2.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
             await w2.drain()
             self.assertEqual((await read_frame(r2))[0], RESP_CODE_SELF_INFO)
         finally:
@@ -281,7 +281,7 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
         port = server.sockets[0].getsockname()[1]
         r, w = await asyncio.open_connection("127.0.0.1", port)
         try:
-            w.write(frame(bytes((CMD_APP_START, 3))))
+            w.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
             await w.drain()
             self.assertEqual((await read_frame(r))[0], RESP_CODE_SELF_INFO)
             # Keep active across > timeout with requests every 0.12s.
@@ -345,7 +345,7 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
             try:
                 r, w = await asyncio.open_connection("127.0.0.1", port, ssl=client_ctx)
                 try:
-                    w.write(frame(bytes((CMD_APP_START, 3))))
+                    w.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
                     await w.drain()
                     f = await read_frame(r)
                     self.assertEqual(f[0], RESP_CODE_SELF_INFO)
@@ -361,7 +361,7 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
                     r2, w2 = await asyncio.wait_for(
                         asyncio.open_connection("127.0.0.1", port), timeout=1
                     )
-                    w2.write(frame(bytes((CMD_APP_START, 3))))
+                    w2.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
                     await w2.drain()
                     data = await asyncio.wait_for(r2.read(1), timeout=0.5)
                     self.assertNotEqual(data[:1], b">")
@@ -381,7 +381,7 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
         port = server.sockets[0].getsockname()[1]
         r, w = await asyncio.open_connection("127.0.0.1", port)
         try:
-            w.write(frame(bytes((CMD_APP_START, 3))))
+            w.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
             await w.drain()
             self.assertEqual((await read_frame(r))[0], RESP_CODE_SELF_INFO)
             w.write(frame(bytes((CMD_SET_ADVERT_NAME,)) + b"hacked\x00"))
