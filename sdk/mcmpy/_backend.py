@@ -151,6 +151,10 @@ class CtypesBackend:
         lib.mcmpy_kernel_set_tx_cb.restype = None
         lib.mcmpy_kernel_set_gate_cb.argtypes = [c.c_void_p, self.GATE_CB, c.c_void_p]
         lib.mcmpy_kernel_set_gate_cb.restype = None
+        lib.mcmpy_kernel_set_forward_gate_cb.argtypes = [c.c_void_p, self.GATE_CB, c.c_void_p]
+        lib.mcmpy_kernel_set_forward_gate_cb.restype = None
+        lib.mcmpy_kernel_set_forwarding.argtypes = [c.c_void_p, c.c_uint8]
+        lib.mcmpy_kernel_set_forwarding.restype = None
         lib.mcmpy_kernel_set_event_mask.argtypes = [c.c_void_p, c.c_uint32, c.c_uint8]
         lib.mcmpy_kernel_set_event_mask.restype = None
         lib.mcmpy_kernel_policy_add.argtypes = [c.c_void_p, P(PolicySpec)]
@@ -243,6 +247,7 @@ class CtypesBackend:
             raise MemoryError("mcmpy kernel allocation failed")
         self._tx_ref = None
         self._gate_ref = None
+        self._forward_gate_ref = None
         if seed is not None:
             if len(seed) != 32:
                 raise ValueError("seed must be 32 bytes")
@@ -292,6 +297,34 @@ class CtypesBackend:
 
         self._gate_ref = self.GATE_CB(_trampoline)
         self.lib.mcmpy_kernel_set_gate_cb(self.k, self._gate_ref, None)
+
+    def set_forward_gate_callback(self, cb):
+        if cb is None:
+            self._forward_gate_ref = None
+            self.lib.mcmpy_kernel_set_forward_gate_cb(self.k, self._ctypes.cast(None, self.GATE_CB), None)
+            return
+        ctypes = self._ctypes
+
+        def _trampoline(ctx, frame, length, snr_q4, rssi, route, payload_type, timestamp_ms):
+            try:
+                return int(cb(bytes(ctypes.string_at(frame, length)), snr_q4, rssi, route, payload_type, timestamp_ms))
+            except Exception:
+                return 1
+
+        self._forward_gate_ref = self.GATE_CB(_trampoline)
+        self.lib.mcmpy_kernel_set_forward_gate_cb(self.k, self._forward_gate_ref, None)
+
+    def set_forwarding(self, enabled):
+        self.lib.mcmpy_kernel_set_forwarding(self.k, 1 if enabled else 0)
+
+    def set_identity_seed(self, seed, name):
+        seed = bytes(seed)
+        if len(seed) != 32:
+            return False
+        arr = self._arr(seed)
+        self.lib.mcmpy_kernel_set_identity_seed(self.k, arr, str(name).encode())
+        self.pubkey = self.get_pubkey()
+        return True
 
     def set_event_mask(self, rx_type_mask, tx_enabled):
         self.lib.mcmpy_kernel_set_event_mask(
@@ -650,21 +683,69 @@ class CtypesBackend:
         return self.lib.mcmpy_kernel_load(self.k, arr, len(data)) == 0
 
 
+
+_KERNEL_BOUND = frozenset(
+    (
+        "set_tx_callback", "set_gate", "set_forward_gate", "set_forwarding",
+        "set_identity_seed", "set_event_mask", "policy_add", "policy_clear",
+        "policy_count", "set_battery_mv", "set_time_of_day", "inject_rx", "tick",
+        "pop_event", "send_raw", "send_packet", "timer_add", "timer_cancel",
+        "contact_add", "contacts", "contact_find", "contact_remove",
+        "contact_set_meta", "channels", "channel_find", "channel_add",
+        "channel_remove", "channel_get_at", "channel_set_at", "set_name",
+        "get_name", "set_radio", "kv_set", "kv_get", "kv_del", "kv_list",
+        "stats", "reset_stats", "save_state", "load_state", "pubkey",
+        "can_sign", "sign", "shared_secret",
+    )
+)
+
+
+class _KernelModuleProxy:
+    """Route _mcmpy kernel operations to one of the module's kernel handles."""
+
+    def __init__(self, real, handle):
+        self._real = real
+        self._handle = handle
+        self._cache = {}
+
+    def __getattr__(self, name):
+        cached = self._cache.get(name)
+        if cached is not None:
+            return cached
+        attr = getattr(self._real, name)
+        if name in _KERNEL_BOUND:
+            select = self._real.kernel_select
+            handle = self._handle
+
+            def _bound(*args, **kwargs):
+                select(handle)
+                return attr(*args, **kwargs)
+
+            self._cache[name] = _bound
+            return _bound
+        return attr
+
+
 class MicroPythonBackend:
     """MicroPython backend talking to the compiled _mcmpy C module."""
 
     def __init__(self, seed, name, freq_khz=869618, bw_hz=62500, sf=8, cr=5, pubkey=None):
         import _mcmpy
 
-        self._m = _mcmpy
         if seed is not None:
             if len(seed) != 32:
                 raise ValueError("seed must be 32 bytes")
-            self._m.init_seed(bytes(seed), name, freq_khz, bw_hz, sf, cr)
+            handle = _mcmpy.init_seed(bytes(seed), name, freq_khz, bw_hz, sf, cr)
         else:
             if pubkey is None or len(pubkey) != 32:
                 raise ValueError("seed or 32-byte pubkey required")
-            self._m.init(bytes(pubkey), name, freq_khz, bw_hz, sf, cr)
+            handle = _mcmpy.init(bytes(pubkey), name, freq_khz, bw_hz, sf, cr)
+        if isinstance(handle, int):
+            self._m = _KernelModuleProxy(_mcmpy, handle)
+            self._handle = handle
+        else:
+            self._m = _mcmpy
+            self._handle = 0
         self.pubkey = self._m.pubkey()
 
     def set_tx_callback(self, cb):
@@ -672,6 +753,20 @@ class MicroPythonBackend:
 
     def set_gate_callback(self, cb):
         self._m.set_gate(cb)
+
+    def set_forward_gate_callback(self, cb):
+        self._m.set_forward_gate(cb)
+
+    def set_forwarding(self, enabled):
+        self._m.set_forwarding(1 if enabled else 0)
+
+    def set_identity_seed(self, seed, name):
+        seed = bytes(seed)
+        if len(seed) != 32:
+            return False
+        self._m.set_identity_seed(seed, name)
+        self.pubkey = self._m.pubkey()
+        return True
 
     def set_event_mask(self, rx_type_mask, tx_enabled):
         self._m.set_event_mask(int(rx_type_mask) & 0xFFFF, 1 if tx_enabled else 0)

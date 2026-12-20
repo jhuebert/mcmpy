@@ -1,27 +1,26 @@
-"""mcmpy — MeshCore MicroPython app SDK.
+"""mcmpy — MeshCore MicroPython SDK.
 
-Apps import this module and use decorators and core-owned handles:
+Primary API:
+  * ``radio``, ``clock``, ``battery``: device-global hardware services.
+  * ``Config`` (generic typed schema) plus fixed ``RepeaterConfig`` /
+    ``CompanionConfig``.
+  * ``Repeater`` / ``Companion`` nodes sharing one radio.
+  * Device-level decorators: ``@mesh.boot``, ``@mesh.every``,
+    ``@mesh.after``, ``@mesh.on("rx"|"tx"|"advert")``.
+  * Node-level: ``@node.on("message", ...)``, ``@node.gate("forward")``,
+    ``@node.command(..., role=...)``.
+  * Generic helpers live in ``mcmpy.util``.
 
-    import mcmpy as mesh
-
-    HOME = mesh.Channel("home")
-
-    @mesh.gate("rx", types=mesh.TXT, channel=HOME, budget_ms=2)
-    def filter(pkt):
-        return mesh.DROP if pkt.snr < -12 else mesh.PASS
-
-    @mesh.on("rx", types=mesh.TXT, channel=HOME)
-    async def on_text(pkt):
-        mesh.reply(pkt, b"echo:" + pkt.payload)
-
-    @mesh.every(seconds=60)
-    def heartbeat():
-        ...
+The older ``Runtime`` API and ``with rt:`` module-level decorators remain
+available as the advanced escape hatch.
 """
 
+from . import battery, clock, radio, util
+from . import telemetry
 from ._constants import (
     ACK,
     ACTION_DROP,
+    ACTION_FORWARD,
     ACTION_PASS,
     ADVERT,
     ANON_REQ,
@@ -33,6 +32,7 @@ from ._constants import (
     EVENT_TIMER,
     EVENT_TX,
     FLOOD,
+    FORWARD,
     GRP_DATA,
     GRP_TXT,
     MULTIPART,
@@ -86,40 +86,109 @@ from ._constants import (
     PacketType,
     Route,
 )
-from ._model import Channel, Contact, Packet, build_packet, parse_packet
-from ._config import Bool, Config, Field, Float, Int, Str
+from ._model import Advert, Channel, Contact, Packet, build_packet, parse_packet
+from ._config import (
+    Bool,
+    BoundField,
+    Bytes,
+    CompanionConfig,
+    Config,
+    Field,
+    Float,
+    Int,
+    RepeaterConfig,
+    Str,
+)
+from ._device import get_device, reset_device
 from ._runtime import Runtime, get_runtime, use
-from .node import Bot, Companion, Node, Radio, Repeater, init_radio, region_key
+from .node import (
+    BaseNode,
+    Companion,
+    Repeater,
+    current_radio,
+    init_radio,
+    region_key,
+)
 
 __version__ = VERSION
+
+# Firmware build timestamp (Unix seconds) used e.g. to reject stale adverts.
+BUILD_EPOCH = 1767225600
+
+
+def build_epoch():
+    return BUILD_EPOCH
+
 
 __all__ = [
     "VERSION",
     "API_VERSION",
     "Runtime",
-    "Node",
+    "BaseNode",
     "Repeater",
     "Companion",
-    "Bot",
-    "Radio",
+    "radio",
+    "clock",
+    "battery",
+    "util",
+    "telemetry",
     "init_radio",
+    "current_radio",
     "region_key",
     "use",
+    "get_runtime",
+    "get_device",
     "Channel",
     "Contact",
     "Packet",
+    "Advert",
     "Config",
+    "RepeaterConfig",
+    "CompanionConfig",
     "Str",
     "Int",
     "Bool",
     "Float",
+    "Bytes",
     "Field",
+    "BoundField",
     "PacketType",
     "Route",
     "Action",
     "build_packet",
     "parse_packet",
+    "build_epoch",
+    "BUILD_EPOCH",
 ]
+
+
+# -- target selection: active Runtime vs device manager -------------------
+
+def _device_has_nodes():
+    try:
+        return bool(get_device().nodes)
+    except Exception:
+        return False
+
+
+def _runtime_target_for_global_api():
+    from . import _runtime
+
+    if _runtime._active_var is not None:
+        try:
+            rt = _runtime._active_var.get()
+            if rt is not None and getattr(rt, "_in_context", False):
+                return rt
+        except Exception:
+            pass
+    active = getattr(_runtime, "_active_runtime", None)
+    if active is not None and getattr(active, "_in_context", False):
+        return active
+    if _device_has_nodes():
+        return None  # use device
+    if active is not None:
+        return active
+    return get_runtime()
 
 
 def current_runtime():
@@ -127,54 +196,138 @@ def current_runtime():
     return get_runtime()
 
 
-def on(event, fn=None, types=None, channel=None):
-    return get_runtime().on(event, fn, types, channel)
+# -- module-level decorators ----------------------------------------------
+
+def on(event, fn=None, types=None, channel=None, kind=None, contact=None, verified=None):
+    if fn is None:
+        return lambda f: on(
+            event, f, types=types, channel=channel, kind=kind,
+            contact=contact, verified=verified,
+        )
+    rt = _runtime_target_for_global_api()
+    if rt is None and event in ("rx", "tx", "advert", "boot", "shutdown"):
+        return get_device().on(event, fn, types=types, channel=channel, verified=verified)
+    if rt is None:
+        rt = get_runtime()
+    if kind is None and contact is None and verified is None:
+        return rt.on(event, fn, types, channel)
+
+    def _filtered(obj):
+        if kind is not None and getattr(obj, "kind", None) != kind:
+            return None
+        if contact is not None:
+            if getattr(obj, "contact_name", None) != contact and getattr(obj, "pubkey", None) != contact:
+                return None
+        if verified is not None:
+            flag = getattr(obj, "verified", None)
+            if flag is None and hasattr(obj, "get"):
+                flag = obj.get("verified")
+            if bool(flag) != bool(verified):
+                return None
+        return fn(obj)
+
+    return rt.on(event, _filtered, types, channel)
+
+
+def boot(fn=None):
+    if fn is None:
+        return lambda f: boot(f)
+    rt = _runtime_target_for_global_api()
+    if rt is None:
+        return get_device().boot(fn)
+    return rt.on("boot", fn)
+
+
+def shutdown(fn=None):
+    if fn is None:
+        return lambda f: shutdown(f)
+    rt = _runtime_target_for_global_api()
+    if rt is None:
+        return get_device().shutdown(fn)
+    return rt.on("shutdown", fn)
 
 
 def gate(event="rx", fn=None, types=None, channel=None, budget_ms=2):
+    if callable(event) and fn is None:
+        fn = event
+        event = "rx"
+    if fn is None:
+        return lambda f: gate(event, f, types, channel, budget_ms)
     return get_runtime().gate(event, fn, types, channel, budget_ms)
 
 
 def every(seconds=None, fn=None):
-    return get_runtime().every(seconds, fn)
+    if fn is None:
+        return lambda f: every(seconds, f)
+    rt = _runtime_target_for_global_api()
+    if rt is None:
+        return get_device().every(seconds, fn)
+    return rt.every(seconds, fn)
 
 
 def after(seconds=None, fn=None):
-    return get_runtime().after(seconds, fn)
+    if fn is None:
+        return lambda f: after(seconds, f)
+    rt = _runtime_target_for_global_api()
+    if rt is None:
+        return get_device().after(seconds, fn)
+    return rt.after(seconds, fn)
 
 
-def command(name, fn=None, admin=False):
-    return get_runtime().command(name, fn, admin)
+def command(name, fn=None, admin=False, role=None, roles=None):
+    if fn is None:
+        return lambda f: command(name, f, admin=admin, role=role, roles=roles)
+    return get_runtime().command(name, fn, admin=admin, role=role, roles=roles)
 
+
+# -- lifecycle / module-level runtime compatibility -----------------------
 
 def start(now_ms=None):
-    return get_runtime().start(now_ms)
+    rt = _runtime_target_for_global_api()
+    if rt is None:
+        return get_device().start(now_ms)
+    return rt.start(now_ms)
 
 
 def step(now_ms=None):
-    return get_runtime().step(now_ms)
+    rt = _runtime_target_for_global_api()
+    if rt is None:
+        return get_device().step(now_ms)
+    return rt.step(now_ms)
 
 
 def run(node=None, step_ms=5):
-    """Run a node (``Repeater``/``Companion``/``Bot``), a ``Runtime``, or
-    the default runtime when called as ``run(step_ms)``/``run()``."""
     if isinstance(node, (int, float)) and not isinstance(node, bool):
         step_ms = node
         node = None
     if node is None:
-        return get_runtime().run(step_ms)
-    return node.run(step_ms)
+        rt = _runtime_target_for_global_api()
+        if rt is None:
+            return get_device().run(step_ms)
+        return rt.run(step_ms)
+    if isinstance(node, Runtime):
+        return node.run(step_ms)
+    return get_device().run(step_ms)
 
 
 def run_for(duration_ms, step_ms=5):
+    rt = _runtime_target_for_global_api()
+    if rt is None:
+        return get_device().run_for(duration_ms, step_ms)
     return get_runtime().run_for(duration_ms, step_ms)
 
 
 def run_background(step_ms=5):
+    rt = _runtime_target_for_global_api()
+    if rt is None:
+        return get_device().run_background(step_ms)
     return get_runtime().run_background(step_ms)
 
 
 def stop():
+    rt = _runtime_target_for_global_api()
+    if rt is None:
+        return get_device().stop()
     return get_runtime().stop()
 
 
@@ -182,16 +335,24 @@ def run_with_repl(node=None, step_ms=5):
     if isinstance(node, (int, float)) and not isinstance(node, bool):
         step_ms = node
         node = None
-    if node is None:
+    if node is not None and isinstance(node, Runtime):
         from .repl import run_with_repl as _run_with_repl
 
-        return _run_with_repl(get_runtime(), step_ms)
-    if hasattr(node, "run_with_repl") and hasattr(node, "runtime"):
-        return node.run_with_repl(step_ms)
+        return _run_with_repl(node, step_ms)
+    rt = _runtime_target_for_global_api() if node is None else None
+    if node is not None or rt is None:
+        return get_device().run_with_repl(step_ms)
     from .repl import run_with_repl as _run_with_repl
 
-    return _run_with_repl(node, step_ms)
+    return _run_with_repl(rt, step_ms)
 
+
+def reset():
+    """Reset the device manager (useful for tests and reconfiguration)."""
+    reset_device()
+
+
+# -- legacy runtime helpers (advanced) ------------------------------------
 
 def send(payload, route=FLOOD, payload_type=RAW_CUSTOM, path=b"", path_hash_size=1, delay_ms=0):
     return get_runtime().send(payload, route, payload_type, path, path_hash_size, delay_ms)
@@ -285,12 +446,12 @@ def errors():
     return get_runtime().errors()
 
 
-def run_command(line, admin=False):
-    return get_runtime().run_command(line, admin)
+def run_command(line, admin=False, role=None):
+    return get_runtime().run_command(line, admin=admin, role=role)
 
 
-def cmd(line, admin=False):
-    return get_runtime().run_command(line, admin)
+def cmd(line, admin=False, role=None):
+    return get_runtime().run_command(line, admin=admin, role=role)
 
 
 def set_tx_hook(fn):
@@ -344,48 +505,42 @@ def clear_policies():
 
 
 def set_rx_duty_cycle(rx_ms, sleep_ms):
-    """Configure low-power RX duty cycle (rx_ms > 0, sleep_ms > 0; 0,0 = continuous)."""
     return get_runtime().set_rx_duty_cycle(rx_ms, sleep_ms)
 
 
 def set_position(latitude, longitude):
-    """Set node position in decimal degrees (stored as microdegrees)."""
     rt = get_runtime()
     rt.latitude = int(round(latitude * 1000000))
     rt.longitude = int(round(longitude * 1000000))
     return rt
 
 
-def send_message(peer, text, txt_type=0, attempt=0, timestamp=None, delay_ms=0, track_ack=True, force_flood=False):
-    return get_runtime().send_message(
-        peer, text, txt_type, attempt, timestamp, delay_ms, track_ack, force_flood
-    )
+def send_message(peer, text, **kwargs):
+    return get_runtime().send_message(peer, text, **kwargs)
 
 
-def send_channel_message(channel, text, timestamp=None, sender_name=None, path=None, path_hash_size=1, delay_ms=0):
-    return get_runtime().send_channel_message(
-        channel, text, timestamp, sender_name, path, path_hash_size, delay_ms
-    )
+def send_channel_message(channel, text, **kwargs):
+    return get_runtime().send_channel_message(channel, text, **kwargs)
 
 
-def send_channel_data(channel, data_type, data=b"", path=None, path_hash_size=1, delay_ms=0):
-    return get_runtime().send_channel_data(channel, data_type, data, path, path_hash_size, delay_ms)
+def send_channel_data(channel, data_type, data=b"", **kwargs):
+    return get_runtime().send_channel_data(channel, data_type, data, **kwargs)
 
 
 def send_advert(**kwargs):
     return get_runtime().send_advert(**kwargs)
 
 
-def send_request(peer, request, timeout_ms=8000, delay_ms=0, force_flood=False):
-    return get_runtime().send_request(peer, request, timeout_ms, delay_ms, force_flood)
+def send_request(peer, request, **kwargs):
+    return get_runtime().send_request(peer, request, **kwargs)
 
 
-async def request(peer, request, timeout_ms=8000, delay_ms=0):
-    return await get_runtime().request(peer, request, timeout_ms, delay_ms)
+async def request(peer, request, **kwargs):
+    return await get_runtime().request(peer, request, **kwargs)
 
 
-def send_response(peer, tag, data=b"", delay_ms=300):
-    return get_runtime().send_response(peer, tag, data, delay_ms)
+def send_response(peer, tag, data=b"", **kwargs):
+    return get_runtime().send_response(peer, tag, data, **kwargs)
 
 
 def next_message():

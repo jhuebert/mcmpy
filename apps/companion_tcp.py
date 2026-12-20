@@ -17,7 +17,6 @@ import mcmpy as mesh
 CONFIG = mesh.Config(
     "companion",
     enabled=mesh.Bool(False, help="enable TCP companion listener"),
-    host=mesh.Str("0.0.0.0", help="bind address"),
     port=mesh.Int(5000, min=1, max=65535, help="TCP port"),
     admin=mesh.Bool(False, help="allow admin commands and state snapshot/restore"),
     read_only=mesh.Bool(False, help="deny mutating commands and sends"),
@@ -35,7 +34,7 @@ _tls = False
 @mesh.on("boot")
 async def start_companion():
     global _server, _tls
-    if not CONFIG.enabled:
+    if not CONFIG.enabled.get():
         return
     from mcmpy.meshcore_companion import (
         SessionACL,
@@ -44,25 +43,25 @@ async def start_companion():
     )
 
     acl = SessionACL(
-        admin=CONFIG.admin,
-        read_only=CONFIG.read_only,
-        allow_secrets=CONFIG.allow_secrets,
-        allow_writes=CONFIG.allow_writes,
+        admin=CONFIG.admin.get(),
+        read_only=CONFIG.read_only.get(),
+        allow_secrets=CONFIG.allow_secrets.get(),
+        allow_writes=CONFIG.allow_writes.get(),
     )
     ssl_ctx = None
-    if CONFIG.tls_cert or CONFIG.tls_key:
-        if not (CONFIG.tls_cert and CONFIG.tls_key):
+    if CONFIG.tls_cert.get() or CONFIG.tls_key.get():
+        if not (CONFIG.tls_cert.get() and CONFIG.tls_key.get()):
             raise ValueError("companion TLS requires both tls_cert and tls_key")
-        ssl_ctx = create_tls_context(CONFIG.tls_cert, CONFIG.tls_key)
+        ssl_ctx = create_tls_context(CONFIG.tls_cert.get(), CONFIG.tls_key.get())
         _tls = True
     else:
         _tls = False
     _server = await start_meshcore_tcp_server(
         mesh.current_runtime(),
-        CONFIG.host,
-        CONFIG.port,
-        admin=CONFIG.admin,
-        idle_timeout=CONFIG.idle_timeout_s or None,
+        "0.0.0.0",
+        CONFIG.port.get(),
+        admin=CONFIG.admin.get(),
+        idle_timeout=CONFIG.idle_timeout_s.get() or None,
         acl=acl,
         ssl=ssl_ctx,
     )
@@ -72,12 +71,11 @@ async def start_companion():
 def companion_status(args):
     if _server is None:
         return "stopped"
-    return "listening on %s:%d admin=%s tls=%s read_only=%s clients=%d rejected=%d" % (
-        CONFIG.host,
-        CONFIG.port,
-        CONFIG.admin,
+    return "listening on 0.0.0.0:%d admin=%s tls=%s read_only=%s clients=%d rejected=%d" % (
+        CONFIG.port.get(),
+        CONFIG.admin.get(),
         _tls,
-        CONFIG.read_only,
+        CONFIG.read_only.get(),
         _server.active_count(),
         _server.rejected,
     )

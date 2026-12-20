@@ -1,8 +1,9 @@
 # Example apps
 
-These are ordinary MicroPython modules. On a device, put them in `/apps` and
-import them from `main.py` before calling `mcmpy.run()`. Each one is small
-enough to copy and modify.
+These are ordinary MicroPython modules. The primary way to build a node is
+the node API in [docs/examples.md](../docs/examples.md); the modules here are
+the classic `Supervisor`/active-`Runtime` app style (loaded by
+`mcmpy.supervisor` and using `Config` handles via `.get()`).
 
 | App | Shows | Notes |
 |---|---|---|
@@ -14,20 +15,26 @@ enough to copy and modify.
 | `companion_ble.py` | MeshCore companion binary protocol over BLE (NUS service) | off by default; enable with `set ble.enabled true`; requires `ubluetooth`/connected image; dormant while a TCP companion is connected |
 | `webrepl.py` | stock MicroPython WebREPL (ESP32 connected image) | off by default; set `webrepl.password` then enable; full Python access over network |
 
-Example `main.py` on a connected ESP32 image:
+Example `main.py` using the node API (see docs/examples.md for the full
+battery/filter/bot/observer/HA/web examples):
 
 ```python
 import mcmpy as mesh
-import apps.filter_demo
-import apps.bot
-import apps.mqtt_bridge
+from mcmpy import radio
 
-mesh.add_channel("home", psk=b"replace-me")
-# Keep the USB REPL interactive by running the runtime in a background thread
-# where _thread exists; otherwise falls back to foreground/maintenance mode.
-from mcmpy.repl import run_with_repl
-run_with_repl()
+radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20)
+cfg = mesh.RepeaterConfig("rpt")
+rpt = mesh.Repeater(cfg)
+if cfg.is_empty():
+    rpt.name("repeater")
+    rpt.add_channel("#test")
+mesh.run_with_repl()
 ```
+
+The classic `apps/*.py` modules can still be loaded through
+`mcmpy.supervisor.Supervisor`, which executes them inside an active
+`Runtime` context so module-level `@mesh.*` decorators/configs attach to that
+runtime.
 
 Configuration is exposed automatically over the CLI/companion command bridge:
 

@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import struct
 import sys
 import time
 
@@ -20,8 +21,10 @@ except ImportError:  # MicroPython: single active runtime is enough
 from ._backend import make_backend
 from ._constants import (
     ACTION_DROP,
+    ACTION_FORWARD,
     ACTION_PASS,
     DROP,
+    FORWARD,
     EVENT_RX,
     EVENT_TIMER,
     EVENT_TX,
@@ -41,7 +44,7 @@ from ._constants import (
     STAT_NAMES,
 )
 from ._model import Channel, Contact, Packet
-from .messaging import Messenger
+from .messaging import Messenger, TXT_TYPE_PLAIN, _channel_secret32
 from . import storage as _storage
 
 _NOARG = object()
@@ -174,6 +177,11 @@ class Runtime:
         self.started = False
         self._handlers = []  # (event, fn, types, channel)
         self._gates = []  # [fn, types, channel, budget_ms, enabled, errors]
+        self._forward_gates = []  # same shape, runs before relaying
+        self._regions = {}  # region name -> 16-byte key (used for Packet.region)
+        self._channel_psk_cache = None
+        self._on_dirty = None
+        self._forwarding_enabled = True
         self._timer_specs = []  # (fn, seconds, periodic)
         self._timers = {}  # backend timer id -> (fn, periodic)
         self._commands = {}  # name -> (fn, admin)
@@ -192,18 +200,30 @@ class Runtime:
 
     def __enter__(self):
         global _active_runtime
-        self._prev_active = _active_runtime
-        if _active_var is not None:
-            self._active_token = _active_var.set(self)
+        stack = getattr(self, "_ctx_stack", None)
+        if stack is None:
+            stack = []
+            self._ctx_stack = stack
+        prev_global = _active_runtime
+        token = _active_var.set(self) if _active_var is not None else None
+        stack.append((prev_global, token))
         _active_runtime = self
+        self._in_context = True
         return self
 
     def __exit__(self, exc_type, exc, tb):
         global _active_runtime
-        if _active_var is not None and getattr(self, "_active_token", None) is not None:
-            _active_var.reset(self._active_token)
-            self._active_token = None
-        _active_runtime = getattr(self, "_prev_active", None)
+        stack = getattr(self, "_ctx_stack", None)
+        if not stack:
+            return False
+        prev_global, token = stack.pop()
+        if _active_var is not None and token is not None:
+            try:
+                _active_var.reset(token)
+            except Exception:
+                pass
+        _active_runtime = prev_global
+        self._in_context = bool(stack)
         return False
 
     # -- registration -----------------------------------------------------
@@ -279,7 +299,10 @@ class Runtime:
     def on(self, event, fn=None, types=None, channel=None):
         if fn is None:
             return lambda f: self.on(event, f, types, channel)
-        if event not in ("rx", "tx", "boot", "message", "advert", "ack", "path", "request", "response"):
+        if event not in (
+            "rx", "tx", "boot", "shutdown", "message", "advert", "ack", "path",
+            "request", "response", "control", "trace",
+        ):
             raise ValueError("unknown event %r" % (event,))
         entry = (event, fn, self._types(types), channel)
         self._handlers.append(entry)
@@ -311,10 +334,13 @@ class Runtime:
             event = "rx"
         if fn is None:
             return lambda f: self.gate(event, f, types, channel, budget_ms)
-        if event != "rx":
-            raise ValueError("gates only support the 'rx' event")
+        if event not in ("rx", "forward"):
+            raise ValueError("gates only support the 'rx' and 'forward' events")
         entry = [fn, self._types(types), channel, budget_ms, True, 0]
-        self._gates.append(entry)
+        if event == "rx":
+            self._gates.append(entry)
+        else:
+            self._forward_gates.append(entry)
         self._track("gate", entry)
         if self.started:
             self._sync_gate_callback()
@@ -340,17 +366,54 @@ class Runtime:
             self._register_timer(spec)
         return fn
 
-    def command(self, name, fn=None, admin=False):
+    def command(self, name, fn=None, admin=False, role=None, roles=None):
         if fn is None:
-            return lambda f: self.command(name, f, admin)
-        self._commands[name] = (fn, admin)
+            return lambda f: self.command(name, f, admin=admin, role=role, roles=roles)
+        required = None
+        if roles is not None:
+            required = set(roles) if not isinstance(roles, str) else {roles}
+        elif role is not None:
+            required = {role}
+        elif admin:
+            required = {"admin"}
+        self._commands[name] = (fn, required)
         self._track("command", name)
         return fn
 
     def register_config(self, config):
-        self._configs[config.app] = config
-        self._track("config", config.app)
-        config._attach(self)
+        name = getattr(config, "config_name", None) or getattr(config, "app", "")
+        self._configs[name] = config
+        self._track("config", name)
+        try:
+            object.__setattr__(config, "_runtime", self)
+        except Exception:
+            pass
+        # Load values mirrored in core KV (classic app-config integration).
+        for key, bound in getattr(config, "_fields", {}).items():
+            stored = self.backend.kv_get("%s.%s" % (name, key))
+            if stored is None:
+                continue
+            try:
+                value = bound.definition.parse(stored.decode())
+            except Exception:
+                continue
+            try:
+                object.__setattr__(config, "_persisted", True)
+            except Exception:
+                pass
+            config._values[key] = value
+
+        def _mirror(cfg, key, value):
+            bound = cfg._fields.get(key)
+            if bound is None:
+                return
+            try:
+                text = bound.definition.format(value)
+                self.kv_set("%s.%s" % (cfg.config_name, key), text.encode())
+            except Exception:
+                pass
+
+        config.add_listener(_mirror)
         return config
 
     def _compute_event_mask(self):
@@ -397,6 +460,12 @@ class Runtime:
             self.backend.set_gate_callback(self._gate_dispatch)
         else:
             self.backend.set_gate_callback(None)
+        setter = getattr(self.backend, "set_forward_gate_callback", None)
+        if setter is not None:
+            if self._forward_gates:
+                setter(self._forward_gate_dispatch)
+            else:
+                setter(None)
 
     def start(self, now_ms=None):
         if self.started:
@@ -681,16 +750,107 @@ class Runtime:
             raise
         return handle
 
-    # -- gate callback ----------------------------------------------------
+    # -- packet views / forwarding gates ---------------------------------
 
-    def _gate_dispatch(self, raw, snr_q4, rssi, route, payload_type, timestamp_ms):
-        if not self._gates:
-            return ACTION_PASS
+    def _channel_psks(self):
+        if self._channel_psk_cache is None:
+            cache = {}
+            try:
+                count = len(self.backend.channels())
+            except Exception:
+                count = 0
+            for i in range(count):
+                rec = self.backend.channel_get_at(i)
+                if rec is None:
+                    continue
+                name, _h, psk = rec
+                cache[name] = psk
+            self._channel_psk_cache = cache
+        return self._channel_psk_cache
+
+    def _decrypt_group_fields(self, pkt):
+        if not pkt.is_group or not pkt.is_flood:
+            return None, None, None
+        chash = pkt.channel_hash
+        if chash is None or len(pkt.payload) < 2:
+            return None, None, None
+        enc = pkt.payload[1:]
+        psks = self._channel_psks()
+        # Preserve channel-store order for deterministic key-collision matches.
         try:
-            pkt = Packet(raw, snr_q4, rssi, timestamp_ms)
+            order = [name for name, _h in self.backend.channels() if name]
         except Exception:
-            return ACTION_PASS
-        for g in self._gates:
+            order = list(psks.keys())
+        for name in order:
+            psk = psks.get(name)
+            if psk is None:
+                continue
+            try:
+                found = self.backend.channel_find(name)
+            except Exception:
+                found = None
+            if found is None or found[1] != chash:
+                continue
+            secret = _channel_secret32(psk)
+            dec = self.backend.mac_then_decrypt(secret, enc)
+            if dec is None:
+                continue
+            if pkt.payload_type == 5:  # GRP_TXT
+                if len(dec) < 5:
+                    return name, None, None
+                _ts, flags = struct.unpack_from("<IB", dec, 0)
+                if ((flags >> 2) & 0x3F) != TXT_TYPE_PLAIN:
+                    return name, None, None
+                raw_text = dec[5:]
+                nul = raw_text.find(b"\x00")
+                if nul >= 0:
+                    raw_text = raw_text[:nul]
+                from ._model import split_channel_text
+
+                sender, body = split_channel_text(raw_text.decode("utf-8", "replace"))
+                return name, sender, body
+            return name, None, None
+        return None, None, None
+
+    def _resolve_region(self, pkt):
+        if not self._regions or len(pkt.transport) != 4:
+            return None
+        try:
+            codes = struct.unpack("<HH", pkt.transport)
+        except Exception:
+            return None
+        data = bytes((pkt.payload_type,)) + pkt.payload
+        for name, key in self._regions.items():
+            try:
+                digest = self.backend.hmac_sha256(key, data)
+            except Exception:
+                continue
+            if len(digest) < 2:
+                continue
+            code = digest[0] | (digest[1] << 8)
+            if code == 0:
+                code = 1
+            elif code == 0xFFFF:
+                code = 0xFFFE
+            if code in codes:
+                return name
+        return None
+
+    def _packet_view(self, raw, snr_q4, rssi, timestamp_ms, decrypt=True):
+        base = Packet(raw, snr_q4, rssi, timestamp_ms)
+        channel = sender = text = None
+        if decrypt:
+            channel, sender, text = self._decrypt_group_fields(base)
+        region = self._resolve_region(base)
+        if channel is None and sender is None and text is None and region is None:
+            return base
+        return Packet(
+            raw, snr_q4, rssi, timestamp_ms,
+            channel=channel, sender=sender, text=text, region=region,
+        )
+
+    def _run_gate_list(self, gates, pkt, forward=False):
+        for g in gates:
             if not g[4]:
                 continue
             if not self._match(g[1], g[2], pkt):
@@ -716,7 +876,34 @@ class Runtime:
                 continue
             if res is False or res == DROP:
                 return ACTION_DROP
+            if forward and res == FORWARD:
+                return ACTION_PASS  # terminal allow
         return ACTION_PASS
+
+    def _gate_dispatch(self, raw, snr_q4, rssi, route, payload_type, timestamp_ms):
+        if not self._gates:
+            return ACTION_PASS
+        try:
+            pkt = self._packet_view(raw, snr_q4, rssi, timestamp_ms)
+        except Exception:
+            return ACTION_PASS
+        return self._run_gate_list(self._gates, pkt, forward=False)
+
+    def _forward_gate_dispatch(self, raw, snr_q4, rssi, route, payload_type, timestamp_ms):
+        if not self._forward_gates:
+            return ACTION_PASS
+        try:
+            pkt = self._packet_view(raw, snr_q4, rssi, timestamp_ms)
+        except Exception:
+            return ACTION_PASS
+        return self._run_gate_list(self._forward_gates, pkt, forward=True)
+
+    def set_forwarding(self, enabled):
+        self._forwarding_enabled = bool(enabled)
+        setter = getattr(self.backend, "set_forwarding", None)
+        if setter is not None:
+            setter(self._forwarding_enabled)
+        return self
 
     # -- app API ----------------------------------------------------------
 
@@ -1049,11 +1236,13 @@ class Runtime:
         if rc < 0:
             raise RuntimeError("channel add failed")
         self._channel_cache.pop(name, None)
+        self._channel_psk_cache = None
         self.mark_dirty()
         return Channel(name, hash)
 
     def remove_channel(self, name):
         self._channel_cache.pop(name, None)
+        self._channel_psk_cache = None
         ok = self.backend.channel_remove(name)
         if ok:
             self.mark_dirty()
@@ -1065,12 +1254,33 @@ class Runtime:
     def set_channel_at(self, idx, name, psk):
         rc = self.backend.channel_set_at(idx, name, psk)
         self._channel_cache.pop(name, None)
+        self._channel_psk_cache = None
         if rc:
             self.mark_dirty()
         return rc
 
     def mark_dirty(self):
         self._dirty = True
+        cb = self._on_dirty
+        if cb is not None:
+            try:
+                cb()
+            except Exception:
+                pass
+
+    def set_identity_seed(self, seed, name=None):
+        seed = bytes(seed)
+        if len(seed) != 32:
+            raise ValueError("seed must be 32 bytes")
+        if name is None:
+            name = self.name
+        if not self.backend.set_identity_seed(seed, name):
+            return False
+        self._seed = seed
+        self.name = name
+        self.pubkey = bytes(self.backend.get_pubkey())
+        self.mark_dirty()
+        return True
 
     def is_dirty(self):
         return bool(self._dirty)
@@ -1156,13 +1366,21 @@ class Runtime:
 
     # -- commands / config CLI -------------------------------------------
 
-    def run_command(self, line, admin=False):
+    def run_command(self, line, admin=False, role=None):
         line = (line or "").strip()
         if not line:
             return ""
         parts = line.split(None, 1)
         name = parts[0]
         rest = parts[1] if len(parts) > 1 else ""
+        caller_roles = set()
+        if role is not None:
+            if isinstance(role, (tuple, list, set)):
+                caller_roles.update(role)
+            else:
+                caller_roles.add(role)
+        if admin:
+            caller_roles.add("admin")
 
         if name == "help":
             cmds = ["help", "apps", "get", "set", "stats", "contacts", "channels", "hooks", "errors", "identity", "inbox", "advert"]
@@ -1174,16 +1392,20 @@ class Runtime:
             out = []
             for app in sorted(self._configs):
                 cfg = self._configs[app]
-                for key, kind, default, help_text in cfg.schema():
-                    val = cfg.get(key)
-                    out.append("%s.%s = %s (%s) %s" % (app, key, val, kind, help_text))
+                for key, meta in cfg.schema().items():
+                    bound = cfg._fields[key]
+                    val = bound.definition.format(bound.get())
+                    out.append("%s.%s = %s (%s) %s" % (app, key, val, meta["kind"], meta["help"]))
             return "\n".join(out)
         if name == "get":
             app, _, key = rest.partition(".")
             if not key or app not in self._configs:
                 return "error: usage: get <app>.<key>"
+            cfg = self._configs[app]
+            if key not in cfg._fields:
+                return "error: unknown config key %s" % key
             try:
-                return str(self._configs[app].get(key))
+                return str(cfg._fields[key].get())
             except Exception as exc:
                 return "error: %r" % (exc,)
         if name == "set":
@@ -1191,8 +1413,11 @@ class Runtime:
             app, _, key = target.partition(".")
             if not key or app not in self._configs:
                 return "error: usage: set <app>.<key> <value>"
+            cfg = self._configs[app]
+            if key not in cfg._fields:
+                return "error: unknown config key %s" % key
             try:
-                v = self._configs[app].set(key, value.strip())
+                v = cfg._fields[key]._set_from_cli(value.strip())
                 return "ok %s.%s = %s" % (app, key, v)
             except Exception as exc:
                 return "error: %r" % (exc,)
@@ -1226,9 +1451,12 @@ class Runtime:
                 return "error: %r" % (exc,)
             return "sent advert (%d bytes)" % len(res.payload) if res.success else "error: send failed"
         if name in self._commands:
-            fn, need_admin = self._commands[name]
-            if need_admin and not admin:
-                return "error: admin required"
+            fn, required = self._commands[name]
+            if required and "owner" not in caller_roles:
+                if not (caller_roles & required):
+                    if "admin" in required and "admin" not in caller_roles:
+                        return "error: admin required"
+                    return "error: role required: %s" % ",".join(sorted(required))
             try:
                 with self:
                     res = fn(rest)
@@ -1273,17 +1501,8 @@ class use:
         self._token = None
 
     def __enter__(self):
-        global _active_runtime
-        self._old = _active_runtime
-        _active_runtime = self.runtime
-        if _active_var is not None:
-            self._token = _active_var.set(self.runtime)
+        self.runtime.__enter__()
         return self.runtime
 
     def __exit__(self, exc_type, exc, tb):
-        global _active_runtime
-        _active_runtime = self._old
-        if _active_var is not None and self._token is not None:
-            _active_var.reset(self._token)
-            self._token = None
-        return False
+        return self.runtime.__exit__(exc_type, exc, tb)

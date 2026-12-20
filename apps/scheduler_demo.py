@@ -10,13 +10,13 @@ CONFIG = mesh.Config(
 _ticks = 0
 
 
-@mesh.every(seconds=CONFIG.heartbeat_seconds)
+@mesh.every(seconds=CONFIG.heartbeat_seconds.get())
 def heartbeat():
     global _ticks
     _ticks += 1
-    mesh.send(CONFIG.payload.encode(), payload_type=mesh.RAW_CUSTOM)
+    mesh.send(CONFIG.payload.get().encode(), payload_type=mesh.RAW_CUSTOM)
 
 
 @mesh.command("heartbeat")
 def heartbeat_status(args):
-    return "ticks=%d every=%ds" % (_ticks, CONFIG.heartbeat_seconds)
+    return "ticks=%d every=%ds" % (_ticks, CONFIG.heartbeat_seconds.get())

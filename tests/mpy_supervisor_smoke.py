@@ -28,7 +28,7 @@ with open(app_dir + "/main.py", "w") as f:
         "CONFIG = mesh.Config('helloapp', who=mesh.Str('world'))\n"
         "@mesh.command('hello')\n"
         "def hello(args):\n"
-        "    return 'hello ' + CONFIG.who\n"
+        "    return 'hello ' + CONFIG.who.get()\n"
         "@mesh.on('rx', types=mesh.RAW_CUSTOM)\n"
         "def on_raw(pkt):\n"
         "    mesh.kv_set('hello.seen', pkt.payload)\n"

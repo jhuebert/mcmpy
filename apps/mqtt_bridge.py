@@ -71,10 +71,10 @@ def ha_discovery_payload(node_name, base_topic, discovery_prefix="homeassistant"
 
 @mesh.on("rx", types={mesh.RAW_CUSTOM, mesh.TXT, mesh.GRP_TXT, mesh.GRP_DATA})
 def on_rx(pkt):
-    if not CONFIG.enabled:
+    if not CONFIG.enabled.get():
         return
     _publish(
-        "%s/packet" % CONFIG.topic,
+        "%s/packet" % CONFIG.topic.get(),
         '{"type": %d, "route": %d, "snr": %.2f, "len": %d}'
         % (pkt.payload_type, pkt.route, pkt.snr, len(pkt.payload)),
     )
@@ -86,16 +86,17 @@ def _hex(data):
 
 @mesh.on("message")
 def on_message(msg):
-    if not CONFIG.enabled or not CONFIG.publish_messages:
+    if not CONFIG.enabled.get() or not CONFIG.publish_messages.get():
         return
     _publish(
-        "%s/message" % CONFIG.topic,
+        "%s/message" % CONFIG.topic.get(),
         json.dumps(
             {
                 "kind": msg.kind,
                 "text": msg.text,
+                "raw_text": msg.raw_text,
                 "channel": msg.channel_name,
-                "sender": msg.contact_name,
+                "sender": msg.sender or msg.contact_name,
                 "timestamp": msg.timestamp,
                 "snr": round(msg.snr, 2),
                 "data_type": msg.data_type,
@@ -106,12 +107,12 @@ def on_message(msg):
 
 @mesh.on("advert")
 def on_advert(adv):
-    if not CONFIG.enabled or not CONFIG.publish_adverts:
+    if not CONFIG.enabled.get() or not CONFIG.publish_adverts.get():
         return
     if not adv.get("verified"):
         return
     _publish(
-        "%s/advert" % CONFIG.topic,
+        "%s/advert" % CONFIG.topic.get(),
         json.dumps(
             {
                 "pubkey": _hex(adv.get("pubkey", b"")),
@@ -147,17 +148,17 @@ def ha_discovery_message_payload(node_name, base_topic, discovery_prefix="homeas
 
 @mesh.every(seconds=60)
 def announce_and_publish_stats():
-    if not CONFIG.enabled or _client is None:
+    if not CONFIG.enabled.get() or _client is None:
         return
-    topic, payload = ha_discovery_payload(CONFIG.node_name, CONFIG.topic, CONFIG.discovery_prefix)
+    topic, payload = ha_discovery_payload(CONFIG.node_name.get(), CONFIG.topic.get(), CONFIG.discovery_prefix.get())
     _publish(topic, payload)
     topic, payload = ha_discovery_message_payload(
-        CONFIG.node_name, CONFIG.topic, CONFIG.discovery_prefix
+        CONFIG.node_name.get(), CONFIG.topic.get(), CONFIG.discovery_prefix.get()
     )
     _publish(topic, payload)
     st = mesh.stats()
     _publish(
-        "%s/state" % CONFIG.topic,
+        "%s/state" % CONFIG.topic.get(),
         '{"rx_valid": %d, "rx_forwarded": %d, "rx_dup": %d, "tx_total": %d}'
         % (st["rx_valid"], st["rx_forwarded"], st["rx_dup"], st["tx_total"]),
     )

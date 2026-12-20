@@ -137,7 +137,8 @@ class MessagingTests(unittest.TestCase):
         self.assertEqual(msg.kind, "channel")
         self.assertEqual(msg.channel_name, "home")
         self.assertEqual(msg.timestamp, 1234)
-        self.assertEqual(msg.text, "alice: hello mesh")
+        self.assertEqual(msg.text, "hello mesh")
+        self.assertEqual(msg.sender, "alice")
         self.assertEqual(msg.txt_type, TXT_TYPE_PLAIN)
         # Wrong PSK must not decrypt.
         c = make_node(self.sim, "carol")
@@ -263,7 +264,7 @@ class MessagingTests(unittest.TestCase):
         self.a.send_channel_message("home", "evented", timestamp=10)
         self.a.send_advert(timestamp=11)
         self.sim.run_for(1000, step_ms=10)
-        self.assertIn(("channel", "alice: evented"), seen)
+        self.assertIn(("channel", "evented"), seen)
         self.assertIn(("advert", "alice"), seen)
 
 
@@ -286,7 +287,8 @@ class CompanionMessagingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.handle_payload(payload), [b"\x00"])
         sim.run_for(1000, step_ms=10)
         msg = a.next_message()
-        self.assertEqual(msg.text, "bob: from bob")
+        self.assertEqual(msg.sender, "bob")
+        self.assertEqual(msg.text, "from bob")
         self.assertEqual(msg.timestamp, ts)
 
         # Alice replies via channel; Bob polls SYNC_NEXT_MESSAGE (V3 frame).

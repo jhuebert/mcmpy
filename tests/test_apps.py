@@ -98,7 +98,8 @@ class AppTests(unittest.TestCase):
         topics = [t for t, _ in published]
         self.assertIn("meshcore/events/message", topics)
         msg_payload = [p for t, p in published if t == "meshcore/events/message"][-1]
-        self.assertIn('"text": "alice: hello mqtt"', msg_payload)
+        self.assertIn('"text": "hello mqtt"', msg_payload)
+        self.assertIn('"sender": "alice"', msg_payload)
         self.assertIn('"channel": "home"', msg_payload)
         self.assertIn("meshcore/events/advert", topics)
         adv_payload = [p for t, p in published if t == "meshcore/events/advert"][-1]

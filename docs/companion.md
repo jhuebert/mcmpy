@@ -123,19 +123,23 @@ Commands: `hello`, `ping`, `stats`, `config.schema/get/set`, `command`,
 
 - Runs in the asyncio event loop of the `connected` image
   (`asyncio.start_server` on ESP32-S3 / RP2350-W / ESP32-C6).
-- Listens on a configurable port, disabled by default.
+- Each `Companion` node has one optional TCP port (binds `0.0.0.0`;
+  `port=None` disables TCP) and an optional BLE service (`ble=True`). A bot or
+  sensor with `port=None, ble=False` is headless.
 - Read loop feeds `MeshCoreCompanionSession`; writes are queued (bounded) and
   drained so a slow client cannot stall the event loop or the C kernel.
-- Only **one companion connection exists at a time per node**, across all
-  transports and listeners: one TCP client *or* one BLE central, never both.
-  The runtime owns a single companion slot (`acquire_companion` /
-  `release_companion` / `has_companion`); `MeshCoreCompanionSession.run()`
-  claims it on connect and releases it on disconnect, and the BLE service
-  stays dormant (does not advertise) while another companion holds it.
-  Additional connection attempts are closed immediately. Multiple TCP
-  listeners on different ports can still be started, but they take turns —
-  useful when different ports carry different ACLs.
-- `start_meshcore_tcp_server(..., idle_timeout=None, acl=None, ssl=None)`
+- Only **one companion connection exists at a time per companion node** across
+  its transports: one TCP client *or* one BLE central, never both. The runtime
+  owns the slot (`acquire_companion` / `release_companion` / `has_companion`);
+  `MeshCoreCompanionSession.run()` claims it on connect and releases it on
+  disconnect, and the BLE service stays dormant while another transport holds
+  it. Additional connection attempts are closed immediately.
+- Multiple `Companion` nodes on one device may each expose their own port/BLE
+  identity (at most one BLE-enabled companion per device) and share the radio.
+- Session roles: companion sessions carry a role (`admin` for admin sessions,
+  `client` otherwise); `@node.command(..., role=...)` checks it. `SessionACL`
+  additionally controls read-only/secret masking/fine-grained writes.
+- `start_meshcore_tcp_server(..., idle_timeout=None, acl=None, ssl=None, role=None)`
   returns a `CompanionTcpServer` with `sessions`, `active_count()` and
   `rejected` counters; idle clients are disconnected after `idle_timeout`
   seconds of no bytes.

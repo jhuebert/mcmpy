@@ -16,10 +16,13 @@ extern "C" {
 #endif
 
 #define MCMPY_RADIO_LOOP_TX_QUEUE 4
+#define MCMPY_RADIO_LOOP_MAX_KERNELS 8
 
 typedef struct {
     mcmpy_sx1262_t *radio;
-    mcmpy_kernel_t *kernel;
+    mcmpy_kernel_t *kernel; /* first kernel (compatibility) */
+    mcmpy_kernel_t *kernels[MCMPY_RADIO_LOOP_MAX_KERNELS];
+    uint8_t kernel_count;
     uint8_t tx_frames[MCMPY_RADIO_LOOP_TX_QUEUE][MCMPY_MAX_FRAME];
     uint16_t tx_lens[MCMPY_RADIO_LOOP_TX_QUEUE];
     uint8_t tx_head;
@@ -32,6 +35,8 @@ typedef struct {
 
 /* Wire the kernel's TX callback to the loop and ensure RX is active. */
 int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, mcmpy_sx1262_t *radio, mcmpy_kernel_t *kernel);
+/* Add another logical-node kernel to the shared radio fan-out/TX queue. */
+int mcmpy_radio_loop_add_kernel(mcmpy_radio_loop_t *loop, mcmpy_kernel_t *kernel);
 
 /* Service radio IRQs, deliver RX frames to the kernel, start queued TX and
  * return to continuous RX when idle. Call after mcmpy_kernel_tick(). */

@@ -23,12 +23,12 @@ _service = None
 @mesh.on("boot")
 async def start_ble_companion():
     global _service
-    if not CONFIG.enabled:
+    if not CONFIG.enabled.get():
         return
     from mcmpy.ble_companion import BleByteTransport, BleCompanionService
 
-    transport = BleByteTransport(name=CONFIG.name)
-    _service = BleCompanionService(mesh.current_runtime(), transport, admin=CONFIG.admin)
+    transport = BleByteTransport(name=CONFIG.name.get())
+    _service = BleCompanionService(mesh.current_runtime(), transport, admin=CONFIG.admin.get())
     await _service.run()
 
 
@@ -37,7 +37,7 @@ def ble_status(args):
     if _service is None:
         return "stopped"
     return "advertising name=%s sessions=%d admin=%s" % (
-        CONFIG.name,
+        CONFIG.name.get(),
         _service.sessions,
-        CONFIG.admin,
+        CONFIG.admin.get(),
     )

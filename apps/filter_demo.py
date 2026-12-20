@@ -14,7 +14,7 @@ CONFIG = mesh.Config(
 
 @mesh.gate("rx", types={mesh.TXT, mesh.GRP_TXT, mesh.GRP_DATA, mesh.RAW_CUSTOM}, budget_ms=2)
 def snr_gate(pkt):
-    if pkt.snr < CONFIG.min_snr:
+    if pkt.snr < CONFIG.min_snr.get():
         return mesh.DROP
     return mesh.PASS
 

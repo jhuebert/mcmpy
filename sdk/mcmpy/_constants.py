@@ -1,6 +1,6 @@
 """Shared constants for the mcmpy SDK (MicroPython and CPython compatible)."""
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 API_VERSION = 1
 
 # Route types (MeshCore wire format).
@@ -47,6 +47,7 @@ RX_FLAG_DUPLICATE = 0x10
 # Gate actions.
 ACTION_DROP = 0
 ACTION_PASS = 1
+ACTION_FORWARD = 2
 
 # RX status codes.
 RX_INVALID = -2
@@ -79,6 +80,7 @@ RAW = PAYLOAD_RAW_CUSTOM
 
 PASS = ACTION_PASS
 DROP = ACTION_DROP
+FORWARD = ACTION_FORWARD
 
 STAT_NAMES = (
     "rx_total",
@@ -131,3 +133,4 @@ class Action:
 
     DROP = ACTION_DROP
     PASS = ACTION_PASS
+    FORWARD = ACTION_FORWARD

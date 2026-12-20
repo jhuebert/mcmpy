@@ -83,9 +83,19 @@ is never forwarded back into the mesh.
 
 Measured from the current build:
 
-- C kernel state: **23,648 bytes** (`mcmpy_kernel_size()`), static pools for
-  32 contacts, 8 channels, 24 KV entries, 32 events, 16 outbound frames,
-  32 timers, 16 declarative policy rules and a 160-entry dedup ring.
+- C kernel state: base struct plus lazily grown contacts (initial capacity 0);
+  channels (8), KV (24), events (32), outbound (16), timers (32), policy
+  rules (16) and dedup (160) still use static pools. `_mcmpy` now creates
+  per-node kernel handles dynamically (up to 8), a
+  radio loop fans RX out to all attached kernels and shares the TX queue, and
+  the Python node/device layer is dynamically allocated. Converting the
+  remaining C pools (event ring, outbound queue, dedup, channels) and flash-backed lazy contact storage is
+  tracked in `docs/roadmap.md`.
+- Python-side node data (contacts handles, channels, messages, queues, timers,
+  rate limiters, observer/app buffers) is heap-allocated on demand; the inbox
+  has no fixed count cap by default. Packets are immutable; device RX packets
+  are shared across device-level consumers and messages carry per-node
+  decrypted views over the raw frame.
 - MicroPython unix standard-port binary with `_mcmpy`, frozen `mcmpy` SDK and
   asyncio: ~1.06 MB text + ~102 KB data (unix port includes POSIX/FFI/SSL and
   crypto code that MCU ports do not all include; ESP32/RP2 numbers will differ).
@@ -95,7 +105,9 @@ Measured from the current build:
 Design rules for future work:
 
 - Keep protocol state and hot paths in C; keep Python for policy/services.
-- Prefer fixed pools and caller-supplied time; no hidden allocation in RX/TX.
+- Prefer caller-supplied time and no hidden allocation in the RX/TX hot path;
+  move variable per-node collections to lazy heap/flash-backed storage while
+  keeping shared immutable packet buffers.
 - C-side subscription masks (`mcmpy_kernel_set_event_mask`) are driven by the
   runtime: only payload types with Python handlers (plus the built-in message
   layer types) generate RX events, and TX events are suppressed unless a TX

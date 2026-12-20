@@ -15,7 +15,7 @@ CONFIG = mesh.Config(
 
 @mesh.on("rx", types=mesh.RAW_CUSTOM)
 def on_raw(pkt):
-    if pkt.payload == CONFIG.trigger.encode():
+    if pkt.payload == CONFIG.trigger.get().encode():
         mesh.reply(pkt, b"pong")
-    elif CONFIG.echo:
-        mesh.reply(pkt, CONFIG.prefix.encode() + pkt.payload)
+    elif CONFIG.echo.get():
+        mesh.reply(pkt, CONFIG.prefix.get().encode() + pkt.payload)

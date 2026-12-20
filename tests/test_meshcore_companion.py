@@ -111,7 +111,7 @@ class ProtocolUnitTests(unittest.TestCase):
         f = self.cmd(CMD_DEVICE_QUERY, b"\x03")[0]
         self.assertEqual(f[0], RESP_CODE_DEVICE_INFO)
         self.assertEqual(f[1], 11)
-        self.assertEqual(f[2], 16)
+        self.assertEqual(f[2], 255)
         self.assertEqual(f[3], 8)
         self.assertEqual(len(f), 82)
         self.assertEqual(f[8:20].rstrip(b"\x00"), b"2026-12-18")

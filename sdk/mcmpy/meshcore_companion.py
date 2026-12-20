@@ -145,7 +145,7 @@ ERR_CODE_ILLEGAL_ARG = 6
 
 FIRMWARE_VER_CODE = 11
 ADV_TYPE_CHAT = 1
-MAX_CONTACTS = 32
+MAX_CONTACTS = 510  # protocol max represented by DEVICE_INFO byte*2; C table grows dynamically
 MAX_CHANNELS = 8
 MAX_TX_POWER = 22
 MAX_CHANNEL_DATA_LENGTH = 160
@@ -309,11 +309,12 @@ class MemoryByteTransport:
 
 
 class MeshCoreCompanionSession:
-    def __init__(self, runtime, transport, admin=False, max_queue=64, acl=None, idle_timeout=None):
+    def __init__(self, runtime, transport, admin=False, max_queue=64, acl=None, idle_timeout=None, role=None):
         self.runtime = runtime
         self.transport = transport
         self.acl = acl if acl is not None else SessionACL(admin=admin)
         self.admin = self.acl.admin
+        self.role = role or ("admin" if self.admin else "client")
         self.idle_timeout = idle_timeout
         self.timed_out = False
         self.max_queue = max_queue
@@ -675,7 +676,10 @@ class MeshCoreCompanionSession:
                 + payload
             )
         if msg.kind == "channel":
-            text = msg.text.encode("utf-8", "replace")
+            if msg.sender:
+                text = (msg.sender + ": " + msg.text).encode("utf-8", "replace")
+            else:
+                text = msg.text.encode("utf-8", "replace")
             if self.app_target_ver >= 3:
                 head = bytes(
                     (
@@ -1272,7 +1276,7 @@ class MeshCoreCompanionSession:
         if not self.acl.allow_cli:
             return self._deny()
         line = _decode_str(data)
-        out = self.runtime.run_command(line, admin=self.admin)
+        out = self.runtime.run_command(line, admin=self.admin, role=self.role)
         if isinstance(out, str):
             out = out.encode("utf-8", "replace")
         return [bytes((RESP_CODE_CLI_REPLY,)) + bytes(out)[:168]]
@@ -1366,6 +1370,7 @@ async def start_meshcore_tcp_server(
     idle_timeout=None,
     acl=None,
     ssl=None,
+    role=None,
 ):
     """Start a MeshCore companion frame-protocol TCP endpoint.
 
@@ -1395,6 +1400,7 @@ async def start_meshcore_tcp_server(
             admin=admin,
             acl=acl,
             idle_timeout=idle_timeout,
+            role=role,
         )
         wrapper.sessions.append(session)
         if on_session is not None:

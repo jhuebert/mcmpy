@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MCMPY_VERSION "0.2.0"
+#define MCMPY_VERSION "0.3.0"
 #define MCMPY_API_VERSION 1
 
 /* Wire / memory limits (MeshCore compatible sizes). */
@@ -194,6 +194,11 @@ const char *mcmpy_kernel_get_name(mcmpy_kernel_t *k);
 void mcmpy_kernel_set_radio(mcmpy_kernel_t *k, uint32_t freq_khz, uint32_t bw_hz, uint8_t sf, uint8_t cr);
 void mcmpy_kernel_set_tx_cb(mcmpy_kernel_t *k, mcmpy_tx_fn fn, void *ctx);
 void mcmpy_kernel_set_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx);
+/* Forwarding-only gate: called after the RX gate; DROP skips relay but still
+ * delivers the packet locally to the messaging/event layer. */
+void mcmpy_kernel_set_forward_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx);
+/* Enable/disable relaying for this kernel (e.g. companion nodes do not relay). */
+void mcmpy_kernel_set_forwarding(mcmpy_kernel_t *k, uint8_t enabled);
 /* C-side event subscription: bit n of rx_type_mask enables RX events for
  * payload type n; tx_enabled controls TX events. Forwarding is unaffected. */
 void mcmpy_kernel_set_event_mask(mcmpy_kernel_t *k, uint32_t rx_type_mask, uint8_t tx_enabled);

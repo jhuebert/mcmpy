@@ -1,164 +1,620 @@
-"""Declarative app config with automatic CLI/companion commands."""
+"""Typed, schema-backed persistent configuration.
 
-from ._constants import PASS, DROP  # noqa: F401 (re-exported convenience)
+A ``Config`` is a named document made of typed fields.  Field values are
+accessed through bound field handles::
+
+    cfg = mesh.Config(
+        "filter",
+        min_snr=mesh.Float(-12.0, min=-30.0, max=10.0, help="drop threshold"),
+    )
+    cfg.min_snr.get()
+    cfg.min_snr.set(-10.0)
+    cfg.min_snr.schema()
+    cfg.is_empty()
+    cfg.save()
+
+There is intentionally no generic ``cfg.get("key")``/``cfg.set("key", value)``
+API: the schema is known up front, which keeps validation and migration exact.
+
+``RepeaterConfig`` and ``CompanionConfig`` are fixed-schema node configs owned
+by the core: only the config name/path can be selected by user code.
+"""
+
+import os
+import sys
+
+try:
+    import json
+except ImportError:  # pragma: no cover - older MicroPython builds
+    import ujson as json
+
+from . import storage as _storage
+from ._constants import PASS, DROP  # re-exported convenience
+
+_UNSET = object()
+_FORMAT_VERSION = 1
+
+
+def _default_path(name):
+    if not name:
+        return None
+    # On MicroPython devices persistent state lives under /config.  On CPython
+    # keep the same convention for explicit paths; if no path was supplied
+    # and the directory is unavailable, autosave simply leaves the config in
+    # memory unless the caller supplies a path.
+    return "/config/%s.json" % name
+
+
+def _basename_noext(path):
+    base = path
+    idx = base.rfind("/")
+    if idx >= 0:
+        base = base[idx + 1 :]
+    if base.endswith(".json"):
+        base = base[:-5]
+    return base
+
+
+def _is_name_char(ch):
+    return ch.isalnum() or ch in ("_", "-", ".", "#")
 
 
 class Field:
+    """Base field definition (schema + validation)."""
+
     kind = "any"
 
-    def __init__(self, default=None, help=""):
+    def __init__(self, default=None, help="", secret=False):
         self.default = default
         self.help = help
+        self.secret = secret
+        self._check(default)
+
+    def _check(self, value):
+        return value
+
+    def validate(self, value):
+        return self._check(value)
 
     def parse(self, raw):
-        return raw
+        """Parse a CLI/serialized string into a typed value."""
+        return self.validate(raw)
 
     def format(self, value):
         return str(value)
+
+    def to_json(self, value):
+        return value
+
+    def from_json(self, raw):
+        return self.validate(raw)
+
+    def schema(self, name):
+        out = {
+            "name": name,
+            "type": self.kind,
+            "kind": self.kind,
+            "default": self.default,
+            "default_text": self.format(self.default),
+            "help": self.help,
+            "secret": bool(self.secret),
+        }
+        return out
 
 
 class Str(Field):
     kind = "str"
 
-    def __init__(self, default="", help=""):
-        Field.__init__(self, default, help)
+    def __init__(self, default="", min_len=None, max_len=None, help="", secret=False):
+        self.min_len = min_len
+        self.max_len = max_len
+        Field.__init__(self, default, help=help, secret=secret)
+
+    def _check(self, value):
+        if not isinstance(value, str):
+            raise TypeError("expected str")
+        if self.min_len is not None and len(value) < self.min_len:
+            raise ValueError("string shorter than minimum %d" % self.min_len)
+        if self.max_len is not None and len(value) > self.max_len:
+            raise ValueError("string longer than maximum %d" % self.max_len)
+        return value
+
+    def parse(self, raw):
+        if isinstance(raw, str):
+            return self.validate(raw)
+        raise ValueError("expected string")
+
+    def schema(self, name):
+        out = Field.schema(self, name)
+        out["min_len"] = self.min_len
+        out["max_len"] = self.max_len
+        return out
 
 
 class Int(Field):
     kind = "int"
 
-    def __init__(self, default=0, min=None, max=None, help=""):
-        Field.__init__(self, default, help)
+    def __init__(self, default=0, min=None, max=None, help="", secret=False):
         self.min = min
         self.max = max
+        Field.__init__(self, default, help=help, secret=secret)
 
-    def parse(self, raw):
-        if isinstance(raw, bool):
-            value = int(raw)
-        elif isinstance(raw, int):
-            value = raw
-        else:
-            value = int(str(raw), 0)
+    def _check(self, value):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError("expected int")
         if self.min is not None and value < self.min:
             raise ValueError("value below minimum %d" % self.min)
         if self.max is not None and value > self.max:
             raise ValueError("value above maximum %d" % self.max)
         return value
 
-
-class Bool(Field):
-    kind = "bool"
-
-    def __init__(self, default=False, help=""):
-        Field.__init__(self, default, help)
-
     def parse(self, raw):
         if isinstance(raw, bool):
-            return raw
-        s = str(raw).strip().lower()
-        if s in ("1", "true", "yes", "on"):
-            return True
-        if s in ("0", "false", "no", "off"):
-            return False
-        raise ValueError("expected bool (true/false/on/off)")
+            raise ValueError("expected int")
+        if isinstance(raw, int):
+            return self.validate(raw)
+        text = str(raw).strip()
+        try:
+            value = int(text, 0)
+        except ValueError:
+            value = int(text)
+        return self.validate(value)
+
+    def schema(self, name):
+        out = Field.schema(self, name)
+        out["min"] = self.min
+        out["max"] = self.max
+        return out
 
 
 class Float(Field):
     kind = "float"
 
-    def __init__(self, default=0.0, min=None, max=None, help=""):
-        Field.__init__(self, default, help)
+    def __init__(self, default=0.0, min=None, max=None, help="", secret=False):
         self.min = min
         self.max = max
+        Field.__init__(self, default, help=help, secret=secret)
 
-    def parse(self, raw):
-        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-            value = float(raw)
-        else:
-            value = float(str(raw))
+    def _check(self, value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TypeError("expected float")
+        value = float(value)
         if self.min is not None and value < self.min:
             raise ValueError("value below minimum %s" % self.min)
         if self.max is not None and value > self.max:
             raise ValueError("value above maximum %s" % self.max)
         return value
 
+    def parse(self, raw):
+        if isinstance(raw, bool):
+            raise ValueError("expected float")
+        if isinstance(raw, (int, float)):
+            return self.validate(raw)
+        return self.validate(float(str(raw).strip()))
+
+    def to_json(self, value):
+        return float(value)
+
+    def schema(self, name):
+        out = Field.schema(self, name)
+        out["min"] = self.min
+        out["max"] = self.max
+        return out
+
+
+class Bool(Field):
+    kind = "bool"
+
+    def __init__(self, default=False, help="", secret=False):
+        Field.__init__(self, default, help=help, secret=secret)
+
+    def _check(self, value):
+        if not isinstance(value, bool):
+            raise TypeError("expected bool")
+        return value
+
+    def parse(self, raw):
+        if isinstance(raw, bool):
+            return raw
+        text = str(raw).strip().lower()
+        if text in ("1", "true", "yes", "on"):
+            return True
+        if text in ("0", "false", "no", "off"):
+            return False
+        raise ValueError("expected bool (true/false/on/off)")
+
+
+class Bytes(Field):
+    kind = "bytes"
+
+    def __init__(
+        self, default=b"", min_len=None, max_len=None, help="", secret=False
+    ):
+        if isinstance(default, (bytearray, memoryview)):
+            default = bytes(default)
+        self.min_len = min_len
+        self.max_len = max_len
+        Field.__init__(self, default, help=help, secret=secret)
+
+    def _check(self, value):
+        if not isinstance(value, (bytes, bytearray, memoryview)):
+            raise TypeError("expected bytes")
+        value = bytes(value)
+        if self.min_len is not None and len(value) < self.min_len:
+            raise ValueError("bytes shorter than minimum %d" % self.min_len)
+        if self.max_len is not None and len(value) > self.max_len:
+            raise ValueError("bytes longer than maximum %d" % self.max_len)
+        return value
+
+    def parse(self, raw):
+        if isinstance(raw, (bytes, bytearray, memoryview)):
+            return self.validate(raw)
+        text = str(raw).strip()
+        if not text:
+            return b""
+        if text.startswith("0x") or text.startswith("0X"):
+            text = text[2:]
+        if len(text) % 2:
+            raise ValueError("hex string must have an even length")
+        return self.validate(bytes.fromhex(text))
+
+    def format(self, value):
+        value = bytes(value)
+        return value.hex() if len(value) else ""
+
+    def to_json(self, value):
+        return bytes(value).hex()
+
+    def from_json(self, raw):
+        if isinstance(raw, str):
+            if not raw:
+                return b""
+            return self.validate(bytes.fromhex(raw))
+        return self.validate(raw)
+
+    def schema(self, name):
+        out = Field.schema(self, name)
+        out["min_len"] = self.min_len
+        out["max_len"] = self.max_len
+        # Keep schema JSON-safe / non-leaking by default.
+        out["default"] = self.format(self.default)
+        return out
+
+
+class BoundField:
+    """A field definition bound to one Config instance."""
+
+    __slots__ = ("config", "name", "definition")
+
+    def __init__(self, config, name, definition):
+        self.config = config
+        self.name = name
+        self.definition = definition
+
+    @property
+    def kind(self):
+        return self.definition.kind
+
+    def get(self):
+        return self.config._values[self.name]
+
+    def set(self, value):
+        definition = self.definition
+        if definition.kind == "str" and not isinstance(value, str):
+            # programmatic API is typed; reject implicit stringification
+            definition.validate(value)
+        value = definition.validate(value)
+        self.config._field_set(self.name, value, autosave=True)
+        return value
+
+    def _set_from_cli(self, raw):
+        value = self.definition.parse(raw)
+        self.config._field_set(self.name, value, autosave=True)
+        return value
+
+    def _set_internal(self, value):
+        value = self.definition.validate(value)
+        self.config._field_set(self.name, value, autosave=False, notify=False)
+        return value
+
+    def schema(self):
+        return self.definition.schema(self.name)
+
+    def __repr__(self):
+        return "<Field %s=%r>" % (self.name, self.get())
+
+    def __str__(self):
+        return self.definition.format(self.get())
+
+    def __bool__(self):
+        return bool(self.get())
+
+    def __eq__(self, other):
+        if isinstance(other, BoundField):
+            return self.get() == other.get()
+        return self.get() == other
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+
+_CONFIG_RESERVED = frozenset(
+    (
+        "config_name",
+        "app",
+        "path",
+        "is_empty",
+        "save",
+        "autosave",
+        "schema",
+        "is_dirty",
+        "clear_dirty",
+        "_fields",
+        "_values",
+        "_path",
+        "_autosave",
+        "_persisted",
+        "_dirty",
+        "_listeners",
+        "_runtime",
+    )
+)
+
 
 class Config:
-    """Typed app settings. Registers with the active runtime and persists to core KV."""
+    """Generic schema-backed persistent config document."""
 
-    def __init__(self, app, **fields):
-        if not isinstance(app, str) or not app:
-            raise ValueError("app name required")
-        for key, value in fields.items():
-            if not isinstance(value, Field):
-                raise TypeError("Config field %s must be a Field (Str/Int/Bool/Float)" % key)
-        self._app = app
-        self._fields = fields
-        self._values = {}
-        for key, field in fields.items():
-            self._values[key] = field.default
-        self._runtime = None
-        try:
-            from . import _runtime
+    _FIXED_FIELDS = None
 
-            rt = _runtime.get_runtime()
-            if rt is not None:
-                rt.register_config(self)
-        except ImportError:
-            pass
+    def __init__(self, name=None, path=None, autosave=True, **fields):
+        object.__setattr__(self, "_fields", {})
+        object.__setattr__(self, "_values", {})
+        object.__setattr__(self, "_listeners", [])
+        object.__setattr__(self, "_runtime", None)
+        object.__setattr__(self, "_dirty", False)
+        object.__setattr__(self, "_persisted", False)
+
+        fixed = self._FIXED_FIELDS
+        if fixed is not None:
+            if fields:
+                raise TypeError(
+                    "%s has a fixed schema; extra fields are not allowed"
+                    % type(self).__name__
+                )
+            if name is None and path is not None:
+                name = _basename_noext(path)
+            if name is not None and not isinstance(name, str):
+                raise TypeError("config name must be a string")
+            definitions = dict(fixed)
+            config_name = name or ""
+            if not config_name and path:
+                config_name = _basename_noext(path)
+        else:
+            if name is not None and not isinstance(name, str):
+                raise TypeError("config name must be a string")
+            config_name = name or ""
+            if not config_name and path:
+                config_name = _basename_noext(path)
+            definitions = {}
+            for key, definition in fields.items():
+                if not isinstance(definition, Field):
+                    raise TypeError(
+                        "Config field %s must be a Field (Str/Int/Float/Bool/Bytes)"
+                        % key
+                    )
+                if key in _CONFIG_RESERVED or key.startswith("_"):
+                    raise ValueError("reserved config field name %r" % key)
+                definitions[key] = definition
+
+        object.__setattr__(self, "config_name", config_name)
+        if path is None:
+            path = _default_path(config_name)
+        object.__setattr__(self, "_path", path)
+        object.__setattr__(self, "_autosave", bool(autosave))
+
+        # Bind fields and defaults.
+        for key, definition in definitions.items():
+            self._fields[key] = BoundField(self, key, definition)
+            self._values[key] = definition.validate(definition.default)
+
+        if self._path and _storage._exists(self._path):
+            self._load_file(self._path)
+        elif self._path and _storage._exists(self._path + ".bak"):
+            self._load_file(self._path + ".bak")
+
+        if fixed is None:
+            # Compatibility with the classic app-config integration: when
+            # constructed inside an active Runtime context, app settings are
+            # visible to the runtime CLI/companion commands.
+            try:
+                from . import _runtime
+
+                rt = getattr(_runtime, "_active_runtime", None)
+                if rt is not None and getattr(rt, "_in_context", False):
+                    rt.register_config(self)
+            except Exception:
+                pass
+
+    # -- properties -------------------------------------------------------
 
     @property
     def app(self):
-        return self._app
+        """Legacy name used by runtime/companion config commands."""
+        return self.config_name
 
-    def _attach(self, runtime):
-        self._runtime = runtime
-        for key in self._fields:
-            stored = runtime.backend.kv_get("%s.%s" % (self._app, key))
-            if stored is not None:
-                try:
-                    self._values[key] = self._fields[key].parse(stored.decode())
-                except Exception:
-                    pass
+    @property
+    def path(self):
+        return self._path
 
     def __getattr__(self, name):
-        values = self.__dict__.get("_values")
-        if values is not None and name in values:
-            return values[name]
+        fields = self.__dict__.get("_fields")
+        if fields is not None and name in fields:
+            return fields[name]
         raise AttributeError(name)
 
     def __setattr__(self, name, value):
-        if name.startswith("_"):
-            object.__setattr__(self, name, value)
-            return
-        if "_fields" in self.__dict__ and name in self._fields:
-            self.set(name, value)
-            return
+        fields = self.__dict__.get("_fields")
+        if fields is not None and name in fields:
+            raise AttributeError(
+                "use %s.%s.set(value) instead of attribute assignment" % (type(self).__name__, name)
+            )
+        if fields is not None and not name.startswith("_") and not hasattr(type(self), name):
+            raise AttributeError("unknown config attribute %r" % name)
         object.__setattr__(self, name, value)
 
-    def set(self, key, raw):
-        if key not in self._fields:
-            raise KeyError("unknown config key %s" % key)
-        field = self._fields[key]
-        value = field.parse(raw)
-        self._values[key] = value
-        if self._runtime is not None:
-            self._runtime.backend.kv_set("%s.%s" % (self._app, key), field.format(value).encode())
-        return value
+    # -- persistence ------------------------------------------------------
 
-    def get(self, key):
-        if key not in self._fields:
-            raise KeyError("unknown config key %s" % key)
-        return self._values[key]
+    def is_empty(self):
+        """True when no persisted document has been loaded or saved yet."""
+        return not self._persisted
 
-    def to_dict(self):
-        return dict(self._values)
+    def is_dirty(self):
+        return bool(self._dirty)
+
+    def clear_dirty(self):
+        object.__setattr__(self, "_dirty", False)
+
+    def _encode(self):
+        data = {}
+        for key in self._fields:
+            definition = self._fields[key].definition
+            data[key] = definition.to_json(self._values[key])
+        return json.dumps(
+            {"format": _FORMAT_VERSION, "name": self.config_name, "fields": data}
+        ).encode()
+
+    def _load_file(self, path):
+        try:
+            raw = _storage.read_file(path)
+        except OSError:
+            return False
+        try:
+            doc = json.loads(raw.decode())
+        except Exception:
+            return False
+        if not isinstance(doc, dict):
+            return False
+        data = doc.get("fields")
+        if not isinstance(data, dict):
+            data = doc  # tolerate a flat document
+        for key, bound in self._fields.items():
+            if key not in data:
+                continue
+            try:
+                value = bound.definition.from_json(data[key])
+            except Exception:
+                continue
+            self._values[key] = value
+        object.__setattr__(self, "_persisted", True)
+        object.__setattr__(self, "_dirty", False)
+        return True
+
+    def save(self):
+        """Persist the config now. Returns True on success."""
+        path = self._path
+        if not path:
+            return False
+        data = self._encode()
+        _storage.atomic_write(path, data)
+        object.__setattr__(self, "_persisted", True)
+        object.__setattr__(self, "_dirty", False)
+        return True
+
+    def autosave(self, value=_UNSET):
+        if value is _UNSET:
+            return self._autosave
+        object.__setattr__(self, "_autosave", bool(value))
+        if value and self._dirty:
+            self._maybe_autosave()
+        return self
+
+    def _maybe_autosave(self):
+        if not self._autosave or not self._path:
+            return
+        try:
+            self.save()
+        except OSError:
+            # Keep values in memory if the filesystem is not available (e.g.
+            # CPython tests without a writable /config). An explicit save()
+            # still raises so callers can see real errors.
+            pass
+
+    # -- internal updates -------------------------------------------------
+
+    def _field_set(self, name, value, autosave=True, notify=True):
+        if name not in self._fields:
+            raise KeyError(name)
+        changed = self._values.get(name) != value
+        self._values[name] = value
+        object.__setattr__(self, "_dirty", True)
+        if notify:
+            for fn in list(self._listeners):
+                try:
+                    fn(self, name, value)
+                except Exception:
+                    pass
+        if autosave and self._autosave:
+            self._maybe_autosave()
+        return changed
+
+    def _set_internal(self, name, value):
+        """Update a field without notifying/mirroring or triggering autosave."""
+        return self._fields[name]._set_internal(value)
+
+    def add_listener(self, fn):
+        if fn not in self._listeners:
+            self._listeners.append(fn)
+        return fn
+
+    def remove_listener(self, fn):
+        try:
+            self._listeners.remove(fn)
+        except ValueError:
+            pass
+
+    def _set_loaded_value(self, name, value):
+        if name in self._fields:
+            self._fields[name].definition.validate(value)
+            self._values[name] = value
+            object.__setattr__(self, "_persisted", True)
+
+    # -- introspection ----------------------------------------------------
 
     def schema(self):
-        out = []
-        for key, field in self._fields.items():
-            out.append((key, field.kind, field.format(field.default), field.help))
+        """Return a mapping of field name -> field schema metadata."""
+        out = {}
+        for key in self._fields:
+            out[key] = self._fields[key].schema()
         return out
 
     def __repr__(self):
-        return "<Config %s %s>" % (self._app, self._values)
+        return "<%s %s fields=%s>" % (
+            type(self).__name__,
+            self.config_name,
+            sorted(self._fields.keys()),
+        )
+
+
+# Fixed node config schemas.  Core node implementations own these fields; user
+# code only selects the config name/path and interacts through node methods.
+_NODE_FIELDS = {
+    "version": Int(1, min=1, help="node config schema version"),
+    "name": Str("", max_len=31, help="node display name"),
+    "private_key": Bytes(b"", min_len=0, max_len=64, secret=True, help="Ed25519 identity seed/private key"),
+    "public_key": Bytes(b"", min_len=0, max_len=32, help="Ed25519 public key"),
+    "latitude": Float(0.0, min=-90.0, max=90.0, help="node latitude in degrees"),
+    "longitude": Float(0.0, min=-180.0, max=180.0, help="node longitude in degrees"),
+    "state": Bytes(b"", secret=True, help="opaque core node state snapshot"),
+}
+
+
+class _NodeConfig(Config):
+    _FIXED_FIELDS = _NODE_FIELDS
+
+
+class RepeaterConfig(_NodeConfig):
+    """Fixed-schema configuration for a Repeater node."""
+
+
+class CompanionConfig(_NodeConfig):
+    """Fixed-schema configuration for a Companion node."""

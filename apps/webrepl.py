@@ -20,17 +20,17 @@ _module = None
 @mesh.on("boot")
 def start_webrepl_app():
     global _module
-    if not CONFIG.enabled:
+    if not CONFIG.enabled.get():
         return
-    if not CONFIG.password:
+    if not CONFIG.password.get():
         raise ValueError("webrepl.password must be set before enabling WebREPL")
     from mcmpy.repl import start_webrepl
 
-    _module = start_webrepl(CONFIG.password, CONFIG.port)
+    _module = start_webrepl(CONFIG.password.get(), CONFIG.port.get())
 
 
 @mesh.command("webrepl")
 def webrepl_status(args):
     if _module is None:
         return "stopped"
-    return "webrepl listening on port %d" % CONFIG.port
+    return "webrepl listening on port %d" % CONFIG.port.get()

@@ -1,0 +1,79 @@
+"""Device-wide UTC clock service (shared by all nodes)."""
+
+import sys
+import time
+
+try:
+    import time as _time
+except ImportError:  # pragma: no cover
+    _time = None
+
+_offset_s = 0
+_now_ms_override = None
+_boot_wall = int(time.time()) if hasattr(time, "time") else 0
+
+
+def now_ms():
+    """Monotonic-ish device time in milliseconds (driven by device loop)."""
+    global _now_ms_override
+    if _now_ms_override is not None:
+        return _now_ms_override
+    if hasattr(time, "ticks_ms"):
+        return time.ticks_ms()
+    return int(time.monotonic() * 1000)
+
+
+def _set_now_ms(value):
+    global _now_ms_override
+    _now_ms_override = value
+
+
+def _base_time():
+    try:
+        return int(time.time())
+    except Exception:
+        return 0
+
+
+def now_seconds():
+    return _base_time() + int(_offset_s)
+
+
+def set_unix(epoch):
+    """Step the shared device clock to a Unix-epoch timestamp."""
+    global _offset_s
+    _offset_s = int(epoch) - _base_time()
+    return now_seconds()
+
+
+def adjust(seconds):
+    global _offset_s
+    _offset_s += int(seconds)
+
+
+def uptime_seconds():
+    return max(0, now_seconds() - _boot_wall)
+
+
+def _gmtime(epoch):
+    try:
+        return time.gmtime(int(epoch))
+    except Exception:
+        return (1970, 1, 1, 0, 0, 0, 3, 1)
+
+
+def iso(epoch=None):
+    tm = _gmtime(now_seconds() if epoch is None else epoch)
+    return "%04d-%02d-%02dT%02d:%02d:%02d+00:00" % (
+        tm[0], tm[1], tm[2], tm[3], tm[4], tm[5]
+    )
+
+
+def hms(epoch=None):
+    tm = _gmtime(now_seconds() if epoch is None else epoch)
+    return "%02d:%02d:%02d" % (tm[3], tm[4], tm[5])
+
+
+def dmy(epoch=None):
+    tm = _gmtime(now_seconds() if epoch is None else epoch)
+    return "%02d/%02d/%04d" % (tm[2], tm[1], tm[0])

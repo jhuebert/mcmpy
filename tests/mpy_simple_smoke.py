@@ -1,106 +1,169 @@
-# MicroPython unix-port smoke test for the fundamental node API
-# (mesh.Repeater / mesh.Companion / mesh.Bot with built-in persistence).
+# MicroPython unix-port smoke test for the new SDK surface.
 import hashlib
 import os
 
 import mcmpy as mesh
+from mcmpy import battery, clock, util
 from mcmpy.messaging import Message
 
 BASE = "/tmp/opencode/mcmpy_mpy_simple_smoke"
-STATE = BASE + "/state.bin"
 try:
     os.mkdir(BASE)
 except OSError:
     pass
-for p in (STATE, STATE + ".tmp", STATE + ".bak"):
-    try:
-        os.remove(p)
-    except OSError:
-        pass
 
+
+def clean(name):
+    p = BASE + "/" + name
+    for suffix in ("", ".tmp", ".bak"):
+        try:
+            os.remove(p + suffix)
+        except OSError:
+            pass
+    return p
+
+
+STATE = clean("state.json")
+clean("smoke.json")
+clean("comp.json")
+clean("peer.json")
 SEED = bytes(range(32))
 
-# Declarative Repeater: region + position in the constructor, no radio
-# plumbing (radio=False keeps the unix smoke off real hardware).
-rep = mesh.Repeater(
-    name="hilltop",
-    seed=SEED,
-    state_path=STATE,
-    radio=False,
-    regions=["#oma"],
-    position=(45.5, -122.5),
-    freq_khz=869525,
-    bw_hz=62500,
-    sf=8,
-    cr=5,
+# Generic typed Config: field handles, schema, autosave default true.
+CFG = mesh.Config(
+    "smoke",
+    path=BASE + "/smoke.json",
+    threshold=mesh.Float(-10.0, min=-30.0, max=10.0, help="threshold"),
+    label=mesh.Str("hi", max_len=8),
+    flag=mesh.Bool(True),
+    raw=mesh.Bytes(b"ab", max_len=4),
 )
-assert rep.runtime.latitude == 45500000
-assert rep.runtime.freq_khz == 869525
+assert CFG.is_empty()
+assert CFG.threshold.get() == -10.0
+assert CFG.threshold.schema()["type"] == "float"
+CFG.threshold.set(-5.0)
+assert not CFG.is_empty()
+assert CFG.label.get() == "hi"
+assert CFG.flag.get() is True
+assert CFG.raw.get() == b"ab"
+try:
+    CFG.threshold.set(99.0)
+    raise AssertionError("range not validated")
+except ValueError:
+    pass
+
+# Device services and utilities.
+mesh.radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20)
+assert mesh.radio.status()["sf"] == 8
+battery.set_voltage_mv(3456)
+assert battery.voltage_mv() == 3456
+clock.set_unix(1700000000)
+assert clock.now_seconds() >= 1700000000
+sw = util.Hysteresis(3300, 3500, samples=3)
+assert not sw.update(3200) and not sw.update(3200) and sw.update(3200)
+assert sw.active
+q = util.Queue(2)
+q.push(1)
+q.push(2)
+q.push(3)
+assert len(q) == 2 and q.pop() == 2
+assert util.median([3, 1, 2]) == 2
+
+# Repeater node provisioning with fixed config + autosave.
+mesh.reset()
+rcfg = mesh.RepeaterConfig("hilltop", path=STATE)
+rep = mesh.Repeater(rcfg)
+assert rcfg.is_empty()
+rep.name("hilltop")
+rep.private_key(SEED)
+rep.set_position(45.5, -122.5)
+rep.add_region("#oma")
+rep.add_channel("#test")
+rep.add_contact("alice", b"\xaa" * 32)
+assert rep.name() == "hilltop"
+assert rep.pubkey == rep.runtime.backend.ed25519_public(SEED)
+assert not rcfg.is_empty()
 key = hashlib.sha256(b"#oma").digest()[:16]
-exp_hash = hashlib.sha256(key).digest()[0]
-assert rep.channel("#oma").hash == exp_hash
+assert rep.channel("#oma").hash == hashlib.sha256(key).digest()[0]
 assert rep.regions == [("#oma", key)]
+assert rep.contact("alice").pubkey == b"\xaa" * 32
 pub = rep.pubkey
 
-# Imperative additions + explicit save, then reopen: identity/contacts persist.
-rep.add_contact(b"\xaa" * 32, "alice")
-assert rep.save()
-rep2 = mesh.Repeater(name="hilltop", seed=b"\xff" * 32, state_path=STATE, radio=False)
+# Reload from persisted config.
+mesh.reset()
+rep2 = mesh.Repeater(mesh.RepeaterConfig("hilltop", path=STATE))
 assert rep2.pubkey == pub
-assert [c.name for c in rep2.contacts()] == ["alice"]
+assert rep2.name() == "hilltop"
+assert rep2.position() == (45.5, -122.5)
 assert rep2.channel("#oma") is not None
+assert rep2.contact("alice") is not None
 
-# Declarative Companion: channels/contacts in the constructor.
-comp = mesh.Companion(
-    name="my-node",
-    seed=SEED,
-    state_path=BASE + "/companion.bin",
-    radio=False,
-    transport="tcp",
-    host="127.0.0.1",
-    port=0,
-    channels={"home": b"public shared secret", "private": b"only us"},
-    contacts=[(b"\xaa" * 32, "alice"), (b"\xbb" * 32, "bob", 1, 0)],
+# Headless companion shares the radio; message fan-out and global events.
+mesh.reset()
+ccfg = mesh.CompanionConfig("comp", path=BASE + "/comp.json")
+comp = mesh.Companion(ccfg, port=None, ble=False)
+assert comp.port is None and comp.ble is False
+comp.name("my-node")
+comp.private_key(SEED)
+comp.add_channel("home", psk=b"public shared secret")
+assert comp.channel("home") is not None
+
+ccfg2 = mesh.CompanionConfig("peer", path=BASE + "/peer.json")
+peer = mesh.Companion(ccfg2, port=None, ble=False)
+peer.name("peer")
+peer.private_key(bytes(range(32, 64)))
+peer.add_channel("home", psk=b"public shared secret")
+
+seen = []
+boots = []
+
+
+@peer.on("message", channel="home")
+def on_home(msg):
+    seen.append((msg.sender, msg.text, msg.channel))
+
+
+@mesh.boot
+def on_boot():
+    boots.append(1)
+
+
+@mesh.on("tx")
+def on_tx_global(pkt):
+    pass
+
+
+mesh.get_device().simulate_air = True
+mesh.get_device().start(0)
+comp.send_channel_message("home", "!ping")
+mesh.get_device().run_for(2500, step_ms=50)
+assert boots == [1]
+assert seen == [("my-node", "!ping", "home")], seen
+
+# Message helper surface.
+msg = Message("channel", channel_name="home", text="alice: hello", runtime=comp.runtime)
+assert msg.sender == "alice" and msg.text == "hello"
+assert msg.channel == "home"
+msg2 = Message("channel", channel_name="home", text="alice: !ping",
+               path=b"\x01\x02", path_hash_size=1)
+assert msg2.path_text() == "01 02" and msg2.hops == 2
+
+# Packet helper surface + immutability.
+pkt = mesh.Packet(
+    mesh.build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x2bhello", path=b"\x01\x02"),
+    -20, -80, 0,
 )
-assert sorted(c.name for c in comp.channels()) == ["home", "private"]
-assert sorted(c.name for c in comp.contacts()) == ["alice", "bob"]
-assert comp.status() == "stopped"
+assert pkt.is_flood and pkt.is_group and pkt.hops == 2
+assert pkt.payload_type_name == "GRP_TXT"
+assert pkt.path_text() == "01 02"
+try:
+    pkt.raw = b"x"
+    raise AssertionError("Packet should be read-only")
+except AttributeError:
+    pass
 
-# Bot dispatch: exact command, reply handler, and non-command ignored.
-bot = mesh.Bot(
-    name="botnode",
-    seed=SEED,
-    state_path=BASE + "/bot.bin",
-    radio=False,
-    channel="home",
-    psk=b"correct horse battery staple",
-    commands={"!ping": "pong"},
-)
-
-
-@bot.command("!who")
-def _who(msg):
-    return "bot here"
-
-
-bot.runtime.messaging._queue_message(
-    Message(kind="channel", channel_name="home", text="alice: !ping")
-)
-bot.runtime.messaging._queue_message(
-    Message(kind="channel", channel_name="home", text="alice: !who")
-)
-bot.runtime.messaging._queue_message(
-    Message(kind="channel", channel_name="home", text="alice: hello")
-)
-assert bot._commands["!ping"] == "pong"
-assert callable(bot._commands["!who"])
-
-for p in (STATE, STATE + ".tmp", STATE + ".bak",
-          BASE + "/companion.bin", BASE + "/bot.bin"):
-    try:
-        os.remove(p)
-    except OSError:
-        pass
+for name in ("state.json", "comp.json", "peer.json", "smoke.json"):
+    clean(name)
 try:
     os.rmdir(BASE)
 except OSError:

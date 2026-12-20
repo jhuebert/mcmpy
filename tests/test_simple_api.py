@@ -6,298 +6,528 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
-from mcmpy import node as node_mod  # noqa: E402
+from mcmpy import battery, clock, util  # noqa: E402
+from mcmpy._model import build_packet  # noqa: E402
 from mcmpy.meshcore_companion import RESP_CODE_SELF_INFO  # noqa: E402
-from mcmpy.sim import VirtualMesh  # noqa: E402
 
 LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
 SEED = bytes(range(32))
 SEED2 = bytes(range(32, 64))
 
 
-class FakePin:
-    def __init__(self, num, mode=None, value=0):
-        self.num = num
-        self.mode = mode
-        self.val = value
-
-    def value(self, v=None):
-        if v is None:
-            return self.val
-        self.val = v
-
-
-class FakePinClass:
-    IN = "IN"
-    OUT = "OUT"
-
-    def __new__(cls, num, mode=None, value=0):
-        return FakePin(num, mode, value)
-
-
-class FakeSPI:
-    def __init__(self, bus, **kwargs):
-        self.bus = bus
-        self.kwargs = kwargs
-
-
-class FakeMachine:
-    Pin = FakePinClass
-
-    @staticmethod
-    def SPI(bus, **kwargs):
-        return FakeSPI(bus, **kwargs)
-
-
-class FakeRadioMod:
-    def __init__(self):
-        self.init_calls = []
-        self.set_calls = []
-
-    def radio_init(self, spi, cs, busy, **kwargs):
-        self.init_calls.append(kwargs)
-
-    def radio_status(self):
-        return (1, 0, 0)
-
-    def radio_set_frequency(self, hz):
-        self.set_calls.append(("freq", hz))
-        return 0
-
-    def radio_set_modem(self, bw, sf, cr):
-        self.set_calls.append(("modem", bw, sf, cr))
-        return 0
-
-    def radio_set_tx_power(self, dbm):
-        self.set_calls.append(("power", dbm))
-        return 0
-
-
 def frame(payload):
     return b"<" + struct.pack("<H", len(payload)) + payload
 
 
-class SimpleApiTests(unittest.TestCase):
+class ConfigTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="mcmpy-simple-")
-        self.state = os.path.join(self.tmp, "state.bin")
-        self.boards = os.path.join(self.tmp, "boards")
-        os.mkdir(self.boards)
+        self.tmp = tempfile.mkdtemp(prefix="mcmpy-config-")
+        self.path = os.path.join(self.tmp, "app.json")
 
     def tearDown(self):
-        node_mod._current_radio = None
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def _copy_profile(self, profile_id):
-        with open(os.path.join(ROOT, "boards", profile_id + ".json")) as f:
-            data = f.read()
-        with open(os.path.join(self.boards, profile_id + ".json"), "w") as f:
-            f.write(data)
-        return json.loads(data)
-
-    def test_init_radio_auto_detects_and_settings_flow_to_node(self):
-        self._copy_profile("heltec_v3")
-        fake = FakeRadioMod()
-        radio = mesh.init_radio(boards_dir=self.boards, machine=FakeMachine, radio=fake)
-        self.assertIsInstance(radio, mesh.Radio)
-        self.assertEqual((radio.freq_khz, radio.bw_hz, radio.sf, radio.cr), (869525, 62500, 8, 5))
-        self.assertTrue(fake.init_calls)
-
-        radio.set_settings(freq_khz=915000, bw_hz=125000, sf=9, cr=6)
-        radio.set_tx_power(20)
-
-        rep = mesh.Repeater(
-            name="hilltop", seed=SEED, state_path=self.state, lib_path=LIB
+    def test_typed_fields_get_set_schema_and_persistence(self):
+        cfg = mesh.Config(
+            "filter",
+            path=self.path,
+            min_snr=mesh.Float(-12.0, min=-30.0, max=10.0, help="drop threshold"),
+            count=mesh.Int(3, min=0, max=10),
+            label=mesh.Str("hi", max_len=8),
+            enabled=mesh.Bool(True),
+            token=mesh.Bytes(b"abc", min_len=1, max_len=8, secret=True),
         )
-        rt = rep.runtime
-        self.assertEqual((rt.freq_khz, rt.bw_hz, rt.sf, rt.cr), (915000, 125000, 9, 6))
-        self.assertEqual(rt.tx_power, 20)
+        self.assertTrue(cfg.is_empty())
+        self.assertTrue(cfg.autosave())
+        self.assertTrue(cfg.is_empty())  # construction alone writes nothing
+        self.assertEqual(cfg.min_snr.get(), -12.0)
+        self.assertEqual(cfg.token.get(), b"abc")
+        self.assertEqual(cfg.min_snr.schema()["type"], "float")
+        self.assertEqual(cfg.min_snr.schema()["min"], -30.0)
+        self.assertIn("help", cfg.min_snr.schema())
+        self.assertEqual(sorted(cfg.schema().keys()),
+                         ["count", "enabled", "label", "min_snr", "token"])
+        # no generic key/value API
+        self.assertFalse(hasattr(cfg, "get"))
+        self.assertFalse(hasattr(cfg, "set"))
+        with self.assertRaises(AttributeError):
+            cfg.min_snr = 1.0
 
-        # After the node exists, radio calls apply immediately.
-        radio.set_tx_power(17)
-        self.assertEqual(rt.tx_power, 17)
-        radio.set_settings(sf=10)
-        self.assertEqual(rt.sf, 10)
-
-    def test_init_radio_ambiguous_or_missing_profile(self):
+        cfg.min_snr.set(-5.0)          # autosave default true
+        self.assertFalse(cfg.is_empty())
+        self.assertTrue(os.path.exists(self.path))
+        cfg.label.set("hello")
+        cfg.enabled.set(False)
+        cfg.token.set(b"\x01\x02")
+        cfg.count.set(7)
         with self.assertRaises(ValueError):
-            mesh.init_radio(boards_dir=self.boards, machine=FakeMachine, radio=FakeRadioMod())
-        self._copy_profile("heltec_v3")
-        self._copy_profile("waveshare_rp2040_lora")
-        with self.assertRaises(ValueError):
-            mesh.init_radio(boards_dir=self.boards, machine=FakeMachine, radio=FakeRadioMod())
-        # Explicit id works among many.
-        radio = mesh.init_radio(
-            "waveshare_rp2040_lora", boards_dir=self.boards,
-            machine=FakeMachine, radio=FakeRadioMod(),
-        )
-        self.assertEqual(radio.profile["id"], "waveshare_rp2040_lora")
+            cfg.count.set(99)
+        with self.assertRaises(TypeError):
+            cfg.count.set("7")
+        with self.assertRaises(TypeError):
+            cfg.min_snr.set("nope")
 
-    def test_repeater_region_and_persistence(self):
-        rep = mesh.Repeater(
-            name="hilltop", seed=SEED, state_path=self.state, radio=False, lib_path=LIB
+        cfg2 = mesh.Config(
+            "filter",
+            path=self.path,
+            min_snr=mesh.Float(0.0),
+            count=mesh.Int(0),
+            label=mesh.Str(""),
+            enabled=mesh.Bool(False),
+            token=mesh.Bytes(b""),
         )
-        rep.set_position_microdegrees(45500000, -122500000)
-        self.assertIs(rep.add_region("#oma"), rep)
+        self.assertFalse(cfg2.is_empty())
+        self.assertEqual(cfg2.min_snr.get(), -5.0)
+        self.assertEqual(cfg2.count.get(), 7)
+        self.assertEqual(cfg2.label.get(), "hello")
+        self.assertFalse(cfg2.enabled.get())
+        self.assertEqual(cfg2.token.get(), b"\x01\x02")
+
+        cfg.autosave(False)
+        cfg.min_snr.set(-1.0)
+        self.assertEqual(mesh.Config("filter", path=self.path,
+                                    min_snr=mesh.Float(0.0)).min_snr.get(), -5.0)
+        cfg.save()
+        self.assertEqual(mesh.Config("filter", path=self.path,
+                                    min_snr=mesh.Float(0.0)).min_snr.get(), -1.0)
+
+    def test_in_memory_config_and_invalid_fields(self):
+        cfg = mesh.Config("mem", a=mesh.Int(1))
+        # default path may fail on CPython; values still work in memory
+        cfg.a.set(4)
+        self.assertEqual(cfg.a.get(), 4)
+        with self.assertRaises(TypeError):
+            mesh.Config("bad", x=3)
+        with self.assertRaises(ValueError):
+            mesh.Config("bad", app=mesh.Int(1))  # reserved
+
+    def test_node_configs_are_fixed(self):
+        rcfg = mesh.RepeaterConfig("r", path=self.path)
+        self.assertTrue(rcfg.is_empty())
+        self.assertIn("private_key", rcfg.schema())
+        with self.assertRaises(TypeError):
+            mesh.RepeaterConfig("r", extra=mesh.Int(1))
+        ccfg = mesh.CompanionConfig("c", path=self.path + ".c")
+        with self.assertRaises(AttributeError):
+            ccfg.min_snr = 1
+        with self.assertRaises(TypeError):
+            mesh.Repeater(ccfg)
+        mesh.reset()
+        r = mesh.Repeater(rcfg, lib_path=LIB)
+        self.assertEqual(rcfg.version.get(), 1)
+        self.assertEqual(rcfg.public_key.get(), r.pubkey)
+
+
+class UtilityTests(unittest.TestCase):
+    def test_rate_limiter(self):
+        clock._set_now_ms(1000)
+        lim = util.RateLimiter(2)
+        self.assertTrue(lim.allow())
+        clock._set_now_ms(1500)
+        self.assertFalse(lim.allow())
+        clock._set_now_ms(3100)
+        self.assertTrue(lim.allow())
+        keyed = util.RateLimiter(5, max_keys=2)
+        clock._set_now_ms(5000)
+        self.assertTrue(keyed.allow("a"))
+        self.assertTrue(keyed.allow("b"))
+        self.assertFalse(keyed.allow("a"))
+        clock._set_now_ms(7000)
+        self.assertTrue(keyed.allow("c"))
+        clock._set_now_ms(0)
+
+    def test_hysteresis(self):
+        sw = util.Hysteresis(3300, 3500, samples=3)
+        self.assertFalse(sw.update(3200))
+        self.assertFalse(sw.update(3200))
+        self.assertFalse(sw.active)
+        self.assertTrue(sw.update(3200))
+        self.assertTrue(sw.active)
+        self.assertFalse(sw.update(3400))
+        self.assertFalse(sw.update(3400))
+        self.assertFalse(sw.update(3600))
+        self.assertFalse(sw.update(3600))
+        self.assertTrue(sw.update(3600))
+        self.assertFalse(sw.active)
+        with self.assertRaises(ValueError):
+            util.Hysteresis(5, 5)
+
+    def test_queue_median_jitter(self):
+        q = util.Queue(3)
+        for i in range(5):
+            q.push(i)
+        self.assertEqual(len(q), 3)
+        self.assertEqual(q.pop(), 2)
+        self.assertEqual(q.pop(), 3)
+        self.assertEqual(q.pop(), 4)
+        self.assertIsNone(q.pop())
+        self.assertTrue(q.empty())
+        self.assertEqual(util.median([3, 1, 2]), 2)
+        self.assertEqual(util.median([4, 1, 2, 3]), 3)  # upper-middle
+        self.assertIsNone(util.median([]))
+        self.assertTrue(1 <= util.jitter_ms(1, 1) <= 1)
+
+
+class NodeApiTests(unittest.TestCase):
+    def setUp(self):
+        mesh.reset()
+        battery.set_voltage_mv(None)
+        clock.set_unix(1700000000)
+        clock._set_now_ms(0)
+        self.tmp = tempfile.mkdtemp(prefix="mcmpy-node-")
+
+    def tearDown(self):
+        mesh.reset()
+        clock._set_now_ms(None)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def cfg_path(self, name):
+        return os.path.join(self.tmp, name + ".json")
+
+    def test_radio_is_global_settings(self):
+        before = mesh.radio.settings()
+        st = mesh.radio.settings(
+            freq_khz=915000, bw_hz=125000, sf=9, cr=6, tx_power=17
+        )
+        self.assertEqual(st["freq_khz"], 915000)
+        self.assertEqual(mesh.radio.status()["tx_power"], 17)
+        r = mesh.Repeater(mesh.RepeaterConfig("rglob", path=self.cfg_path("rglob")),
+                          lib_path=LIB)
+        self.assertEqual((r.runtime.freq_khz, r.runtime.sf), (915000, 9))
+        mesh.radio.settings(sf=10)
+        self.assertEqual(r.runtime.sf, 10)
+        with self.assertRaises(ValueError):
+            mesh.radio.settings(sf=20)
+        # restore defaults for other tests
+        mesh.radio.settings(**{k: before[k] for k in ("freq_khz", "bw_hz", "sf", "cr", "tx_power")})
+
+    def test_repeater_provisioning_autosave_and_reload(self):
+        cfg = mesh.RepeaterConfig("hilltop", path=self.cfg_path("hilltop"))
+        r = mesh.Repeater(cfg, lib_path=LIB)
+        self.assertTrue(cfg.is_empty())
+        self.assertIsInstance(r, mesh.BaseNode)
+        if cfg.is_empty():
+            r.name("hilltop")
+            r.private_key(SEED)
+            r.set_position(45.5, -122.5)
+            self.assertIs(r.add_region("#oma"), r)
+            self.assertIs(r.add_channel("#test"), r)
+            r.add_contact("alice", b"\xaa" * 32)
+        self.assertEqual(r.name(), "hilltop")
+        from mcmpy import _backend
+        self.assertEqual(r.pubkey, _backend.ed25519_public(SEED))
+        self.assertEqual(r.position(), (45.5, -122.5))
+        self.assertFalse(cfg.is_empty())
+        self.assertTrue(os.path.exists(self.cfg_path("hilltop")))
         key = hashlib.sha256(b"#oma").digest()[:16]
-        exp_hash = hashlib.sha256(key).digest()[0]
-        chan = rep.channel("#oma")
-        self.assertIsNotNone(chan)
-        self.assertEqual(chan.hash, exp_hash)
-        self.assertEqual(rep.regions, [("#oma", key)])
-        self.assertEqual(rep.runtime.default_scope_name, "#oma")
-        self.assertEqual(rep.runtime.default_scope_key, key)
+        self.assertEqual(r.regions, [("#oma", key)])
+        self.assertEqual(r.channel("#oma").hash, hashlib.sha256(key).digest()[0])
+        self.assertEqual(r.channel("#test").hash,
+                         hashlib.sha256(hashlib.sha256(b"#test").digest()[:16]).digest()[0])
+        self.assertEqual(r.channel("missing"), None)
+        self.assertEqual(r.contact("alice").pubkey, b"\xaa" * 32)
+        self.assertTrue(r.remove_contact("alice"))
 
-        rep.add_contact(b"\xaa" * 32, "alice", 1, 0)
-        rep.save()
+        pub = r.pubkey
+        mesh.reset()
+        cfg2 = mesh.RepeaterConfig("hilltop", path=self.cfg_path("hilltop"))
+        self.assertFalse(cfg2.is_empty())
+        r2 = mesh.Repeater(cfg2, lib_path=LIB)
+        self.assertEqual(r2.pubkey, pub)
+        self.assertEqual(r2.name(), "hilltop")
+        self.assertEqual(r2.position(), (45.5, -122.5))
+        self.assertIsNotNone(r2.channel("#oma"))
+        self.assertIsNotNone(r2.channel("#test"))
+        self.assertEqual(r2.regions, [("#oma", key)])
 
-        rep2 = mesh.Repeater(
-            name="hilltop", seed=SEED2, state_path=self.state, radio=False, lib_path=LIB
-        )
-        self.assertEqual(rep2.pubkey, rep.pubkey)  # snapshot identity wins over seed=
-        self.assertEqual([c.name for c in rep2.contacts()], ["alice"])
-        self.assertIsNotNone(rep2.channel("#oma"))  # channel (and PSK) persisted
-        # Documented caveat: own position is not in the snapshot; main.py
-        # re-asserts it every boot (as in the example).
-        self.assertEqual(rep2.runtime.latitude, 0)
-
-    def test_companion_config_and_persistence(self):
-        comp = mesh.Companion(
-            name="my-companion", seed=SEED, state_path=self.state, radio=False,
-            transport="tcp", host="127.0.0.1", port=0, lib_path=LIB,
-        )
-        comp.set_position(45.5, -122.5)
-        comp.add_channel("home", psk=b"public shared secret")
-        comp.add_channel("private", psk=b"only the two of us")
-        comp.add_contact(b"\xaa" * 32, "alice")
-        comp.add_contact(b"\xbb" * 32, "bob")
-        comp.save()
-
-        comp2 = mesh.Companion(
-            name="my-companion", seed=SEED2, state_path=self.state, radio=False,
-            transport="tcp", host="127.0.0.1", port=0, lib_path=LIB,
-        )
-        self.assertEqual(comp2.pubkey, comp.pubkey)
-        self.assertEqual(sorted(c.name for c in comp2.contacts()), ["alice", "bob"])
-        self.assertEqual(sorted(c.name for c in comp2.channels()), ["home", "private"])
         with self.assertRaises(ValueError):
-            mesh.Companion(transport="smoke-signals")
+            mesh.Repeater(mesh.RepeaterConfig("r2", path=self.cfg_path("r2")),
+                          lib_path=LIB)
+        with self.assertRaises(TypeError):
+            mesh.Companion(mesh.RepeaterConfig("r3", path=self.cfg_path("r3")),
+                           lib_path=LIB)
 
-    def test_bot_over_virtual_mesh(self):
-        sim = VirtualMesh()
-        user = sim.add_node("user", lib_path=LIB)
-        bot_rt = sim.add_node("botnode", lib_path=LIB)
-        user.add_channel("home", psk=b"correct horse battery staple")
+    def test_dynamic_contacts_and_admin_password(self):
+        cfg = mesh.RepeaterConfig("dyn", path=self.cfg_path("dyn"))
+        r = mesh.Repeater(cfg, lib_path=LIB)
+        cfg.autosave(False)
+        for i in range(40):
+            r.add_contact("c%d" % i, bytes((i + 1,)) * 32)
+        self.assertEqual(len(r.contacts()), 40)
+        self.assertEqual(r.contact("c39").pubkey, bytes((40,)) * 32)
+        self.assertTrue(r.remove_contact("c0"))
+        self.assertEqual(len(r.contacts()), 39)
+        r.admin_password("secret")
+        self.assertTrue(r.check_admin_password("secret"))
+        self.assertFalse(r.check_admin_password("wrong"))
+        r.admin_password(None)
+        self.assertFalse(r.check_admin_password("secret"))
 
-        bot = mesh.Bot(
-            runtime=bot_rt, channel="home", psk=b"correct horse battery staple",
-            state_path=None, radio=False,
+    def test_private_channels_and_contacts(self):
+        r = mesh.Repeater(mesh.RepeaterConfig("ch", path=self.cfg_path("ch")),
+                          lib_path=LIB)
+        psk = b"0123456789abcdef"
+        r.add_channel("home", psk=psk)
+        self.assertEqual(r.channel("home").hash, hashlib.sha256(psk).digest()[0])
+        with self.assertRaises(ValueError):
+            r.add_channel("nopsk")
+        with self.assertRaises(TypeError):
+            r.add_channel("x", psk="notbytes")
+        r.add_contact(name="bob", pubkey=b"\xbb" * 32, type=2, flags=1)
+        c = r.contact("bob")
+        self.assertEqual((c.name, c.type, c.flags), ("bob", 2, 1))
+        self.assertEqual(r.channel("home"), "home")
+
+    def test_node_commands_roles_and_config_changes(self):
+        r = mesh.Repeater(mesh.RepeaterConfig("cmd", path=self.cfg_path("cmd")),
+                          lib_path=LIB)
+        APP = mesh.Config(
+            "settings", path=self.cfg_path("settings"),
+            interval=mesh.Int(30, min=5, max=3600),
+            label=mesh.Str("node"),
         )
-        bot.command("!ping", "pong")
+        r.runtime.register_config(APP)
 
-        @bot.command("!time")
-        def _time(msg):
-            return "t=%d" % msg.timestamp
+        @r.command("show")
+        def show(args):
+            return "interval=%d" % APP.interval.get()
 
+        @r.command("interval", role="admin")
+        def set_interval(args):
+            APP.interval.set(int(args))
+            return "interval=%d" % APP.interval.get()
+
+        @r.command("op", roles=("operator", "admin"))
+        def op(args):
+            return "op:" + args
+
+        self.assertEqual(r.run_command("show"), "interval=30")
+        self.assertEqual(r.run_command("interval 10"), "interval=10")
+        self.assertEqual(APP.interval.get(), 10)
+        self.assertTrue(os.path.exists(self.cfg_path("settings")))
+        self.assertEqual(r.run_command("op x"), "op:x")
+        self.assertEqual(r.runtime.run_command("interval 9", role="client"),
+                         "error: admin required")
+        self.assertEqual(r.runtime.run_command("interval 9", role="admin"),
+                         "interval=9")
+        self.assertEqual(APP.interval.get(), 9)
+        self.assertEqual(r.runtime.run_command("op x", role="operator"), "op:x")
+
+    def test_multi_node_fanout_and_shared_radio(self):
+        def make_comp(name, seed):
+            cfg = mesh.CompanionConfig(name, path=self.cfg_path(name))
+            c = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
+            if cfg.is_empty():
+                c.name(name)
+                c.private_key(seed)
+                c.add_channel("#test")
+            return c
+
+        a = make_comp("alice", SEED)
+        b = make_comp("bob", SEED2)
+        self.assertEqual(len(mesh.get_device().nodes), 2)
         seen = []
+        adv_seen = []
+        dev_rx = []
+        dev_tx = []
 
-        @user.on("message", channel="home")
-        def _seen(msg):
-            seen.append(msg.text)
+        @b.on("message", channel="#test")
+        def on_b(msg):
+            seen.append((msg.sender, msg.text, msg.channel, msg.hops))
 
-        user.send_channel_message("home", "!ping")
-        user.send_channel_message("home", "!time please", timestamp=4242)
-        user.send_channel_message("home", "unrelated chatter")
-        sim.run_for(3000, step_ms=10)
-        self.assertIn("botnode: pong", seen)
-        self.assertTrue(any("t=4242" in s for s in seen), seen)
+        @mesh.on("advert")
+        def on_adv(adv):
+            adv_seen.append(adv)
 
-    def test_declarative_constructor_and_auto_radio(self):
-        # Common case needs no init_radio() call: the node brings the radio
-        # up itself at start() when a single board profile is present.
-        import types
+        @mesh.on("rx")
+        def on_rx(pkt):
+            dev_rx.append(pkt)
 
-        self._copy_profile("heltec_v3")
-        fake = FakeRadioMod()
-        fake_mod = types.ModuleType("_mcmpy")
-        fake_mod.radio_init = fake.radio_init
-        fake_mod.radio_status = fake.radio_status
-        fake_mod.radio_set_frequency = fake.radio_set_frequency
-        fake_mod.radio_set_modem = fake.radio_set_modem
-        fake_mod.radio_set_tx_power = fake.radio_set_tx_power
-        fake_machine = types.ModuleType("machine")
-        fake_machine.Pin = FakePinClass
-        fake_machine.SPI = FakeMachine.SPI
-        rep = mesh.Repeater(
-            name="auto", seed=SEED, state_path=self.state, lib_path=LIB,
-            boards_dir=self.boards, regions=["#oma"], position=(45.5, -122.5),
-            freq_khz=915000, bw_hz=125000, sf=9, cr=6, tx_power=20,
+        @mesh.on("tx")
+        def on_tx(pkt):
+            dev_tx.append(pkt)
+
+        mesh.get_device().simulate_air = True
+        mesh.get_device().start(0)
+        a.send_channel_message("#test", "hello", timestamp=1)
+        mesh.get_device().run_for(2500, step_ms=50)
+        self.assertEqual(seen, [("alice", "hello", "#test", 0)])
+        self.assertEqual(len(dev_tx), 1)
+        self.assertEqual(len(dev_rx), 1)
+        self.assertEqual(dev_tx[0].origin, a)
+        self.assertIsInstance(dev_rx[0], mesh.Packet)
+
+        a.send_advert(timestamp=123)
+        mesh.get_device().run_for(2500, step_ms=50)
+        self.assertEqual(len(adv_seen), 1)
+        self.assertTrue(adv_seen[0].verified)
+        self.assertEqual(adv_seen[0].name, "alice")
+        self.assertEqual(adv_seen[0].timestamp, 123)
+
+    def test_repeater_forward_gate_and_private_ops_companion(self):
+        tmp = self.tmp
+        r = mesh.Repeater(mesh.RepeaterConfig("edge", path=self.cfg_path("edge")),
+                          lib_path=LIB)
+        if r.config.is_empty():
+            r.name("edge")
+            r.private_key(SEED)
+            r.add_channel("#public", psk=b"public-secret")
+        ops_psk = b"private-ops-key!"
+        ocfg = mesh.CompanionConfig("ops", path=self.cfg_path("ops"))
+        ops = mesh.Companion(ocfg, port=None, ble=False, lib_path=LIB)
+        if ocfg.is_empty():
+            ops.name("ops")
+            ops.private_key(SEED2)
+            ops.add_channel("ops", psk=ops_psk)
+        ops_hash = ops.channel("ops").hash
+
+        state = {"maintenance": False}
+        gate_seen = []
+        messages = []
+
+        @r.gate("forward")
+        def policy(pkt):
+            gate_seen.append(pkt.channel_hash)
+            if pkt.channel_hash == ops_hash:
+                return mesh.DROP
+            if state["maintenance"]:
+                return mesh.DROP
+            return mesh.PASS
+
+        @ops.on("message", channel="ops")
+        def ops_cmd(msg):
+            messages.append((msg.sender, msg.text))
+            if msg.text == "maintenance on":
+                state["maintenance"] = True
+                msg.reply("maintenance on")
+
+        mesh.get_device().simulate_air = True
+        mesh.get_device().start(0)
+        # Ops channel traffic: repeater refuses to relay, companion handles it.
+        ops_psk_sender = mesh.Companion(
+            mesh.CompanionConfig("remote", path=self.cfg_path("remote")),
+            port=None, ble=False, lib_path=LIB,
         )
-        self.assertIsNone(rep.radio)  # not initialized at construction
-        self.assertEqual(rep.runtime.latitude, 45500000)
-        self.assertIsNotNone(rep.channel("#oma"))
-        # Inject fakes only around start(): putting a fake _mcmpy in
-        # sys.modules earlier would hijack Runtime backend selection.
-        old = {k: sys.modules.get(k) for k in ("machine", "_mcmpy")}
-        sys.modules["machine"] = fake_machine
-        sys.modules["_mcmpy"] = fake_mod
-        try:
-            rep.start(0)
-            self.assertIsNotNone(rep.radio)
-            self.assertEqual(rep.radio.profile["id"], "heltec_v3")
-            self.assertEqual(len(fake.init_calls), 1)
-            self.assertEqual(
-                (rep.radio.freq_khz, rep.radio.bw_hz, rep.radio.sf, rep.radio.cr, rep.radio.tx_power),
-                (915000, 125000, 9, 6, 20),
-            )
-        finally:
-            for k, v in old.items():
-                if v is None:
-                    sys.modules.pop(k, None)
-                else:
-                    sys.modules[k] = v
+        if ops_psk_sender.config.is_empty():
+            ops_psk_sender.name("remote")
+            ops_psk_sender.private_key(bytes(range(64, 96)))
+            ops_psk_sender.add_channel("ops", psk=ops_psk)
+        ops_psk_sender.send_channel_message("ops", "maintenance on")
+        mesh.get_device().run_for(2500, step_ms=50)
+        self.assertIn(("remote", "maintenance on"), messages)
+        self.assertTrue(state["maintenance"])
+        # A public flood during maintenance is not forwarded by the repeater.
+        before_tx = len(mesh.get_device().transmissions)
+        raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"public")
+        mesh.get_device().inject_rx(raw, -5, -60)
+        mesh.get_device().run_for(2500, step_ms=50)
+        # Only ops reply TX happened before; after maintenance injection no relay.
+        self.assertEqual(len(mesh.get_device().transmissions), before_tx)
+        self.assertTrue(any(h == ops_hash for h in gate_seen))
 
-    def test_declarative_companion_channels_contacts(self):
-        comp = mesh.Companion(
-            name="decl", seed=SEED, state_path=self.state, radio=False,
-            transport="tcp", host="127.0.0.1", port=0, lib_path=LIB,
-            channels={"home": b"public shared secret", "private": b"only us"},
-            contacts=[(b"\xaa" * 32, "alice"), (b"\xbb" * 32, "bob", 1, 0)],
-        )
-        self.assertEqual(sorted(c.name for c in comp.channels()), ["home", "private"])
-        self.assertEqual(sorted(c.name for c in comp.contacts()), ["alice", "bob"])
+    def test_forward_gate_terminal_forward_and_budget(self):
+        r = mesh.Repeater(mesh.RepeaterConfig("fg", path=self.cfg_path("fg")),
+                          lib_path=LIB)
+        calls = []
 
-    def test_run_with_repl_accepts_node(self):
-        rep = mesh.Repeater(
-            name="bg", seed=SEED, state_path=self.state, radio=False, lib_path=LIB
-        )
-        try:
-            self.assertTrue(mesh.run_with_repl(rep, step_ms=2))
-        finally:
-            rep.runtime.stop()
+        @r.gate("forward")
+        def allow(pkt):
+            calls.append(("allow", pkt.payload))
+            return mesh.FORWARD
+
+        @r.gate("forward")
+        def deny(pkt):
+            calls.append(("deny", pkt.payload))
+            return mesh.DROP
+
+        mesh.get_device().start(0)
+        mesh.get_device().inject_rx(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"x"), 0, -50)
+        mesh.get_device().run_for(3000, step_ms=100)
+        self.assertEqual(calls, [("allow", b"x")])
+        self.assertEqual(len(mesh.get_device().transmissions), 1)
+
+    def test_device_boot_every_after_timers(self):
+        c = mesh.Companion(mesh.CompanionConfig("timers", path=self.cfg_path("timers")),
+                           port=None, ble=False, lib_path=LIB)
+        hits = []
+
+        @mesh.boot
+        def on_boot():
+            hits.append("boot")
+
+        @mesh.every(seconds=1)
+        def tick():
+            hits.append("tick")
+
+        @mesh.after(seconds=2.5)
+        def once():
+            hits.append("once")
+
+        mesh.get_device().start(0)
+        mesh.get_device().run_for(3500, step_ms=250)
+        self.assertEqual(hits.count("boot"), 1)
+        self.assertGreaterEqual(hits.count("tick"), 3)
+        self.assertEqual(hits.count("once"), 1)
+
+    def test_packet_helpers_and_immutability(self):
+        raw = build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x2b11223344data", path=b"\x01\x02\x03", path_hash_size=1)
+        p = mesh.Packet(raw, -20, -80, 5)
+        self.assertEqual(p.hops, 3)
+        self.assertTrue(p.is_flood)
+        self.assertTrue(p.is_group)
+        self.assertEqual(p.route_char, "F")
+        self.assertEqual(p.payload_type_name, "GRP_TXT")
+        self.assertEqual(p.payload_len, len(p.payload))
+        self.assertEqual(p.channel_hash, 0x2B)
+        self.assertEqual(p.path_text(), "01 02 03")
+        self.assertEqual(p.path_text(max_chars=6), "01 ...")
+        self.assertEqual(p.path_tokens()[1], b"\x02")
+        with self.assertRaises(AttributeError):
+            p.raw = b"new"
+        plain = mesh.Packet(build_packet(mesh.DIRECT, mesh.TXT, b"\xaa\x11hello"))
+        self.assertTrue(plain.is_direct)
+        self.assertEqual(plain.route_char, "D")
+        self.assertEqual(plain.src_hash, 0x11)
+        self.assertIsNone(plain.channel_hash)
+
+    def test_clock_and_battery_services(self):
+        clock.set_unix(1700000000)
+        self.assertGreaterEqual(clock.now_seconds(), 1700000000)
+        clock.adjust(10)
+        self.assertGreaterEqual(clock.now_seconds(), 1700000010)
+        self.assertIn("T", clock.iso())
+        self.assertEqual(len(clock.hms().split(":")), 3)
+        self.assertEqual(len(clock.dmy().split("/")), 3)
+        battery.set_voltage_mv(3456)
+        self.assertEqual(battery.voltage_mv(), 3456)
+        battery.set_voltage_provider(lambda: 4000)
+        self.assertEqual(battery.voltage_mv(), 4000)
 
 
 class CompanionServeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        mesh.reset()
         self.tmp = tempfile.mkdtemp(prefix="mcmpy-simple-serve-")
-        self.state = os.path.join(self.tmp, "state.bin")
+        self.state = os.path.join(self.tmp, "state.json")
 
     def tearDown(self):
-        node_mod._current_radio = None
+        mesh.reset()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     async def test_companion_serves_tcp(self):
-        comp = mesh.Companion(
-            name="serve-me", seed=SEED, state_path=self.state, radio=False,
-            transport="tcp", host="127.0.0.1", port=0, lib_path=LIB,
-        )
-        comp.add_channel("home", psk=b"secret")
+        cfg = mesh.CompanionConfig("serve-me", path=self.state)
+        comp = mesh.Companion(cfg, port=0, ble=False, lib_path=LIB)
+        if cfg.is_empty():
+            comp.name("serve-me")
+            comp.private_key(SEED)
+            comp.add_channel("home", psk=b"secret")
         await comp._start_companion()
         try:
             self.assertIsNotNone(comp._server)
@@ -318,7 +548,6 @@ class CompanionServeTests(unittest.IsolatedAsyncioTestCase):
                 await writer.wait_closed()
         finally:
             comp.stop()
-            await comp._server.wait_closed() if comp._server else None
 
 
 if __name__ == "__main__":

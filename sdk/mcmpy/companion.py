@@ -208,14 +208,15 @@ class CompanionSession:
                 for app_name in sorted(self.runtime._configs):
                     cfg = self.runtime._configs[app_name]
                     fields = []
-                    for key, kind, default, help_text in cfg.schema():
+                    for key, meta in cfg.schema().items():
+                        bound = cfg._fields[key]
                         fields.append(
                             {
                                 "key": key,
-                                "kind": kind,
-                                "default": default,
-                                "value": cfg.get(key),
-                                "help": help_text,
+                                "kind": meta["kind"],
+                                "default": meta["default_text"],
+                                "value": bound.definition.format(bound.get()),
+                                "help": meta["help"],
                             }
                         )
                     out.append({"app": app_name, "fields": fields})
@@ -226,18 +227,28 @@ class CompanionSession:
                 cfg = self.runtime._configs.get(app_name)
                 if cfg is None:
                     return self._err(req_id, "unknown app")
-                return self._ok(req_id, cfg.get(key))
+                if key not in cfg._fields:
+                    return self._err(req_id, "unknown config key")
+                bound = cfg._fields[key]
+                return self._ok(req_id, str(bound.get()))
             if cmd == "config.set":
                 app_name = args.get("app")
                 key = args.get("key")
                 cfg = self.runtime._configs.get(app_name)
                 if cfg is None:
                     return self._err(req_id, "unknown app")
-                value = cfg.set(key, args.get("value"))
-                return self._ok(req_id, value)
+                if key not in cfg._fields:
+                    return self._err(req_id, "unknown config key")
+                value = cfg._fields[key]._set_from_cli(args.get("value"))
+                return self._ok(req_id, str(value))
             if cmd == "command":
                 line = args.get("line", "")
-                return self._ok(req_id, self.runtime.run_command(line, admin=self.admin))
+                return self._ok(
+                    req_id,
+                    self.runtime.run_command(
+                        line, admin=self.admin, role=getattr(self, "role", None) or ("admin" if self.admin else "client")
+                    ),
+                )
             if cmd == "contacts.list":
                 return self._ok(
                     req_id,

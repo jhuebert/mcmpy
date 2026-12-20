@@ -26,10 +26,29 @@ int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, mcmpy_sx1262_t *radio, mcmpy
     memset(loop, 0, sizeof(*loop));
     loop->radio = radio;
     loop->kernel = kernel;
+    loop->kernels[0] = kernel;
+    loop->kernel_count = 1;
     mcmpy_kernel_set_tx_cb(kernel, radio_loop_tx_cb, loop);
     if (!radio->rx_active) {
         return mcmpy_sx1262_resume_rx(radio);
     }
+    return 0;
+}
+
+int mcmpy_radio_loop_add_kernel(mcmpy_radio_loop_t *loop, mcmpy_kernel_t *kernel) {
+    if (!loop || !kernel) {
+        return -1;
+    }
+    for (uint8_t i = 0; i < loop->kernel_count; i++) {
+        if (loop->kernels[i] == kernel) {
+            return 0;
+        }
+    }
+    if (loop->kernel_count >= MCMPY_RADIO_LOOP_MAX_KERNELS) {
+        return -1;
+    }
+    loop->kernels[loop->kernel_count++] = kernel;
+    mcmpy_kernel_set_tx_cb(kernel, radio_loop_tx_cb, loop);
     return 0;
 }
 
@@ -51,7 +70,11 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
                 int16_t rssi = 0;
                 if (mcmpy_sx1262_read_rx(radio, buf, sizeof(buf), &len, &snr_q4, &rssi) == MCMPY_RADIO_OK) {
                     loop->rx_frames++;
-                    mcmpy_kernel_rx_frame(loop->kernel, now_ms, buf, len, snr_q4, rssi);
+                    for (uint8_t i = 0; i < loop->kernel_count; i++) {
+                        if (loop->kernels[i]) {
+                            mcmpy_kernel_rx_frame(loop->kernels[i], now_ms, buf, len, snr_q4, rssi);
+                        }
+                    }
                 }
             }
         }

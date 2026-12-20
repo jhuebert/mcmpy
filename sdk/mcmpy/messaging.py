@@ -40,6 +40,7 @@ from ._constants import (
     ROUTE_TRANSPORT_FLOOD,
     TXT,
 )
+from ._model import Advert, format_path, split_channel_text
 
 TXT_TYPE_PLAIN = 0
 TXT_TYPE_CLI_DATA = 1
@@ -125,6 +126,8 @@ class Message:
         "contact_name",
         "channel_idx",
         "channel_name",
+        "sender",
+        "raw_text",
         "txt_type",
         "timestamp",
         "attempt",
@@ -132,11 +135,14 @@ class Message:
         "data_type",
         "data",
         "path_len",
+        "path",
+        "path_hash_size",
         "snr",
         "rssi",
         "timestamp_ms",
         "raw",
         "is_flood",
+        "_runtime",
     )
 
     def __init__(
@@ -146,6 +152,8 @@ class Message:
         contact_name="",
         channel_idx=0,
         channel_name="",
+        sender=None,
+        raw_text=None,
         txt_type=TXT_TYPE_PLAIN,
         timestamp=0,
         attempt=0,
@@ -153,11 +161,14 @@ class Message:
         data_type=0,
         data=b"",
         path_len=0,
+        path=b"",
+        path_hash_size=1,
         snr=0.0,
         rssi=0,
         timestamp_ms=0,
         raw=b"",
         is_flood=True,
+        runtime=None,
     ):
         self.kind = kind
         self.pubkey = bytes(pubkey)
@@ -167,21 +178,74 @@ class Message:
         self.txt_type = txt_type
         self.timestamp = timestamp
         self.attempt = attempt
-        self.text = text
         self.data_type = data_type
         self.data = bytes(data)
         self.path_len = path_len
+        self.path = bytes(path)
+        self.path_hash_size = path_hash_size or 1
         self.snr = snr
         self.rssi = rssi
         self.timestamp_ms = timestamp_ms
         self.raw = bytes(raw)
         self.is_flood = is_flood
+        self._runtime = runtime
+        if raw_text is None:
+            raw_text = text or ""
+        self.raw_text = raw_text
+        if sender is None:
+            if kind == "contact":
+                sender = contact_name
+            elif kind == "channel":
+                sender, body = split_channel_text(raw_text)
+                text = body
+            else:
+                sender = ""
+        self.sender = sender or ""
+        self.text = text or ""
+
+    @property
+    def channel(self):
+        return self.channel_name
+
+    @property
+    def contact(self):
+        return self.pubkey
+
+    @property
+    def hops(self):
+        if self.is_flood:
+            if self.path_hash_size:
+                return len(self.path) // self.path_hash_size
+            return 0
+        return len(self.path) // self.path_hash_size if self.path_hash_size else 0
+
+    def path_text(self, max_chars=None, upper=True, sep=" "):
+        return format_path(
+            self.path, self.path_hash_size, max_chars=max_chars, upper=upper, sep=sep
+        )
+
+    def reply(self, text, sender_name=None, delay_ms=0, timestamp=None):
+        if self._runtime is None:
+            raise RuntimeError("message is not bound to a node runtime")
+        rt = self._runtime
+        if self.kind in ("channel", "channel_data"):
+            return rt.send_channel_message(
+                self.channel_name, text, timestamp=timestamp,
+                sender_name=sender_name, delay_ms=delay_ms,
+            )
+        return rt.send_message(
+            self.pubkey, text, timestamp=timestamp, delay_ms=delay_ms
+        )
 
     def __repr__(self):
         if self.kind == "contact":
-            return "<Message contact=%s text=%r>" % (self.contact_name, self.text)
+            return "<Message contact=%s sender=%r text=%r>" % (
+                self.contact_name, self.sender, self.text
+            )
         if self.kind == "channel":
-            return "<Message channel=%s text=%r>" % (self.channel_name, self.text)
+            return "<Message channel=%s sender=%r text=%r>" % (
+                self.channel_name, self.sender, self.text
+            )
         return "<Message %s type=0x%04x len=%d>" % (self.kind, self.data_type, len(self.data))
 
 
@@ -250,9 +314,9 @@ class RequestFuture(AckFuture):
 class Messenger:
     """Message-level protocol engine bound to one Runtime."""
 
-    def __init__(self, runtime, max_inbox=64):
+    def __init__(self, runtime, max_inbox=None):
         self.runtime = runtime
-        self.max_inbox = max_inbox
+        self.max_inbox = max_inbox  # None: heap-limited, no fixed count cap
         self.inbox = []
         self._listeners = []
         self._pending_acks = {}
@@ -354,8 +418,8 @@ class Messenger:
 
     def _queue_message(self, msg):
         self.inbox.append(msg)
-        if len(self.inbox) > self.max_inbox:
-            # Prefer dropping the oldest channel message, else the oldest entry.
+        if self.max_inbox is not None and len(self.inbox) > self.max_inbox:
+            # Optional soft cap: prefer dropping the oldest channel message.
             dropped = False
             for i, m in enumerate(self.inbox):
                 if m.kind != "contact":
@@ -488,20 +552,20 @@ class Messenger:
         name = ""
         if flags & ADV_NAME_MASK and i < len(appdata):
             name = appdata[i:].split(b"\x00")[0].decode("utf-8", "replace")
-        return {
-            "pubkey": pubkey,
-            "timestamp": timestamp,
-            "signature": signature,
-            "appdata": appdata,
-            "flags": flags,
-            "adv_type": flags & 0x0F,
-            "name": name,
-            "lat": lat,
-            "lon": lon,
-            "has_location": has_loc,
-            "feature1": feature1,
-            "feature2": feature2,
-        }
+        return Advert(
+            pubkey=pubkey,
+            timestamp=timestamp,
+            signature=signature,
+            appdata=appdata,
+            flags=flags,
+            adv_type=flags & 0x0F,
+            name=name,
+            lat=lat,
+            lon=lon,
+            has_location=has_loc,
+            feature1=feature1,
+            feature2=feature2,
+        )
 
     def verify_advert(self, adv):
         if isinstance(adv, (bytes, bytearray, memoryview)):
@@ -1112,16 +1176,21 @@ class Messenger:
                 "contact",
                 pubkey=contact.pubkey,
                 contact_name=contact.name,
+                sender=contact.name,
+                raw_text=text,
                 txt_type=txt_type,
                 timestamp=ts,
                 attempt=attempt,
                 text=text,
                 path_len=path_len,
+                path=pkt.path,
+                path_hash_size=pkt.path_hash_size,
                 snr=pkt.snr,
                 rssi=pkt.rssi,
                 timestamp_ms=pkt.timestamp_ms,
                 raw=pkt.raw,
                 is_flood=is_flood,
+                runtime=self.runtime,
             )
             if signed_prefix is not None:
                 msg.data = bytes(signed_prefix)
@@ -1270,11 +1339,14 @@ class Messenger:
                     timestamp=ts,
                     text=raw_text.decode("utf-8", "replace"),
                     path_len=path_len,
+                    path=pkt.path,
+                    path_hash_size=pkt.path_hash_size,
                     snr=pkt.snr,
                     rssi=pkt.rssi,
                     timestamp_ms=pkt.timestamp_ms,
                     raw=pkt.raw,
                     is_flood=is_flood,
+                    runtime=self.runtime,
                 )
             )
             return
@@ -1293,11 +1365,14 @@ class Messenger:
                     data_type=data_type,
                     data=dec[3 : 3 + dlen],
                     path_len=path_len,
+                    path=pkt.path,
+                    path_hash_size=pkt.path_hash_size,
                     snr=pkt.snr,
                     rssi=pkt.rssi,
                     timestamp_ms=pkt.timestamp_ms,
                     raw=pkt.raw,
                     is_flood=is_flood,
+                    runtime=self.runtime,
                 )
             )
 

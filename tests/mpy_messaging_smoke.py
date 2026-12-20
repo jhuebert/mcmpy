@@ -86,7 +86,7 @@ wire = tx[0]
 swap(snap_bob)
 deliver(wire)
 msg = rt.next_message()
-assert msg.kind == "channel" and msg.text == "alice: hello" and msg.timestamp == 100, msg
+assert msg.kind == "channel" and msg.sender == "alice" and msg.text == "hello" and msg.timestamp == 100, msg
 
 # Contact text (flood), PATH-encoded ACK, and direct path learning.
 swap(snap_alice)

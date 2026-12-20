@@ -20,9 +20,9 @@ mcmpy_kernel_tick(kernel, now_ms);
 mcmpy_radio_loop_poll(loop, now_ms);
 ```
 
-`mcmpy_radio_loop_poll()` services IRQs, reads RX frames into the kernel,
-starts queued transmissions, and re-enters continuous RX when idle. It has a
-4-frame TX queue; frames arriving from the kernel while the radio is busy are
+`mcmpy_radio_loop_poll()` services IRQs, reads RX frames into every attached
+kernel, starts queued transmissions, and re-enters continuous RX when idle. It
+has a shared 4-frame TX queue; frames arriving while the radio is busy are
 queued and excess frames are counted in `tx_dropped`.
 
 ## SX1262 configuration
@@ -74,23 +74,26 @@ Board profiles in `boards/` describe the pins the HAL glue needs:
 - CS/BUSY/RESET still use `Pin.value()` calls; a future port-specific HAL can
   replace those with direct GPIO register writes if needed.
 
-The simple path needs no radio code at all: a node (`mesh.Repeater(...)`,
-`mesh.Companion(...)`, `mesh.Bot(...)`) auto-initializes the radio at
-`run()`/`start()` from the single board profile in `/boards/`. For explicit
-control, `mesh.init_radio()` returns a `Radio` handle (auto-detects the
-profile; pass an id or dict to be explicit):
+Radio is a device-wide singleton service imported as `radio`; nodes never
+create or own it. Configure it outside node code:
 
 ```python
-import mcmpy as mesh
+from mcmpy import radio
 
-radio = mesh.init_radio()  # machine.SPI + Pin + _mcmpy.radio_init
-radio.set_settings(freq_khz=915000, bw_hz=125000, sf=9, cr=6)
-mesh.Repeater(name="hilltop").run_with_repl()
+radio.settings(freq_khz=915000, bw_hz=125000, sf=9, cr=6, tx_power=20)
 ```
 
-Underneath, `mcmpy.boards` validates board profiles, derives radio settings
-and builds the `machine.SPI`/`Pin` objects (`find_profile`, `init_radio`,
-`radio_config`).
+`mesh.run()` lazily initializes the SX1262 from the single board profile in
+`/boards/` (or `radio.init(profile=...)` explicitly when several profiles are
+present). Settings apply immediately to hardware and to all existing node
+runtimes. Underneath, `mcmpy.boards` validates board profiles, derives radio
+settings and builds the `machine.SPI`/`Pin` objects (`find_profile`,
+`init_radio`, `radio_config`).
+
+On the C side, each logical node owns a kernel handle while the radio loop
+fans out each received frame to all kernels and services one shared TX queue
+(`mcmpy_radio_loop_add_kernel()`); a companion kernel has forwarding disabled
+so only the repeater relays.
 
 `tests/mpy_radio_smoke.py` runs this glue on the MicroPython unix port with
 fake SPI/Pin objects and a simulated SX1262: init sequence, RX -> kernel

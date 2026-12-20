@@ -1,12 +1,42 @@
 """Lightweight core-owned handles and packet parsing."""
 
+import hashlib
+
 from ._constants import (
+    PAYLOAD_ACK,
+    PAYLOAD_ADVERT,
+    PAYLOAD_ANON_REQ,
+    PAYLOAD_CONTROL,
     PAYLOAD_GRP_DATA,
     PAYLOAD_GRP_TXT,
+    PAYLOAD_MULTIPART,
+    PAYLOAD_PATH,
+    PAYLOAD_RAW_CUSTOM,
+    PAYLOAD_REQ,
+    PAYLOAD_RESPONSE,
     PAYLOAD_TRACE,
+    PAYLOAD_TXT_MSG,
+    ROUTE_DIRECT,
+    ROUTE_FLOOD,
     ROUTE_TRANSPORT_DIRECT,
     ROUTE_TRANSPORT_FLOOD,
 )
+
+_PAYLOAD_TYPE_NAMES = {
+    PAYLOAD_REQ: "REQ",
+    PAYLOAD_RESPONSE: "RESPONSE",
+    PAYLOAD_TXT_MSG: "TXT",
+    PAYLOAD_ACK: "ACK",
+    PAYLOAD_ADVERT: "ADVERT",
+    PAYLOAD_GRP_TXT: "GRP_TXT",
+    PAYLOAD_GRP_DATA: "GRP_DATA",
+    PAYLOAD_ANON_REQ: "ANON_REQ",
+    PAYLOAD_PATH: "PATH",
+    PAYLOAD_TRACE: "TRACE",
+    PAYLOAD_MULTIPART: "MULTIPART",
+    PAYLOAD_CONTROL: "CONTROL",
+    PAYLOAD_RAW_CUSTOM: "RAW_CUSTOM",
+}
 
 
 def parse_packet(raw):
@@ -77,77 +107,248 @@ def build_packet(route, payload_type, payload=b"", path=b"", path_hash_size=1, p
     header = (route & 0x03) | ((payload_type & 0x0F) << 2) | ((payload_version & 0x03) << 6)
     out = bytearray()
     out.append(header)
-    # Transport codes are only emitted for raw frames built by callers; this
-    # helper creates packets without transport codes.
     out.append(((path_hash_size - 1) << 6) | count)
     out.extend(path)
     out.extend(payload)
     return bytes(out)
 
 
+def format_path(raw, hash_size=1, max_chars=None, upper=True, sep=" "):
+    """Group path bytes by hash size, optionally truncating with ``...``."""
+    raw = bytes(raw or b"")
+    hash_size = hash_size or 1
+    tokens = []
+    for i in range(0, len(raw), hash_size):
+        token = raw[i : i + hash_size]
+        text = token.hex()
+        tokens.append(text.upper() if upper else text)
+    if not tokens:
+        return ""
+    if max_chars is None or max_chars <= 0:
+        return sep.join(tokens)
+    if len(tokens) == 1:
+        if len(tokens[0]) <= max_chars:
+            return tokens[0]
+        return tokens[0][: max(0, max_chars - 3)] + "..."
+    kept = []
+    truncated = False
+    for token in tokens:
+        candidate = sep.join(kept + [token])
+        if len(candidate) > max_chars:
+            truncated = True
+            break
+        kept.append(token)
+    if not truncated:
+        return sep.join(kept)
+    while kept:
+        text = sep.join(kept)
+        if len(text) + 4 <= max_chars:
+            return text + " ..."
+        kept.pop()
+    return "..."[:max_chars]
+
+
+def split_channel_text(raw_text):
+    """Split a MeshCore channel text line into (sender, body).
+
+    MeshCore group text conventionally looks like ``"Alice: hello"``.  The
+    split is on the first ``": "``; if none exists, on a bare first colon.
+    """
+    text = raw_text or ""
+    idx = text.find(": ")
+    if idx >= 0:
+        return text[:idx], text[idx + 2 :]
+    idx = text.find(":")
+    if idx >= 0:
+        return text[:idx], text[idx + 1 :]
+    return "", text
+
+
 class Packet:
-    """A received or transmitted packet. Owns a copy of the wire bytes."""
+    """Immutable received or transmitted packet (raw wire data + metadata)."""
 
     __slots__ = (
-        "raw",
-        "route",
-        "payload_type",
-        "payload_version",
-        "transport",
-        "path",
-        "path_hash_size",
-        "path_hash_count",
-        "payload",
-        "snr_q4",
-        "rssi",
-        "timestamp_ms",
-        "flags",
-        "detail",
+        "_raw",
+        "_route",
+        "_payload_type",
+        "_payload_version",
+        "_transport",
+        "_path",
+        "_path_hash_size",
+        "_path_hash_count",
+        "_payload",
+        "_snr_q4",
+        "_rssi",
+        "_timestamp_ms",
+        "_flags",
+        "_detail",
+        "_channel",
+        "_sender",
+        "_text",
+        "_region",
+        "_origin",
+        "_frozen",
     )
 
-    def __init__(self, raw, snr_q4=0, rssi=0, timestamp_ms=0, flags=0, detail=0):
+    def __init__(
+        self,
+        raw,
+        snr_q4=0,
+        rssi=0,
+        timestamp_ms=0,
+        flags=0,
+        detail=0,
+        channel=None,
+        sender=None,
+        text=None,
+        region=None,
+        origin=None,
+    ):
         parsed = parse_packet(raw)
-        self.raw = parsed["raw"]
-        self.route = parsed["route"]
-        self.payload_type = parsed["payload_type"]
-        self.payload_version = parsed["payload_version"]
-        self.transport = parsed["transport"]
-        self.path = parsed["path"]
-        self.path_hash_size = parsed["path_hash_size"]
-        self.path_hash_count = parsed["path_hash_count"]
-        self.payload = parsed["payload"]
-        self.snr_q4 = snr_q4
-        self.rssi = rssi
-        self.timestamp_ms = timestamp_ms
-        self.flags = flags
-        self.detail = detail
+        object.__setattr__(self, "_raw", parsed["raw"])
+        object.__setattr__(self, "_route", parsed["route"])
+        object.__setattr__(self, "_payload_type", parsed["payload_type"])
+        object.__setattr__(self, "_payload_version", parsed["payload_version"])
+        object.__setattr__(self, "_transport", parsed["transport"])
+        object.__setattr__(self, "_path", parsed["path"])
+        object.__setattr__(self, "_path_hash_size", parsed["path_hash_size"])
+        object.__setattr__(self, "_path_hash_count", parsed["path_hash_count"])
+        object.__setattr__(self, "_payload", parsed["payload"])
+        object.__setattr__(self, "_snr_q4", snr_q4)
+        object.__setattr__(self, "_rssi", rssi)
+        object.__setattr__(self, "_timestamp_ms", timestamp_ms)
+        object.__setattr__(self, "_flags", flags)
+        object.__setattr__(self, "_detail", detail)
+        object.__setattr__(self, "_channel", channel)
+        object.__setattr__(self, "_sender", sender)
+        object.__setattr__(self, "_text", text)
+        object.__setattr__(self, "_region", region)
+        object.__setattr__(self, "_origin", origin)
+        object.__setattr__(self, "_frozen", True)
+
+    def __setattr__(self, name, value):
+        if getattr(self, "_frozen", False):
+            raise AttributeError("Packet is read-only")
+        object.__setattr__(self, name, value)
+
+    raw = property(lambda self: self._raw)
+    route = property(lambda self: self._route)
+    payload_type = property(lambda self: self._payload_type)
+    payload_version = property(lambda self: self._payload_version)
+    transport = property(lambda self: self._transport)
+    path = property(lambda self: self._path)
+    path_hash_size = property(lambda self: self._path_hash_size)
+    path_hash_count = property(lambda self: self._path_hash_count)
+    payload = property(lambda self: self._payload)
+    snr_q4 = property(lambda self: self._snr_q4)
+    rssi = property(lambda self: self._rssi)
+    timestamp_ms = property(lambda self: self._timestamp_ms)
+    flags = property(lambda self: self._flags)
+    detail = property(lambda self: self._detail)
+    channel = property(lambda self: self._channel)
+    sender = property(lambda self: self._sender)
+    text = property(lambda self: self._text)
+    region = property(lambda self: self._region)
+    origin = property(lambda self: self._origin)
 
     @property
     def snr(self):
-        return self.snr_q4 / 4.0
+        return self._snr_q4 / 4.0
+
+    @property
+    def payload_len(self):
+        return len(self._payload)
+
+    @property
+    def hops(self):
+        return self._path_hash_count
+
+    @property
+    def is_flood(self):
+        return self._route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD)
+
+    @property
+    def is_direct(self):
+        return not self.is_flood
+
+    @property
+    def is_group(self):
+        return self._payload_type in (PAYLOAD_GRP_TXT, PAYLOAD_GRP_DATA)
+
+    @property
+    def route_char(self):
+        return "D" if self.is_direct else "F"
+
+    @property
+    def payload_type_name(self):
+        return _PAYLOAD_TYPE_NAMES.get(self._payload_type, "0x%02X" % self._payload_type)
 
     @property
     def channel_hash(self):
-        if self.payload_type in (PAYLOAD_GRP_TXT, PAYLOAD_GRP_DATA) and len(self.payload) > 0:
-            return self.payload[0]
+        if self._payload_type in (PAYLOAD_GRP_TXT, PAYLOAD_GRP_DATA) and len(self._payload) > 0:
+            return self._payload[0]
         return None
 
     @property
+    def src_hash(self):
+        if (
+            self._payload_type in (PAYLOAD_REQ, PAYLOAD_RESPONSE, PAYLOAD_TXT_MSG, PAYLOAD_PATH)
+            and len(self._payload) > 1
+        ):
+            return self._payload[1]
+        return None
+
+    @property
+    def packet_hash(self):
+        return hashlib.sha256(self._raw).digest()[:8]
+
+    @property
+    def score(self):
+        # Simple RF score in 0..1 (same shape as the firmware score heuristic).
+        score = (self.snr + 20.0) / 25.0
+        if score < 0.0:
+            return 0.0
+        if score > 1.0:
+            return 1.0
+        return score
+
+    @property
     def forwarded(self):
-        return bool(self.flags & 0x01)
+        return bool(self._flags & 0x01)
 
     @property
     def dropped(self):
-        return bool(self.flags & 0x02)
+        return bool(self._flags & 0x02)
+
+    def path_tokens(self):
+        size = self._path_hash_size or 1
+        return [self._path[i : i + size] for i in range(0, len(self._path), size)]
+
+    def path_text(self, max_chars=None, upper=True, sep=" "):
+        return format_path(
+            self._path, self._path_hash_size, max_chars=max_chars, upper=upper, sep=sep
+        )
 
     def __repr__(self):
         return "<Packet type=0x%02x route=%d path=%d payload=%d snr=%.1f>" % (
-            self.payload_type,
-            self.route,
-            self.path_hash_count,
-            len(self.payload),
+            self._payload_type,
+            self._route,
+            self._path_hash_count,
+            len(self._payload),
             self.snr,
         )
+
+
+class Advert(dict):
+    """Parsed advert metadata; supports both dict-key and attribute access."""
+
+    __slots__ = ()
+
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(name)
 
 
 class Contact:

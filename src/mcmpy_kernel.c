@@ -63,6 +63,9 @@ struct mcmpy_kernel {
     void *tx_ctx;
     mcmpy_gate_fn gate_cb;
     void *gate_ctx;
+    mcmpy_gate_fn forward_gate_cb;
+    void *forward_gate_ctx;
+    uint8_t forwarding_enabled;
     uint32_t rx_event_mask;
     uint8_t tx_events_enabled;
 
@@ -83,7 +86,8 @@ struct mcmpy_kernel {
     mcmpy_timer_t timers[MCMPY_MAX_TIMERS];
     uint32_t next_timer_id;
 
-    mcmpy_contact_t contacts[MCMPY_MAX_CONTACTS];
+    mcmpy_contact_t *contacts;
+    uint16_t contact_cap;
     uint8_t contact_count;
 
     channel_entry_t channels[MCMPY_MAX_CHANNELS];
@@ -129,6 +133,7 @@ mcmpy_kernel_t *mcmpy_kernel_init(void *mem, size_t size) {
     k->bw_hz = 62500;
     k->sf = 8;
     k->cr = 5;
+    k->forwarding_enabled = 1;
     k->rx_event_mask = 0xFFFF;
     k->tx_events_enabled = 1;
     return k;
@@ -150,12 +155,45 @@ void mcmpy_kernel_destroy(mcmpy_kernel_t *k) {
     if (!k) {
         return;
     }
+    if (k->contacts) {
+        free(k->contacts);
+        k->contacts = NULL;
+        k->contact_cap = 0;
+    }
     k->magic = 0;
     free(k);
 }
 
 static int kernel_valid(const mcmpy_kernel_t *k) {
     return k && k->magic == MCMPY_KERNEL_MAGIC;
+}
+
+static int contact_reserve(mcmpy_kernel_t *k, uint16_t need) {
+    if (need > 255) {
+        return -1;
+    }
+    if (k->contact_cap >= need) {
+        return 0;
+    }
+    uint16_t cap = k->contact_cap ? k->contact_cap : 4;
+    while (cap < need) {
+        uint16_t next = (uint16_t)(cap * 2);
+        if (next <= cap || next > 255) {
+            cap = 255;
+            break;
+        }
+        cap = next;
+    }
+    if (cap < need) {
+        cap = need;
+    }
+    mcmpy_contact_t *grown = (mcmpy_contact_t *)realloc(k->contacts, (size_t)cap * sizeof(mcmpy_contact_t));
+    if (!grown) {
+        return -1;
+    }
+    k->contacts = grown;
+    k->contact_cap = cap;
+    return 0;
 }
 
 void mcmpy_kernel_set_identity(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE], const char *name) {
@@ -251,6 +289,21 @@ void mcmpy_kernel_set_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx) {
     }
     k->gate_cb = fn;
     k->gate_ctx = ctx;
+}
+
+void mcmpy_kernel_set_forward_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx) {
+    if (!kernel_valid(k)) {
+        return;
+    }
+    k->forward_gate_cb = fn;
+    k->forward_gate_ctx = ctx;
+}
+
+void mcmpy_kernel_set_forwarding(mcmpy_kernel_t *k, uint8_t enabled) {
+    if (!kernel_valid(k)) {
+        return;
+    }
+    k->forwarding_enabled = enabled ? 1 : 0;
 }
 
 int mcmpy_kernel_policy_add(mcmpy_kernel_t *k, const mcmpy_policy_spec_t *spec) {
@@ -583,7 +636,19 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
         }
     }
 
-    if (route == MCMPY_ROUTE_FLOOD || route == MCMPY_ROUTE_TRANSPORT_FLOOD) {
+    int allow_forward = k->forwarding_enabled ? 1 : 0;
+    if (k->forward_gate_cb && (route == MCMPY_ROUTE_FLOOD || route == MCMPY_ROUTE_TRANSPORT_FLOOD ||
+                               route == MCMPY_ROUTE_DIRECT || route == MCMPY_ROUTE_TRANSPORT_DIRECT)) {
+        k->stats.gate_calls++;
+        int action = k->forward_gate_cb(k->forward_gate_ctx, frame, len, snr_q4, rssi, route, payload_type, now_ms);
+        if (action == MCMPY_ACTION_DROP) {
+            allow_forward = 0;
+            k->stats.gate_drops++;
+            k->stats.rx_dropped_gate++;
+        }
+    }
+
+    if (allow_forward && (route == MCMPY_ROUTE_FLOOD || route == MCMPY_ROUTE_TRANSPORT_FLOOD)) {
         uint8_t hash_size = mcmpy_packet_path_hash_size(&pkt);
         uint8_t count = mcmpy_packet_path_hash_count(&pkt);
         if (pkt.header != 0xFF && (count + 1) * hash_size <= MCMPY_MAX_PATH) {
@@ -625,7 +690,7 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
         return MCMPY_RX_LOCAL;
     }
 
-    if (route == MCMPY_ROUTE_DIRECT || route == MCMPY_ROUTE_TRANSPORT_DIRECT) {
+    if (allow_forward && (route == MCMPY_ROUTE_DIRECT || route == MCMPY_ROUTE_TRANSPORT_DIRECT)) {
         uint8_t hash_size = mcmpy_packet_path_hash_size(&pkt);
         if (mcmpy_packet_consume_path_hash(&pkt, k->pubkey, hash_size)) {
             uint8_t out_raw[MCMPY_MAX_FRAME];
@@ -769,7 +834,7 @@ int mcmpy_kernel_contact_add(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKE
             return i;
         }
     }
-    if (k->contact_count >= MCMPY_MAX_CONTACTS) {
+    if (contact_reserve(k, (uint16_t)(k->contact_count + 1)) != 0) {
         return -1;
     }
     mcmpy_contact_t *c = &k->contacts[k->contact_count];
@@ -1264,7 +1329,7 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
         snap_get_u8(c, &kc) != 0) {
         return -1;
     }
-    if (cc > MCMPY_MAX_CONTACTS || hc > MCMPY_MAX_CHANNELS || kc > MCMPY_MAX_KV || bw == 0 || sf < 5 ||
+    if (hc > MCMPY_MAX_CHANNELS || kc > MCMPY_MAX_KV || bw == 0 || sf < 5 ||
         sf > 12 || cr < 5 || cr > 8) {
         return -1;
     }
@@ -1325,6 +1390,9 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
         mcmpy_crypto_ed25519_keypair(dst->seed, dst->pubkey, dst->ed_priv);
     } else {
         memset(dst->ed_priv, 0, sizeof(dst->ed_priv));
+    }
+    if (contact_reserve(dst, dst->contact_count) != 0) {
+        return -1;
     }
     for (int i = 0; i < dst->contact_count; i++) {
         mcmpy_contact_t *ct = &dst->contacts[i];

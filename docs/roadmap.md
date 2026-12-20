@@ -69,12 +69,18 @@ Remaining:
   connection total per node; extra listeners/connections refused, BLE stays
   dormant while TCP owns the slot), idle timeout and bounded outbound queues —
   **done** (hardware TLS validation on MCU ports remains).
-- Fundamental simple node API — **done**: `mesh.Repeater` / `mesh.Companion`
-  / `mesh.Bot` (declarative constructor, built-in snapshot persistence +
-  auto-save, auto radio init at `run()` from a single `/boards/` profile,
-  optional explicit `mesh.init_radio()` handle) in `sdk/mcmpy/node.py`.
-  Supervisor/app packages remain the advanced path, not required for basic
-  nodes. Kernel region-map filtering by transport code remains future work.
+- Fundamental simple node API — **done and redesigned**: abstract `BaseNode`
+  with `Repeater`/`Companion`, fixed-schema `RepeaterConfig`/`CompanionConfig`,
+  typed field-handle `Config` (`get/set/schema`, autosave default on,
+  standalone persistence), device-global `radio`/`clock`/`battery` services,
+  generic `util` helpers, device-level `@mesh.boot/@mesh.every/@mesh.on("rx"/
+  "tx"/"advert")`, node-local message/gate/command roles, multi-node shared
+  radio fan-out via multi-kernel `_mcmpy`, and immutable read-only Packet/
+  normalized Message APIs. Observer behavior is user app code (no firmware
+  observer module). Supervisor/app packages remain the advanced path.
+  Kernel region-map filtering by transport code and conversion of remaining
+  static C per-kernel pools / full flash-backed lazy contact storage remain
+  future memory work.
 
 ## v0.3 — BLE companion, low power, more targets
 
@@ -98,6 +104,21 @@ Remaining:
   (`apps/mqtt_bridge.py` publishes packets/messages/verified adverts + HA
   discovery, tested; `mcmpy.telemetry` CayenneLPP encode/decode and
   `rt.telemetry_lpp` integration).
+
+### SDK memory / networking follow-ups
+
+- Convert remaining static C kernel pools (channels, event ring, dedup,
+  outbound) into lazily allocated heap tables, and back contacts /
+  learned paths with small hot-cache flash record stores so unused companions
+  consume no table RAM.
+- Shared ref-counted RX packet buffers across C kernels and node-local views
+  (currently Python Packets are immutable and device-level RX Packet is
+  shared; node events still decode raw bytes per node).
+- Optional async network/MQTT/NTP helper layer for connected images; freeze
+  selected `micropython-lib` modules (`umqtt.*`, `ntptime`, `ssl`,
+  `bundle-networking`) into the ESP32 image manifest.
+- Base firmware A/B OTA; USB serial companion transport; trace push with
+  per-hop SNRs; contact export/import/share; region-map transport-code filter.
 
 ## v0.4 — ecosystem
 
