@@ -80,7 +80,7 @@ The fundamental API is `Repeater` and `Companion`, both extending abstract
 import mcmpy as mesh
 from mcmpy import radio
 
-radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20, preamble=8)
+radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
 
 rConfig = mesh.RepeaterConfig("rpt_config")
 rpt = mesh.Repeater(rConfig)

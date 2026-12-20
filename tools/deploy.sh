@@ -3,22 +3,25 @@
 #
 #   tools/deploy.sh heltec_v3 --main main.py --port /dev/ttyUSB0
 #   tools/deploy.sh waveshare_rp2040_lora --main main.py
-#   tools/deploy.sh heltec_v3 --main main.py --file helpers.py:apps/helpers.py
+#   tools/deploy.sh xiao_s3_wio --firmware mcmpy-xiao_s3_wio-connected.bin --port /dev/ttyACM0
 #
 # Uses a prebuilt dist/mcmpy-<board>-<image>.<ext> when present; otherwise (or
-# with --build) runs tools/build_image.sh.  Board profiles are embedded in the
-# image by the build script, so no /boards copy is required.
+# with --build) runs tools/build_image.sh.  --firmware FILE flashes a specific
+# release artifact and (without --main) updates firmware only, preserving
+# /main.py and /config.  Board profiles are embedded in the image by the build
+# script, so no /boards copy is required.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 BOARD_ID=""
 PORT="${ESPPORT:-}"
 MAIN=""
+FIRMWARE=""
 declare -a EXTRA_FILES=()
 IMAGE=""
 BUILD=0
@@ -29,6 +32,7 @@ DRY_RUN=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --main) MAIN="$2"; shift 2 ;;
+        --firmware) FIRMWARE="$2"; shift 2 ;;
         --file) EXTRA_FILES+=("$2"); shift 2 ;;
         --port) PORT="$2"; shift 2 ;;
         --image) IMAGE="$2"; shift 2 ;;
@@ -83,6 +87,13 @@ case "$MCU" in
 esac
 
 ARTIFACT="$ROOT/dist/mcmpy-$BOARD_ID-$IMAGE.$EXT"
+if [ -n "$FIRMWARE" ]; then
+    ARTIFACT="$FIRMWARE"
+    if [ ! -f "$ARTIFACT" ] && [ "$DRY_RUN" = 0 ]; then
+        echo "firmware file not found: $FIRMWARE" >&2
+        exit 1
+    fi
+fi
 
 run() {
     if [ "$DRY_RUN" = 1 ]; then
@@ -96,7 +107,7 @@ run() {
     "$@"
 }
 
-if [ "$BUILD" = 1 ] || [ ! -f "$ARTIFACT" ]; then
+if [ -z "$FIRMWARE" ] && { [ "$BUILD" = 1 ] || [ ! -f "$ARTIFACT" ]; }; then
     if [ "$DRY_RUN" = 1 ]; then
         echo "[dry-run] would build firmware image: $ARTIFACT"
     else

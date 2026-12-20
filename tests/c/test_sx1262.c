@@ -307,7 +307,7 @@ static void test_init_sequence(void) {
     CHECK(cmd_matches(&f, 0x0D, sync_l, 3));
     uint8_t gain[3] = {0x08, 0xAC, 0x96};
     CHECK(cmd_matches(&f, 0x0D, gain, 3));
-    uint8_t pkt[6] = {0x00, 0x08, 0x00, 0xFF, 0x01, 0x00};
+    uint8_t pkt[6] = {0x00, 32, 0x00, 0xFF, 0x01, 0x00};
     CHECK(cmd_matches(&f, 0x8C, pkt, 6));
     uint8_t bufbase[2] = {0xFF, 0x00};
     CHECK(cmd_matches(&f, 0x8F, bufbase, 2));

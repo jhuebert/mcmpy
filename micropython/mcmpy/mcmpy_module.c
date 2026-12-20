@@ -857,7 +857,7 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         { MP_QSTR_bw_hz, MP_ARG_INT, {.u_int = 62500} },
         { MP_QSTR_sf, MP_ARG_INT, {.u_int = 8} },
         { MP_QSTR_cr, MP_ARG_INT, {.u_int = 5} },
-        { MP_QSTR_preamble, MP_ARG_INT, {.u_int = 8} },
+        { MP_QSTR_preamble, MP_ARG_INT, {.u_int = 32} },
         { MP_QSTR_tx_power, MP_ARG_INT, {.u_int = 22} },
         { MP_QSTR_tcxo_mv, MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_tcxo_start_us, MP_ARG_INT, {.u_int = 5000} },

@@ -305,7 +305,7 @@ void mcmpy_sx1262_default_config(mcmpy_sx1262_config_t *cfg) {
     cfg->bw_hz = 62500;
     cfg->sf = 8;
     cfg->cr = 5;
-    cfg->preamble_len = 8;
+    cfg->preamble_len = 32; /* MeshCore default for SF8 */
     cfg->tx_power_dbm = 22;
     cfg->sync_word = 0x1424;
     cfg->crc_on = 1;

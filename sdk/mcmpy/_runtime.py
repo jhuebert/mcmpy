@@ -118,7 +118,8 @@ class Runtime:
         self.bw_hz = bw_hz
         self.sf = sf
         self.cr = cr
-        self.preamble = 8
+        self.preamble = 32 if int(sf) <= 8 else 16
+        self.preamble_auto = True
         self.tx_power = 22
         self.latitude = 0
         self.longitude = 0
@@ -1314,17 +1315,26 @@ class Runtime:
         self.bw_hz = bw_hz
         self.sf = sf
         self.cr = cr
+        if self.preamble_auto:
+            self.preamble = 32 if sf <= 8 else 16
+        if not self.backend.set_preamble(self.preamble):
+            return False
         self.mark_dirty()
         return True
 
     def set_preamble(self, preamble_len):
-        if isinstance(preamble_len, bool) or not isinstance(preamble_len, int):
+        auto = False
+        if isinstance(preamble_len, str) and preamble_len == "auto":
+            auto = True
+            preamble_len = 32 if self.sf <= 8 else 16
+        elif isinstance(preamble_len, bool) or not isinstance(preamble_len, int):
             return False
         if not (1 <= preamble_len <= 65535):
             return False
         if not self.backend.set_preamble(preamble_len):
             return False
         self.preamble = preamble_len
+        self.preamble_auto = auto
         self.mark_dirty()
         return True
 

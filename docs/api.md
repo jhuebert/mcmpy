@@ -19,8 +19,10 @@ filters, handles and (for a repeater) forwards independently.
 
 - **`radio`** — global singleton, never created by user code:
   - `radio.settings(freq_khz=..., bw_hz=..., sf=..., cr=..., tx_power=..., preamble=...)`
-    (getter with no args; partial updates allowed and validated; `preamble`
-    defaults to 8 symbols and must match the rest of the mesh)
+    (getter with no args; partial updates allowed and validated; default CR is
+    5; `preamble` is automatic by default — 32 symbols for SF<=8, 16 for
+    SF>8, matching MeshCore's `preambleLengthForSF`; pass an integer to pin it
+    or `"auto"` to restore automatic mode; it must match the rest of the mesh)
   - `radio.status()` -> dict with `board`, `initialized`, current values
   - `radio.board` -> board profile id string
   - `radio.init(profile=None, boards_dir="/boards", machine=None, radio=None)`

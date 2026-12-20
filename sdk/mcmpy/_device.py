@@ -154,6 +154,7 @@ class Device:
                 rt.sf = st["sf"]
                 rt.cr = st["cr"]
                 rt.preamble = st["preamble"]
+                rt.preamble_auto = st.get("preamble_auto", True)
                 rt.tx_power = st["tx_power"]
                 rt.backend.set_radio_params(
                     st["freq_khz"], st["bw_hz"], st["sf"], st["cr"]

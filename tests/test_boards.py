@@ -9,6 +9,7 @@ from mcmpy.boards import (  # noqa: E402
     find_profile,
     init_radio,
     load_profile,
+    preamble_for_sf,
     radio_config,
     validate_profile,
 )
@@ -59,6 +60,55 @@ class FakeRadio:
 
 
 class BoardTests(unittest.TestCase):
+    def test_xiao_s3_wio_profile(self):
+        p = load_profile(os.path.join(BOARDS, "xiao_s3_wio.json"))
+        self.assertEqual(p["mcu"], "esp32s3")
+        self.assertEqual(p["image"], "connected")
+        self.assertEqual(p["flash_mb"], 8)
+        self.assertTrue(p["psram"])
+        self.assertEqual(p["mpy_board"], "esp32/xiao_s3_wio")
+        cfg = radio_config(p)
+        self.assertEqual(cfg["freq_hz"], 869618000)
+        self.assertEqual(cfg["bw_hz"], 62500)
+        self.assertEqual((cfg["sf"], cfg["cr"], cfg["preamble"]), (8, 5, 32))
+        self.assertEqual(cfg["tx_power"], 22)
+        self.assertEqual(cfg["tcxo_mv"], 1800)
+        self.assertEqual(cfg["dio2_rf_switch"], 1)
+        self.assertEqual(cfg["rx_boost"], 1)
+        radio = p["radio"]
+        self.assertEqual(radio["spi"]["sck"], 7)
+        self.assertEqual(radio["spi"]["mosi"], 9)
+        self.assertEqual(radio["spi"]["miso"], 8)
+        self.assertEqual(radio["spi"]["cs"], 41)
+        self.assertEqual(radio["pins"]["reset"], 42)
+        self.assertEqual(radio["pins"]["busy"], 40)
+        self.assertEqual(radio["pins"]["dio1"], 39)
+        self.assertEqual(radio["pins"]["rxen"], 38)
+
+        fake_radio = FakeRadio()
+        res = init_radio(p, machine=FakeMachine, radio=fake_radio)
+        spi, cs, busy, kwargs = fake_radio.calls[0]
+        self.assertEqual(spi.kwargs["sck"].num, 7)
+        self.assertEqual(spi.kwargs["mosi"].num, 9)
+        self.assertEqual(spi.kwargs["miso"].num, 8)
+        self.assertEqual(cs.num, 41)
+        self.assertEqual(busy.num, 40)
+        self.assertEqual(res["reset"].num, 42)
+        self.assertEqual(res["rxen"].num, 38)
+        self.assertEqual(kwargs["preamble"], 32)
+        self.assertEqual(kwargs["dio2_rf_switch"], 1)
+        antenna = kwargs["antenna"]
+        antenna(1)
+        self.assertEqual(res["rxen"].val, 0)
+        antenna(0)
+        self.assertEqual(res["rxen"].val, 1)
+
+    def test_preamble_defaults_follow_meshcore_sf_rule(self):
+        self.assertEqual(preamble_for_sf(5), 32)
+        self.assertEqual(preamble_for_sf(8), 32)
+        self.assertEqual(preamble_for_sf(9), 16)
+        self.assertEqual(preamble_for_sf(12), 16)
+
     def test_load_example_profiles(self):
         p = load_profile(os.path.join(BOARDS, "heltec_v3.json"))
         self.assertEqual(p["id"], "heltec_v3")
@@ -69,7 +119,7 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(cfg["sf"], 8)
         self.assertEqual(cfg["cr"], 5)
         self.assertEqual(cfg["tx_power"], 22)
-        self.assertEqual(cfg["preamble"], 8)
+        self.assertEqual(cfg["preamble"], 32)
         self.assertEqual(cfg["tcxo_mv"], 1800)
         self.assertEqual(cfg["dio2_rf_switch"], 1)
         self.assertEqual(cfg["rx_boost"], 1)
@@ -232,7 +282,7 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(kwargs["bw_hz"], 125000)
         self.assertEqual(kwargs["sf"], 9)
         self.assertEqual(kwargs["cr"], 6)
-        self.assertEqual(kwargs["preamble"], 8)
+        self.assertEqual(kwargs["preamble"], 16)
         self.assertEqual(kwargs["tx_power"], 20)
         self.assertEqual(kwargs["tcxo_mv"], 1800)
         self.assertEqual(kwargs["dio2_rf_switch"], 1)

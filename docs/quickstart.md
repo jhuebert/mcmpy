@@ -13,6 +13,7 @@ manually from Actions):
 |---|---|---|
 | `waveshare_rp2040_lora` | `kernel` | `mcmpy-waveshare_rp2040_lora-kernel.uf2` |
 | `heltec_v3` | `connected` | `mcmpy-heltec_v3-connected.bin` |
+| `xiao_s3_wio` | `connected` | `mcmpy-xiao_s3_wio-connected.bin` |
 
 Place a downloaded artifact in `dist/` (expected names are shown in the table)
 so `tools/deploy.sh` can use it directly, or build locally:
@@ -40,6 +41,9 @@ tools/deploy.sh waveshare_rp2040_lora --main templates/main_repeater.py
 
 # ESP32-S3 Heltec V3 (UART REPL through CP2102 -> /dev/ttyUSB0)
 tools/deploy.sh heltec_v3 --main templates/main_companion.py --port /dev/ttyUSB0
+
+# Seeed XIAO ESP32-S3 + Wio-SX1262 (native USB-CDC -> /dev/ttyACM0)
+tools/deploy.sh xiao_s3_wio --main templates/main_repeater.py --port /dev/ttyACM0
 ```
 
 Useful options: `--build` (rebuild even if `dist/` has an image), `--erase`
@@ -65,10 +69,17 @@ Templates in `templates/` demonstrate the core personalities:
 
 | Template | Use |
 |---|---|
-| `main_repeater.py` | repeater only (kernel or connected) |
-| `main_companion.py` | TCP/BLE companion (connected image) |
+| `main_repeater.py` | basic MeshCore repeater (matches upstream firmware defaults) |
+| `main_companion.py` | basic MeshCore companion (TCP/BLE) |
 | `main_repeater_companion.py` | repeater + companion sharing one radio |
 | `main_repeater_remote_admin.py` | repeater with password-protected remote commands |
+
+`main_repeater.py` and `main_companion.py` mirror what an upstream MeshCore
+firmware flashes with: 869.618 MHz, BW 62.5 kHz, SF 8, CR 5, TX power 22 dBm,
+automatic preamble (32 symbols at SF8), repeater advert type (Repeater) with
+boot/2-minute zero-hop adverts + 47-hour flood advert, Chat advert type for
+the companion, and repeater admin password `password` (change it). Change the
+frequency for your region.
 
 Set `WIFI_SSID` / `WIFI_PASSWORD` in connected templates, plus channels,
 regions, ports and `COMPANION_ADMIN` as needed. Node identities are generated
@@ -87,7 +98,8 @@ The companion node exposes the MeshCore binary companion protocol:
   ESP32 so it is reachable on the LAN).
 - **BLE**: `Companion(..., ble=True)` exposes the NUS companion service (one
   BLE-enabled companion max per device; only one connection total per
-  companion across TCP/BLE).
+  companion across TCP/BLE). The XIAO S3 WIO uses `/dev/ttyACM0` (native
+  USB-CDC); first flash may require holding BOOT while plugging USB.
 - `admin=True` enables the companion CLI extension (`RUN_CLI_COMMAND`); use
   the ACL/TLS options for untrusted networks.
 
@@ -121,13 +133,54 @@ into other nodes on the same radio. A client connected to a co-located
 companion reaches repeaters on other devices over RF; it does not reach the
 co-located repeater node without a second radio/device or an explicit bridge.
 
-## 6. Updating
+## Board capacity notes
 
-- App changes (`/main.py`, helper files): copy with `mpremote` or rerun
-  `tools/deploy.sh <board> --main main.py --no-flash`; no reflash needed.
-- Firmware changes: reflash the image (device config/state in `/config/` and
-  files on LittleFS survive normal flashing unless `--erase`/erase_flash is
-  used).
+On **Seeed XIAO ESP32-S3 + Wio-SX1262** (`xiao_s3_wio` connected image) the
+board definition enables the full 8 MB octal PSRAM (`CONFIG_SPIRAM=y`,
+`CONFIG_SPIRAM_MODE_OCT=y`, `CONFIG_SPIRAM_USE_MALLOC=y`) and MicroPython's
+split GC heap grows into PSRAM on demand. Flash size is auto-detected from the
+chip (8 MB standard or 16 MB XIAO Plus); MicroPython reserves the first 2 MB
+for bootloader/partition/app and exposes **all remaining flash** to LittleFS
+(~6 MB on 8 MB boards, ~14 MB on 16 MB boards). The same firmware therefore
+does not artificially cap larger flash/PSRAM variants.
+
+On a running node you can inspect live capacity with:
+
+```python
+import gc, os, esp
+gc.collect()
+print("flash bytes:", esp.flash_size())
+print("GC heap alloc/free:", gc.mem_alloc(), gc.mem_free())
+st = os.statvfs("/")
+print("FS blocks/free:", st[2] * st[1], st[3] * st[1])
+```
+
+`gc.mem_free()` with `MICROPY_GC_SPLIT_HEAP_AUTO` reflects the current heap
+region; it grows into free internal RAM/PSRAM when allocations need more.
+
+## 6. Updating a node to newer mcmpy firmware
+
+**Firmware update only, preserving `/main.py`, `/config/` and other files:**
+
+```bash
+# ESP32-S3 (Heltec or XIAO) — pass the downloaded release artifact or put it in dist/
+tools/deploy.sh xiao_s3_wio --firmware ~/Downloads/mcmpy-xiao_s3_wio-connected.bin \
+  --port /dev/ttyACM0
+tools/deploy.sh heltec_v3 --firmware ~/Downloads/mcmpy-heltec_v3-connected.bin \
+  --port /dev/ttyUSB0
+
+# RP2040 — hold BOOTSEL, then copy the UF2 via the deploy helper or drag-and-drop
+tools/deploy.sh waveshare_rp2040_lora --firmware ~/Downloads/mcmpy-waveshare_rp2040_lora-kernel.uf2
+```
+
+That is the whole update: no `--main` means no files are overwritten; the
+embedded board profile travels with the image; node config/state in `/config/`
+and LittleFS files survive normal flashing (do not pass `--erase` /
+erase_flash unless you want a factory reset). On ESP32 boards without native
+USB-CDC (Heltec CP2102), esptool also auto-resets the board after flashing.
+
+- App changes only (`/main.py`, helper files): rerun `tools/deploy.sh <board>
+  --main main.py --no-flash` (or `mpremote cp`); no firmware flash needed.
 - Kernel images (`waveshare_rp2040_lora`) freeze only the core SDK; advanced
   optional modules (`supervisor`, `bundle`, `distribution`, `companion` JSON
   debug session, `meshcore_companion`, `ble_companion`, `sim`) are included in

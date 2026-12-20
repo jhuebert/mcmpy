@@ -16,7 +16,7 @@ single `/boards/<id>.json` on the device can override it (custom boards).
 
 ## Supported target families
 
-1. **ESP32-S3** — primary target: dual-core, FreeRTOS kernel task, WiFi/BLE, PSRAM option.
+1. **ESP32-S3** — primary target: dual-core, FreeRTOS kernel task, WiFi/BLE, PSRAM option (Heltec V3, Seeed XIAO S3 + Wio-SX1262).
 2. **RP2350 / RP2040** — second core for the kernel or Python; WiFi on W variants.
 3. **ESP32-C6 / ESP32-C3** — low-cost single-core WiFi/BLE targets.
 4. **Later:** nRF52840 (BLE, tight RAM), STM32 with SX1262.
@@ -61,13 +61,20 @@ STM32WL can be added behind the radio HAL later.
     "button": 0,
     "led": 35
   },
-  "defaults": {"freq_mhz": 869.525, "bw_khz": 62.5, "sf": 8, "cr": 5, "preamble": 8}
+  "defaults": {"freq_mhz": 869.525, "bw_khz": 62.5, "sf": 8, "cr": 5}
 }
 ```
 
 Pin numbers in the example profiles are taken from the MeshCore variant
-definitions in this workspace (`variants/heltec_v3`, `variants/waveshare_rp2040_lora`)
-and should be verified against the board schematic before flashing.
+definitions in this workspace (`variants/heltec_v3`, `variants/xiao_s3_wio`,
+`variants/waveshare_rp2040_lora`) and should be verified against the board
+schematic before flashing.
+
+`xiao_s3_wio` mirrors the upstream Seeed XIAO ESP32S3 MicroPython board
+settings (native USB-CDC REPL, QIO 80 MHz flash, 8 MB octal PSRAM) and the
+Wio-SX1262 pinout (SPI 7/9/8 + CS41, RESET42, BUSY40, DIO1 39, RXEN 38, DIO2
+TX switch, 1.8 V TCXO). MicroPython auto-detects the physical flash size and
+uses all remaining flash for LittleFS; PSRAM is available to the split GC heap.
 
 ## Status
 

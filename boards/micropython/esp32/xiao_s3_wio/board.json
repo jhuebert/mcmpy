@@ -1,0 +1,16 @@
+{
+    "deploy_options": {
+        "flash_offset": "0"
+    },
+    "features": [
+        "BLE",
+        "External Flash",
+        "External RAM",
+        "WiFi",
+        "USB",
+        "USB-C"
+    ],
+    "mcu": "esp32s3",
+    "product": "Seeed XIAO ESP32S3 + Wio-SX1262",
+    "vendor": "Seeed Studio"
+}

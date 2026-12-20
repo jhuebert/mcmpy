@@ -30,6 +30,11 @@ def _exists(path):
         return False
 
 
+def preamble_for_sf(sf):
+    """MeshCore-compatible LoRa preamble length: 32 symbols for SF<=8 else 16."""
+    return 32 if int(sf) <= 8 else 16
+
+
 def _is_int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
@@ -63,6 +68,12 @@ def validate_profile(profile):
     image = profile.get("image", "kernel")
     if image not in ("kernel", "connected"):
         raise ValueError("image must be 'kernel' or 'connected'")
+    if "flash_mb" in profile and (not _is_int(profile["flash_mb"]) or profile["flash_mb"] < 1):
+        raise ValueError("flash_mb must be a positive integer")
+    if "psram" in profile and not isinstance(profile["psram"], bool):
+        raise ValueError("psram must be a boolean")
+    if "mpy_board" in profile and (not isinstance(profile["mpy_board"], str) or not profile["mpy_board"]):
+        raise ValueError("mpy_board must be a non-empty string")
     radio = profile["radio"]
     if not isinstance(radio, dict):
         raise ValueError("radio must be an object")
@@ -219,7 +230,7 @@ def radio_config(profile):
         "bw_hz": int(defaults["bw_khz"] * 1000 + 0.5),
         "sf": defaults["sf"],
         "cr": defaults["cr"],
-        "preamble": defaults.get("preamble", 8),
+        "preamble": defaults.get("preamble", preamble_for_sf(defaults["sf"])),
         "tx_power": tx_power,
         "tcxo_mv": tcxo_mv,
         "tcxo_start_us": radio.get("tcxo_start_us", 5000),

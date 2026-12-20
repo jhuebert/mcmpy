@@ -18,6 +18,11 @@ class TemplateTests(unittest.TestCase):
                 source = f.read()
             compile(source, path, "exec")
             self.assertIn("mesh.run()", source)
+            if os.path.basename(path) in ("main_repeater.py", "main_companion.py"):
+                self.assertIn("freq_khz=869618", source)
+                self.assertIn("bw_hz=62500", source)
+                self.assertIn("tx_power=22", source)
+                self.assertIn("cr=5", source)
 
 
 class ToolTests(unittest.TestCase):
@@ -35,6 +40,14 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("mpremote connect /dev/ttyUSB0 cp main.py :main.py", res.stdout)
         self.assertIn("mpremote connect /dev/ttyUSB0 reset", res.stdout)
+        res = subprocess.run(
+            [script, "xiao_s3_wio", "--firmware", "fw.bin", "--port", "/dev/ttyACM0",
+             "--dry-run"],
+            capture_output=True, text=True, cwd=ROOT,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("write_flash 0x0 fw.bin", res.stdout)
+        self.assertNotIn("mpremote", res.stdout)  # firmware-only update
 
     def test_companion_ping_parsers(self):
         path = os.path.join(ROOT, "tools", "companion_ping.py")

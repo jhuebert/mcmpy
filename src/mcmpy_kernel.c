@@ -134,7 +134,7 @@ mcmpy_kernel_t *mcmpy_kernel_init(void *mem, size_t size) {
     k->bw_hz = 62500;
     k->sf = 8;
     k->cr = 5;
-    k->preamble_len = 8;
+    k->preamble_len = 32;
     k->forwarding_enabled = 1;
     k->rx_event_mask = 0xFFFF;
     k->tx_events_enabled = 1;
@@ -271,6 +271,7 @@ void mcmpy_kernel_set_radio(mcmpy_kernel_t *k, uint32_t freq_khz, uint32_t bw_hz
     }
     if (sf >= 5 && sf <= 12) {
         k->sf = sf;
+        k->preamble_len = (sf <= 8) ? 32 : 16;
     }
     if (cr >= 5 && cr <= 8) {
         k->cr = cr;

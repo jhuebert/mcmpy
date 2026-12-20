@@ -8,7 +8,7 @@ channels, contacts, messaging and node-local handlers/gates/commands.
     import mcmpy as mesh
     from mcmpy import radio
 
-    radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20)
+    radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
 
     cfg = mesh.RepeaterConfig("rpt_config")
     rpt = mesh.Repeater(cfg)
@@ -72,6 +72,7 @@ class BaseNode:
     """Shared node implementation for Repeater and Companion (not instantiated directly)."""
 
     _config_type = None
+    _adv_type = None
 
     def __init__(self, config=None, lib_path=None):
         if type(self) is BaseNode:
@@ -122,6 +123,7 @@ class BaseNode:
         )
         self.runtime.tx_power = rs["tx_power"]
         self.runtime.preamble = rs["preamble"]
+        self.runtime.preamble_auto = rs.get("preamble_auto", True)
         if state:
             if self.runtime.restore(state):
                 self._seed = self._seed  # keep config seed if present
@@ -162,6 +164,7 @@ class BaseNode:
         rt.sf = rs["sf"]
         rt.cr = rs["cr"]
         rt.preamble = rs["preamble"]
+        rt.preamble_auto = rs.get("preamble_auto", True)
         rt.tx_power = rs["tx_power"]
         try:
             rt.backend.set_radio_params(
@@ -497,8 +500,10 @@ class BaseNode:
     def send_channel_data(self, channel, data_type, data=b"", **kwargs):
         return self.runtime.send_channel_data(channel, data_type, data, **kwargs)
 
-    def send_advert(self, **kwargs):
-        return self.runtime.send_advert(**kwargs)
+    def send_advert(self, adv_type=None, **kwargs):
+        if adv_type is None:
+            adv_type = self._adv_type
+        return self.runtime.send_advert(adv_type=adv_type, **kwargs)
 
     def send_request(self, peer, request, **kwargs):
         return self.runtime.send_request(peer, request, **kwargs)
@@ -576,6 +581,7 @@ class Repeater(BaseNode):
     """Forwarding repeater node (at most one per device)."""
 
     _config_type = RepeaterConfig
+    _adv_type = 2  # MeshCore ADV_TYPE_REPEATER
 
     def __init__(self, config=None, lib_path=None):
         super().__init__(config, lib_path=lib_path)
@@ -590,6 +596,7 @@ class Companion(BaseNode):
     """
 
     _config_type = CompanionConfig
+    _adv_type = 1  # MeshCore ADV_TYPE_CHAT
 
     def __init__(
         self,

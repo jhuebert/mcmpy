@@ -1,0 +1,44 @@
+{
+  "id": "xiao_s3_wio",
+  "name": "Seeed XIAO ESP32-S3 + Wio-SX1262",
+  "mcu": "esp32s3",
+  "image": "connected",
+  "flash_mb": 8,
+  "psram": true,
+  "radio": {
+    "chip": "sx1262",
+    "spi": {
+      "bus": 1,
+      "sck": 7,
+      "mosi": 9,
+      "miso": 8,
+      "cs": 41
+    },
+    "pins": {
+      "reset": 42,
+      "busy": 40,
+      "dio1": 39,
+      "rxen": 38,
+      "txen": null
+    },
+    "rf_switch": "dio2",
+    "tcxo_voltage": 1.8,
+    "rx_boosted_gain": true,
+    "tx_power_dbm": 22
+  },
+  "peripherals": {
+    "i2c0": {
+      "sda": 5,
+      "scl": 6
+    },
+    "button": 21,
+    "led": 48
+  },
+  "defaults": {
+    "freq_mhz": 869.618,
+    "bw_khz": 62.5,
+    "sf": 8,
+    "cr": 5
+  },
+  "mpy_board": "esp32/xiao_s3_wio"
+}

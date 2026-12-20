@@ -56,8 +56,8 @@ belong in `radio.settings(...)`:
   `antenna` callback
 - radio hardware options: `tx_power_dbm` (-9..22), `tcxo_voltage`,
   `tcxo_start_us`, `sync_word`, `crc_on`, `invert_iq`, `rx_boosted_gain`
-- defaults: `freq_mhz`, `bw_khz`, `sf`, `cr`, optional `preamble` (symbols,
-  default 8)
+- defaults: `freq_mhz`, `bw_khz`, `sf`, `cr`, optional `preamble` (symbols;
+  automatic by default: 32 for SF<=8, 16 for SF>8, matching MeshCore)
 - optional `fem` (front-end/LNA/PA) truth table and limits:
 
   ```json
@@ -97,7 +97,7 @@ boards can also override the embedded image profile by copying one
 
 `_mcmpy` now bridges the SX1262 HAL to ordinary MicroPython objects:
 
-- `_mcmpy.radio_init(spi, cs, busy=None, reset=None, antenna=None, freq_hz=..., bw_hz=..., sf=..., cr=..., preamble=8, tx_power=..., tcxo_mv=..., ...)`
+- `_mcmpy.radio_init(spi, cs, busy=None, reset=None, antenna=None, freq_hz=..., bw_hz=..., sf=..., cr=..., preamble=32, tx_power=..., tcxo_mv=..., ...)`
   stores the SPI/Pin objects as GC roots, runs the SX1262 init sequence and
   starts continuous RX. `_mcmpy.tick(now_ms)` also services the radio loop, so
   `Runtime.step()`/`mesh.run()` drive RX/TX automatically.
@@ -119,16 +119,20 @@ create or own it. Configure it outside node code:
 ```python
 from mcmpy import radio
 
-radio.settings(freq_khz=915000, bw_hz=125000, sf=9, cr=6, tx_power=20)
-radio.settings(preamble=8)   # LoRa preamble symbols; default 8 (MeshCore)
+radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
+# preamble is automatic by default: SF<=8 -> 32 symbols, SF>8 -> 16 symbols
+# (MeshCore's preambleLengthForSF rule). Override explicitly if needed:
+radio.settings(preamble=16)       # pinned override
+radio.settings(preamble="auto")   # return to SF-based automatic preamble
 ```
 
 Preamble is validated (1..65535 symbols) and applied live via
 `mcmpy_sx1262_set_preamble()` (re-writes packet params and restarts the
-configured RX mode). The C kernel stores the preamble and includes it in LoRa
-airtime estimates used for forwarding delays and TX statistics. Changing
-preamble is a network-wide compatibility decision: all nodes on the mesh must
-use the same value.
+configured RX mode). Tracking the SF when automatic matches upstream MeshCore;
+the C kernel stores the preamble and includes it in LoRa airtime estimates
+used for forwarding delays and TX statistics. Changing preamble is a
+network-wide compatibility decision: all nodes on the mesh must use the same
+value. `radio.status()["preamble_auto"]` reports whether it is automatic.
 
 `mesh.run()` lazily initializes the SX1262 from a single board profile in
 `/boards/`, or from the profile embedded in the firmware image
@@ -174,6 +178,7 @@ Board profiles map to MicroPython board directories under
 |---|---|---|---|---|
 | `waveshare_rp2040_lora` | rp2040 | kernel | `boards/micropython/rp2/waveshare_rp2040_lora` | `.uf2` |
 | `heltec_v3` | esp32s3 | connected | `boards/micropython/esp32/heltec_v3` | `.bin` |
+| `xiao_s3_wio` | esp32s3 | connected | `boards/micropython/esp32/xiao_s3_wio` | `.bin` |
 
 ```bash
 tools/build_image.sh --list
@@ -192,7 +197,12 @@ freeze only the core SDK modules; connected images freeze the full SDK plus
 micropython-lib. `.github/workflows/firmware.yml` builds both images on `v*`
 tags/actions and attaches them to GitHub releases. The RP2040 kernel image
 builds locally with 1376 KB LittleFS; the ESP32-S3 board definition uses 8 MB
-flash, UART REPL and BLE but needs ESP-IDF to produce the image.
+flash, UART REPL and BLE but needs ESP-IDF to produce the image. The
+`xiao_s3_wio` image (Seeed XIAO ESP32-S3 + Wio-SX1262) uses native USB-CDC
+REPL, 8 MB flash with MicroPython auto-detecting the physical size (8 MB or
+16 MB XIAO Plus; the VFS/LittleFS partition grows to all remaining flash), and
+enables the 8 MB octal PSRAM (`sdkconfig.spiram_oct` + split GC heap auto-grow,
+so Python allocations can expand into PSRAM as needed).
 
 ## Not yet wired
 

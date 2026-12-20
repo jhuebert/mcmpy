@@ -4,7 +4,7 @@ The radio is a singleton: nobody creates it, and it carries settings for all
 nodes attached to the device::
 
     from mcmpy import radio
-    radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20)
+    radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
 
 Hardware is initialized lazily when the device loop starts (or explicitly via
 ``radio.init(profile=...)`` for advanced multi-profile setups).
@@ -21,10 +21,16 @@ _settings = {
     "bw_hz": 62500,
     "sf": 8,
     "cr": 5,
-    "preamble": 8,
+    "preamble": _boards.preamble_for_sf(8),
     "tx_power": 20,
 }
 _user_set = set()
+_preamble_auto = True
+
+
+def preamble_for_sf(sf):
+    """MeshCore-compatible preamble: 32 symbols for SF<=8, 16 for SF>8."""
+    return _boards.preamble_for_sf(sf)
 _profile = None
 _board_id = ""
 board = ""
@@ -33,7 +39,7 @@ _mod = None
 _initialized = False
 
 
-def _valid(freq_khz, bw_hz, sf, cr, preamble=8):
+def _valid(freq_khz, bw_hz, sf, cr, preamble=32):
     return (
         100000 <= freq_khz <= 2500000
         and 7000 <= bw_hz <= 500000
@@ -96,11 +102,16 @@ def _propagate():
 def settings(freq_khz=None, bw_hz=None, sf=None, cr=None, tx_power=None, preamble=None):
     """Get or update device-wide LoRa settings (any subset).
 
-    ``preamble`` is the LoRa preamble length in symbols (default 8, matching
-    MeshCore). Changing it is a network-wide compatibility decision: every
-    node on the mesh must use the same value.
+    Default coding rate is 5 (4/5) and default bandwidth is 62.5 kHz.
+    ``preamble`` defaults to automatic MeshCore-compatible behavior: 32
+    symbols for SF<=8 and 16 symbols for SF>8, tracked when ``sf`` changes.
+    Pass an integer to pin an explicit preamble length, or ``"auto"`` to return
+    to the SF-based default. Changing preamble is a network-wide compatibility
+    decision: every node on the mesh must use the same value.
     """
+    global _preamble_auto
     vals = dict(_settings)
+    new_auto = _preamble_auto
     supplied = []
     for key, value in (
         ("freq_khz", freq_khz),
@@ -108,17 +119,28 @@ def settings(freq_khz=None, bw_hz=None, sf=None, cr=None, tx_power=None, preambl
         ("sf", sf),
         ("cr", cr),
         ("tx_power", tx_power),
-        ("preamble", preamble),
     ):
         if value is not None:
             vals[key] = int(value)
             supplied.append(key)
+    if preamble is not None:
+        supplied.append("preamble")
+        if isinstance(preamble, str) and preamble == "auto":
+            new_auto = True
+        elif isinstance(preamble, bool):
+            raise TypeError("preamble must be an integer or 'auto'")
+        else:
+            vals["preamble"] = int(preamble)
+            new_auto = False
+    if new_auto:
+        vals["preamble"] = preamble_for_sf(vals["sf"])
     if not _valid(vals["freq_khz"], vals["bw_hz"], vals["sf"], vals["cr"], vals["preamble"]):
         raise ValueError("radio settings out of range")
     if not (-9 <= vals["tx_power"] <= 29):
         raise ValueError("tx power out of range")
-    changed = vals != _settings
+    changed = vals != _settings or new_auto != _preamble_auto
     _settings.update(vals)
+    _preamble_auto = new_auto
     for key in supplied:
         _user_set.add(key)
     if changed:
@@ -129,6 +151,7 @@ def settings(freq_khz=None, bw_hz=None, sf=None, cr=None, tx_power=None, preambl
 
 def status():
     out = dict(_settings)
+    out["preamble_auto"] = _preamble_auto
     out["board"] = _board_id
     out["initialized"] = _initialized
     return out
@@ -168,12 +191,20 @@ def init(profile=None, boards_dir=DEFAULT_BOARDS_DIR, machine=None, radio=None):
         "bw_hz": parts["config"]["bw_hz"],
         "sf": parts["config"]["sf"],
         "cr": parts["config"]["cr"],
-        "preamble": parts["config"].get("preamble", 8),
         "tx_power": parts["config"]["tx_power"],
     }
     for key, value in defaults.items():
         if key not in _user_set:
             _settings[key] = value
+    global _preamble_auto
+    if "preamble" not in _user_set:
+        profile_defaults = profile.get("defaults", {})
+        if "preamble" in profile_defaults:
+            _settings["preamble"] = int(parts["config"]["preamble"])
+            _preamble_auto = False
+        else:
+            _preamble_auto = True
+            _settings["preamble"] = preamble_for_sf(_settings["sf"])
     _apply_hardware()
     # Board-profile battery ADC configuration (if any).
     try:

@@ -35,7 +35,13 @@ jobs:
 
   esp32:
     runs-on: ubuntu-latest
-    container: espressif/idf:release-v5.4
+    container: espressif/idf:v5.4.2
+    strategy:
+      fail-fast: false
+      matrix:
+        board:
+          - heltec_v3
+          - xiao_s3_wio
     steps:
       - uses: actions/checkout@v4
       - name: Mark workspace safe for git
@@ -43,13 +49,13 @@ jobs:
       - name: Build ESP32-S3 connected image
         run: |
           . "$IDF_PATH/export.sh"
-          tools/build_image.sh heltec_v3 --image connected
+          tools/build_image.sh "${{ matrix.board }}" --image connected
       - uses: actions/upload-artifact@v4
         with:
-          name: mcmpy-heltec_v3-connected
-          path: dist/mcmpy-heltec_v3-connected.bin
+          name: mcmpy-${{ matrix.board }}-connected
+          path: dist/mcmpy-${{ matrix.board }}-connected.bin
       - name: Attach to GitHub release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/mcmpy-heltec_v3-connected.bin
+          files: dist/mcmpy-${{ matrix.board }}-connected.bin

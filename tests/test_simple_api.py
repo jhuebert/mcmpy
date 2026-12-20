@@ -193,25 +193,50 @@ class NodeApiTests(unittest.TestCase):
 
     def test_radio_is_global_settings(self):
         before = mesh.radio.settings()
+        self.assertEqual(before["cr"], 5)
+        self.assertEqual(before["preamble"], 32)
+        self.assertTrue(before["preamble_auto"])
         st = mesh.radio.settings(
-            freq_khz=915000, bw_hz=125000, sf=9, cr=6, tx_power=17, preamble=12
+            freq_khz=915000, bw_hz=125000, sf=9, cr=6, tx_power=17
         )
         self.assertEqual(st["freq_khz"], 915000)
-        self.assertEqual(st["preamble"], 12)
+        self.assertEqual(st["cr"], 6)
+        self.assertEqual(st["preamble"], 16)  # auto: SF>8 -> 16
+        self.assertTrue(st["preamble_auto"])
         self.assertEqual(mesh.radio.status()["tx_power"], 17)
         r = mesh.Repeater(mesh.RepeaterConfig("rglob", path=self.cfg_path("rglob")),
                           lib_path=LIB)
         self.assertEqual((r.runtime.freq_khz, r.runtime.sf), (915000, 9))
+        self.assertEqual(r.runtime.preamble, 16)
+        self.assertTrue(r.runtime.preamble_auto)
+        mesh.radio.settings(sf=7)
+        self.assertEqual(mesh.radio.status()["preamble"], 32)
+        self.assertEqual(r.runtime.preamble, 32)
+        # Explicit override, then return to SF-based automatic mode.
+        st = mesh.radio.settings(preamble=12)
+        self.assertEqual(st["preamble"], 12)
+        self.assertFalse(st["preamble_auto"])
         self.assertEqual(r.runtime.preamble, 12)
-        mesh.radio.settings(sf=10, preamble=16)
-        self.assertEqual(r.runtime.sf, 10)
+        self.assertFalse(r.runtime.preamble_auto)
+        mesh.radio.settings(sf=10)
+        self.assertEqual(mesh.radio.status()["preamble"], 12)  # pinned
+        st = mesh.radio.settings(sf=10, preamble="auto")
+        self.assertEqual(st["preamble"], 16)
+        self.assertTrue(st["preamble_auto"])
         self.assertEqual(r.runtime.preamble, 16)
         with self.assertRaises(ValueError):
             mesh.radio.settings(sf=20)
         with self.assertRaises(ValueError):
             mesh.radio.settings(preamble=0)
         # restore defaults for other tests
-        mesh.radio.settings(**{k: before[k] for k in ("freq_khz", "bw_hz", "sf", "cr", "tx_power", "preamble")})
+        mesh.radio.settings(
+            freq_khz=before["freq_khz"],
+            bw_hz=before["bw_hz"],
+            sf=before["sf"],
+            cr=before["cr"],
+            tx_power=before["tx_power"],
+            preamble="auto" if before["preamble_auto"] else before["preamble"],
+        )
 
     def test_repeater_provisioning_autosave_and_reload(self):
         cfg = mesh.RepeaterConfig("hilltop", path=self.cfg_path("hilltop"))
@@ -375,6 +400,26 @@ class NodeApiTests(unittest.TestCase):
         self.assertTrue(adv_seen[0].verified)
         self.assertEqual(adv_seen[0].name, "alice")
         self.assertEqual(adv_seen[0].timestamp, 123)
+        self.assertEqual(adv_seen[0].adv_type, 1)  # Companion -> ADV_TYPE_CHAT
+
+    def test_repeater_advert_type(self):
+        rcfg = mesh.RepeaterConfig("advtype", path=self.cfg_path("advtype"))
+        r = mesh.Repeater(rcfg, lib_path=LIB)
+        if rcfg.is_empty():
+            r.name("advtype")
+            r.private_key(SEED)
+        res = r.send_advert(flood=False, timestamp=10)
+        self.assertTrue(res.success)
+        # Parse the advert appdata flags from the signed advert payload:
+        # pubkey(32) + timestamp(4) + signature(64) + appdata
+        from mcmpy.messaging import Messenger
+        adv = Messenger.parse_advert(res.payload)
+        self.assertEqual(adv["adv_type"], 2)  # ADV_TYPE_REPEATER
+        comp = mesh.Companion(mesh.CompanionConfig("advtype-c", path=self.cfg_path("advtype-c")),
+                              port=None, ble=False, lib_path=LIB)
+        res2 = comp.send_advert(flood=False, timestamp=11)
+        adv2 = Messenger.parse_advert(res2.payload)
+        self.assertEqual(adv2["adv_type"], 1)  # ADV_TYPE_CHAT
 
     def test_repeater_forward_gate_and_private_ops_companion(self):
         tmp = self.tmp

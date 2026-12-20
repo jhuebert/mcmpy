@@ -4,7 +4,7 @@
 import mcmpy as mesh
 from mcmpy import battery, radio
 
-radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20)
+radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
 
 rcfg = mesh.RepeaterConfig("repeater")
 rpt = mesh.Repeater(rcfg)
