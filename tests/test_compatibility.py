@@ -13,6 +13,7 @@ from mcmpy._model import build_packet  # noqa: E402
 from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_EXPORT_CONTACT,
+    CMD_FACTORY_RESET,
     CMD_EXPORT_PRIVATE_KEY,
     CMD_GET_ADVERT_PATH,
     CMD_IMPORT_CONTACT,
@@ -26,6 +27,7 @@ from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_SET_ADVERT_NAME,
     RESP_CODE_ADVERT_PATH,
     RESP_CODE_ERR,
+    RESP_CODE_OK,
     RESP_CODE_EXPORT_CONTACT,
     RESP_CODE_SENT,
     MeshCoreCompanionSession,
@@ -354,6 +356,46 @@ class TraceAndAdvertPushTests(unittest.TestCase):
         self.assertEqual(frame[12:13], b.pubkey[:1])
         self.assertEqual(frame[13], tr["path_snrs"][0])
         self.assertEqual(frame[14], tr["final_snr_q4"] & 0xFF)
+
+
+class FactoryResetTests(unittest.TestCase):
+    def setUp(self):
+        mesh.reset()
+        self.tmp = tempfile.mkdtemp(prefix="mcmpy-fr-")
+
+    def tearDown(self):
+        mesh.reset()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_factory_reset_erases_node_files_without_resaving(self):
+        path = os.path.join(self.tmp, "node.json")
+        cfg = mesh.CompanionConfig("node", path=path)
+        comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
+        comp.name("factory-node")
+        comp.save()
+        base = path[:-5]
+        for sidecar in (path + ".bak", base + ".acl.json", base + ".adverts.json"):
+            with open(sidecar, "w") as f:
+                f.write("stale")
+        self.assertTrue(os.path.exists(path))
+        session = MeshCoreCompanionSession(comp.runtime, None, admin=True)
+        self.assertEqual(session.handle_payload(bytes((CMD_FACTORY_RESET,)))[0][0], RESP_CODE_ERR)
+        f = session.handle_payload(bytes((CMD_FACTORY_RESET,)) + b"reset")[0]
+        self.assertEqual(f[0], RESP_CODE_OK)
+        self.assertFalse(os.path.exists(path))
+        # The delayed reboot must not flush the old config back to flash.
+        mesh.get_device().start(0)
+        mesh.get_device().run_for(1500, step_ms=50)
+        self.assertFalse(os.path.exists(path))
+        self.assertFalse(os.path.exists(path + ".bak"))
+        self.assertFalse(os.path.exists(base + ".acl.json"))
+        self.assertFalse(os.path.exists(base + ".adverts.json"))
+        # A fresh boot gets a new identity/default name.
+        mesh.reset()
+        cfg2 = mesh.CompanionConfig("node", path=path)
+        comp2 = mesh.Companion(cfg2, port=None, ble=False, lib_path=LIB)
+        self.assertNotEqual(comp2.pubkey, comp.pubkey)
+        self.assertEqual(comp2.name(), "mcmpy")
 
 
 if __name__ == "__main__":

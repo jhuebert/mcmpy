@@ -1527,11 +1527,31 @@ class MeshCoreCompanionSession:
             path = getattr(self.runtime, "config_path", None)
             if path:
                 base = path[:-5] if path.endswith(".json") else path
-                for target in (path, base + ".acl.json", base + ".adverts.json"):
+                for target in (
+                    path,
+                    path + ".bak",
+                    path + ".tmp",
+                    base + ".acl.json",
+                    base + ".acl.json.bak",
+                    base + ".adverts.json",
+                    base + ".adverts.json.bak",
+                ):
                     try:
                         os.remove(target)
                     except Exception:
                         pass
+            # Do not re-save the erased config from the reboot callback or the
+            # autosave flush before the reset happens.
+            node = getattr(self.runtime, "_node", None)
+            if node is not None:
+                try:
+                    node.config.autosave(False)
+                except Exception:
+                    pass
+                node._runtime_dirty = False
+            self.runtime._save_node_config = None
+            self.runtime._save_advert_blobs = None
+            self.runtime.clear_dirty()
             self.runtime.after(1.0, self.runtime.reboot)
         except Exception:
             pass
