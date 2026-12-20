@@ -16,6 +16,15 @@ if not IMAGE:
 
 include("$(MPY_DIR)/extmod/asyncio")
 
+# Port-specific boot/filesystem modules (ESP32 flashbdev/_boot/inisetup, RP2
+# boot helpers, nRF boot script). Without these the device boots to an empty
+# root with no LittleFS mount and never runs /main.py.
+_PORT = os.getenv("MCMPY_PORT")
+if _PORT in ("esp32", "rp2"):
+    freeze("$(PORT_DIR)/modules")
+elif _PORT == "nrf":
+    module("_boot.py", base_path="$(PORT_DIR)/modules/scripts", opt=3)
+
 # Optional advanced/development modules are omitted from small kernel images;
 # user apps can copy them to LittleFS if needed. Connected/full images freeze
 # the entire SDK.

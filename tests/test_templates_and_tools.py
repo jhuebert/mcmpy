@@ -64,6 +64,16 @@ class ToolTests(unittest.TestCase):
         self.assertIn("fw.uf2", res.stdout)
         self.assertNotIn("mpremote", res.stdout)
 
+    def test_firmware_manifest_includes_port_boot_modules(self):
+        with open(os.path.join(ROOT, "micropython", "manifest.py"), "r") as f:
+            manifest = f.read()
+        self.assertIn('os.getenv("MCMPY_PORT")', manifest)
+        self.assertIn('freeze("$(PORT_DIR)/modules")', manifest)
+        self.assertIn('module("_boot.py", base_path="$(PORT_DIR)/modules/scripts"', manifest)
+        with open(os.path.join(ROOT, "tools", "build_image.sh"), "r") as f:
+            build = f.read()
+        self.assertIn('export MCMPY_PORT="$port"', build)
+
     def test_companion_ping_parsers(self):
         path = os.path.join(ROOT, "tools", "companion_ping.py")
         spec = importlib.util.spec_from_file_location("companion_ping_tool", path)

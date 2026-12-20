@@ -132,6 +132,7 @@ COMMON_MAKE_ARGS=(
 port_make() {
     local port="$1"
     shift
+    export MCMPY_PORT="$port"
     MCMPY_PORT_MAKEFILE="$MPY_DIR/ports/$port/Makefile" \
         make -C "$MPY_DIR/ports/$port" -f "$ROOT/tools/_port_build.mk" "$@"
 }
