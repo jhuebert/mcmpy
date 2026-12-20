@@ -22,6 +22,7 @@ if rcfg.is_empty():
     # rpt.set_position(45.5, -122.5)
     # rpt.add_region("#your-region")
     # rpt.add_channel("#test")
+    # rpt.multi_acks(True)                    # send two ACKs for DMs (multipart + final)
 
 # Core advert schedule defaults are 120 s (zero-hop) and 47 h (flood):
 #   rpt.advert_interval(120)          # 0 disables zero-hop adverts

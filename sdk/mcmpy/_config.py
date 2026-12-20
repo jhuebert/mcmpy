@@ -474,16 +474,11 @@ class Config:
             return False
         if not isinstance(doc, dict):
             return False
-        data = doc.get("fields")
-        if not isinstance(data, dict):
-            data = doc  # flat key/value document
-        # Older builds wrote {"format": 1, "name": ..., "fields": {...}};
-        # reading that shape remains supported, new saves are flat.
         for key, bound in self._fields.items():
-            if key not in data:
+            if key not in doc:
                 continue
             try:
-                value = bound.definition.from_json(data[key])
+                value = bound.definition.from_json(doc[key])
             except Exception:
                 continue
             self._values[key] = value
@@ -586,6 +581,7 @@ _NODE_FIELDS = {
     "public_key": Bytes(b"", min_len=0, max_len=32, help="Ed25519 public key"),
     "latitude": Float(0.0, min=-90.0, max=90.0, help="node latitude in degrees"),
     "longitude": Float(0.0, min=-180.0, max=180.0, help="node longitude in degrees"),
+    "multi_acks": Bool(False, help="send two ACKs for direct messages (multipart + final)"),
     "state": Bytes(b"", secret=True, help="opaque core node state snapshot"),
 }
 

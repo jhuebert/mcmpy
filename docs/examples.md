@@ -669,7 +669,8 @@ protocol:
   `TXT_TYPE_CLI_DATA`, and `room.post <text>` publishes a system post from the
   room identity
 - room login handlers return `True` from `@room.on("request")` to claim the
-  request and suppress mcmpy's built-in request responder
+  request and suppress mcmpy's built-in request responder; client posts use
+  `@room.dm`
 
 Rooms are companions and never auto-advertise: call `room.send_advert()`, or
 use the built-in `advert` CLI command (`room.run_command("advert zero",
@@ -681,11 +682,21 @@ change `ADMIN_PASSWORD` / `GUEST_PASSWORD` before deploying.
 tools/deploy.sh xiao_s3_wio --main examples/room_server.py --port /dev/ttyACM0
 ```
 
-## 16. Channel BBS bot
+## 16. Direct-message BBS bot
 
-`examples/bbs.py` is a lightweight persistent BBS on a hashtag channel
-(`#bbs` by default). It is a headless `Companion` with channel message
-handlers and a small JSON post file (`/bbs/posts.json`):
+`examples/bbs.py` is a lightweight persistent BBS bot for direct messages. It
+is a headless `Companion` using the `@node.dm` decorator and a small JSON post
+file (`/bbs/posts.json`):
+
+```python
+@node.dm
+def on_dm(msg):
+    reply = handle_command(msg)
+    if reply:
+        msg.reply(reply)        # DM back to the sender
+```
+
+Commands accepted over DM:
 
 ```text
 post <text>     add a post
@@ -695,10 +706,13 @@ del <id>        delete your own post
 help            list commands
 ```
 
-Users join `#bbs` with their normal companion/channel setup. It also exposes
-admin CLI commands `bbs.post <text>` and `bbs.clear` (available through an
-admin companion CLI or `node.run_command()`). Posts are stored atomically with
-`mcmpy.storage` and survive restarts.
+DMs only decrypt when the sender is in the BBS contact table. Contacts are
+added automatically from signed named adverts, or provision user contacts with
+`bbs.add_contact("alice", pubkey)` (users add the BBS pubkey as a contact on
+their side). The bot also exposes admin CLI commands `bbs.post <text>` and
+`bbs.clear` (admin companion CLI or `node.run_command()`). Posts are stored
+atomically with `mcmpy.storage` and survive restarts; DM replies and requests
+use normal MeshCore ACKs.
 
 ```bash
 tools/deploy.sh heltec_v42 --main examples/bbs.py --port /dev/ttyACM0

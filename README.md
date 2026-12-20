@@ -207,8 +207,8 @@ Runnable examples live in `examples/`:
 - `examples/room_server.py` — MeshCore-compatible room server built as a
   headless `Companion(..., adv_type=ADV_TYPE_ROOM)`: room login, 32-post ring,
   signed post pushes/ACK sync, room admin CLI (`room.post`, RF CLI commands).
-- `examples/bbs.py` — lightweight persistent `#bbs` channel BBS bot with
-  `post` / `read` / `latest` / `del` commands.
+- `examples/bbs.py` — lightweight persistent direct-message BBS bot with
+  `post` / `read` / `latest` / `del` commands over contact DMs.
 - `examples/python_cli.py` — registers an admin-only `py` CLI command that
   evals/execs MicroPython in a persistent namespace via the companion
   `RUN_CLI_COMMAND` extension (or `node.run_command`); works on a Repeater too.

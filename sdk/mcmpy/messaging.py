@@ -29,6 +29,7 @@ from ._constants import (
     PAYLOAD_ADVERT,
     PAYLOAD_GRP_DATA,
     PAYLOAD_GRP_TXT,
+    PAYLOAD_MULTIPART,
     PAYLOAD_PATH,
     PAYLOAD_REQ,
     PAYLOAD_RESPONSE,
@@ -1135,6 +1136,13 @@ class Messenger:
             if len(pkt.payload) >= 4:
                 ack_int = struct.unpack_from("<I", pkt.payload, 0)[0]
                 self._resolve_ack(ack_int, pkt.payload[:4], b"")
+        elif ptype == PAYLOAD_MULTIPART:
+            # Multipart ACK: first byte is (remaining << 4) | PAYLOAD_TYPE_ACK,
+            # followed by the ACK bytes.
+            payload = pkt.payload
+            if len(payload) >= 5 and (payload[0] & 0x0F) == PAYLOAD_ACK:
+                ack_int = struct.unpack_from("<I", payload, 1)[0]
+                self._resolve_ack(ack_int, payload[1:5], b"")
         elif ptype == 0x07:  # ANON_REQ
             self._handle_anon_req(pkt)
         elif ptype == 0x0B:  # CONTROL
@@ -1209,6 +1217,14 @@ class Messenger:
     def _send_ack(self, pkt, contact, secret, ack_bytes, delay_ms=ACK_DELAY_MS):
         if pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD):
             return self._send_path_return(pkt, contact, secret, ACK, ack_bytes, delay_ms)
+        if getattr(self.runtime, "multi_acks", 0):
+            # MeshCore multi_ack: direct path sends a multipart ACK first, then
+            # the final normal ACK 300 ms later.
+            multi = bytes(((1 << 4) | PAYLOAD_ACK,)) + bytes(ack_bytes)
+            self.runtime.reply(
+                pkt, multi, payload_type=PAYLOAD_MULTIPART, delay_ms=delay_ms
+            )
+            delay_ms += 300
         return self.runtime.reply(pkt, ack_bytes, payload_type=ACK, delay_ms=delay_ms) == 0
 
     def _handle_datagram(self, pkt):

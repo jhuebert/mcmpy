@@ -1096,7 +1096,7 @@ class MeshCoreCompanionSession:
         rt.manual_add_contacts = data[0]
         rt.telemetry_modes = data[1] if len(data) >= 2 else 0
         rt.advert_loc_policy = data[2] if len(data) >= 3 else 0
-        rt.multi_acks = data[3] if len(data) >= 4 else 0
+        rt.multi_acks = 1 if (len(data) >= 4 and data[3]) else 0
         rt.mark_dirty()
         return [self._ok()]
 

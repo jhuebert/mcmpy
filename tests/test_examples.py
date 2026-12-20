@@ -80,7 +80,7 @@ class ExampleBehaviourTests(unittest.TestCase):
         self.assertEqual(reply[0], RESP_CODE_CLI_REPLY)
         self.assertEqual(reply[1:], b"5")
 
-    def test_bbs_example_channel_commands_and_persistence(self):
+    def test_bbs_example_dm_commands_and_persistence(self):
         mod = load_example("bbs.py", "example_bbs")
         cfg_path = os.path.join(self.tmp, "bbs.json")
         posts_path = os.path.join(self.tmp, "bbs", "posts.json")
@@ -89,12 +89,14 @@ class ExampleBehaviourTests(unittest.TestCase):
         other = mesh.Companion(cfg, port=None, ble=False)
         if cfg.is_empty():
             other.name("alice")
-            other.add_channel("#bbs")
+        node.add_contact("alice", other.pubkey)
+        other.add_contact("bbs", node.pubkey)
         self.dev.start(0)
 
         def ask(text):
-            other.send_channel_message("#bbs", text)
-            self.dev.run_for(1200, step_ms=20)
+            other.runtime.messaging.clear_inbox()
+            other.send_dm("bbs", text)
+            self.dev.run_for(1500, step_ms=20)
             msg = other.runtime.next_message()
             return msg.text if msg is not None else None
 

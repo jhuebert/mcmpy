@@ -40,6 +40,7 @@ if ccfg.is_empty():
     # comp.set_position(45.5, -122.5)
     # comp.add_channel("#test")               # hashtag key derived from name
     # comp.add_channel("home", psk=bytes.fromhex("..."))  # private channel
+    # comp.multi_acks(True)                   # send two ACKs for DMs (multipart + final)
 
 if __name__ == "__main__":
     mesh.run()

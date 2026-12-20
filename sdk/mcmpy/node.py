@@ -126,6 +126,8 @@ class BaseNode:
         self.runtime.preamble_auto = rs.get("preamble_auto", True)
         if self._adv_type is not None:
             self.runtime.adv_type = int(self._adv_type) & 0x0F
+        if "multi_acks" in config._fields:
+            self.runtime.multi_acks = 1 if config.multi_acks.get() else 0
         if state:
             if self.runtime.restore(state):
                 self._seed = self._seed  # keep config seed if present
@@ -199,6 +201,7 @@ class BaseNode:
         self._set_cfg("public_key", bytes(rt.pubkey))
         self._set_cfg("latitude", round(rt.latitude / 1000000.0, 6))
         self._set_cfg("longitude", round(rt.longitude / 1000000.0, 6))
+        self._set_cfg("multi_acks", bool(rt.multi_acks))
         if include_state:
             try:
                 state = rt.snapshot()
@@ -286,6 +289,25 @@ class BaseNode:
             return False
         verifier = hashlib.sha256(b"mcmpy-admin:" + password.encode()).digest()
         return verifier == stored
+
+    def multi_acks(self, enabled=_UNSET):
+        """Get/set whether direct messages trigger two ACKs (MeshCore multi_ack).
+
+        When enabled, direct message ACKs are sent as a multipart ACK followed
+        300 ms later by the final normal ACK, matching MeshCore firmware.
+        """
+        if enabled is _UNSET:
+            return bool(self.runtime.multi_acks)
+        if isinstance(enabled, bool):
+            value = 1 if enabled else 0
+        elif isinstance(enabled, int) and enabled in (0, 1):
+            value = enabled
+        else:
+            raise TypeError("multi_acks expects a bool")
+        self.runtime.multi_acks = value
+        self._set_cfg("multi_acks", bool(value))
+        self._sync_config()
+        return self
 
     # -- regions / channels / contacts ------------------------------------
 
@@ -445,13 +467,8 @@ class BaseNode:
         def _filtered(obj):
             if kind is not None and getattr(obj, "kind", None) != kind:
                 return None
-            if contact is not None:
-                if isinstance(contact, Contact):
-                    target = contact.pubkey
-                else:
-                    target = contact
-                if getattr(obj, "contact_name", None) != target and getattr(obj, "pubkey", None) != target:
-                    return None
+            if contact is not None and not self._contact_matches(obj, contact):
+                return None
             if verified is not None and bool(getattr(obj, "verified", obj.get("verified", False) if hasattr(obj, "get") else False)) != bool(verified):
                 return None
             return fn(obj)
@@ -463,6 +480,35 @@ class BaseNode:
             self._handler_wrappers = wrappers
         wrappers[fn] = _filtered
         return fn
+
+    def _contact_matches(self, obj, contact):
+        pubkey = getattr(obj, "pubkey", None)
+        if isinstance(contact, Contact):
+            return pubkey == contact.pubkey
+        if isinstance(contact, str):
+            if getattr(obj, "contact_name", None) == contact:
+                return True
+            found = self.contact(contact)
+            return found is not None and pubkey == found.pubkey
+        if isinstance(contact, (bytes, bytearray, memoryview)):
+            if isinstance(pubkey, (bytes, bytearray, memoryview)):
+                return bytes(pubkey).startswith(bytes(contact))
+            return False
+        return False
+
+    def dm(self, fn=None, contact=None):
+        """Decorator for direct/contact messages.
+
+        Use ``@node.dm`` for every contact DM or ``@node.dm(contact=...)`` to
+        filter by Contact handle, contact name, or pubkey prefix. The handler
+        receives the normal ``Message`` object; ``msg.reply(...)`` responds.
+        """
+        if fn is not None and not callable(fn) and contact is None:
+            contact = fn
+            fn = None
+        if fn is None:
+            return lambda f: self.dm(f, contact=contact)
+        return self.on("message", fn, kind="contact", contact=contact)
 
     def remove_handler(self, fn, event=None):
         wrapper = getattr(self, "_handler_wrappers", {}).pop(fn, fn)
@@ -495,6 +541,10 @@ class BaseNode:
 
     def send_message(self, peer, text, **kwargs):
         return self.runtime.send_message(peer, text, **kwargs)
+
+    def send_dm(self, contact, text, **kwargs):
+        """Send a direct message to a specific Contact/name/pubkey."""
+        return self.send_message(contact, text, **kwargs)
 
     def send_channel_data(self, channel, data_type, data=b"", **kwargs):
         return self.runtime.send_channel_data(channel, data_type, data, **kwargs)

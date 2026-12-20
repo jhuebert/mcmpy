@@ -103,7 +103,7 @@ same way (`--main examples/<name>.py`):
 | Example | Use |
 |---|---|
 | `examples/room_server.py` | MeshCore-compatible room server companion (login, posts, push sync, CLI) |
-| `examples/bbs.py` | persistent `#bbs` channel BBS bot |
+| `examples/bbs.py` | persistent direct-message BBS bot |
 | `examples/python_cli.py` | admin-only `py` command over companion/repeater CLI |
 
 `main_repeater.py` and `main_companion.py` mirror what an upstream MeshCore

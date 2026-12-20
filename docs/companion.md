@@ -60,7 +60,7 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 | 27 | SEND_STATUS_REQ | encrypted status request to a contact; response pushes STATUS_RESPONSE |
 | 36 | SEND_TRACE_PATH | sends a TRACE packet, returns SENT with tag/timeout |
 | 37 | SET_DEVICE_PIN | stores 32-bit BLE PIN (reflected in DEVICE_INFO), OK |
-| 38 | SET_OTHER_PARAMS | stores manual_add/telemetry modes/advert loc policy/multi-acks (reflected in SELF_INFO), OK |
+| 38 | SET_OTHER_PARAMS | stores manual_add/telemetry modes/advert loc policy/multi-acks (reflected in SELF_INFO and persisted in the node config), OK |
 | 39 | SEND_TELEMETRY_REQ | encrypted telemetry request; response pushes TELEMETRY_RESPONSE (CayenneLPP voltage) |
 | 28 / 29 | HAS_CONNECTION / LOGOUT | OK |
 | 30 | GET_CONTACT_BY_KEY | CONTACT frame or NOT_FOUND |
@@ -110,6 +110,11 @@ telemetry (`0x03`, minimal CayenneLPP voltage) requests; apps can subscribe to
   Companion endpoints are disabled by default (`port=None, ble=False`); set
   `admin=True` only on trusted networks or configure `tls_cert`/`tls_key` and
   the ACL/read-only/allow-secrets options for untrusted networks.
+- Direct-message ACKs follow MeshCore: matched ACKs push
+  `PUSH_CODE_SEND_CONFIRMED`. With `node.multi_acks(True)` (SELF_INFO
+  `multi_acks` / `CMD_SET_OTHER_PARAMS`), direct-path DM ACKs send a multipart
+  ACK followed 300 ms later by the final ACK; multipart ACKs are accepted on
+  receive.
 - `CMD_RUN_CLI_COMMAND` is disabled unless `companion.admin` is true. It
   dispatches `runtime.run_command` with the session role; `examples/python_cli.py`
   registers an admin-only `py` eval/exec command (see docs/examples.md §17).

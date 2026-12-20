@@ -176,6 +176,36 @@ class MessagingTests(unittest.TestCase):
         self.assertEqual(msg2.text, "direct now")
         self.assertEqual(self.a.messaging.acks_received, 2)
 
+    def test_double_ack_multi_acks_direct(self):
+        contact = self.a.contact_find(self.b.pubkey)
+        # First flood message learns a direct (zero-hop) path.
+        res = self.a.send_message(contact, "learn path", timestamp=3500)
+        self.assertTrue(res.is_flood)
+        self.sim.run_for(1000, step_ms=10)
+        self.b.next_message()
+        self.assertEqual(self.a.messaging.acks_received, 1)
+        self.b.multi_acks = 1
+        before = len(self.sim.transmissions)
+        res2 = self.a.send_message(contact, "two acks", timestamp=3501)
+        self.assertTrue(res2.success)
+        self.assertFalse(res2.is_flood)
+        self.sim.run_for(1400, step_ms=10)
+        self.b.next_message()
+        tx = []
+        for t, name, frame, _air in self.sim.transmissions[before:]:
+            if name != "bob":
+                continue
+            pkt = mesh.Packet(frame)
+            if pkt.payload_type in (mesh.MULTIPART, mesh.ACK):
+                tx.append((t, pkt))
+        self.assertEqual([p.payload_type for _t, p in tx], [mesh.MULTIPART, mesh.ACK])
+        self.assertEqual(tx[0][1].payload[0], (1 << 4) | mesh.PAYLOAD_ACK)
+        self.assertEqual(tx[0][1].payload[1:5], tx[1][1].payload[:4])
+        self.assertEqual(res2.ack, struct.unpack("<I", tx[1][1].payload[:4])[0])
+        self.assertGreaterEqual(tx[1][0] - tx[0][0], 290)
+        self.assertNotIn(res2.ack, self.a.messaging._pending_acks)
+        self.assertEqual(self.a.messaging.acks_received, 3)
+
     def test_signed_text(self):
         contact = self.a.contact_find(self.b.pubkey)
         res = self.a.send_message(contact, "signed hi", txt_type=TXT_TYPE_SIGNED_PLAIN, timestamp=3000)

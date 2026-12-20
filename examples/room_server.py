@@ -133,7 +133,7 @@ def make_room(config_path=None):
         room.send_response(peer, server_ts, body)
         return True
 
-    @room.on("message", kind="contact")
+    @room.dm
     def on_message(msg):
         client = state["clients"].get(msg.pubkey)
         if msg.txt_type == mesh.TXT_TYPE_CLI_COMMAND:

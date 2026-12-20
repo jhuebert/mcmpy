@@ -151,25 +151,6 @@ class ConfigTests(unittest.TestCase):
         )
         self.assertNotIn("obsolete", doc)
 
-        # Legacy wrapped documents remain readable; the next save is flat.
-        with open(self.path, "w") as f:
-            json.dump(
-                {"format": 1, "name": "filter", "fields": {"label": "legacy", "min_snr": -2.0}},
-                f,
-            )
-        cfg3 = mesh.Config(
-            "filter",
-            path=self.path,
-            min_snr=mesh.Float(0.0),
-            label=mesh.Str(""),
-        )
-        self.assertEqual(cfg3.label.get(), "legacy")
-        self.assertEqual(cfg3.min_snr.get(), -2.0)
-        cfg3.save()
-        with open(self.path, "r") as f:
-            doc = json.load(f)
-        self.assertEqual(doc, {"min_snr": -2.0, "label": "legacy"})
-
     def test_in_memory_config_and_invalid_fields(self):
         cfg = mesh.Config("mem", a=mesh.Int(1))
         # default path may fail on CPython; values still work in memory
@@ -421,6 +402,77 @@ class NodeApiTests(unittest.TestCase):
                          "interval=9")
         self.assertEqual(APP.interval.get(), 9)
         self.assertEqual(r.runtime.run_command("op x", role="operator"), "op:x")
+
+    def test_dm_decorator_and_send_dm(self):
+        def make(name, seed):
+            cfg = mesh.CompanionConfig(name, path=self.cfg_path(name))
+            c = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
+            if cfg.is_empty():
+                c.name(name)
+                c.private_key(seed)
+            return c
+
+        alice = make("alice", SEED)
+        bob = make("bob", SEED2)
+        carol = make("carol", bytes(range(64, 96)))
+        alice.add_contact("bob", bob.pubkey)
+        alice.add_contact("carol", carol.pubkey)
+        bob.add_contact("alice", alice.pubkey)
+        bob.add_contact("carol", carol.pubkey)
+        carol.add_contact("bob", bob.pubkey)
+
+        any_dm = []
+        alice_dm = []
+
+        @bob.dm
+        def on_any_dm(msg):
+            any_dm.append((msg.contact_name, msg.text))
+            msg.reply("re:" + msg.text)
+
+        @bob.dm(contact="alice")
+        def on_alice_dm(msg):
+            alice_dm.append(msg.text)
+
+        dev = mesh.get_device()
+        dev.simulate_air = True
+        dev.start(0)
+        res = alice.send_dm("bob", "from alice", timestamp=10)
+        self.assertTrue(res.success)
+        dev.run_for(1500, step_ms=20)
+        self.assertEqual(any_dm, [("alice", "from alice")])
+        self.assertEqual(alice_dm, ["from alice"])
+        reply = alice.runtime.next_message()
+        self.assertIsNotNone(reply)
+        self.assertEqual(reply.contact_name, "bob")
+        self.assertEqual(reply.text, "re:from alice")
+
+        carol.send_dm("bob", "from carol", timestamp=11)
+        dev.run_for(1500, step_ms=20)
+        self.assertEqual(any_dm[-1], ("carol", "from carol"))
+        self.assertEqual(alice_dm, ["from alice"])
+        reply2 = carol.runtime.next_message()
+        self.assertIsNotNone(reply2)
+        self.assertEqual(reply2.text, "re:from carol")
+
+    def test_multi_acks_config_persists(self):
+        cfg = mesh.CompanionConfig("acks", path=self.cfg_path("acks"))
+        comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
+        self.assertFalse(comp.multi_acks())
+        self.assertFalse(cfg.multi_acks.get())
+        comp.multi_acks(True)
+        self.assertTrue(comp.multi_acks())
+        self.assertTrue(cfg.multi_acks.get())
+        with open(self.cfg_path("acks"), "r") as f:
+            doc = json.load(f)
+        self.assertIs(doc["multi_acks"], True)
+        with self.assertRaises(TypeError):
+            comp.multi_acks("yes")
+
+        mesh.reset()
+        cfg2 = mesh.CompanionConfig("acks", path=self.cfg_path("acks"))
+        comp2 = mesh.Companion(cfg2, port=None, ble=False, lib_path=LIB)
+        self.assertTrue(cfg2.multi_acks.get())
+        self.assertTrue(comp2.multi_acks())
 
     def test_multi_node_fanout_and_shared_radio(self):
         def make_comp(name, seed):

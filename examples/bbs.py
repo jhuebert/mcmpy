@@ -1,22 +1,28 @@
-# Lightweight channel BBS bot built as a headless Companion.
+# Direct-message BBS bot built as a headless Companion.
 #
-# Users join the shared hashtag channel (default #bbs) and send commands:
+# Users send direct messages (DMs) to the BBS companion:
 #   post <text>     add a post
 #   read [id]       read a post (or the latest 3)
 #   latest          read the newest post
 #   del <id>        delete your own post
 #   help            show commands
 #
+# DMs require the sender to be in the BBS contact table so their encrypted
+# messages can be decrypted. Contacts are added automatically from signed named
+# adverts, or provision them explicitly with node.add_contact(name, pubkey)
+# (and users add the BBS pubkey as a contact on their side). Replies use
+# msg.reply() (a DM back to the sender) and outgoing messages get normal
+# MeshCore DM ACKs.
+#
 # Posts persist in a small JSON file (default /bbs/posts.json). The bot never
-# auto-advertises; clients simply add the #bbs channel. Admin CLI commands
-# bbs.post <text> and bbs.clear are also available (for example through a
-# companion with admin=True and RUN_CLI_COMMAND, or node.run_command()).
+# auto-advertises; call node.send_advert() or add a timer when it should be
+# discoverable. Admin CLI commands bbs.post <text> and bbs.clear are also
+# available (companion admin RUN_CLI_COMMAND or node.run_command()).
 import json
 
 import mcmpy as mesh
 from mcmpy import clock, storage
 
-CHANNEL = "#bbs"
 MAX_POSTS = 32
 MAX_POST_TEXT = 120
 REPLY_MAX = 130
@@ -45,6 +51,7 @@ def _load_posts(path):
                 {
                     "id": int(item["id"]),
                     "author": str(item["author"]),
+                    "key": str(item.get("key", "")),
                     "text": str(item["text"]),
                     "time": int(item.get("time", 0)),
                 }
@@ -54,13 +61,11 @@ def _load_posts(path):
     return out
 
 
-def make_bbs(config_path=None, posts_path=POSTS_PATH, channel=CHANNEL):
+def make_bbs(config_path=None, posts_path=POSTS_PATH):
     cfg = mesh.CompanionConfig("bbs", path=config_path)
     node = mesh.Companion(cfg, port=None, ble=False)
     if cfg.is_empty():
         node.name("bbs")
-    if node.channel(channel) is None:
-        node.add_channel(channel)
 
     posts = _load_posts(posts_path)
     state = {"next_id": max([p["id"] for p in posts] + [0]) + 1}
@@ -77,7 +82,7 @@ def make_bbs(config_path=None, posts_path=POSTS_PATH, channel=CHANNEL):
     def _format(post):
         return "#%d %s: %s" % (post["id"], post["author"], post["text"])
 
-    def _add(author, text):
+    def _add(author, key, text):
         text = (text or "").replace("\r", " ").replace("\n", " ").strip()
         if not text:
             return None
@@ -85,6 +90,7 @@ def make_bbs(config_path=None, posts_path=POSTS_PATH, channel=CHANNEL):
         post = {
             "id": state["next_id"],
             "author": author,
+            "key": key,
             "text": text,
             "time": int(clock.now_seconds()) & 0xFFFFFFFF,
         }
@@ -95,17 +101,17 @@ def make_bbs(config_path=None, posts_path=POSTS_PATH, channel=CHANNEL):
         save()
         return post
 
-    def _delete(post_id, author):
+    def _delete(post_id, key):
         post = _find(post_id)
         if post is None:
             return "not found"
-        if post["author"] != author:
+        if post["key"] != key:
             return "not yours"
         posts.remove(post)
         save()
         return "deleted #%d" % post_id
 
-    def _handle(msg, author):
+    def _handle(msg, author, key):
         raw = (msg.text or "").strip()
         if not raw:
             return None
@@ -115,7 +121,7 @@ def make_bbs(config_path=None, posts_path=POSTS_PATH, channel=CHANNEL):
         if cmd in ("help", "?"):
             return "bbs: post <text> | read [id] | latest | del <id>"
         if cmd == "post":
-            post = _add(author, arg)
+            post = _add(author, key, arg)
             if post is None:
                 return "usage: post <text>"
             return "posted #%d" % post["id"]
@@ -139,26 +145,21 @@ def make_bbs(config_path=None, posts_path=POSTS_PATH, channel=CHANNEL):
                 post_id = int(arg, 10)
             except ValueError:
                 return "usage: del <id>"
-            return _delete(post_id, author)
-        if getattr(msg, "kind", None) == "contact":
-            return "bbs: help"
-        return None
+            return _delete(post_id, key)
+        return "bbs: help"
 
-    @node.on("message", channel=channel)
-    def on_channel(msg):
-        reply = _handle(msg, msg.sender or "unknown")
-        if reply is not None:
-            msg.reply(reply[:REPLY_MAX])
-
-    @node.on("message", kind="contact")
-    def on_contact(msg):
-        reply = _handle(msg, msg.sender or (msg.pubkey[:4].hex() or "unknown"))
+    @node.dm
+    def on_dm(msg):
+        key = msg.pubkey.hex() if msg.pubkey else ""
+        author = msg.sender or (msg.contact_name or key or "unknown")
+        reply = _handle(msg, author, key)
         if reply is not None:
             msg.reply(reply[:REPLY_MAX])
 
     @node.command("bbs.post", role="admin")
     def bbs_post(args):
-        post = _add(node.name(), args)
+        key = node.pubkey.hex()
+        post = _add(node.name(), key, args)
         return ("posted #%d" % post["id"]) if post is not None else "usage: bbs.post <text>"
 
     @node.command("bbs.clear", role="admin")

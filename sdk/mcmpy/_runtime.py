@@ -50,8 +50,8 @@ from . import storage as _storage
 _NOARG = object()
 
 # Payload types consumed by the built-in message layer: REQ, RESPONSE, TXT,
-# ACK, ADVERT, GRP_TXT, GRP_DATA, ANON_REQ, PATH, TRACE, CONTROL.
-_MESSAGING_RX_MASK = 0x0BFF
+# ACK, ADVERT, GRP_TXT, GRP_DATA, ANON_REQ, PATH, TRACE, MULTIPART, CONTROL.
+_MESSAGING_RX_MASK = 0x0FFF
 _ALL_RX_MASK = 0xFFFF
 
 

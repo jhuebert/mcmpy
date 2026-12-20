@@ -117,8 +117,6 @@ values, with no wrapper or metadata header:
   missing fields take their defaults. The next save writes the current schema,
   so deleted keys disappear and newly added fields (including defaults) are
   saved. Fixed node configs still carry a `version` field like any other key.
-  Older wrapped documents (`{"format": 1, "name": ..., "fields": {...}}`) are
-  still readable; new saves are always flat.
 - Autosave defaults on: field changes write atomically; explicit `.save()` is
   only needed for immediate durability or standalone configs without a loop.
 - `cfg.config_name`, `cfg.path`; duplicate config field names/methods rejected.
@@ -130,7 +128,8 @@ values, with no wrapper or metadata header:
 **Fixed node configs** — `mesh.RepeaterConfig("name", path=None)` and
 `mesh.CompanionConfig("name", path=None)` have closed core schemas
 (`version`, `name`, `private_key`, `public_key`, `latitude`, `longitude`,
-`state`). Users may only choose name/path; extra field kwargs raise `TypeError`.
+`multi_acks`, `state`). Users may only choose name/path; extra field kwargs
+raise `TypeError`.
 `Repeater` requires a `RepeaterConfig`; `Companion` requires `CompanionConfig`.
 Core node implementations own writes to those fields; user code uses node
 methods. User-specific settings always use separate generic `Config` objects.
@@ -190,16 +189,26 @@ Common methods on `BaseNode`:
   `remove_contact(ref)` accepts Contact/name/pubkey prefix; `contact(ref)`,
   `contact_find(prefix)`, `contacts()`.
 - Messaging: `send_channel_message`, `send_message(..., txt_type=...,
-  signed_prefix=None)`, `send_channel_data`, `send_advert`, `send_request`,
-  `await request`, `send_response`, `send_login(peer, password,
-  sync_since=0)`, `reply`, `send_raw`, `send`. `signed_prefix` overrides the
-  4-byte author prefix on `TXT_TYPE_SIGNED_PLAIN` (room-server post pushes).
-  `send_login` sends MeshCore's room (`timestamp, sync_since, password`) or
+  signed_prefix=None)`, `send_dm(contact, text, **kwargs)` (alias for a
+  contact DM to a specific Contact/name/pubkey), `send_channel_data`,
+  `send_advert`, `send_request`, `await request`, `send_response`,
+  `send_login(peer, password, sync_since=0)`, `reply`, `send_raw`, `send`.
+  `send_message`/`send_dm` return a `SendResult` with the expected `ack` and
+  track DM ACKs; matched ACKs emit `ack` events and companion
+  `PUSH_CODE_SEND_CONFIRMED`. `signed_prefix` overrides the 4-byte author
+  prefix on `TXT_TYPE_SIGNED_PLAIN` (room-server post pushes). `send_login`
+  sends MeshCore's room (`timestamp, sync_since, password`) or
   repeater/sensor (`timestamp, password`) ANON_REQ and matches the reply by
   peer key. Exported wire constants: `ADV_TYPE_CHAT/REPEATER/ROOM/SENSOR`,
   `TXT_TYPE_PLAIN/CLI_DATA/SIGNED_PLAIN/CLI_COMMAND`,
   `REQ_TYPE_GET_STATUS/KEEP_ALIVE/GET_TELEMETRY_DATA/GET_OWNER_INFO`,
   `RESP_SERVER_LOGIN_OK`.
+- DM ACK configuration: `node.multi_acks()` gets/sets the persisted
+  `multi_acks` config boolean (also reflected in companion SELF_INFO and
+  settable via `CMD_SET_OTHER_PARAMS`). When enabled, a direct-routed DM ACK
+  sends a MeshCore multipart ACK (`PAYLOAD_TYPE_MULTIPART` with
+  `(1<<4)|PAYLOAD_TYPE_ACK` and the ACK bytes) first and the normal final ACK
+  300 ms later; flood DMs keep a single path-return ACK.
 - Diagnostics: `stats()` (per-node C kernel counters), `reset_stats()`,
   `errors()`, `now_ms()`, `now_seconds()`, `uptime_seconds()`, `sign(data)` ->
   Ed25519 signature, `telemetry_lpp` property (CayenneLPP bytes appended to
@@ -254,6 +263,14 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   - `"rx"` drops both forwarding and local processing (classic gate).
   - Over-budget gates are disabled; exceptions logged; local forwarding rules
     are plain Python, no filter framework object.
+- **`@node.dm`** / **`@node.dm(contact=...)`** — decorator for direct messages
+  (shortcut for `on("message", kind="contact", ...)`). `contact` filters by
+  `Contact` handle, contact name, or pubkey prefix. DMs only decrypt when the
+  sender is in this node's contact table (contacts are auto-added from signed
+  named adverts, or add them with `node.add_contact`). The handler receives a
+  normal `Message`; `msg.reply(...)` sends a DM back, and `msg.pubkey` /
+  `msg.contact_name` identify the sender. Programmatic sends use
+  `node.send_dm(contact_or_name_or_pubkey, text)`.
 - **`@node.command(name, fn=None, role=None, roles=None, admin=False)`**
   Registers a command invoked through the companion CLI extension or
   `node.run_command(line)`; handler receives argument string and returns
