@@ -1,0 +1,78 @@
+{
+  "id": "heltec_v43",
+  "name": "Heltec LoRa 32 V4.3 (KCT8103L FEM)",
+  "mcu": "esp32s3",
+  "image": "connected",
+  "flash_mb": 16,
+  "psram": true,
+  "radio": {
+    "chip": "sx1262",
+    "spi": {
+      "bus": 1,
+      "sck": 9,
+      "mosi": 10,
+      "miso": 11,
+      "cs": 8
+    },
+    "pins": {
+      "reset": 12,
+      "busy": 13,
+      "dio1": 14,
+      "rxen": null,
+      "txen": null
+    },
+    "rf_switch": "dio2",
+    "tcxo_voltage": 1.8,
+    "tcxo_start_us": 5000,
+    "rx_boosted_gain": true,
+    "tx_power_dbm": 22
+  },
+  "fem": {
+    "type": "kct8103l",
+    "pins": {
+      "pa_power": 7,
+      "csd": 2,
+      "ctx": 5
+    },
+    "rx": {
+      "pa_power": 1,
+      "csd": 1,
+      "ctx": 1
+    },
+    "tx": {
+      "pa_power": 1,
+      "csd": 1,
+      "ctx": 1
+    },
+    "pa_max_dbm": 22,
+    "settle_us": 100
+  },
+  "peripherals": {
+    "i2c0": {
+      "sda": 17,
+      "scl": 18
+    },
+    "button": 0,
+    "led": 35,
+    "vext_en": 36,
+    "gps": {
+      "rx": 38,
+      "tx": 39,
+      "en": 34,
+      "reset": 42
+    }
+  },
+  "battery": {
+    "adc_pin": 1,
+    "multiplier": 5.12,
+    "offset_mv": 0,
+    "vref_mv": 3300
+  },
+  "defaults": {
+    "freq_mhz": 869.618,
+    "bw_khz": 62.5,
+    "sf": 8,
+    "cr": 5
+  },
+  "mpy_board": "esp32/heltec_v4"
+}

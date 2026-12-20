@@ -356,7 +356,6 @@ _CONFIG_RESERVED = frozenset(
         "_persisted",
         "_dirty",
         "_listeners",
-        "_runtime",
     )
 )
 
@@ -370,7 +369,6 @@ class Config:
         object.__setattr__(self, "_fields", {})
         object.__setattr__(self, "_values", {})
         object.__setattr__(self, "_listeners", [])
-        object.__setattr__(self, "_runtime", None)
         object.__setattr__(self, "_dirty", False)
         object.__setattr__(self, "_persisted", False)
 
@@ -422,25 +420,7 @@ class Config:
         elif self._path and _storage._exists(self._path + ".bak"):
             self._load_file(self._path + ".bak")
 
-        if fixed is None:
-            # Compatibility with the classic app-config integration: when
-            # constructed inside an active Runtime context, app settings are
-            # visible to the runtime CLI/companion commands.
-            try:
-                from . import _runtime
-
-                rt = getattr(_runtime, "_active_runtime", None)
-                if rt is not None and getattr(rt, "_in_context", False):
-                    rt.register_config(self)
-            except Exception:
-                pass
-
     # -- properties -------------------------------------------------------
-
-    @property
-    def app(self):
-        """Legacy name used by runtime/companion config commands."""
-        return self.config_name
 
     @property
     def path(self):

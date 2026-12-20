@@ -9,11 +9,10 @@ MPY_DIR="${MICROPYTHON_DIR:-$ROOT/build/micropython-src}"
 BUILD_DIR="$ROOT/build"
 mkdir -p "$BUILD_DIR"
 
-if [ ! -d "$MPY_DIR/.git" ]; then
-    echo "==> cloning MicroPython into $MPY_DIR"
-    git clone --depth 1 https://github.com/micropython/micropython.git "$MPY_DIR"
-    (cd "$MPY_DIR" && git submodule update --init --depth 1)
-fi
+# shellcheck disable=SC1091
+source "$ROOT/tools/_micropython.sh"
+ensure_micropython "$ROOT" "$MPY_DIR"
+ensure_mpy_submodules "$MPY_DIR" lib/mbedtls lib/berkeley-db-1.xx lib/libffi lib/axtls
 
 if [ -n "${MCMPY_BOARD_PROFILE:-}" ]; then
     PROFILE_PATH="$MCMPY_BOARD_PROFILE"

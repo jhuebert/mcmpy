@@ -1,8 +1,9 @@
 """BLE companion transport for the MeshCore companion frame protocol.
 
 Exposes the Nordic UART / MeshCore companion GATT service over MicroPython's
-``ubluetooth`` (ESP32, nRF52840, etc.) and feeds the same
-``MeshCoreCompanionSession`` used by the TCP endpoint:
+``bluetooth``/``ubluetooth`` module or the nRF port's legacy ``ubluepy``
+module, and feeds the same ``MeshCoreCompanionSession`` used by the TCP
+endpoint:
 
     Service UUID: 6E400001-B5A3-F393-E0A9-E50E24DCCA9E
     RX  (write):  6E400002-B5A3-F393-E0A9-E50E24DCCA9E  (app -> radio)
@@ -23,6 +24,11 @@ except ImportError:  # pragma: no cover
 SERVICE_UUID_STR = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 RX_CHAR_UUID_STR = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
 TX_CHAR_UUID_STR = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
+# BLE 128-bit advertising fields carry UUID bytes least-significant first.
+_SERVICE_UUID_LE = bytes(
+    (0x9E, 0xCA, 0xDC, 0x24, 0x0E, 0xE5, 0xA9, 0xE0,
+     0x93, 0xF3, 0xA3, 0xB5, 0x01, 0x00, 0x40, 0x6E)
+)
 
 DEFAULT_MTU = 23
 MAX_RX_BUFFER = 1024
@@ -37,13 +43,190 @@ async def _sleep_ms(ms):
         await asyncio.sleep(ms / 1000.0)
 
 
+def _adv_name(adv_data):
+    """Extract the local name from a raw BLE advertising payload."""
+    data = bytes(adv_data or b"")
+    i = 0
+    while i + 1 < len(data):
+        length = data[i]
+        if length == 0 or i + 1 + length > len(data):
+            break
+        adv_type = data[i + 1]
+        if adv_type in (0x08, 0x09):
+            return bytes(data[i + 2 : i + 1 + length]).decode("utf-8")
+        i += 1 + length
+    return None
+
+
+def _ubluepy_char_handle(char):
+    """Read the assigned GATT value handle from a ubluepy Characteristic.
+
+    ubluepy's prints show ``Characteristic(handle: 0x.., conn_handle: 0x..)``
+    but the v1.29 nRF port does not expose ``getHandle()`` to Python.
+    """
+    for text in (repr(char), str(char)):
+        marker = "handle: 0x"
+        idx = text.find(marker)
+        if idx >= 0:
+            end = idx + len(marker)
+            while end < len(text) and text[end] in "0123456789abcdefABCDEF":
+                end += 1
+            if end > idx + len(marker):
+                return int(text[idx + len(marker) : end], 16)
+    return None
+
+
+class _UbluepyBle:
+    """Adapter exposing the subset of the ``bluetooth.BLE`` API we use."""
+
+    def __init__(self, ubluepy):
+        self._py = ubluepy
+        self._periph = ubluepy.Peripheral()
+        self._service = None
+        self._rx_char = None
+        self._tx_char = None
+        self._rx_handle = None
+        self._tx_handle = None
+        self._conn_handle = None
+        self._irq_fn = None
+        self._pending = {}
+        constants = getattr(ubluepy, "constants", None)
+        self._evt_connect = getattr(constants, "EVT_GAP_CONNECTED", 16)
+        self._evt_disconnect = getattr(constants, "EVT_GAP_DISCONNECTED", 17)
+        self._evt_write = getattr(constants, "EVT_GATTS_WRITE", 80)
+        self._periph.setConnectionHandler(self._on_event)
+
+    def irq(self, fn):
+        self._irq_fn = fn
+        self._periph.setConnectionHandler(self._on_event)
+
+    def gatts_register_services(self, services):
+        handles = []
+        props_notify = 0x0010
+        props_write = 0x0008 | 0x0004
+        for svc_uuid, chars in services:
+            service = self._py.Service(svc_uuid)
+            pending = []
+            for char_uuid, flags in chars:
+                attrs = 0
+                if flags & props_notify:
+                    attrs = getattr(self._py.Characteristic, "ATTR_CCCD", 0)
+                char = self._py.Characteristic(char_uuid, props=flags, attrs=attrs)
+                service.addCharacteristic(char)
+                pending.append((char, flags))
+            # addService links p_char->p_service->p_periph, which the C
+            # Characteristic print/getters dereference while reading handles.
+            self._periph.addService(service)
+            self._service = service
+            svc_handles = []
+            for char, flags in pending:
+                handle = _ubluepy_char_handle(char)
+                svc_handles.append(handle)
+                if flags & props_write:
+                    self._rx_char = char
+                    self._rx_handle = handle
+                if flags & props_notify:
+                    self._tx_char = char
+                    self._tx_handle = handle
+            handles.append(tuple(svc_handles))
+        return tuple(handles)
+
+    def gatts_read(self, handle):
+        return self._pending.pop(handle, b"")
+
+    def gatts_notify(self, conn_handle, value_handle, data):
+        if self._tx_char is None:
+            raise OSError("BLE not connected")
+        self._tx_char.write(bytes(data))
+
+    def gap_advertise(self, interval_us, adv_data=None):
+        if adv_data is None:
+            self._periph.advertise_stop()
+            return
+        name = _adv_name(adv_data) or "mcmpy"
+        services = [self._service] if self._service is not None else None
+        if services is not None:
+            # flags (3) + 128-bit UUID AD (18) leave 10 bytes for the name AD.
+            name_bytes = name.encode("utf-8")
+            if len(name_bytes) > 8:
+                name = name_bytes[:8].decode("utf-8", "ignore")
+            self._periph.advertise(device_name=name, services=services)
+        else:
+            self._periph.advertise(device_name=name)
+
+    def gap_disconnect(self, conn_handle):
+        # ubluepy's disconnect() is a no-op in MicroPython v1.29, but keeping
+        # the call matches the bluetooth API and works if the port adds it.
+        try:
+            self._periph.disconnect()
+        except Exception:
+            pass
+
+    def _on_event(self, event_id, handle, data):
+        if event_id == self._evt_connect:
+            self._conn_handle = handle
+            self._pending.clear()
+            if self._irq_fn is not None:
+                self._irq_fn(1, (handle,))
+            return
+        if event_id == self._evt_disconnect:
+            self._conn_handle = None
+            self._pending.clear()
+            if self._irq_fn is not None:
+                self._irq_fn(2, (handle,))
+            return
+        if event_id != self._evt_write or data is None:
+            return
+        chunk = bytes(data)
+        if self._rx_handle is not None:
+            if handle != self._rx_handle:
+                # CCCD writes for the TX characteristic also arrive here.
+                return
+        elif len(chunk) == 2 and chunk in (b"\x01\x00", b"\x02\x00"):
+            # Could not read the RX handle; ignore the common CCCD enable
+            # writes before treating the handle as the RX characteristic.
+            return
+        else:
+            self._rx_handle = handle
+        self._pending[handle] = chunk
+        if self._irq_fn is not None:
+            conn_handle = self._conn_handle
+            if conn_handle is None:
+                conn_handle = 0xFFFF
+            self._irq_fn(3, (conn_handle, handle))
+
+
+class _UbluepyModule:
+    """Adapter presenting the bluetooth module surface over ubluepy."""
+
+    _IRQ_CENTRAL_CONNECT = 1
+    _IRQ_CENTRAL_DISCONNECT = 2
+    _IRQ_GATTS_WRITE = 3
+    FLAG_WRITE = 0x0008
+    FLAG_WRITE_NO_RESPONSE = 0x0004
+    FLAG_NOTIFY = 0x0010
+
+    def __init__(self, ubluepy):
+        self._py = ubluepy
+        self.UUID = ubluepy.UUID
+
+    def BLE(self):
+        return _UbluepyBle(self._py)
+
+
 def _load_bt_module():
     try:
         import bluetooth as bt
         return bt
     except ImportError:
+        pass
+    try:
         import ubluetooth as bt
         return bt
+    except ImportError:
+        pass
+    import ubluepy
+    return _UbluepyModule(ubluepy)
 
 
 class BleByteTransport:
@@ -53,6 +236,8 @@ class BleByteTransport:
         self._bt = bt_module
         if self._bt is None and (ble is None or uuid_cls is None):
             self._bt = _load_bt_module()
+        if self._bt is not None and not hasattr(self._bt, "BLE") and hasattr(self._bt, "Peripheral"):
+            self._bt = _UbluepyModule(self._bt)
         if ble is None:
             ble = self._bt.BLE()
         self.ble = ble
@@ -124,8 +309,14 @@ class BleByteTransport:
                     return adv_fn(name=self.name)
                 except Exception:
                     pass
-        name = self.name.encode("utf-8")[:20]
-        return bytes((0x02, 0x01, 0x06, len(name) + 1, 0x09)) + name
+        # flags (3) + 128-bit service UUID (18) leave 10 bytes for the name AD.
+        service_ad = bytes((0x11, 0x07)) + _SERVICE_UUID_LE
+        name = self.name.encode("utf-8")
+        if len(name) > 8:
+            name = name[:8].decode("utf-8", "ignore").encode("utf-8")
+        if name:
+            return bytes((0x02, 0x01, 0x06, len(name) + 1, 0x09)) + name + service_ad
+        return bytes((0x02, 0x01, 0x06)) + service_ad
 
     def start(self):
         """Register the GATT service, install the IRQ handler and advertise."""

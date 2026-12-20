@@ -1,8 +1,18 @@
 #include "mcmpy.h"
 
 #include <math.h>
-#include <stdlib.h>
 #include <string.h>
+
+#ifdef MCMPY_TRACKED_ALLOC
+/* Ports without a libc heap (nRF52) allocate kernel state from MicroPython's
+ * GC heap with tracked allocation so the blocks are GC roots. */
+#include "py/misc.h"
+#define calloc m_tracked_calloc
+#define realloc m_tracked_realloc
+#define free m_tracked_free
+#else
+#include <stdlib.h>
+#endif
 
 #include "mcmpy_crypto.h"
 #include "mcmpy_sha256.h"
@@ -674,7 +684,7 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
                     } else if (score > 1.0) {
                         score = 1.0;
                     }
-                    double d = (pow(10.0, 0.85 - score) - 1.0) * (double)airtime;
+                    double d = ((double)powf(10.0f, (float)(0.85 - score)) - 1.0) * (double)airtime;
                     uint32_t delay = d < 0.0 ? 0 : (uint32_t)d;
                     if (delay < 50) {
                         delay = 0;

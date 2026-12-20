@@ -75,6 +75,30 @@ typedef struct {
     uint32_t rx_duty_sleep_ms;
 } mcmpy_sx1262_t;
 
+/* Generic radio operations shared by SX1262 and LR1110 drivers. */
+typedef struct {
+    int (*set_frequency)(void *ctx, uint32_t freq_hz);
+    int (*set_modem)(void *ctx, uint32_t bw_hz, uint8_t sf, uint8_t cr);
+    int (*set_preamble)(void *ctx, uint16_t preamble_len);
+    int (*set_tx_power)(void *ctx, int8_t dbm);
+    int (*set_rx_duty_cycle)(void *ctx, uint32_t rx_ms, uint32_t sleep_ms);
+    int (*start_tx)(void *ctx, const uint8_t *data, size_t len);
+    uint16_t (*poll_irq)(void *ctx);
+    int (*read_rx)(void *ctx, uint8_t *buf, size_t cap, size_t *out_len, int16_t *snr_q4,
+                   int16_t *rssi);
+    int (*sleep)(void *ctx, int warm_start);
+    int (*standby)(void *ctx);
+    int (*resume_rx)(void *ctx);
+    int (*rx_active)(void *ctx);
+    int (*tx_busy)(void *ctx);
+    uint16_t (*last_irq)(void *ctx);
+    int (*get_status)(void *ctx, uint8_t *status);
+    int (*get_error)(void *ctx, uint16_t *error);
+    int (*clear_error)(void *ctx);
+} mcmpy_radio_ops_t;
+
+extern const mcmpy_radio_ops_t mcmpy_sx1262_radio_ops;
+
 void mcmpy_sx1262_default_config(mcmpy_sx1262_config_t *cfg);
 
 /* Reset/configure the radio, enable IRQs and enter continuous RX. */

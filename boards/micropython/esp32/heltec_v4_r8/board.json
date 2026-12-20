@@ -1,0 +1,12 @@
+{
+  "mcu": "esp32s3",
+  "product": "Heltec LoRa 32 V4 R8",
+  "vendor": "Heltec",
+  "features": [
+    "BLE",
+    "External RAM",
+    "WiFi",
+    "USB",
+    "USB-C"
+  ]
+}

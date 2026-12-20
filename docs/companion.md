@@ -20,25 +20,20 @@ framing and command/response codes as MeshCore companion firmware and OpenHop's
 - outbound (radio → app): `0x3E` (`>`) + u16 LE length + payload
 - max frame size 172, max payload 169
 
-An optional native JSON-lines session (`sdk/mcmpy/companion.py`) remains for
-debugging/tools and tests; the TCP app uses the MeshCore protocol by default.
-
 **Implemented now:** MeshCore companion binary protocol over TCP, in-memory
 byte transports and BLE (`mcmpy.ble_companion`); message crypto, adverts,
 channel data, message queue/pushes and signed self adverts; optional TLS,
 per-session ACLs (read-only, secret masking, fine-grained write flags),
 single-connection enforcement, idle timeout and bounded output queues.
-**Still planned:**
-optional USB serial, login/telemetry/anonymous-request commands and full
-companion command coverage.
+**Still planned:** optional USB serial, trace push framing with per-hop SNRs,
+contact export/import/share, and hardware validation of BLE/TLS/pairing on
+MCU ports.
 
 ## MeshCore companion binary protocol
 
-The legacy Supervisor-style apps `apps/companion_tcp.py` and
-`apps/companion_ble.py` remain available for app-based setups; the simple
-`Companion` node API above is preferred. The protocol matches the frame
-format and payload layouts documented in MeshCore's `companion_protocol.md`
-and implemented by OpenHop.
+There is no legacy app/Supervisor layer; use the `Companion` node API above.
+The protocol matches the frame format and payload layouts documented in
+MeshCore's `companion_protocol.md` and implemented by OpenHop.
 
 ### Supported commands
 
@@ -117,17 +112,6 @@ telemetry (`0x03`, minimal CayenneLPP voltage) requests; apps can subscribe to
   the ACL/read-only/allow-secrets options for untrusted networks.
 - `CMD_RUN_CLI_COMMAND` is disabled unless `companion.admin` is true.
 
-## Optional native JSON-lines protocol (debug/tools)
-
-`sdk/mcmpy/companion.py` implements a simple request/response session used by
-tests and custom tools. It is **not** the protocol spoken by the TCP app.
-Request: `{"id": 1, "cmd": "hello"}`; response:
-`{"id": 1, "ok": true, "result": ...}`; events:
-`{"event": "packet", "kind": "rx"|"tx", "data": {...}}`.
-
-Commands: `hello`, `ping`, `stats`, `config.schema/get/set`, `command`,
-`contacts.list/add/remove`, `channels.list/add/remove`, `send`, `reply`,
-`subscribe`, admin `snapshot`/`restore`, `apps.list` and admin `apps.*`.
 ## TCP transport
 
 - Runs in the asyncio event loop of the `connected` image
@@ -156,9 +140,10 @@ Commands: `hello`, `ping`, `stats`, `config.schema/get/set`, `command`,
   per-session access: read-only denies all mutations/sends/CLI, secret masking
   returns zeroed 16-byte placeholders from `GET_CHANNEL`, and fine-grained
   flags gate contacts/channels/radio/send/config/CLI.
-- TLS: pass an `ssl.SSLContext` from `create_tls_context(cert, key)` (app
-  config: `companion.tls_cert`, `companion.tls_key`); works on CPython and
-  ports whose `asyncio.start_server` supports `ssl`.
+- TLS: `Companion(..., tls_cert="cert.pem", tls_key="key.pem")` creates the
+  context automatically (or pass an `ssl.SSLContext` from
+  `create_tls_context(cert, key)` to the lower-level server); works on CPython
+  and ports whose `asyncio.start_server` supports `ssl`.
 - Works on MicroPython and CPython (unix port) for tests and Linux gateways.
 - Security: default off; `companion.admin` gates `RUN_CLI_COMMAND`; never
   expose a raw REPL over TCP. Without TLS + `allow_secrets=false` the endpoint
@@ -168,7 +153,8 @@ Commands: `hello`, `ping`, `stats`, `config.schema/get/set`, `command`,
 ## BLE transport
 
 `sdk/mcmpy/ble_companion.py` exposes the MeshCore companion / Nordic UART GATT
-service over MicroPython `ubluetooth`:
+service over MicroPython `bluetooth`/`ubluetooth`, or the nRF52840 port's
+legacy `ubluepy` API (T1000-E):
 
 - Service `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`; RX write
   `6E400002-B5A3-F393-E0A9-E50E24DCCA9E`; TX notify
@@ -178,28 +164,32 @@ service over MicroPython `ubluetooth`:
   buffer, and disconnects runaway clients.
 - `BleCompanionService` runs `MeshCoreCompanionSession` per connection and
   re-advertises after disconnects.
-- `apps/companion_ble.py` (`ble.enabled` off by default, `ble.name`,
-  `ble.admin`).
-- Tested on CPython and the MicroPython unix port with a fake BLE object
-  (service registration, chunking, re-advertising, disconnect). Real ESP32 /
-  nRF52840 BLE bring-up and pairing/PIN are hardware-validation work; BLE RAM
-  is significant, so treat it as a `connected`-image feature.
+- On nRF52840 the `_UbluepyBle` adapter maps `Peripheral`/`Service`/
+  `Characteristic` onto the same transport, advertises the 128-bit service
+  UUID (with an 8-byte name limit to fit the 31-byte advertising packet) and
+  filters CCCD writes using the characteristic handles.
+- Tested on CPython and the MicroPython unix port with fake `bluetooth` and
+  fake `ubluepy` objects (service registration, chunking, re-advertising,
+  disconnect, CCCD filtering). Real ESP32 / nRF52840 BLE bring-up and
+  pairing/PIN are hardware-validation work; BLE RAM is significant, so treat
+  it as a `connected`-image feature.
 
 ## Next steps
 
-- BLE byte transport via `ubluetooth`, optional USB serial.
-- Login/anonymous-request, telemetry/status, trace-response and control-data
-  companion commands.
-- Hardware validation of TLS on MCU ports (MicroPython `ssl`/mbedtls server
-  support varies) and token-based auth if needed beyond TLS.
-- C-side subscription masks so sessions only receive events they care about.
-- Flash persistence for snapshots (LittleFS auto-save).
+- Hardware validation of BLE pairing/PIN and TLS on MCU ports
+  (MicroPython `ssl`/mbedtls server support varies).
+- Optional USB serial companion transport, trace push with per-hop SNRs,
+  contact export/import/share.
+- Token-based auth if needed beyond TLS.
 
 ## Testing
 
-- CPython: protocol unit tests, in-memory byte transport framing tests and
-  real TCP loopback tests (`tests/test_meshcore_companion.py`).
-- MicroPython unix port: `tests/mpy_meshcore_companion_smoke.py` exercises the
-  same protocol over memory and TCP transports.
-- Hardware: ESP32-S3 TCP companion against `meshcore-cli`/`meshcore_py` once
-  the radio/board image exists.
+- CPython: protocol unit tests, in-memory byte transport framing tests, BLE
+  transport tests with fake `bluetooth` and `ubluepy` modules
+  (`tests/test_ble_companion.py`) and real TCP loopback tests
+  (`tests/test_meshcore_companion.py`).
+- MicroPython unix port: `tests/mpy_meshcore_companion_smoke.py` and
+  `tests/mpy_ble_smoke.py` exercise the same protocol over memory, TCP and
+  fake-BLE transports.
+- Hardware: ESP32-S3/T1000-E TCP/BLE companion against
+  `meshcore-cli`/`meshcore_py`/MeshCore app once radio bring-up is validated.

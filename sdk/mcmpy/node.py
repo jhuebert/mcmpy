@@ -378,10 +378,7 @@ class BaseNode:
     def channels(self):
         return self.runtime.channels()
 
-    def add_contact(self, name, pubkey=None, type=1, flags=0, **kwargs):
-        # Accept both ("name", pubkey) and legacy (pubkey, "name").
-        if isinstance(name, (bytes, bytearray, memoryview)) and isinstance(pubkey, str):
-            name, pubkey = pubkey, bytes(name)
+    def add_contact(self, name, pubkey, type=1, flags=0, **kwargs):
         if pubkey is None:
             raise TypeError("add_contact requires a pubkey")
         if isinstance(pubkey, str):
@@ -790,12 +787,3 @@ class Companion(BaseNode):
         if not parts:
             return "headless (no TCP/BLE endpoint)"
         return "; ".join(parts)
-
-
-# Legacy compatibility helpers (advanced only); primary users import radio.
-def init_radio(profile=None, boards_dir=DEFAULT_BOARDS_DIR, machine=None, radio=None):
-    return _radio.init(profile, boards_dir, machine=machine, radio=radio)
-
-
-def current_radio():
-    return _radio

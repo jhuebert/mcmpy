@@ -21,13 +21,8 @@ include("$(MPY_DIR)/extmod/asyncio")
 # the entire SDK.
 _KERNEL_OPTIONAL = frozenset(
     (
-        "supervisor.py",
-        "bundle.py",
-        "distribution.py",
-        "companion.py",
         "ble_companion.py",
         "meshcore_companion.py",
-        "sim.py",
     )
 )
 if IMAGE == "kernel":
@@ -41,8 +36,12 @@ else:
     freeze(SDK_DIR, "mcmpy")
 
 # Connected images get the standard micropython-lib networking modules frozen
-# (umqtt, ntptime, webrepl, requests/urequests, mip, ssl helpers).
-if IMAGE == "connected":
+# (umqtt, ntptime, webrepl, requests/urequests, mip, ssl helpers) when the port
+# has a socket/network stack.  nRF52840 connected images are BLE-only.
+_NETWORK_MODULES = os.getenv("MCMPY_NETWORK_MODULES")
+if _NETWORK_MODULES is None:
+    _NETWORK_MODULES = "1" if IMAGE == "connected" else "0"
+if IMAGE == "connected" and _NETWORK_MODULES == "1":
     require("bundle-networking")
     require("umqtt.simple")
     require("umqtt.robust")

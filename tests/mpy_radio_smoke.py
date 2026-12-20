@@ -1,6 +1,7 @@
 # MicroPython unix-port smoke test for the SX1262 HAL glue using fake SPI/Pin.
 import _mcmpy
 import mcmpy as mesh
+from mcmpy._runtime import Runtime
 
 
 class Bus:
@@ -170,7 +171,7 @@ def antenna(tx):
     bus.antenna_calls.append(tx)
 
 
-rt = mesh.Runtime(name="radio-mpy")
+rt = Runtime(name="radio-mpy")
 seen = []
 tx_seen = []
 rt.set_tx_hook(lambda frame, airtime: tx_seen.append((bytes(frame), airtime)))

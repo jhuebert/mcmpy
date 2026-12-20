@@ -215,8 +215,8 @@ SETTINGS = mesh.Config(
     interval=mesh.Int(30, min=5, max=3600),
     label=mesh.Str("node", max_len=16),
 )
-# Inside an app loaded by Supervisor or an active Runtime this Config is
-# automatically exposed to `get`/`set`; for a node app register it explicitly:
+# Standalone Config objects are not implicitly attached to a node's CLI;
+# register explicitly on the node's low-level runtime for get/set commands:
 rpt.runtime.register_config(SETTINGS)
 
 STATE = {"maintenance": False}
@@ -644,7 +644,9 @@ message handler on a repeater: a client connected to another device's companion
 adds the repeater contact and sends `"<password> status"`. Built-in encrypted
 status/telemetry/path-discovery requests work without app code. Repeater core
 auto-adverts are built in (zero-hop every 120 s, flood every 47 h by default;
-no boot advert), so the example does not register advert timers.
+no boot advert), so the example does not register advert timers. Manual
+`send_advert()` calls and custom `@mesh.every` / `@mesh.after` advert timers
+remain available if you want a different schedule.
 
 ## MicroPython networking notes
 

@@ -4,22 +4,24 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ apps/  (MicroPython files on LittleFS, or .mpy bundles)              │
+│ /main.py + user helper files on LittleFS (ordinary Python apps)      │
 │   decorators · async handlers · Config · commands · sensors · net    │
 ├──────────────────────────────────────────────────────────────────────┤
-│ mcmpy  (frozen Python SDK + supervisor)                              │
-│   Runtime · Packet/Contact/Channel handles · gates · timers · CLI    │
+│ mcmpy  (frozen Python SDK)                                           │
+│   device services · Repeater/Companion nodes · Packet/Contact/       │
+│   Channel handles · gates · timers · commands · config              │
 ├──────────────────────────────────────────────────────────────────────┤
-│ _mcmpy C module  (MicroPython)   │  ctypes backend (CPython/sim)     │
+│ _mcmpy C module  (MicroPython)   │  ctypes backend (CPython/tests)  │
 ├──────────────────────────────────────────────────────────────────────┤
-│ C kernel  (~20 KB static state, no Arduino, no hot-path malloc)      │
+│ C kernel  (portable, no Arduino, no hot-path malloc)                 │
 │   packet wire codec · SHA-256 dedup · flood/direct forwarding ·      │
 │   airtime + delay scheduler · outbound queue · timers · event ring · │
 │   contacts · channels/PSKs · KV store · stats                        │
 ├──────────────────────────────────────────────────────────────────────┤
-│ Radio HAL + SX1262 driver + radio loop (simulated SPI in tests)      │
+│ Radio ops vtable + radio loop + HAL                                 │
+│   SX1262 driver · LR1110 driver (Semtech LR11xx) · simulated SPI    │
 ├──────────────────────────────────────────────────────────────────────┤
-│ CompanionSession: TCP / in-memory transports, JSON-lines protocol    │
+│ CompanionSession: binary protocol over TCP / BLE / in-memory         │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -36,7 +38,7 @@ need, so Python never mirrors protocol state:
 | Dedup ring, packet hash | counters in `stats()` |
 | Outbound queue and forwarding delay | `tx` events and `send()` / `reply()` |
 | Timers | `@mesh.every` / `@mesh.after`, timer events |
-| Config key/value store | `Config` fields, auto-generated CLI commands |
+| KV store | node `Config` fields and explicit `register_config` commands |
 | Event ring | `pop_event()` drained by the runtime |
 
 Apps only hold handles or copies of packets. Iterating contacts yields fresh
@@ -85,22 +87,27 @@ Measured from the current build:
 
 - C kernel state: base struct plus lazily grown contacts (initial capacity 0);
   channels (8), KV (24), events (32), outbound (16), timers (32), policy
-  rules (16) and dedup (160) still use static pools. `_mcmpy` now creates
-  per-node kernel handles dynamically (up to 8), a
-  radio loop fans RX out to all attached kernels and shares the TX queue, and
-  the Python node/device layer is dynamically allocated. Converting the
-  remaining C pools (event ring, outbound queue, dedup, channels) and flash-backed lazy contact storage is
-  tracked in `docs/roadmap.md`.
-- Python-side node data (contacts handles, channels, messages, queues, timers,
+  rules (16) and dedup (160) still use static pools. `_mcmpy` creates
+  per-node kernel handles dynamically (up to 8), a radio loop fans RX out to
+  all attached kernels and shares the TX queue, and the Python node/device
+  layer is dynamically allocated. Converting remaining C pools and flash-backed
+  lazy contact storage is tracked in `docs/roadmap.md`.
+- Python-side node data (contact handles, channels, messages, queues, timers,
   rate limiters, observer/app buffers) is heap-allocated on demand; the inbox
   has no fixed count cap by default. Packets are immutable; device RX packets
   are shared across device-level consumers and messages carry per-node
   decrypted views over the raw frame.
-- MicroPython unix standard-port binary with `_mcmpy`, frozen `mcmpy` SDK and
-  asyncio: ~1.06 MB text + ~102 KB data (unix port includes POSIX/FFI/SSL and
-  crypto code that MCU ports do not all include; ESP32/RP2 numbers will differ).
+- Connected image measurements with pinned MicroPython `v1.29.0`:
+  - `xiao_s3_wio`: app 1,951,648 B of 3 MiB (1,194,080 B free); DIRAM
+    148,811 B used / 192,949 B free of 341,760 B.
+  - `heltec_v42`: app 1,948,032 B of 4 MiB (2,246,272 B free); DIRAM
+    145,367 B used / 196,393 B free of 341,760 B.
+  - `t1000e`: app 498,716 B of 708,608 B (209,892 B free); static RAM
+    data+bss 6,276 B of 204,800 B app RAM (8 KiB stack + 190,332 B GC heap).
+  See the [README](../README.md#hardware-images-and-measured-footprints) for
+  the full table.
 - Frozen modules execute from flash and use little heap; user apps live as
-  `.mpy` on LittleFS so they can be updated without reflashing.
+  Python/`.mpy` files on LittleFS so they can be updated without reflashing.
 
 Design rules for future work:
 
@@ -112,9 +119,10 @@ Design rules for future work:
   runtime: only payload types with Python handlers (plus the built-in message
   layer types) generate RX events, and TX events are suppressed unless a TX
   hook/handler/listener exists. Forwarding is unchanged in C.
-- Keep the core SDK + supervisor frozen; allow filesystem overlay for dev.
-- Two image flavors per MCU family: `kernel` (no network stacks) and
-  `connected` (WiFi/BLE/TLS/WebREPL compiled in, started on demand).
+- Keep the core SDK frozen; user code lives on LittleFS for easy updates.
+- Two image flavors per MCU family: `kernel` (no network stacks or companion
+  transports) and `connected` (full SDK; WiFi/BLE/TLS/WebREPL on ESP32,
+  BLE-only on nRF52840, started on demand).
 
 ## Port and concurrency model
 
@@ -151,29 +159,32 @@ Planned per-port models:
 (including the Ed25519 seed/private key so restored nodes can still sign),
 radio config, contacts (with out_path/location/advert metadata), channels
 (including PSKs) and KV entries into a compact binary snapshot (~6 KB max).
-`Runtime.snapshot()/restore()` and `save(path)/load(path)` expose it to apps.
+The internal runtime engine and `node.save()` expose persistence; node config
+files autosave dirty changes with atomic write + `.bak` fallback.
 Snapshots are validated completely before a kernel is modified; loading also
-clears transient dedup/outbound/event state. `mcmpy.storage` adds atomic
-write + `.bak` fallback and `Supervisor` auto-saves dirty state periodically.
-The identity seed stays inside the C kernel (never exposed as a Python bytes
-object except via explicit snapshot export); hardware secure-element backing
-is deployment-specific and still roadmap.
+clears transient dedup/outbound/event state. The identity seed stays inside the
+C kernel (never exposed as a Python bytes object except via explicit snapshot
+export); hardware secure-element backing is deployment-specific and still
+roadmap.
 
 ## Radio loop
 
-The SX1262 driver (`src/mcmpy_sx1262.c`) sits behind a tiny HAL of SPI/CS/
-BUSY/reset/clock/antenna callbacks. `mcmpy_radio_loop` wires the kernel's TX
-callback to the driver's TX queue and feeds RX_DONE frames into
-`mcmpy_kernel_rx_frame()`, returning to continuous RX when idle. See
-[radio.md](radio.md).
+The SX1262 (`src/mcmpy_sx1262.c`) and LR1110 (`src/mcmpy_lr1110.c`, Semtech
+LR11xx driver) drivers sit behind the same tiny HAL of SPI/CS/BUSY/reset/
+clock/antenna callbacks and a generic `mcmpy_radio_ops_t` vtable.
+`mcmpy_radio_loop` wires the kernel's TX callback to the radio TX queue and
+feeds RX_DONE frames into `mcmpy_kernel_rx_frame()`, returning to continuous
+RX when idle. See [radio.md](radio.md).
 
 ## Companion service
 
 `mcmpy.meshcore_companion` implements the MeshCore companion binary frame
 protocol (0x3C inbound / 0x3E outbound, u16 LE length) over TCP
-(`asyncio.start_server`) and in-memory byte transports, matching MeshCore
-companion devices and OpenHop's `CompanionFrameServer`. It exposes core state,
-contacts, channels, radio params, stats, raw send, advert pushes and the CLI
-extension. An optional JSON-lines debug session lives in `mcmpy.companion`.
-See [companion.md](companion.md); encrypted messaging, BLE transport and
-TLS/auth are the next additions.
+(`asyncio.start_server`), BLE (`mcmpy.ble_companion`) and in-memory byte
+transports, matching MeshCore companion devices and OpenHop's
+`CompanionFrameServer`. It exposes core state, contacts, channels, radio
+params, stats, raw send, advert pushes, ACL/TLS options and the CLI extension.
+BLE companion transport supports `bluetooth`/`ubluetooth` and the nRF52840
+`ubluepy` API on T1000-E. See [companion.md](companion.md); hardware
+validation of BLE/TLS and a few remaining protocol extensions are roadmap
+items.

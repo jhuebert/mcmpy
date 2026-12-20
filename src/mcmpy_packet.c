@@ -172,7 +172,7 @@ uint32_t mcmpy_lora_airtime_ms(uint32_t bw_hz, uint8_t sf, uint8_t cr, uint16_t 
     double den = 4.0 * (double)(sf - 2 * de);
     double payload_syms = 0.0;
     if (num > 0.0) {
-        payload_syms = ceil(num / den) * (double)cr;
+        payload_syms = (double)ceilf((float)(num / den)) * (double)cr;
     }
     double total_syms = (double)preamble_len + 4.25 + 8.0 + payload_syms;
     return (uint32_t)(total_syms * tsym_ms + 0.5);

@@ -474,6 +474,40 @@ class NodeApiTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             rpt2.flood_advert_interval(1.5)
 
+    def test_repeater_manual_and_custom_timer_adverts(self):
+        rcfg = mesh.RepeaterConfig("customadv", path=self.cfg_path("customadv"))
+        rpt = mesh.Repeater(rcfg, lib_path=LIB)
+        if rcfg.is_empty():
+            rpt.name("customadv")
+            rpt.private_key(SEED)
+        rpt.advert_interval(0)
+        rpt.flood_advert_interval(0)
+
+        dev = mesh.get_device()
+        dev.simulate_air = False
+        dev.start(0)
+        self.assertEqual(dev.transmissions, [])
+
+        # Manual advert still works when the core timers are disabled.
+        res = rpt.send_advert(flood=False, timestamp=500)
+        self.assertTrue(res.success)
+        dev.run_for(100, step_ms=50)
+        self.assertEqual(len(dev.transmissions), 1)
+        dev.run_for(6000, step_ms=100)
+        self.assertEqual(len(dev.transmissions), 1)
+
+        # User code can also register its own advert timer with @mesh.every.
+        hits = []
+
+        def custom_tick():
+            hits.append(dev.now_ms)
+            rpt.send_advert(flood=False, timestamp=600 + len(hits))
+
+        mesh.every(seconds=5, fn=custom_tick)
+        dev.run_for(11000, step_ms=100)
+        self.assertGreaterEqual(len(hits), 2)
+        self.assertEqual(len(dev.transmissions), 1 + len(hits))
+
     def test_repeater_advert_type(self):
         rcfg = mesh.RepeaterConfig("advtype", path=self.cfg_path("advtype"))
         r = mesh.Repeater(rcfg, lib_path=LIB)

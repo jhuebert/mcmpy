@@ -11,13 +11,14 @@ sys.path.insert(0, os.path.join(ROOT, "sdk"))
 import mcmpy as mesh  # noqa: E402
 from mcmpy._backend import CtypesBackend  # noqa: E402
 from mcmpy._model import build_packet, parse_packet  # noqa: E402
-from mcmpy.sim import VirtualMesh  # noqa: E402
+from mcmpy._runtime import Runtime  # noqa: E402
+from tests.virtual_mesh import VirtualMesh  # noqa: E402
 
 LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
 
 
 def make_rt(name, **kwargs):
-    return mesh.Runtime(name=name, lib_path=LIB, **kwargs)
+    return Runtime(name=name, lib_path=LIB, **kwargs)
 
 
 class PacketModelTests(unittest.TestCase):
@@ -198,13 +199,13 @@ class BackendTests(unittest.TestCase):
 class RuntimeTests(unittest.TestCase):
     def test_commands_and_config(self):
         rt = make_rt("cfg")
-        with rt:
-            cfg = mesh.Config(
-                "mqtt",
-                topic=mesh.Str("meshcore/home"),
-                enabled=mesh.Bool(True),
-                interval=mesh.Int(30, min=1, max=3600),
-            )
+        cfg = mesh.Config(
+            "mqtt",
+            topic=mesh.Str("meshcore/home"),
+            enabled=mesh.Bool(True),
+            interval=mesh.Int(30, min=1, max=3600),
+        )
+        rt.register_config(cfg)
 
         @rt.command("ping")
         def ping(args):
@@ -228,8 +229,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("stats", rt.run_command("help"))
 
         # New Config on same runtime picks up persisted values.
-        with rt:
-            cfg2 = mesh.Config("mqtt", topic=mesh.Str("default"), interval=mesh.Int(5))
+        cfg2 = mesh.Config("mqtt", topic=mesh.Str("default"), interval=mesh.Int(5))
+        rt.register_config(cfg2)
         self.assertEqual(cfg2.topic, "home/mesh")
         self.assertEqual(cfg2.interval, 60)
 
@@ -253,10 +254,10 @@ class RuntimeTests(unittest.TestCase):
 
     def test_missing_channel_fails_start(self):
         rt = make_rt("missing")
-        with rt:
-            @rt.on("rx", channel="nope")
-            def handler(pkt):
-                pass
+
+        @rt.on("rx", channel="nope")
+        def handler(pkt):
+            pass
 
         with self.assertRaises(ValueError):
             rt.start()
@@ -268,15 +269,13 @@ class RuntimeTests(unittest.TestCase):
         c = sim.add_node("carol")
         seen = {"b": [], "c": []}
 
-        with b:
-            @mesh.on("rx", types=mesh.RAW_CUSTOM)
-            def on_b(pkt):
-                seen["b"].append(pkt)
+        @b.on("rx", types=mesh.RAW_CUSTOM)
+        def on_b(pkt):
+            seen["b"].append(pkt)
 
-        with c:
-            @mesh.on("rx", types=mesh.RAW_CUSTOM)
-            def on_c(pkt):
-                seen["c"].append(pkt)
+        @c.on("rx", types=mesh.RAW_CUSTOM)
+        def on_c(pkt):
+            seen["c"].append(pkt)
 
         a.send(b"hello", payload_type=mesh.RAW_CUSTOM)
         sim.run_for(3000, step_ms=10)
@@ -296,15 +295,13 @@ class RuntimeTests(unittest.TestCase):
         sim.disconnect("alice", "carol")
         seen = []
 
-        with b:
-            @mesh.gate("rx", types=mesh.RAW_CUSTOM, budget_ms=5)
-            def gate(pkt):
-                return mesh.DROP if pkt.payload == b"spam" else mesh.PASS
+        @b.gate("rx", types=mesh.RAW_CUSTOM, budget_ms=5)
+        def gate(pkt):
+            return mesh.DROP if pkt.payload == b"spam" else mesh.PASS
 
-        with c:
-            @mesh.on("rx", types=mesh.RAW_CUSTOM)
-            def on_c(pkt):
-                seen.append(pkt.payload)
+        @c.on("rx", types=mesh.RAW_CUSTOM)
+        def on_c(pkt):
+            seen.append(pkt.payload)
 
         a.send(b"spam", payload_type=mesh.RAW_CUSTOM)
         a.send(b"good", payload_type=mesh.RAW_CUSTOM)
@@ -319,16 +316,14 @@ class RuntimeTests(unittest.TestCase):
         b = sim.add_node("bob")
         replies = []
 
-        with b:
-            @mesh.on("rx", types=mesh.RAW_CUSTOM)
-            async def bot(pkt):
-                await asyncio.sleep(0)
-                mesh.reply(pkt, b"re:" + pkt.payload)
+        @b.on("rx", types=mesh.RAW_CUSTOM)
+        async def bot(pkt):
+            await asyncio.sleep(0)
+            b.reply(pkt, b"re:" + pkt.payload)
 
-        with a:
-            @mesh.on("rx", types=mesh.RAW_CUSTOM)
-            def on_reply(pkt):
-                replies.append(pkt.payload)
+        @a.on("rx", types=mesh.RAW_CUSTOM)
+        def on_reply(pkt):
+            replies.append(pkt.payload)
 
         a.send(b"ping", payload_type=mesh.RAW_CUSTOM)
         asyncio.run(sim.run_for_async(3000, step_ms=10))

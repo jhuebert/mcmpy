@@ -6,9 +6,10 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
-import mcmpy as mesh  # noqa: E402
+import mcmpy as mesh
+from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy import telemetry as lpp  # noqa: E402
-from mcmpy.sim import VirtualMesh  # noqa: E402
+from tests.virtual_mesh import VirtualMesh  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_SEND_TELEMETRY_REQ,
     RESP_CODE_SENT,

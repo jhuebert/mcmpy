@@ -3,11 +3,12 @@
 #
 #   tools/build_image.sh unix
 #   tools/build_image.sh waveshare_rp2040_lora
-#   tools/build_image.sh heltec_v3 --image connected
+#   tools/build_image.sh heltec_v42 --image connected
+#   tools/build_image.sh t1000e --image connected
 #
 # Environment:
-#   MICROPYTHON_DIR  existing MicroPython checkout (cloned into build/ if unset)
-#   BUILD_DIR        override the per-image build directory
+#   MICROPYTHON_DIR  existing checkout at micropython.version (cloned into build/ if unset)
+#   BUILD_ROOT       override the per-image build directory (alias: --build-dir)
 #   IDF_PATH         ESP-IDF checkout (source export.sh first for ESP32 builds)
 set -euo pipefail
 
@@ -19,7 +20,7 @@ OUTPUT=""
 BUILD_ROOT=""
 
 usage() {
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -89,11 +90,9 @@ if [ ! -d "$BOARD_DIR" ]; then
     exit 2
 fi
 
-if [ ! -d "$MPY_DIR/.git" ]; then
-    echo "==> cloning MicroPython into $MPY_DIR"
-    git clone --depth 1 https://github.com/micropython/micropython.git "$MPY_DIR"
-    (cd "$MPY_DIR" && git submodule update --init --depth 1)
-fi
+# shellcheck disable=SC1091
+source "$ROOT/tools/_micropython.sh"
+ensure_micropython "$ROOT" "$MPY_DIR"
 
 BUILD_ROOT="${BUILD_ROOT:-$ROOT/build/image-$BOARD_ID-$IMAGE}"
 mkdir -p "$BUILD_ROOT"
@@ -113,44 +112,74 @@ with open(sys.argv[2], "w") as f:
 PY
 export MCMPY_BOARD_PROFILE_MODULE="$BOARD_MODULE"
 export MCMPY_IMAGE="$IMAGE"
+# BLE-only nRF52840 connected images do not freeze socket/network modules.
+if [ "$IMAGE" = "connected" ] && [ "${MCU#esp32}" = "$MCU" ]; then
+    export MCMPY_NETWORK_MODULES=0
+else
+    export MCMPY_NETWORK_MODULES=1
+fi
 
 export MCMPY_SDK_DIR="$ROOT/sdk"
+export MCMPY_BUILD_ROOT="$BUILD_ROOT"
 COMMON_MAKE_ARGS=(
     -j"$(nproc)"
     BOARD="$BOARD_NAME"
     BOARD_DIR="$BOARD_DIR"
-    BUILD="$BUILD_ROOT"
     USER_C_MODULES="$ROOT/micropython"
     FROZEN_MANIFEST="$ROOT/micropython/manifest.py"
 )
 
+port_make() {
+    local port="$1"
+    shift
+    MCMPY_PORT_MAKEFILE="$MPY_DIR/ports/$port/Makefile" \
+        make -C "$MPY_DIR/ports/$port" -f "$ROOT/tools/_port_build.mk" "$@"
+}
+
+find_arm_toolchain() {
+    if ! command -v arm-none-eabi-gcc >/dev/null 2>&1; then
+        for cand in \
+            "${PIO_TOOLCHAIN:-}" \
+            "$HOME/.platformio/packages/toolchain-gccarmnoneeabi/bin" \
+            "$HOME/.platformio/packages/toolchain-gccarmnoneeabi@1.120301.0/bin" \
+            "/opt/arm-none-eabi/bin"; do
+            if [ -n "$cand" ] && [ -x "$cand/arm-none-eabi-gcc" ]; then
+                export PATH="$cand:$PATH"
+                break
+            fi
+        done
+    fi
+    if ! command -v arm-none-eabi-gcc >/dev/null 2>&1; then
+        echo "arm-none-eabi-gcc not found; install the Arm toolchain or set PATH" >&2
+        exit 1
+    fi
+}
+
 case "$MCU" in
     rp2040|rp2350)
-        if [ ! -f "$MPY_DIR/lib/pico-sdk/README.md" ] || [ ! -d "$MPY_DIR/lib/tinyusb/src" ]; then
-            echo "==> initialising RP2 submodules"
-            (cd "$MPY_DIR" && git submodule update --init --depth 1 lib/pico-sdk lib/tinyusb)
-        fi
-        if ! command -v arm-none-eabi-gcc >/dev/null 2>&1; then
-            for cand in \
-                "${PIO_TOOLCHAIN:-}" \
-                "$HOME/.platformio/packages/toolchain-gccarmnoneeabi/bin" \
-                "/opt/arm-none-eabi/bin"; do
-                if [ -n "$cand" ] && [ -x "$cand/arm-none-eabi-gcc" ]; then
-                    export PATH="$cand:$PATH"
-                    break
-                fi
-            done
-        fi
-        if ! command -v arm-none-eabi-gcc >/dev/null 2>&1; then
-            echo "arm-none-eabi-gcc not found; install the Arm toolchain or set PATH" >&2
-            exit 1
+        ensure_mpy_submodules "$MPY_DIR" lib/pico-sdk lib/tinyusb
+        find_arm_toolchain
+        echo "==> building $BOARD_ID ($IMAGE) for $MCU with MicroPython $MPY_DIR"
+        port_make rp2 "${COMMON_MAKE_ARGS[@]}"
+        ARTIFACT="$BUILD_ROOT/firmware.uf2"
+        EXT="uf2"
+        ;;
+    nrf52840)
+        ensure_mpy_submodules "$MPY_DIR" lib/CMSIS_6 lib/nrfx lib/tinyusb
+        find_arm_toolchain
+        if [ ! -f "$MPY_DIR/ports/nrf/drivers/bluetooth/s140_nrf52_7.3.0/s140_nrf52_7.3.0_softdevice.hex" ]; then
+            echo "==> downloading S140 7.3.0 SoftDevice"
+            (cd "$MPY_DIR/ports/nrf" && bash drivers/bluetooth/download_ble_stack.sh s140_nrf52_7_3_0)
         fi
         echo "==> building $BOARD_ID ($IMAGE) for $MCU with MicroPython $MPY_DIR"
-        make -C "$MPY_DIR/ports/rp2" "${COMMON_MAKE_ARGS[@]}"
+        port_make nrf "${COMMON_MAKE_ARGS[@]}" all
+        python3 "$MPY_DIR/tools/uf2conv.py" -c -f 0xADA52840 \
+            -o "$BUILD_ROOT/firmware.uf2" "$BUILD_ROOT/firmware.hex"
         ARTIFACT="$BUILD_ROOT/firmware.uf2"
         EXT="uf2"
         ;;
     esp32*)
+        ensure_mpy_submodules "$MPY_DIR" lib/micropython-lib lib/berkeley-db-1.xx
         if ! command -v idf.py >/dev/null 2>&1; then
             if [ -n "${IDF_PATH:-}" ] && [ -f "$IDF_PATH/export.sh" ]; then
                 # shellcheck disable=SC1090
@@ -162,7 +191,7 @@ case "$MCU" in
             exit 1
         fi
         echo "==> building $BOARD_ID ($IMAGE) for $MCU with MicroPython $MPY_DIR"
-        make -C "$MPY_DIR/ports/esp32" "${COMMON_MAKE_ARGS[@]}"
+        port_make esp32 "${COMMON_MAKE_ARGS[@]}"
         ARTIFACT=""
         for cand in "$BUILD_ROOT/firmware.bin" "$BUILD_ROOT/micropython.bin" "$BUILD_ROOT/firmware.uf2"; do
             if [ -f "$cand" ]; then

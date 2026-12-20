@@ -638,3 +638,78 @@ int mcmpy_sx1262_clear_error(mcmpy_sx1262_t *dev) {
     uint8_t args[2] = {0, 0};
     return cmd_write(dev, SX1262_CMD_CLR_ERRORS, args, 2);
 }
+
+/* --- generic radio ops --- */
+
+static int sx_op_set_frequency(void *ctx, uint32_t freq_hz) {
+    return mcmpy_sx1262_set_frequency((mcmpy_sx1262_t *)ctx, freq_hz);
+}
+static int sx_op_set_modem(void *ctx, uint32_t bw_hz, uint8_t sf, uint8_t cr) {
+    return mcmpy_sx1262_set_modem((mcmpy_sx1262_t *)ctx, bw_hz, sf, cr);
+}
+static int sx_op_set_preamble(void *ctx, uint16_t preamble) {
+    return mcmpy_sx1262_set_preamble((mcmpy_sx1262_t *)ctx, preamble);
+}
+static int sx_op_set_tx_power(void *ctx, int8_t dbm) {
+    return mcmpy_sx1262_set_tx_power((mcmpy_sx1262_t *)ctx, dbm);
+}
+static int sx_op_set_rx_duty_cycle(void *ctx, uint32_t rx_ms, uint32_t sleep_ms) {
+    return mcmpy_sx1262_set_rx_duty_cycle((mcmpy_sx1262_t *)ctx, rx_ms, sleep_ms);
+}
+static int sx_op_start_tx(void *ctx, const uint8_t *data, size_t len) {
+    return mcmpy_sx1262_start_tx((mcmpy_sx1262_t *)ctx, data, len);
+}
+static uint16_t sx_op_poll_irq(void *ctx) {
+    return mcmpy_sx1262_poll_irq((mcmpy_sx1262_t *)ctx);
+}
+static int sx_op_read_rx(void *ctx, uint8_t *buf, size_t cap, size_t *out_len, int16_t *snr_q4,
+                         int16_t *rssi) {
+    return mcmpy_sx1262_read_rx((mcmpy_sx1262_t *)ctx, buf, cap, out_len, snr_q4, rssi);
+}
+static int sx_op_sleep(void *ctx, int warm_start) {
+    return mcmpy_sx1262_sleep((mcmpy_sx1262_t *)ctx, warm_start);
+}
+static int sx_op_standby(void *ctx) {
+    return mcmpy_sx1262_standby((mcmpy_sx1262_t *)ctx);
+}
+static int sx_op_resume_rx(void *ctx) {
+    return mcmpy_sx1262_resume_rx((mcmpy_sx1262_t *)ctx);
+}
+static int sx_op_rx_active(void *ctx) {
+    return ((mcmpy_sx1262_t *)ctx)->rx_active;
+}
+static int sx_op_tx_busy(void *ctx) {
+    return ((mcmpy_sx1262_t *)ctx)->tx_busy;
+}
+static uint16_t sx_op_last_irq(void *ctx) {
+    return ((mcmpy_sx1262_t *)ctx)->last_irq;
+}
+static int sx_op_get_status(void *ctx, uint8_t *status) {
+    return mcmpy_sx1262_get_status((mcmpy_sx1262_t *)ctx, status);
+}
+static int sx_op_get_error(void *ctx, uint16_t *error) {
+    return mcmpy_sx1262_get_error((mcmpy_sx1262_t *)ctx, error);
+}
+static int sx_op_clear_error(void *ctx) {
+    return mcmpy_sx1262_clear_error((mcmpy_sx1262_t *)ctx);
+}
+
+const mcmpy_radio_ops_t mcmpy_sx1262_radio_ops = {
+    .set_frequency = sx_op_set_frequency,
+    .set_modem = sx_op_set_modem,
+    .set_preamble = sx_op_set_preamble,
+    .set_tx_power = sx_op_set_tx_power,
+    .set_rx_duty_cycle = sx_op_set_rx_duty_cycle,
+    .start_tx = sx_op_start_tx,
+    .poll_irq = sx_op_poll_irq,
+    .read_rx = sx_op_read_rx,
+    .sleep = sx_op_sleep,
+    .standby = sx_op_standby,
+    .resume_rx = sx_op_resume_rx,
+    .rx_active = sx_op_rx_active,
+    .tx_busy = sx_op_tx_busy,
+    .last_irq = sx_op_last_irq,
+    .get_status = sx_op_get_status,
+    .get_error = sx_op_get_error,
+    .clear_error = sx_op_clear_error,
+};

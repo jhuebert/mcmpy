@@ -11,7 +11,8 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
-import mcmpy as mesh  # noqa: E402
+import mcmpy as mesh
+from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_ADD_UPDATE_CONTACT,
     CMD_APP_START,
@@ -56,7 +57,7 @@ LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
 
 
 def make_rt(name="acl-node"):
-    rt = mesh.Runtime(name=name, lib_path=LIB)
+    rt = Runtime(name=name, lib_path=LIB)
     rt.add_channel("home", psk=b"secret")
     rt.add_contact(b"\x11" * 32, "alice", 1, 0, last_seen=100)
     rt.start(0)

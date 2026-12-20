@@ -3,17 +3,21 @@
 **MeshCore MicroPython — a hackable MeshCore runtime.**
 
 `mcmpy` splits a MeshCore node into a portable **C kernel** and a frozen
-**MicroPython SDK**. A device has one global SX1262 radio and can run multiple
-logical nodes (one `Repeater` plus multiple `Companion`s, including headless
-bots/sensors) sharing that radio. Each node owns its identity, channels,
-contacts and persistent config; RX frames fan out to every node and nodes
-behave independently.
+**MicroPython SDK**. A device has one global SX1262 or LR1110 radio and can
+run multiple logical nodes (one `Repeater` plus multiple `Companion`s,
+including headless bots/sensors) sharing that radio. Each node owns its
+identity, channels, contacts and persistent config; RX frames fan out to
+every node and nodes behave independently.
 
 > Status: **v0.3 SDK redesign (hardware validation pending)**. C kernel,
-> multi-kernel `_mcmpy` module, SX1262 driver/radio loop, crypto/messaging,
-> companion binary protocol (TCP/BLE/TLS/ACL), persistence, signed app
-> bundles, mesh bundle distribution, policies, REPL/WebREPL and hardware image
-> build scripts work. See [docs/roadmap.md](docs/roadmap.md).
+> multi-kernel `_mcmpy` module, SX1262 + LR1110 drivers/radio loop,
+> crypto/messaging, companion binary protocol (TCP/BLE/TLS/ACL), persistence,
+> policies, REPL and hardware image build scripts work (MicroPython is pinned
+> by `micropython.version` and updated by Renovate). Supported profiles
+> include Heltec V3/V4/V4.2/V4.3/V4-R8, Seeed XIAO ESP32-S3 + Wio-SX1262,
+> Seeed T1000-E (nRF52840 + LR1110) and Waveshare RP2040-LoRa. Legacy
+> Supervisor/app-bundle surfaces have been removed. See
+> [docs/roadmap.md](docs/roadmap.md).
 
 ## Why this split
 
@@ -49,10 +53,7 @@ make test-c test-py
 # Build MicroPython unix port with _mcmpy + frozen SDK, run all smoke tests
 MICROPYTHON_DIR=/path/to/micropython make test-mpy
 
-# Virtual mesh demo
-python3 tools/sim_demo.py
-
-# Hardware image build (RP2040 kernel .uf2; ESP32 needs ESP-IDF)
+# Hardware image build (RP2040 kernel .uf2; ESP32 needs ESP-IDF; nRF uses Arm GCC)
 tools/build_image.sh --list
 tools/build_image.sh waveshare_rp2040_lora
 
@@ -60,9 +61,11 @@ tools/build_image.sh waveshare_rp2040_lora
 tools/deploy.sh waveshare_rp2040_lora --main templates/main_repeater.py
 ```
 
-`tools/build_mpy_unix.sh` clones MicroPython into `build/micropython-src` on
-first run, or set `MICROPYTHON_DIR` to reuse a checkout. Run everything with
-`make test`.
+`tools/build_image.sh` clones the exact MicroPython tag from
+`micropython.version` into `build/micropython-src` on first run, or set
+`MICROPYTHON_DIR` to reuse a checkout at that tag (a mismatched tag is
+rejected). Renovate tracks the MicroPython GitHub release via `renovate.json`.
+Run everything with `make test`.
 
 ## What runs by default: nothing
 
@@ -180,9 +183,9 @@ Commands use string roles: `@node.command("x", role="admin")`,
 
 ## Write an app / examples
 
-The Supervisor/apps machinery (`mcmpy.supervisor`, `/apps/*/app.json`) remains
-available as an advanced option, but simple nodes do not need it.
-`docs/examples.md` contains focused examples for:
+There is no Supervisor or app-bundle layer: nodes are ordinary Python in
+`/main.py` plus any helper files you copy to LittleFS. `docs/examples.md`
+contains focused examples for:
 
 - `#test` chat bot companion
 - battery-gated repeater
@@ -198,17 +201,37 @@ available as an advanced option, but simple nodes do not need it.
 - MQTT command bridge and GPS/NTP time beacon
 
 MicroPython networking notes: WiFi/`network` is ESP32/port-specific
-(RP2040 Waveshare kernel image has no WiFi/BLE); connected images freeze the
-standard micropython-lib networking bundle (`umqtt.simple`/`umqtt.robust`,
-`ntptime`, `webrepl`, `requests`); the optional async helpers
+(RP2040 Waveshare kernel image has no WiFi/BLE; nRF52840/T1000-E connected
+images are BLE-only); connected ESP32 images freeze the standard
+micropython-lib networking bundle (`umqtt.simple`/`umqtt.robust`, `ntptime`,
+`webrepl`, `requests`); the optional async helpers
 `mcmpy.net` (`connect_wifi`, `sync_time`, `hostname`) and `mcmpy.mqtt`
 (`Client` with async connect/subscribe/next_message and QoS 0 publish) are
 available for non-blocking bridges; ESP32 has mDNS hostname responder/`.local`
 queries built in; web servers can use `asyncio.start_server`.
 
-## Advanced Runtime API
+## Hardware images and measured footprints
 
-The legacy `Runtime` API (`with rt:` + module-level `@mesh.on/@mesh.every`,
-`rt.step()`, `VirtualMesh`) remains for tests, the simulator and custom
-multi-app setups. `Runtime` is also the escape hatch behind `node.runtime`.
-See [docs/api.md](docs/api.md) for both surfaces and [docs/examples.md](docs/examples.md).
+Prebuilt firmware is built by `.github/workflows/firmware.yml` for RP2040,
+ESP32-S3 and nRF52840 profiles. `tools/build_image.sh --list` shows every
+profile; each image freezes the selected `boards/<id>.json` profile.
+
+Connected-image measurements from a clean build with pinned MicroPython
+`v1.29.0` (ESP32 via ESP-IDF `v5.4.2`, Arm GCC 14.2.1 for nRF52840):
+
+| Board | Artifact | Flash app used / free | Static RAM used / free |
+|---|---|---|---|
+| `xiao_s3_wio` | `mcmpy-xiao_s3_wio-connected.bin` (2,017,184 B full image) | 1,951,648 / 1,194,080 B (of 3 MiB factory app) | DIRAM 148,811 / 192,949 B (of 341,760 B); IRAM 16,383 / 1 B (of 16,384 B) |
+| `heltec_v42` | `mcmpy-heltec_v42-connected.bin` (2,013,568 B full image) | 1,948,032 / 2,246,272 B (of 4 MiB factory app) | DIRAM 145,367 / 196,393 B (of 341,760 B); IRAM 16,383 / 1 B (of 16,384 B) |
+| `t1000e` | `mcmpy-t1000e-connected.uf2` (997,888 B) | 498,716 / 209,892 B (of 708,608 B / 0xAD000 app slot) | data+bss 6,276 B used of 204,800 B app RAM (198,524 B free; 8 KiB stack + 190,332 B GC heap) |
+
+For ESP32 boards, "full image" includes bootloader and partition table and
+the connected image is `micropython.bin` at offset `0x10000`; the remaining
+flash becomes LittleFS at runtime. For `t1000e`, the app slot is
+`0x27000-0xD4000`, followed by a 128 KiB LittleFS partition
+(`0xD4000-0xF4000`) and a 48 KiB UF2 bootloader.
+
+The internal engine behind the device/node API lives in `mcmpy._runtime` and
+is used by tests and the CPython/simulator backend; it is not part of the
+public SDK surface. See [docs/api.md](docs/api.md) and
+[docs/examples.md](docs/examples.md).

@@ -1,0 +1,65 @@
+{
+  "id": "t1000e",
+  "name": "Seeed T1000-E",
+  "mcu": "nrf52840",
+  "image": "connected",
+  "flash_mb": 1,
+  "psram": false,
+  "radio": {
+    "chip": "lr1110",
+    "spi": {
+      "bus": 1,
+      "baudrate": 2000000,
+      "sck": 11,
+      "mosi": 41,
+      "miso": 40,
+      "cs": 12
+    },
+    "pins": {
+      "reset": 42,
+      "busy": 7,
+      "dio1": 33,
+      "rxen": null,
+      "txen": null
+    },
+    "tcxo_voltage": 1.6,
+    "tcxo_start_us": 5000,
+    "rx_boosted_gain": true,
+    "tx_power_dbm": 22,
+    "rf_switch_table": {
+      "enable": 15,
+      "standby": 0,
+      "rx": 9,
+      "tx": 11,
+      "tx_hp": 10,
+      "gnss": 4
+    }
+  },
+  "peripherals": {
+    "i2c0": {
+      "sda": 26,
+      "scl": 27
+    },
+    "button": 6,
+    "led": 24,
+    "gps": {
+      "rx": 14,
+      "tx": 13,
+      "en": 43,
+      "reset": 47
+    }
+  },
+  "battery": {
+    "adc_pin": 2,
+    "multiplier": 2.0,
+    "offset_mv": 0,
+    "vref_mv": 3000
+  },
+  "defaults": {
+    "freq_mhz": 869.618,
+    "bw_khz": 62.5,
+    "sf": 8,
+    "cr": 5
+  },
+  "mpy_board": "nrf/t1000e"
+}

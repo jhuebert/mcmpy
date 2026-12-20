@@ -1,0 +1,42 @@
+#define MICROPY_HW_BOARD_NAME "Seeed T1000-E"
+#define MICROPY_HW_MCU_NAME "NRF52840"
+
+#define MICROPY_BOARD_EARLY_INIT T1000E_board_early_init
+void T1000E_board_early_init(void);
+
+#define MICROPY_HW_ENABLE_USBDEV (1)
+#define MICROPY_HW_USB_CDC (1)
+#define MICROPY_HW_USB_CDC_1200BPS_TOUCH (1)
+#define MICROPY_HW_USB_VID (0x2886)
+#define MICROPY_HW_USB_PID (0x0058)
+
+#define MICROPY_PY_MACHINE_UART (1)
+#define MICROPY_PY_MACHINE_HW_PWM (1)
+#define MICROPY_PY_MACHINE_RTCOUNTER (1)
+#define MICROPY_PY_MACHINE_I2C (1)
+#define MICROPY_PY_MACHINE_ADC (1)
+#define MICROPY_PY_MACHINE_TEMP (1)
+#define MICROPY_HW_HAS_FLASH (1)
+#define MICROPY_TRACKED_ALLOC (1)
+#define MICROPY_HW_ENABLE_RNG (1)
+
+#define MICROPY_HW_HAS_LED (1)
+#define MICROPY_HW_LED_COUNT (1)
+#define MICROPY_HW_LED1 (24)
+#define HELP_TEXT_BOARD_LED "1"
+
+// I2C0 (QMA6100P accelerometer / expansion)
+#define MICROPY_HW_I2C0_SCL (27)
+#define MICROPY_HW_I2C0_SDA (26)
+
+// SPI1 to the LR1110 (explicit pins are also passed by mcmpy.boards)
+#define MICROPY_HW_SPI0_NAME "SPI0"
+#define MICROPY_HW_SPI0_SCK (11)
+#define MICROPY_HW_SPI0_MISO (40)
+#define MICROPY_HW_SPI0_MOSI (41)
+
+// GPS UART0
+#define MICROPY_HW_UART1_TX (13)
+#define MICROPY_HW_UART1_RX (14)
+
+#define MICROPY_PY_BTREE (0)

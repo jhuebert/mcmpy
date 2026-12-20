@@ -1,147 +1,91 @@
 # Roadmap
 
-## v0.1 — vertical slice (done)
+## v0.3 — SDK redesign, multi-board support (done except hardware validation)
+
+Done:
 
 - Portable C kernel: MeshCore wire packet parse/write, SHA-256 packet hash,
   160-slot dedup, flood/direct forwarding, path append/consume, LoRa airtime and
   SNR-based forwarding delay, outbound queue, core timers, event ring, contacts,
-  channels/PSKs, KV store, stats.
-- `_mcmpy` MicroPython C module + ctypes backend for CPython.
-- Frozen `mcmpy` SDK: `@on`, `@gate`, `@every`, `@after`, `@command`, `Channel`,
-  `Contact`, `Packet`, `Config` (Str/Int/Bool/Float) with auto CLI, sync/async
-  dispatch, gate budgets, error isolation.
-- Deterministic `VirtualMesh` simulator on CPython.
-- MicroPython unix-port build script + smoke test; C and Python test suites.
-- Example apps: filter, bot, scheduler, MQTT/Home Assistant bridge skeleton.
-- Board profile schema + example profiles (Heltec V3, Waveshare RP2040-LoRa);
-  profile embedding, FEM/LNA truth table, preamble and battery ADC calibration
-  added later.
+  channels/PSKs, KV store and stats.
+- Generic radio ops vtable + radio loop with SX1262 and LR1110 drivers (LR1110
+  uses the Semtech LR11xx radio/system/regmem driver behind the same HAL),
+  tested against simulated SPI (`tests/c/test_sx1262.c`,
+  `tests/c/test_lr1110.c`, `tests/c/test_radio_loop.c`).
+- `_mcmpy` MicroPython C module + ctypes backend for CPython; per-node kernel
+  handles share one global radio through the radio loop.
+- Public SDK around abstract `BaseNode` with `Repeater` and `Companion`:
+  - one global radio shared by all nodes, RX fan-out; one repeater max,
+    multiple companions allowed; headless companions (`port=None, ble=False`)
+    act as bots/sensors.
+  - typed standalone `Config` plus fixed `RepeaterConfig`/`CompanionConfig`.
+  - device decorators `@mesh.boot`, `@mesh.shutdown`, `@mesh.every`,
+    `@mesh.after`, `@mesh.on("rx"|"tx"|"advert")`; node handlers/gates/commands
+    with named roles (`role=`, `roles=`, `admin=True` alias).
+  - node-local message/advert/request/response/ack/path/control/trace events,
+    forwarding/rx gates with budget, typed telemetry, companion CLI commands.
+  - repeater core owns default advert schedule (zero-hop 120 s, flood 47 h, no
+    boot advert); manual `send_advert()` calls and custom `@mesh.every` /
+    `@mesh.after` advert timers remain supported; companions never
+    auto-advertise.
+- Companion binary protocol over TCP, BLE and in-memory transports: encrypted
+  messaging, signed self adverts, channel data, message queue/pushes, TLS,
+  per-session ACLs, single-connection enforcement, idle timeout and bounded
+  outbound queues. BLE transport uses `bluetooth`/`ubluetooth` and falls back
+  to nRF52840 `ubluepy` on T1000-E.
+- Persistence: C kernel identity/channel/contact/KV snapshot, atomic JSON node
+  config autosave with `.bak` fallback, embedded `_mcmpy_board` profile.
+- Radio defaults match MeshCore: CR 5, automatic preamble (32 symbols for
+  SF<=8, 16 for SF>8), explicit override/`"auto"` supported; RX duty cycle.
+- Connected networking: Wi-Fi STA/AP/STA+AP and NTP helpers (`mcmpy.net`),
+  async MQTT client (`mcmpy.mqtt`), frozen micropython-lib networking bundle on
+  ESP32 connected images; nRF52840/T1000-E connected images are BLE-only.
+- Hardware profiles and MicroPython board definitions for `waveshare_rp2040_lora`,
+  `heltec_v3`, `heltec_v4`, `heltec_v42`, `heltec_v43`, `heltec_v4_r8`,
+  `xiao_s3_wio`, and `t1000e` (nRF52840 + LR1110, S140 7.3.0, UF2 bootloader).
+- Legacy Supervisor/app-bundle surfaces removed: no `/apps` supervisor,
+  signature app bundle/distribution layer, legacy `Node`/`Bot`/`Runtime`
+  public API, `mcmpy.sim`, or JSON-lines companion session. The public SDK is
+  device/node-only; the internal engine lives in `mcmpy._runtime` for tests.
+- MicroPython pinned to `v1.29.0` in `micropython.version`; `renovate.json`
+  tracks MicroPython GitHub releases and `tools/_micropython.sh` enforces the
+  exact tag during image builds.
+- Build/deploy tooling: `tools/build_image.sh` (pinned MicroPython, embedded
+  board profile, ESP32/nRF/RP2 paths), `tools/deploy.sh` (ESP32 serial, RP2 UF2
+  drive, T1000-E UF2 drive + `mpremote`), CI for C/Python/MicroPython smoke
+  tests and release firmware workflow for RP2, nRF52840 and ESP32-S3 boards.
+- Measured connected-image footprints (pinned MicroPython v1.29.0, ESP-IDF
+  v5.4.2) recorded in the README for `xiao_s3_wio`, `heltec_v42` and `t1000e`.
 
-Explicitly **not** in v0.1: SX1262 hardware driver, crypto/signing, adverts,
-group-text encryption, companion transports, OTA, low-power modes, Radio2.
+Remaining validation and follow-ups:
 
-## v0.2 — real radio + persistence + companion TCP (done except hardware validation)
-
-Done:
-
-- Radio HAL + SX1262 driver + kernel radio loop (tested against a simulated
-  SPI SX1262; see `docs/radio.md`).
-- MicroPython radio glue (`_mcmpy.radio_init/...`) and board profile loader /
-  `init_radio()` helper, tested with fake SPI/Pin objects on the unix port.
-- State snapshots: C save/load, SDK `snapshot()/restore()/save()/load()`.
-- Companion session layer + **TCP transport** + in-memory test transport:
-  MeshCore companion binary frame protocol (`sdk/mcmpy/meshcore_companion.py`,
-  `apps/companion_tcp.py`) with contacts, channels, device info, radio params,
-  stats, raw send, CLI extension and advert pushes; optional JSON debug session.
-- App supervisor: `/apps` discovery, manifest/capability/channel validation,
-  unload/reload/enable/disable, safe mode + boot counter persistence, companion
-  `apps.*` commands (`sdk/mcmpy/supervisor.py`, `docs/apps.md`).
-
-Remaining:
-
-- First hardware images (ESP32-S3 `connected` / RP2040 `kernel`), on-air
-  validation and a native C SPI HAL per port for high-rate operation —
-  **mostly done**: `tools/build_image.sh` + board definitions under
-  `boards/micropython/`; RP2040 kernel `.uf2` builds locally with native C
-  `machine.SPI` protocol fast path; ESP32-S3 Heltec V3 board definition/build
-  script ready (needs ESP-IDF locally). On-air validation still pending.
-- Flash persistence glue (LittleFS auto-save, secure key storage) — **done**
-  (atomic snapshot writes + `.bak` fallback, dirty tracking, supervisor
-  periodic auto-save, kernel-held identity seed). Hardware secure-element
-  backing remains deployment-specific.
-- Protocol crypto and message-level APIs (group text, direct messages, signed
-  adverts) plus ACK/request futures — **done** (C Ed25519/X25519/AES-128/HMAC,
-  kernel-held identity seed, `mcmpy.messaging`, app events, companion commands
-  SEND_TXT_MSG/SEND_CHANNEL_TXT_MSG/SEND_CHANNEL_DATA/SEND_SELF_ADVERT/
-  SYNC_NEXT_MESSAGE/SEND_BINARY_REQ and message pushes).
-- Remaining companion protocol commands (login/anonymous request, status/
-  telemetry/path-discovery, control data, auto-add/path-mode config, tuning
-  params, advert path, device PIN, flood scope) — **done**; trace push with
-  per-hop SNRs, contact export/import/share, reboot/reset, signing commands
-  and USB serial remain.
-- C-side subscription masks so unsubscribed packets do not wake Python — **done**
-  (`mcmpy_kernel_set_event_mask`, driven by `Runtime` handler/listener state).
-- Standard MicroPython REPL integration: USB REPL always; stock WebREPL on
-  connected image (off by default); app runtime in a background thread where
-  `_thread` is available, otherwise maintenance-mode REPL — **done**
-  (`mcmpy.repl.run_background/run_with_repl/start_webrepl`, `apps/webrepl.py`,
-  opt-in WebREPL app; tested on CPython and MicroPython unix).
-- Companion TLS, per-session ACLs (read-only, secret masking, fine-grained
-  write flags), single-companion-connection enforcement (one TCP *or* BLE
-  connection total per node; extra listeners/connections refused, BLE stays
-  dormant while TCP owns the slot), idle timeout and bounded outbound queues —
-  **done** (hardware TLS validation on MCU ports remains).
-- Fundamental simple node API — **done and redesigned**: abstract `BaseNode`
-  with `Repeater`/`Companion`, fixed-schema `RepeaterConfig`/`CompanionConfig`,
-  typed field-handle `Config` (`get/set/schema`, autosave default on,
-  standalone persistence), device-global `radio`/`clock`/`battery` services,
-  generic `util` helpers, device-level `@mesh.boot/@mesh.every/@mesh.on("rx"/
-  "tx"/"advert")`, node-local message/gate/command roles, multi-node shared
-  radio fan-out via multi-kernel `_mcmpy`, and immutable read-only Packet/
-  normalized Message APIs. Observer behavior is user app code (no firmware
-  observer module). Supervisor/app packages remain the advanced path.
-  Kernel region-map filtering by transport code and conversion of remaining
-  static C per-kernel pools / full flash-backed lazy contact storage remain
-  future memory work.
-
-## v0.3 — BLE companion, low power, more targets
-
-- BLE companion transport via `ubluetooth` (MeshCore companion service / NUS)
-  on ESP32 and nRF52840 — **implemented and tested with fake BLE**; hardware
-  validation + pairing/PIN still needed.
-- Low-power RX duty cycle / wake-on-radio where the port supports it — SX1262
-  SetRxDutyCycle support is **done** (driver + loop re-arm + SDK API, tested
-  against simulated SPI); deep-sleep GPIO wake-on-radio remains.
-- C policy engine for common declarative filters (regex/prefix, rate limits,
-  quiet hours, battery gate) configured through the SDK; Python gates remain
-  for custom logic — **done** (prefix/channel/type drops, fixed-window rate
-  limits, quiet hours, battery gate in `mcmpy_kernel.c`; SDK helpers and
-  constants; tested in C, CPython and MicroPython).
-- ESP32-C6/C3 `connected` images; nRF52840 evaluation; SX1276 legacy driver.
-- OTA for base firmware and signed app bundles (A/B, rollback) — signed app
-  bundles with Ed25519 verification, atomic install and rollback are **done**
-  (`mcmpy.bundle`, supervisor commands, `tools/make_bundle.py`); base firmware
-  A/B flashing remains.
-- MQTT/HA example promoted to a tested app; sensor/telemetry helpers — **done**
-  (`apps/mqtt_bridge.py` publishes packets/messages/verified adverts + HA
-  discovery, tested; `mcmpy.telemetry` CayenneLPP encode/decode and
-  `rt.telemetry_lpp` integration).
-
-### SDK memory / networking follow-ups
-
+- Real-hardware validation: LR1110 radio on T1000-E, BLE companion over
+  `ubluepy` (connection/advertising/notifications/MTU), Wi-Fi STA/AP and TLS on
+  ESP32, SX1262 on Heltec V4 family/XIAO, and on-air interoperability with
+  MeshCore nodes/apps.
+- Verify all firmware build matrix targets in CI (Heltec V4/V4.2/V4.3/V4-R8,
+  XIAO S3 WIO, T1000-E, RP2040) and publish release artifacts.
+- Complete the nRF/T1000-E deployment story if a device lacks factory
+  SoftDevice/MBR (document/restore S140 layout) and confirm UF2 drive behavior
+  across bootloader revisions.
 - Convert remaining static C kernel pools (channels, event ring, dedup,
-  outbound) into lazily allocated heap tables, and back contacts /
-  learned paths with small hot-cache flash record stores so unused companions
-  consume no table RAM.
-- Shared ref-counted RX packet buffers across C kernels and node-local views
-  (currently Python Packets are immutable and device-level RX Packet is
-  shared; node events still decode raw bytes per node).
-- Optional async network/MQTT/NTP helper layer for connected images (`mcmpy.net`,
-  `mcmpy.mqtt`) — **done**; connected image manifest freezes `bundle-networking`
-  (`umqtt.simple`/`umqtt.robust`, `ntptime`, `webrepl`, `requests`) — **done**;
-  on-hardware WiFi/TLS validation remains.
-- Base firmware A/B OTA; USB serial companion transport; trace push with
-  per-hop SNRs; contact export/import/share; region-map transport-code filter.
-
-## v0.4 — ecosystem
-
-- Mesh-native app distribution from a management node; fleet management —
-  signed bundle distribution over RAW_CUSTOM with chunked stop-and-wait
-  transfer, receiver verification/install/rollback and retry caching is
-  **done** (`mcmpy.distribution`, tested over VirtualMesh); fleet-wide status
-  aggregation remains.
-- Browser/wasm simulator and shared virtual-mesh scenarios.
-- Multi-companion base station, TLS, per-session ACLs.
-- Optional second *physical* radio support behind an independent radio handle
-  (not time-sliced retuning).
+  outbound) to lazily allocated tables; add flash-backed lazy contact storage
+  so unused companions consume less RAM.
+- Companion extensions still open: optional USB serial transport, trace push
+  framing with per-hop SNRs, contact export/import/share, BLE pairing/PIN.
+- Low-power deep-sleep wake-on-radio (RX duty cycle is done).
+- Base-firmware A/B OTA/rollback (previously app bundles are no longer part of
+  the public API).
+- Browser/wasm simulator and broader virtual-mesh scenarios; RP2040 build
+  footprint report alongside the ESP32/nRF measurements.
 
 ## Deliberately out of v1
 
 - **Radio2 / time-sliced retuning.** It complicates every radio operation and
   app-visible timing. Revisit only if it can be completely hidden from apps.
 - **REPL over LoRa.** Use a line-oriented remote shell if remote commands are
-  wanted; code/app upload belongs in bundle transfer.
+  wanted; code/app upload belongs to development flashing/tooling.
 - **Full MeshCore parity for its own sake.** Keep wire forwarding compatible;
-  change or omit anything that does not make sense for a scriptable MCU runtime.
-- **Sandboxing untrusted apps.** Owner-installed apps are trusted; remote
-  installs must be signed and rollback-safe.
+  change or omit anything that does not make sense for a scriptable MCU
+  runtime.
+- **Sandboxing untrusted apps.** Owner-installed code on LittleFS is trusted.

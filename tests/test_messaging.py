@@ -8,15 +8,17 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
-import mcmpy as mesh  # noqa: E402
+import mcmpy as mesh
+from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy.messaging import (  # noqa: E402
     ADV_TYPE_CHAT,
     TXT_TYPE_PLAIN,
     TXT_TYPE_SIGNED_PLAIN,
     Message,
+    Messenger,
     _channel_secret32,
 )
-from mcmpy.sim import VirtualMesh  # noqa: E402
+from tests.virtual_mesh import VirtualMesh  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_APP_START,
     CMD_DEVICE_QUERY,
@@ -70,8 +72,8 @@ async def read_frame(transport):
 
 class CryptoAndIdentityTests(unittest.TestCase):
     def test_identity_sign_verify_and_ecdh(self):
-        a = mesh.Runtime(name="crypto-a", lib_path=LIB)
-        b = mesh.Runtime(name="crypto-b", lib_path=LIB)
+        a = Runtime(name="crypto-a", lib_path=LIB)
+        b = Runtime(name="crypto-b", lib_path=LIB)
         self.assertTrue(a.backend.can_sign())
         self.assertNotEqual(a.pubkey, b.pubkey)
         msg = b"mcmpy signed message"
@@ -98,20 +100,20 @@ class CryptoAndIdentityTests(unittest.TestCase):
         )
 
     def test_identity_survives_snapshot(self):
-        a = mesh.Runtime(name="snap-id-a", lib_path=LIB)
+        a = Runtime(name="snap-id-a", lib_path=LIB)
         seed = bytes(range(32))
-        b = mesh.Runtime(name="snap-id-b", seed=seed, lib_path=LIB)
+        b = Runtime(name="snap-id-b", seed=seed, lib_path=LIB)
         pub = b.pubkey
         sig = b.backend.sign(b"before")
         data = b.snapshot()
-        c = mesh.Runtime(name="other", lib_path=LIB)
+        c = Runtime(name="other", lib_path=LIB)
         self.assertNotEqual(c.pubkey, pub)
         self.assertTrue(c.restore(data))
         self.assertEqual(c.pubkey, pub)
         self.assertEqual(c.name, "snap-id-b")
         self.assertEqual(c.backend.sign(b"before"), sig)
         # Legacy raw-pubkey identities still work but cannot sign.
-        legacy = mesh.Runtime(name="legacy", pubkey=a.pubkey, lib_path=LIB)
+        legacy = Runtime(name="legacy", pubkey=a.pubkey, lib_path=LIB)
         self.assertEqual(legacy.pubkey, a.pubkey)
         self.assertFalse(legacy.backend.can_sign())
 
@@ -205,7 +207,7 @@ class MessagingTests(unittest.TestCase):
         self.a.set_name("alice-node")
         res = self.a.send_advert(timestamp=5000)
         self.assertTrue(res.success)
-        adv = mesh.parse_advert(res.payload)
+        adv = Messenger.parse_advert(res.payload)
         self.assertEqual(adv["name"], "alice-node")
         self.assertEqual(adv["lat"], 40712800)
         self.assertEqual(adv["lon"], -74006000)

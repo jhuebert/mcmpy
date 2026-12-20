@@ -29,6 +29,9 @@ filters, handles and (for a repeater) forwards independently.
     advanced explicit hardware init; normal `mesh.run()` initializes from the
     single `/boards/*.json` profile, or the board profile embedded in the
     firmware image (`_mcmpy_board`) when no `/boards/` profile is present.
+    Supported profiles include Heltec V3/V4/V4.2/V4.3/V4-R8, Seeed XIAO S3
+    WIO, Seeed T1000-E (LR1110) and Waveshare RP2040-LoRa; see
+    [radio.md](radio.md).
   - `radio.set_rx_duty_cycle(rx_ms, sleep_ms)`, `radio.deinit()`
   - Settings are device-wide, not persisted in node configs; declare them in
     `/main.py` each boot. Changing them applies immediately to existing nodes.
@@ -108,9 +111,10 @@ cfg.save()              # immediate persistence (explicit/manual mode)
 - Autosave defaults on: field changes write atomically; explicit `.save()` is
   only needed for immediate durability or standalone configs without a loop.
 - `cfg.config_name`, `cfg.path`; duplicate config field names/methods rejected.
-- `cfg` standalone does not require any node; when created inside an active
-  `Runtime` context it is additionally exposed to the runtime CLI/companion
-  `apps`/`get`/`set` commands.
+- `cfg` standalone does not require any node. A node's CLI/companion `get`/
+  `set` config commands only see configs explicitly registered on the low-level
+  runtime (for example `rpt.runtime.register_config(SETTINGS)`); device-level
+  `Config` objects are not implicitly attached to any node.
 
 **Fixed node configs** — `mesh.RepeaterConfig("name", path=None)` and
 `mesh.CompanionConfig("name", path=None)` have closed core schemas
@@ -168,8 +172,8 @@ Common methods on `BaseNode`:
   or None, `channels()` list. PSKs stay in C kernel (not exposed on handles);
   channel name or handle is the shorthand used in decorators/filters. The
   1-byte hash is the raw `pkt.channel_hash`; decryption tries matching keys.
-- Contacts: `add_contact(name, pubkey, type=1, flags=0, **meta)` (legacy
-  `(pubkey, name)` positional order and keyword `name=/pubkey=` also accepted);
+- Contacts: `add_contact(name, pubkey, type=1, flags=0, **meta)` where
+  `pubkey` is 32 bytes (the old `(pubkey, name)` order is gone);
   `remove_contact(ref)` accepts Contact/name/pubkey prefix; `contact(ref)`,
   `contact_find(prefix)`, `contacts()`.
 - Messaging: `send_channel_message`, `send_message`, `send_channel_data`,
@@ -211,7 +215,7 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
 
 - **`@node.on(event, fn=None, types=None, channel=None, kind=None, contact=None, verified=None)`**
   Node-local events: `message`, `advert`, `request`, `response`, `ack`, `path`,
-  `control`, `trace`, `boot`, `shutdown` (plus raw `rx`/`tx` on legacy runtime).
+  `control`, `trace`, `boot`, `shutdown`.
   `channel` accepts name/`Channel` handle; `kind` filters `Message.kind`
   (`"channel"`, `"channel_data"`, `"contact"`); `contact` filters direct
   contact messages; `verified` filters advert validity.
@@ -242,6 +246,9 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   - `rpt.flood_advert_interval(seconds=_UNSET)` gets/sets the flood advert
     interval (default 47 hours; 0 disables).
   - No advert is sent on boot; intervals persist in the repeater state.
+  - Manual `node.send_advert()` calls and custom app timers registered with
+    `@mesh.every` / `@mesh.after` are still allowed, including when core
+    intervals are set to 0.
   - Companions never auto-advertise (neither boot nor periodic); clients can
     request an advert explicitly or app code can call `node.send_advert()`.
 
@@ -295,28 +302,22 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   device). Converting remaining C pools to lazy heap tables is tracked on the
   roadmap.
 - Firmware images freeze the selected board profile as `_mcmpy_board`; a single
-  `/boards/*.json` file overrides it. `kernel` images freeze only the core SDK
-  (optional advanced modules `supervisor`, `bundle`, `distribution`,
-  `companion`, `ble_companion`, `meshcore_companion`, `sim` live in
-  `connected`/full builds or on LittleFS); `connected` images also freeze
+  `/boards/*.json` file overrides it. `kernel` images freeze the core SDK
+  without companion transports (`meshcore_companion`, `ble_companion`) or
+  network extras; `connected` ESP32 images freeze the full SDK plus
   `umqtt.simple`, `umqtt.robust`, `ntptime`, `webrepl` and `requests`.
+  Connected nRF52840/T1000-E images are BLE-only and omit socket/network
+  modules. The legacy `supervisor`, `bundle`, `distribution`, legacy
+  `companion` app helpers and `sim` modules have been removed.
 
-## Advanced Runtime API (legacy/escape hatch)
+## Internal runtime engine
 
-`mesh.Runtime(name, seed=..., pubkey=..., lib_path=...)` wraps one C kernel
-handle and supports the classic decorators (`rt.on`, `rt.gate`, `rt.every`,
-`rt.after`, `rt.command`, `rt.add_channel`, `rt.add_contact`, `rt.kv_set`,
-`rt.send*`, `rt.step`, `rt.run`, `rt.save/load`, `rt.snapshot/restore`,
-`rt.messaging`, …). Use `with rt:` (or `mesh.use(rt)`) to make module-level
-`@mesh.*` decorators/configs target that runtime. With no active runtime and
-no device nodes they target the default runtime; with device nodes they target
-the device manager for device events/timers.
-
-`mcmpy.sim.VirtualMesh` builds deterministic CPython virtual meshes from
-`Runtime` instances. `mcmpy.supervisor` still provides the optional `/apps`
-supervisor (safe mode, manifests, bundles), and `mcmpy.bundle` /
-`mcmpy.distribution` provide signed app bundles and RAW_CUSTOM mesh transfer.
-They are not required for basic node code.
+The low-level `mcmpy._runtime.Runtime` engine wraps one C kernel handle and
+backs `node.runtime` and the CPython ctypes/virtual-mesh tests; it is not part
+of the public SDK exported by `mcmpy.__init__`. The supported public surface
+is the device/node API above. The CPython virtual-mesh test helper lives in
+`tests/virtual_mesh.py`. There is no Supervisor/app-bundle layer, signed app
+bundle distribution, or legacy JSON-lines companion session.
 
 ### Companion protocol
 
@@ -324,5 +325,6 @@ Binary MeshCore/OpenHop framing over TCP (`Companion(port=...)`), BLE
 (`ble=True`), or in-memory transports lives in
 `mcmpy.meshcore_companion` / `mcmpy.ble_companion`. One connection slot per
 companion node; `SessionACL` controls admin/read-only/secrets/writes; optional
-TLS uses `tls_cert=` + `tls_key=`. Commands/events/config map to the runtime
-and node APIs above; roles are passed to CLI command dispatch.
+TLS uses `tls_cert=` + `tls_key=`. Commands/events/config map to the node APIs
+above; roles are passed to CLI command dispatch. BLE uses `bluetooth`/
+`ubluetooth` where available and falls back to nRF52840's `ubluepy` API.

@@ -33,6 +33,29 @@ jobs:
         with:
           files: dist/mcmpy-waveshare_rp2040_lora-kernel.uf2
 
+  nrf52840:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Arm toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi unzip
+      - name: Build T1000-E connected UF2
+        run: tools/build_image.sh t1000e --image connected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcmpy-t1000e-connected
+          path: dist/mcmpy-t1000e-connected.uf2
+      - name: Attach to GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/mcmpy-t1000e-connected.uf2
+
   esp32:
     runs-on: ubuntu-latest
     container: espressif/idf:v5.4.2
@@ -41,6 +64,10 @@ jobs:
       matrix:
         board:
           - heltec_v3
+          - heltec_v4
+          - heltec_v42
+          - heltec_v43
+          - heltec_v4_r8
           - xiao_s3_wio
     steps:
       - uses: actions/checkout@v4

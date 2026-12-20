@@ -11,6 +11,7 @@
 
 #include "mcmpy.h"
 #include "mcmpy_crypto.h"
+#include "mcmpy_lr1110.h"
 #include "mcmpy_radio.h"
 #include "mcmpy_radio_loop.h"
 
@@ -39,7 +40,10 @@ MP_REGISTER_ROOT_POINTER(mp_obj_t mpy_radio_antenna);
 static mcmpy_kernel_t *g_kernels[MCMPY_MAX_KERNELS];
 static mcmpy_kernel_t *g_kernel = NULL;
 static int g_active_handle = -1;
-static mcmpy_sx1262_t g_radio;
+static mcmpy_sx1262_t g_sx_radio;
+static mcmpy_lr1110_t g_lr_radio;
+static const mcmpy_radio_ops_t *g_radio_ops = NULL;
+static void *g_radio_ctx = NULL;
 static mcmpy_radio_loop_t g_radio_loop;
 static int g_radio_ready = 0;
 static int g_hal_error = 0;
@@ -648,17 +652,17 @@ static mp_obj_t mpy_save_state(void) {
     if (need <= 0) {
         return mp_const_none;
     }
-    uint8_t *buf = (uint8_t *)malloc((size_t)need);
+    uint8_t *buf = (uint8_t *)m_malloc((size_t)need);
     if (!buf) {
         mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("snapshot allocation failed"));
     }
     int rc = mcmpy_kernel_save(g_kernel, buf, (size_t)need);
     if (rc < 0) {
-        free(buf);
+        m_del(uint8_t, buf, (size_t)need);
         return mp_const_none;
     }
     mp_obj_t out = mp_obj_new_bytes(buf, (size_t)rc);
-    free(buf);
+    m_del(uint8_t, buf, (size_t)need);
     return out;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_save_state_obj, mpy_save_state);
@@ -825,6 +829,15 @@ static void radio_clear_refs(void) {
     MP_STATE_VM(mpy_radio_antenna) = MP_OBJ_NULL;
 }
 
+static void radio_shutdown_driver(void) {
+    if (g_radio_ready && g_radio_ops && g_radio_ctx) {
+        g_radio_ops->sleep(g_radio_ctx, 1);
+    }
+    g_radio_ready = 0;
+    g_radio_ops = NULL;
+    g_radio_ctx = NULL;
+}
+
 static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
     mcmpy_kernel_t *k = require_kernel();
     enum {
@@ -833,6 +846,7 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         ARG_busy,
         ARG_reset,
         ARG_antenna,
+        ARG_chip,
         ARG_freq_hz,
         ARG_bw_hz,
         ARG_sf,
@@ -846,6 +860,12 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         ARG_invert_iq,
         ARG_rx_boost,
         ARG_dio2_rf_switch,
+        ARG_rf_switch_enable,
+        ARG_rf_switch_standby,
+        ARG_rf_switch_rx,
+        ARG_rf_switch_tx,
+        ARG_rf_switch_tx_hp,
+        ARG_rf_switch_gnss,
     };
     static const mp_arg_t allowed_args[] = {
         { MP_QSTR_spi, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
@@ -853,6 +873,7 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         { MP_QSTR_busy, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_reset, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_antenna, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
+        { MP_QSTR_chip, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_freq_hz, MP_ARG_INT, {.u_int = 869525000} },
         { MP_QSTR_bw_hz, MP_ARG_INT, {.u_int = 62500} },
         { MP_QSTR_sf, MP_ARG_INT, {.u_int = 8} },
@@ -866,13 +887,18 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         { MP_QSTR_invert_iq, MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_rx_boost, MP_ARG_INT, {.u_int = 1} },
         { MP_QSTR_dio2_rf_switch, MP_ARG_INT, {.u_int = 1} },
+        { MP_QSTR_rf_switch_enable, MP_ARG_INT, {.u_int = 0} },
+        { MP_QSTR_rf_switch_standby, MP_ARG_INT, {.u_int = 0} },
+        { MP_QSTR_rf_switch_rx, MP_ARG_INT, {.u_int = 0} },
+        { MP_QSTR_rf_switch_tx, MP_ARG_INT, {.u_int = 0} },
+        { MP_QSTR_rf_switch_tx_hp, MP_ARG_INT, {.u_int = 0} },
+        { MP_QSTR_rf_switch_gnss, MP_ARG_INT, {.u_int = 0} },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
     mp_arg_parse_all(n_pos_args, pos_args, kw_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
 
     if (g_radio_ready) {
-        mcmpy_sx1262_sleep(&g_radio, 1);
-        g_radio_ready = 0;
+        radio_shutdown_driver();
     }
     (void)k;
     radio_clear_refs();
@@ -892,27 +918,71 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
     hal.delay_ms = radio_hal_delay_ms;
     hal.antenna = radio_hal_antenna;
 
-    mcmpy_sx1262_config_t cfg;
-    mcmpy_sx1262_default_config(&cfg);
-    cfg.freq_hz = (uint32_t)args[ARG_freq_hz].u_int;
-    cfg.bw_hz = (uint32_t)args[ARG_bw_hz].u_int;
-    cfg.sf = (uint8_t)args[ARG_sf].u_int;
-    cfg.cr = (uint8_t)args[ARG_cr].u_int;
-    cfg.preamble_len = (uint16_t)args[ARG_preamble].u_int;
-    cfg.tx_power_dbm = (int8_t)args[ARG_tx_power].u_int;
-    cfg.tcxo_mv = (uint16_t)args[ARG_tcxo_mv].u_int;
-    cfg.tcxo_start_us = (uint32_t)args[ARG_tcxo_start_us].u_int;
-    cfg.sync_word = (uint16_t)args[ARG_sync_word].u_int;
-    cfg.crc_on = args[ARG_crc_on].u_int ? 1 : 0;
-    cfg.invert_iq = args[ARG_invert_iq].u_int ? 1 : 0;
-    cfg.rx_boost = args[ARG_rx_boost].u_int ? 1 : 0;
-    cfg.dio2_rf_switch = args[ARG_dio2_rf_switch].u_int ? 1 : 0;
-
+    const char *chip = "sx1262";
+    if (args[ARG_chip].u_obj != MP_OBJ_NULL) {
+        chip = mp_obj_str_get_str(args[ARG_chip].u_obj);
+    }
     g_hal_error = 0;
-    int rc = mcmpy_sx1262_init(&g_radio, &hal, &cfg);
-    if (rc != MCMPY_RADIO_OK || g_hal_error) {
-        radio_clear_refs();
-        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("SX1262 init failed"));
+    int rc;
+    if (strcmp(chip, "lr1110") == 0 || strcmp(chip, "lr11xx") == 0 ||
+        strcmp(chip, "lr1120") == 0 || strcmp(chip, "lr1121") == 0) {
+        mcmpy_lr1110_config_t cfg;
+        mcmpy_lr1110_default_config(&cfg);
+        cfg.freq_hz = (uint32_t)args[ARG_freq_hz].u_int;
+        cfg.bw_hz = (uint32_t)args[ARG_bw_hz].u_int;
+        cfg.sf = (uint8_t)args[ARG_sf].u_int;
+        cfg.cr = (uint8_t)args[ARG_cr].u_int;
+        cfg.preamble_len = (uint16_t)args[ARG_preamble].u_int;
+        cfg.tx_power_dbm = (int8_t)args[ARG_tx_power].u_int;
+        cfg.tcxo_mv = (uint16_t)args[ARG_tcxo_mv].u_int;
+        cfg.tcxo_start_us = (uint32_t)args[ARG_tcxo_start_us].u_int;
+        int sw = args[ARG_sync_word].u_int;
+        if (sw == 0x1424 || sw == 0x12) {
+            cfg.sync_word = 0x12; /* SX1262 private sync word -> LR11xx byte */
+        } else if (sw == 0x3444 || sw == 0x34) {
+            cfg.sync_word = 0x34; /* SX1262 public sync word -> LR11xx byte */
+        } else {
+            cfg.sync_word = (uint8_t)sw;
+        }
+        cfg.crc_on = args[ARG_crc_on].u_int ? 1 : 0;
+        cfg.invert_iq = args[ARG_invert_iq].u_int ? 1 : 0;
+        cfg.rx_boost = args[ARG_rx_boost].u_int ? 1 : 0;
+        cfg.rf_switch_enable = (uint8_t)args[ARG_rf_switch_enable].u_int;
+        cfg.rf_switch_standby = (uint8_t)args[ARG_rf_switch_standby].u_int;
+        cfg.rf_switch_rx = (uint8_t)args[ARG_rf_switch_rx].u_int;
+        cfg.rf_switch_tx = (uint8_t)args[ARG_rf_switch_tx].u_int;
+        cfg.rf_switch_tx_hp = (uint8_t)args[ARG_rf_switch_tx_hp].u_int;
+        cfg.rf_switch_gnss = (uint8_t)args[ARG_rf_switch_gnss].u_int;
+        rc = mcmpy_lr1110_init(&g_lr_radio, &hal, &cfg);
+        if (rc != MCMPY_RADIO_OK || g_hal_error) {
+            radio_clear_refs();
+            mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("LR1110 init failed"));
+        }
+        g_radio_ops = &mcmpy_lr1110_radio_ops;
+        g_radio_ctx = &g_lr_radio;
+    } else {
+        mcmpy_sx1262_config_t cfg;
+        mcmpy_sx1262_default_config(&cfg);
+        cfg.freq_hz = (uint32_t)args[ARG_freq_hz].u_int;
+        cfg.bw_hz = (uint32_t)args[ARG_bw_hz].u_int;
+        cfg.sf = (uint8_t)args[ARG_sf].u_int;
+        cfg.cr = (uint8_t)args[ARG_cr].u_int;
+        cfg.preamble_len = (uint16_t)args[ARG_preamble].u_int;
+        cfg.tx_power_dbm = (int8_t)args[ARG_tx_power].u_int;
+        cfg.tcxo_mv = (uint16_t)args[ARG_tcxo_mv].u_int;
+        cfg.tcxo_start_us = (uint32_t)args[ARG_tcxo_start_us].u_int;
+        cfg.sync_word = (uint16_t)args[ARG_sync_word].u_int;
+        cfg.crc_on = args[ARG_crc_on].u_int ? 1 : 0;
+        cfg.invert_iq = args[ARG_invert_iq].u_int ? 1 : 0;
+        cfg.rx_boost = args[ARG_rx_boost].u_int ? 1 : 0;
+        cfg.dio2_rf_switch = args[ARG_dio2_rf_switch].u_int ? 1 : 0;
+        rc = mcmpy_sx1262_init(&g_sx_radio, &hal, &cfg);
+        if (rc != MCMPY_RADIO_OK || g_hal_error) {
+            radio_clear_refs();
+            mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("SX1262 init failed"));
+        }
+        g_radio_ops = &mcmpy_sx1262_radio_ops;
+        g_radio_ctx = &g_sx_radio;
     }
     int first = -1;
     for (int i = 0; i < MCMPY_MAX_KERNELS; i++) {
@@ -922,13 +992,13 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         }
     }
     if (first < 0) {
-        mcmpy_sx1262_sleep(&g_radio, 1);
+        radio_shutdown_driver();
         radio_clear_refs();
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("no mcmpy kernel for radio init"));
     }
-    rc = mcmpy_radio_loop_init(&g_radio_loop, &g_radio, g_kernels[first]);
+    rc = mcmpy_radio_loop_init(&g_radio_loop, g_radio_ops, g_radio_ctx, g_kernels[first]);
     if (rc != MCMPY_RADIO_OK || g_hal_error) {
-        mcmpy_sx1262_sleep(&g_radio, 1);
+        radio_shutdown_driver();
         radio_clear_refs();
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("radio loop init failed"));
     }
@@ -944,8 +1014,10 @@ static MP_DEFINE_CONST_FUN_OBJ_KW(mpy_radio_init_obj, 2, mpy_radio_init);
 
 static mp_obj_t mpy_radio_deinit(void) {
     if (g_radio_ready) {
-        mcmpy_sx1262_sleep(&g_radio, 1);
-        g_radio_ready = 0;
+        radio_shutdown_driver();
+    } else {
+        g_radio_ops = NULL;
+        g_radio_ctx = NULL;
     }
     for (int i = 0; i < MCMPY_MAX_KERNELS; i++) {
         if (g_kernels[i] != NULL) {
@@ -958,18 +1030,18 @@ static mp_obj_t mpy_radio_deinit(void) {
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_radio_deinit_obj, mpy_radio_deinit);
 
 static mp_obj_t mpy_radio_status(void) {
-    if (!g_radio_ready) {
+    if (!g_radio_ready || !g_radio_ops || !g_radio_ctx) {
         mp_obj_t items[6] = {mp_obj_new_int(0), mp_obj_new_int(0), mp_obj_new_int(0),
                              mp_obj_new_int_from_uint(0), mp_obj_new_int_from_uint(0), mp_obj_new_int(0)};
         return mp_obj_new_tuple(6, items);
     }
     mp_obj_t items[6] = {
         mp_obj_new_int(1),
-        mp_obj_new_int(g_radio.rx_active),
-        mp_obj_new_int(g_radio.tx_busy),
+        mp_obj_new_int(g_radio_ops->rx_active(g_radio_ctx)),
+        mp_obj_new_int(g_radio_ops->tx_busy(g_radio_ctx)),
         mp_obj_new_int_from_uint(g_radio_loop.rx_frames),
         mp_obj_new_int_from_uint(g_radio_loop.tx_dropped),
-        mp_obj_new_int(g_radio.last_irq),
+        mp_obj_new_int(g_radio_ops->last_irq(g_radio_ctx)),
     };
     return mp_obj_new_tuple(6, items);
 }
@@ -980,7 +1052,7 @@ static mp_obj_t mpy_radio_set_frequency(mp_obj_t freq_obj) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
     }
     g_hal_error = 0;
-    return mp_obj_new_int(mcmpy_sx1262_set_frequency(&g_radio, (uint32_t)mp_obj_get_int(freq_obj)));
+    return mp_obj_new_int(g_radio_ops->set_frequency(g_radio_ctx, (uint32_t)mp_obj_get_int(freq_obj)));
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_radio_set_frequency_obj, mpy_radio_set_frequency);
 
@@ -989,8 +1061,9 @@ static mp_obj_t mpy_radio_set_modem(mp_obj_t bw_obj, mp_obj_t sf_obj, mp_obj_t c
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
     }
     g_hal_error = 0;
-    return mp_obj_new_int(mcmpy_sx1262_set_modem(&g_radio, (uint32_t)mp_obj_get_int(bw_obj),
-                                                 (uint8_t)mp_obj_get_int(sf_obj), (uint8_t)mp_obj_get_int(cr_obj)));
+    return mp_obj_new_int(g_radio_ops->set_modem(g_radio_ctx, (uint32_t)mp_obj_get_int(bw_obj),
+                                                 (uint8_t)mp_obj_get_int(sf_obj),
+                                                 (uint8_t)mp_obj_get_int(cr_obj)));
 }
 static MP_DEFINE_CONST_FUN_OBJ_3(mpy_radio_set_modem_obj, mpy_radio_set_modem);
 
@@ -999,7 +1072,7 @@ static mp_obj_t mpy_radio_set_preamble(mp_obj_t preamble_obj) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
     }
     g_hal_error = 0;
-    return mp_obj_new_int(mcmpy_sx1262_set_preamble(&g_radio, (uint16_t)mp_obj_get_int(preamble_obj)));
+    return mp_obj_new_int(g_radio_ops->set_preamble(g_radio_ctx, (uint16_t)mp_obj_get_int(preamble_obj)));
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_radio_set_preamble_obj, mpy_radio_set_preamble);
 
@@ -1008,7 +1081,7 @@ static mp_obj_t mpy_radio_set_tx_power(mp_obj_t dbm_obj) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
     }
     g_hal_error = 0;
-    return mp_obj_new_int(mcmpy_sx1262_set_tx_power(&g_radio, (int8_t)mp_obj_get_int(dbm_obj)));
+    return mp_obj_new_int(g_radio_ops->set_tx_power(g_radio_ctx, (int8_t)mp_obj_get_int(dbm_obj)));
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_radio_set_tx_power_obj, mpy_radio_set_tx_power);
 
@@ -1017,7 +1090,7 @@ static mp_obj_t mpy_radio_set_rx_duty_cycle(mp_obj_t rx_obj, mp_obj_t sleep_obj)
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
     }
     g_hal_error = 0;
-    int rc = mcmpy_sx1262_set_rx_duty_cycle(&g_radio, (uint32_t)mp_obj_get_int(rx_obj),
+    int rc = g_radio_ops->set_rx_duty_cycle(g_radio_ctx, (uint32_t)mp_obj_get_int(rx_obj),
                                             (uint32_t)mp_obj_get_int(sleep_obj));
     return mp_obj_new_int(rc);
 }
@@ -1028,7 +1101,7 @@ static mp_obj_t mpy_radio_sleep(mp_obj_t warm_obj) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
     }
     g_hal_error = 0;
-    return mp_obj_new_int(mcmpy_sx1262_sleep(&g_radio, mp_obj_is_true(warm_obj)));
+    return mp_obj_new_int(g_radio_ops->sleep(g_radio_ctx, mp_obj_is_true(warm_obj)));
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_radio_sleep_obj, mpy_radio_sleep);
 
@@ -1037,7 +1110,7 @@ static mp_obj_t mpy_radio_standby(void) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
     }
     g_hal_error = 0;
-    return mp_obj_new_int(mcmpy_sx1262_standby(&g_radio));
+    return mp_obj_new_int(g_radio_ops->standby(g_radio_ctx));
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_radio_standby_obj, mpy_radio_standby);
 

@@ -2,6 +2,7 @@
 import asyncio
 import struct
 import mcmpy as mesh
+from mcmpy._runtime import Runtime
 from mcmpy.ble_companion import BleByteTransport, BleCompanionService
 
 
@@ -75,8 +76,102 @@ async def wait_for(pred):
     raise AssertionError("timeout")
 
 
+class UUUID:
+    def __init__(self, value):
+        self.value = value
+
+
+class UCharacteristic:
+    ATTR_CCCD = 1
+
+    def __init__(self, uuid=None, props=0, attrs=0):
+        self.uuid = uuid
+        self.props = props
+        self.attrs = attrs
+        self.handle = None
+        self.cccd_handle = None
+        self.writes = []
+
+    def write(self, data):
+        self.writes.append(bytes(data))
+
+    def __repr__(self):
+        return "Characteristic(handle: 0x%02x, conn_handle: 0xffff)" % (self.handle or 0)
+
+
+class UService:
+    def __init__(self, uuid):
+        self.uuid = uuid
+        self.handle = 0x10
+        self.next_handle = 0x11
+        self.chars = []
+
+    def addCharacteristic(self, char):
+        char.handle = self.next_handle
+        self.next_handle += 1
+        if char.attrs & UCharacteristic.ATTR_CCCD:
+            char.cccd_handle = self.next_handle
+            self.next_handle += 1
+        self.chars.append(char)
+
+
+UPERIPHS = []
+
+
+class UPeripheral:
+    def __init__(self):
+        self.handler = None
+        self.services = []
+        self.adv_calls = []
+        self.advertise_stop_calls = 0
+        self.disconnect_calls = 0
+        self.conn = None
+        UPERIPHS.append(self)
+
+    def setConnectionHandler(self, fn):
+        self.handler = fn
+
+    def addService(self, service):
+        self.services.append(service)
+
+    def advertise(self, device_name=None, services=None, data=None, connectable=None):
+        self.adv_calls.append((device_name, services))
+
+    def advertise_stop(self):
+        self.advertise_stop_calls += 1
+
+    def disconnect(self):
+        self.disconnect_calls += 1
+
+    def connect(self, conn=1):
+        self.conn = conn
+        self.handler(16, conn, None)
+
+    def disconnect_event(self):
+        ch = self.conn
+        self.conn = None
+        self.handler(17, ch, None)
+
+    def write_handle(self, handle, data):
+        self.handler(80, handle, bytearray(data))
+
+
+class UConstants:
+    EVT_GAP_CONNECTED = 16
+    EVT_GAP_DISCONNECTED = 17
+    EVT_GATTS_WRITE = 80
+
+
+class FakeUbluepy:
+    UUID = UUUID
+    Characteristic = UCharacteristic
+    Service = UService
+    Peripheral = UPeripheral
+    constants = UConstants
+
+
 async def main():
-    rt = mesh.Runtime(name="mpy-ble")
+    rt = Runtime(name="mpy-ble")
     rt.add_channel("home", psk=b"secret")
     rt.start(0)
     ble = FakeBLE()
@@ -98,6 +193,34 @@ async def main():
     await wait_for(lambda: service.sessions >= 2 and len(ble.adv) >= 2)
     service.stop()
     await task
+
+    # nRF52840 ubluepy fallback path (T1000-E) with fake ubluepy objects.
+    rt2 = Runtime(name="mpy-ubluepy")
+    rt2.start(0)
+    upy = FakeUbluepy()
+    transport2 = BleByteTransport(bt_module=upy, name="mcmpy")
+    service2 = BleCompanionService(rt2, transport2, admin=True)
+    task2 = asyncio.create_task(service2.run())
+    await wait_for(lambda: len(UPERIPHS) == 1 and len(UPERIPHS[0].adv_calls) >= 1)
+    periph = UPERIPHS[0]
+    periph.connect(2)
+    rx_char, tx_char = periph.services[0].chars
+    wire = frame(bytes((1, 3)))
+    # CCCD enable write must be ignored before RX data.
+    periph.write_handle(tx_char.cccd_handle, b"\x01\x00")
+    for b in wire:
+        periph.write_handle(rx_char.handle, bytes((b,)))
+    await wait_for(lambda: len(b"".join(tx_char.writes)) >= 3 + 5)
+    out2 = b"".join(tx_char.writes)
+    assert out2[0] == 0x3E
+    n2 = struct.unpack("<H", out2[1:3])[0]
+    f2 = out2[3 : 3 + n2]
+    assert f2[0] == 5 and f2[4:36] == rt2.pubkey, f2
+    assert periph.adv_calls[-1][0] == "mcmpy"
+    periph.disconnect_event()
+    await wait_for(lambda: service2.sessions >= 2 and len(periph.adv_calls) >= 2)
+    service2.stop()
+    await task2
     print("MicroPython BLE smoke test: OK")
 
 

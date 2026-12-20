@@ -2,6 +2,7 @@
 import asyncio
 import struct
 import mcmpy as mesh
+from mcmpy._runtime import Runtime
 from mcmpy.meshcore_companion import (
     CMD_APP_START,
     CMD_DEVICE_QUERY,
@@ -24,7 +25,7 @@ from mcmpy.meshcore_companion import (
     start_meshcore_tcp_server,
 )
 
-rt = mesh.Runtime(name="mpy-mc")
+rt = Runtime(name="mpy-mc")
 assert rt.set_radio_params(869525, 62500, 8, 5)
 assert rt.set_tx_power(22)
 rt.add_channel("home", psk=b"secret")

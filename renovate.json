@@ -1,0 +1,15 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Project-pinned MicroPython release (used by all image builds)",
+      "managerFilePatterns": ["/^micropython\\.version$/"],
+      "matchStrings": ["(?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "micropython/micropython",
+      "versioningTemplate": "semver"
+    }
+  ]
+}

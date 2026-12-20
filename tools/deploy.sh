@@ -4,6 +4,7 @@
 #   tools/deploy.sh heltec_v3 --main main.py --port /dev/ttyUSB0
 #   tools/deploy.sh waveshare_rp2040_lora --main main.py
 #   tools/deploy.sh xiao_s3_wio --firmware mcmpy-xiao_s3_wio-connected.bin --port /dev/ttyACM0
+#   tools/deploy.sh t1000e --main templates/main_repeater.py --port /dev/ttyACM0
 #
 # Uses a prebuilt dist/mcmpy-<board>-<image>.<ext> when present; otherwise (or
 # with --build) runs tools/build_image.sh.  --firmware FILE flashes a specific
@@ -15,7 +16,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 BOARD_ID=""
@@ -81,7 +82,7 @@ fi
 [ -n "$IMAGE" ] || IMAGE="kernel"
 
 case "$MCU" in
-    rp2040|rp2350) EXT="uf2" ;;
+    rp2040|rp2350|nrf52840) EXT="uf2" ;;
     esp32*) EXT="bin" ;;
     *) echo "unsupported MCU $MCU for board $BOARD_ID" >&2; exit 2 ;;
 esac
@@ -138,6 +139,34 @@ if [ "$NO_FLASH" = 0 ]; then
                 if [ -z "$MOUNT" ]; then
                     echo "RPI-RP2 drive not found." >&2
                     echo "Hold BOOTSEL while plugging in the board, then rerun." >&2
+                    exit 1
+                fi
+                echo "==> flashing $BOARD_ID via $MOUNT"
+                cp "$ARTIFACT" "$MOUNT/"
+                sync 2>/dev/null || true
+                sleep 2
+            fi
+            ;;
+        nrf52840)
+            MOUNT=""
+            for cand in \
+                "/media/$USER/T1000-E" \
+                "/run/media/$USER/T1000-E" \
+                "$HOME/media/T1000-E" \
+                "/Volumes/T1000-E" \
+                "/mnt/T1000-E"; do
+                if [ -d "$cand" ]; then
+                    MOUNT="$cand"
+                    break
+                fi
+            done
+            if [ "$DRY_RUN" = 1 ]; then
+                echo "[dry-run] T1000-E UF2: enter the UF2 bootloader, copy .uf2 to T1000-E/"
+                run cp "$ARTIFACT" "${MOUNT:-/media/$USER/T1000-E}/"
+            else
+                if [ -z "$MOUNT" ]; then
+                    echo "T1000-E UF2 drive not found." >&2
+                    echo "Enter the UF2 bootloader (drive labelled T1000-E), then rerun." >&2
                     exit 1
                 fi
                 echo "==> flashing $BOARD_ID via $MOUNT"

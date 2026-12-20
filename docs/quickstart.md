@@ -13,7 +13,12 @@ manually from Actions):
 |---|---|---|
 | `waveshare_rp2040_lora` | `kernel` | `mcmpy-waveshare_rp2040_lora-kernel.uf2` |
 | `heltec_v3` | `connected` | `mcmpy-heltec_v3-connected.bin` |
+| `heltec_v4` | `connected` | `mcmpy-heltec_v4-connected.bin` |
+| `heltec_v42` | `connected` | `mcmpy-heltec_v42-connected.bin` |
+| `heltec_v43` | `connected` | `mcmpy-heltec_v43-connected.bin` |
+| `heltec_v4_r8` | `connected` | `mcmpy-heltec_v4_r8-connected.bin` |
 | `xiao_s3_wio` | `connected` | `mcmpy-xiao_s3_wio-connected.bin` |
+| `t1000e` | `connected` | `mcmpy-t1000e-connected.uf2` |
 
 Place a downloaded artifact in `dist/` (expected names are shown in the table)
 so `tools/deploy.sh` can use it directly, or build locally:
@@ -22,8 +27,16 @@ so `tools/deploy.sh` can use it directly, or build locally:
 tools/build_image.sh waveshare_rp2040_lora
 # ESP32 needs ESP-IDF exported (idf.py in PATH):
 source "$IDF_PATH/export.sh"
-tools/build_image.sh heltec_v3 --image connected
+tools/build_image.sh heltec_v42 --image connected
+tools/build_image.sh xiao_s3_wio --image connected
+# nRF52840 (T1000-E) needs Arm GCC; S140 7.3.0 is downloaded if missing:
+tools/build_image.sh t1000e --image connected
 ```
+
+Builds are pinned to the MicroPython release in `micropython.version`
+(currently `v1.29.0`), tracked by Renovate in `renovate.json`;
+`tools/build_image.sh` clones that tag or rejects a mismatched
+`MICROPYTHON_DIR` checkout. The firmware CI uses ESP-IDF `v5.4.2`.
 
 The selected `boards/<id>.json` profile is frozen into each image, so no
 `/boards/` file needs to be copied to the device. A single
@@ -39,11 +52,17 @@ The selected `boards/<id>.json` profile is frozen into each image, so no
 # RP2040: hold BOOTSEL while plugging USB; deploy lets go and copies files
 tools/deploy.sh waveshare_rp2040_lora --main templates/main_repeater.py
 
-# ESP32-S3 Heltec V3 (UART REPL through CP2102 -> /dev/ttyUSB0)
+# Heltec V3 (UART REPL through CP2102 -> /dev/ttyUSB0)
 tools/deploy.sh heltec_v3 --main templates/main_companion.py --port /dev/ttyUSB0
+
+# Heltec V4/V4.2/V4.3/V4-R8 (native USB-CDC -> /dev/ttyACM0)
+tools/deploy.sh heltec_v42 --main templates/main_repeater.py --port /dev/ttyACM0
 
 # Seeed XIAO ESP32-S3 + Wio-SX1262 (native USB-CDC -> /dev/ttyACM0)
 tools/deploy.sh xiao_s3_wio --main templates/main_repeater.py --port /dev/ttyACM0
+
+# Seeed T1000-E (nRF52840 + LR1110; UF2 bootloader drive labelled T1000-E)
+tools/deploy.sh t1000e --main templates/main_companion.py --port /dev/ttyACM0
 ```
 
 Useful options: `--build` (rebuild even if `dist/` has an image), `--erase`
@@ -61,7 +80,11 @@ mpremote connect /dev/ttyUSB0 reset
 ```
 
 For RP2040 copy the `.uf2` to the `RPI-RP2` mass-storage drive, then use
-`mpremote cp main.py :main.py`.
+`mpremote cp main.py :main.py`. For T1000-E, enter its UF2 bootloader so the
+`T1000-E` drive appears, copy the `.uf2` there, then copy `/main.py` with
+`mpremote`; the app UF2 starts at `0x27000` and preserves the factory
+SoftDevice/MBR and UF2 bootloader layout (if you erased the SoftDevice region,
+restore S140 7.3.0 before the app).
 
 ## 3. Pick or edit a starter `main.py`
 
@@ -85,7 +108,8 @@ every 120 s and flood adverts every 47 h by default, with no advert on boot.
 Configure per repeater via `rpt.advert_interval(seconds)` (0 disables) and
 `rpt.flood_advert_interval(seconds)` (0 disables). **Companions never
 auto-advertise** on boot or periodically. No template/example registers advert
-timers.
+timers, but manual `send_advert()` calls and custom app `@mesh.every` /
+`@mesh.after` timers remain available.
 
 `Companion(cfg, port=..., ble=...)` configures its endpoints; both default to
 `port=None, ble=False` (headless companion). TCP/BLE servers start and stop
@@ -112,8 +136,10 @@ The companion node exposes the MeshCore binary companion protocol:
 - **BLE**: `Companion(..., ble=True)` exposes the NUS companion service
   automatically (one BLE-enabled companion max per device; only one connection
   total per companion across TCP/BLE). Defaults are `port=None, ble=False`.
-  The XIAO S3 WIO uses `/dev/ttyACM0` (native USB-CDC); first flash may
-  require holding BOOT while plugging USB.
+  ESP32 builds use `bluetooth`/`ubluetooth`; T1000-E (nRF52840) falls back to
+  the port's `ubluepy` API. Heltec V4 family, XIAO S3 WIO and T1000-E use
+  `/dev/ttyACM0` (native USB-CDC); Heltec V3 uses CP2102 `/dev/ttyUSB0`. First
+  XIAO flash may require holding BOOT while plugging USB.
 - **WiFi STA + AP**: `net.start_ap(ssid, password=None, channel=None)` starts
   a SoftAP, `await net.start_sta(ssid, password)` connects STA, and both can
   run simultaneously on ESP32 (`net.wifi_status()["mode"] == "sta+ap"`).
@@ -141,10 +167,12 @@ client -> Companion (TCP/BLE) -> shared radio -> RF mesh -> Repeater
 
 The Repeater core advertises automatically (default zero-hop every 120 s and
 flood every 47 h; no boot advert; configure with `rpt.advert_interval()` /
-`rpt.flood_advert_interval()`). Companions never auto-advertise; a client can
-request an advert explicitly (`SEND_SELF_ADVERT`), or app code can call
-`rpt.send_advert()` on demand. Let the client learn/add the repeater contact
-from an advert, then send direct messages or requests.
+`rpt.flood_advert_interval()`). Manual `rpt.send_advert()` calls and custom
+app-level timers using `@mesh.every` / `@mesh.after` remain fully supported
+(including when core intervals are set to 0). Companions never auto-advertise;
+a client can request an advert explicitly (`SEND_SELF_ADVERT`), or app code
+can call `rpt.send_advert()` on demand. Let the client learn/add the repeater
+contact from an advert, then send direct messages or requests.
 Built-in status, telemetry and path-discovery requests are answered
 automatically; custom remote commands can be handled in app code — see
 `templates/main_repeater_remote_admin.py` for a password-gated direct-message
@@ -160,13 +188,19 @@ co-located repeater node without a second radio/device or an explicit bridge.
 On **Seeed XIAO ESP32-S3 + Wio-SX1262** (`xiao_s3_wio` connected image) the
 board definition enables the full 8 MB octal PSRAM (`CONFIG_SPIRAM=y`,
 `CONFIG_SPIRAM_MODE_OCT=y`, `CONFIG_SPIRAM_USE_MALLOC=y`) and MicroPython's
-split GC heap grows into PSRAM on demand. Flash size is auto-detected from the
-chip (8 MB standard or 16 MB XIAO Plus). Connected ESP32-S3 boards (Heltec V3
-and XIAO S3 WIO) use a 3 MB factory app partition: the connected image is
-~1.9 MB, leaving ~1.1 MB growth headroom, while MicroPython exposes **all
-remaining physical flash** to LittleFS (~4.9 MiB on 8 MB boards, ~12.9 MiB on
-16 MB boards). The same firmware therefore does not artificially cap larger
-flash/PSRAM variants.
+split GC heap grows into PSRAM on demand. Physical flash size is detected at
+boot (8 MB standard or 16 MB XIAO Plus), and the 3 MB factory app partition
+leaves the remaining flash for LittleFS (~4.9 MiB on 8 MB, ~12.9 MiB on
+16 MB). **Heltec V4/V4.2/V4.3/V4-R8** use 16 MB flash, a 4 MB factory app
+partition (~2.2 MB free) and remaining flash for LittleFS (~11.5 MiB); the
+V4/V4.2 boards use GC1109 FEM control (`pa_power`/`csd`/`cps`), V4.3/R8 use
+KCT8103L (`pa_power`/`csd`/`ctx`), and V4-R8 uses octal 8 MB PSRAM.
+**T1000-E** uses a 1 MB nRF52840 flash layout: S140 softdevice/MBR
+`0x0-0x27000`, ~692 KiB app slot `0x27000-0xD4000`, 128 KiB LittleFS
+`0xD4000-0xF4000`, and 48 KiB UF2 bootloader `0xF4000-0x100000`, with the
+LR1110 LoRa radio on SPI and internal DIO RF switch truth table.
+
+See the measured footprint table in the [README](../README.md#hardware-images-and-measured-footprints).
 
 On a running node you can inspect live capacity with:
 
@@ -190,22 +224,27 @@ region; it grows into free internal RAM/PSRAM when allocations need more.
 # ESP32-S3 (Heltec or XIAO) — pass the downloaded release artifact or put it in dist/
 tools/deploy.sh xiao_s3_wio --firmware ~/Downloads/mcmpy-xiao_s3_wio-connected.bin \
   --port /dev/ttyACM0
-tools/deploy.sh heltec_v3 --firmware ~/Downloads/mcmpy-heltec_v3-connected.bin \
-  --port /dev/ttyUSB0
+tools/deploy.sh heltec_v42 --firmware ~/Downloads/mcmpy-heltec_v42-connected.bin \
+  --port /dev/ttyACM0
 
 # RP2040 — hold BOOTSEL, then copy the UF2 via the deploy helper or drag-and-drop
 tools/deploy.sh waveshare_rp2040_lora --firmware ~/Downloads/mcmpy-waveshare_rp2040_lora-kernel.uf2
+
+# T1000-E — enter the UF2 bootloader (T1000-E drive), then copy the UF2
+tools/deploy.sh t1000e --firmware ~/Downloads/mcmpy-t1000e-connected.uf2
 ```
 
 That is the whole update: no `--main` means no files are overwritten; the
 embedded board profile travels with the image; node config/state in `/config/`
 and LittleFS files survive normal flashing (do not pass `--erase` /
-erase_flash unless you want a factory reset). On ESP32 boards without native
-USB-CDC (Heltec CP2102), esptool also auto-resets the board after flashing.
+erase_flash unless you want a factory reset). esptool also auto-resets the
+board after flashing.
 
 - App changes only (`/main.py`, helper files): rerun `tools/deploy.sh <board>
   --main main.py --no-flash` (or `mpremote cp`); no firmware flash needed.
-- Kernel images (`waveshare_rp2040_lora`) freeze only the core SDK; advanced
-  optional modules (`supervisor`, `bundle`, `distribution`, `companion` JSON
-  debug session, `meshcore_companion`, `ble_companion`, `sim`) are included in
-  `connected`/full builds or can be copied to LittleFS if needed.
+- Kernel images (`waveshare_rp2040_lora`) freeze the core SDK without the
+  companion transports (`meshcore_companion`, `ble_companion`) or network
+  extras; connected ESP32 images include the full SDK plus the standard
+  micropython-lib networking modules. Connected nRF52840/T1000-E images are
+  BLE-only and omit socket/network modules. There are no legacy Supervisor or
+  app-bundle surfaces to flash or manage.

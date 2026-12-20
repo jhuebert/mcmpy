@@ -1,5 +1,5 @@
 /*
- * mcmpy radio loop: connects the SX1262 driver to the C kernel.
+ * mcmpy radio loop: connects a radio driver (SX1262/LR1110) to the C kernel.
  *
  * Main loop pattern:
  *   mcmpy_kernel_tick(kernel, now_ms);
@@ -19,7 +19,8 @@ extern "C" {
 #define MCMPY_RADIO_LOOP_MAX_KERNELS 8
 
 typedef struct {
-    mcmpy_sx1262_t *radio;
+    const mcmpy_radio_ops_t *ops;
+    void *radio;
     mcmpy_kernel_t *kernel; /* first kernel (compatibility) */
     mcmpy_kernel_t *kernels[MCMPY_RADIO_LOOP_MAX_KERNELS];
     uint8_t kernel_count;
@@ -34,7 +35,8 @@ typedef struct {
 } mcmpy_radio_loop_t;
 
 /* Wire the kernel's TX callback to the loop and ensure RX is active. */
-int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, mcmpy_sx1262_t *radio, mcmpy_kernel_t *kernel);
+int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, const mcmpy_radio_ops_t *ops,
+                          void *radio, mcmpy_kernel_t *kernel);
 /* Add another logical-node kernel to the shared radio fan-out/TX queue. */
 int mcmpy_radio_loop_add_kernel(mcmpy_radio_loop_t *loop, mcmpy_kernel_t *kernel);
 

@@ -3,6 +3,7 @@
 # driven by swapping node snapshots around captured wire frames.
 import struct
 import mcmpy as mesh
+from mcmpy._runtime import Runtime
 import _mcmpy
 from mcmpy import telemetry as lpp
 
@@ -30,29 +31,29 @@ bad = ct[:-1] + bytes((ct[-1] ^ 1,))
 assert _mcmpy.crypto_mac_then_decrypt(bytes(32), bad) is None
 
 # Runtime identity + snapshot persistence.
-rt = mesh.Runtime(name="alice", seed=seed_a)
+rt = Runtime(name="alice", seed=seed_a)
 assert rt.pubkey == pub_a and rt.backend.can_sign()
 assert rt.backend.verify(pub_a, b"msg", rt.backend.sign(b"msg"))
 assert rt.backend.shared_secret(pub_b) == ss_ab
 snap_alice = rt.snapshot()
-copy = mesh.Runtime(name="copy")
+copy = Runtime(name="copy")
 assert copy.restore(snap_alice) and copy.pubkey == pub_a and copy.backend.can_sign()
 
 # Build full node snapshots for two virtual nodes.
-alice = mesh.Runtime(name="alice", seed=seed_a)
+alice = Runtime(name="alice", seed=seed_a)
 alice.add_channel("home", psk=b"0123456789abcdef")
 alice.add_contact(pub_b, "bob", 1, 0)
 alice.start(0)
 snap_alice = alice.snapshot()
 
-bob = mesh.Runtime(name="bob", seed=seed_b)
+bob = Runtime(name="bob", seed=seed_b)
 bob.add_channel("home", psk=b"0123456789abcdef")
 bob.add_contact(pub_a, "alice", 1, 0)
 bob.start(0)
 snap_bob = bob.snapshot()
 
 tx = []
-rt = mesh.Runtime(name="alice", seed=seed_a)
+rt = Runtime(name="alice", seed=seed_a)
 rt.set_tx_hook(lambda frame, airtime: tx.append(frame))
 rt.restore(snap_alice)
 rt.start(0)

@@ -7,7 +7,8 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
-import mcmpy as mesh  # noqa: E402
+import mcmpy as mesh
+from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy.ble_companion import (  # noqa: E402
     RX_CHAR_UUID_STR,
     SERVICE_UUID_STR,
@@ -111,6 +112,112 @@ class FakeBLE:
         return b"".join(data for _conn, _h, data in self.notifications)
 
 
+class FakeUbluepy:
+    """Minimal model of the nRF port's ubluepy module."""
+
+    class UUID:
+        def __init__(self, value):
+            self.value = value
+
+        def __repr__(self):
+            return "UUID(%r)" % (self.value,)
+
+    class Characteristic:
+        ATTR_CCCD = 0x01
+
+        def __init__(self, uuid=None, props=0, attrs=0):
+            self.uuid = uuid
+            self.props = props
+            self.attrs = attrs
+            self.handle = None
+            self.cccd_handle = None
+            self.writes = []
+
+        def write(self, data):
+            self.writes.append(bytes(data))
+
+        def __repr__(self):
+            return "Characteristic(handle: 0x%02x, conn_handle: 0xffff)" % (self.handle or 0)
+
+    def __init__(self):
+        self._next_handle = 0x10
+        self.peripherals = []
+
+        outer = self
+
+        class Service:
+            def __init__(self, uuid):
+                self.uuid = uuid
+                self.handle = outer._alloc_handle()
+                self.chars = []
+
+            def addCharacteristic(self, char):
+                self.chars.append(char)
+                outer._assign_handle(char)
+
+            def __repr__(self):
+                return "Service(handle: 0x%02x)" % self.handle
+
+        class Peripheral:
+            def __init__(self):
+                self.handler = None
+                self.services = []
+                self.advertise_calls = []
+                self.advertise_stop_calls = 0
+                self.disconnect_calls = 0
+                self.conn_handle = None
+                outer.peripherals.append(self)
+
+            def setConnectionHandler(self, fn):
+                self.handler = fn
+
+            def addService(self, service):
+                self.services.append(service)
+
+            def advertise(self, device_name=None, services=None, data=None, connectable=None):
+                self.advertise_calls.append((device_name, services))
+
+            def advertise_stop(self):
+                self.advertise_stop_calls += 1
+
+            def disconnect(self):
+                self.disconnect_calls += 1
+
+            def connect(self, conn_handle=1):
+                self.conn_handle = conn_handle
+                self.handler(16, conn_handle, None)
+
+            def disconnect_event(self):
+                handle = self.conn_handle
+                self.conn_handle = None
+                self.handler(17, handle, None)
+
+            def write_handle(self, handle, data):
+                self.handler(80, handle, bytearray(data))
+
+        self.Service = Service
+        self.Peripheral = Peripheral
+        self.constants = type(
+            "Constants",
+            (),
+            {
+                "EVT_GAP_CONNECTED": 16,
+                "EVT_GAP_DISCONNECTED": 17,
+                "EVT_GATTS_WRITE": 80,
+            },
+        )()
+
+    def _alloc_handle(self):
+        handle = self._next_handle
+        self._next_handle += 1
+        return handle
+
+    def _assign_handle(self, char):
+        char.handle = self._alloc_handle()
+        if char.attrs & self.Characteristic.ATTR_CCCD:
+            char.cccd_handle = self._alloc_handle()
+
+
 def parse_frames(data):
     frames = []
     i = 0
@@ -144,6 +251,10 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(chars[0][1] & FakeBLE.FLAG_WRITE)
         self.assertTrue(chars[1][1] & FakeBLE.FLAG_NOTIFY)
         self.assertTrue(ble.adv_calls and ble.adv_calls[-1][0] == 100000)
+        adv = bytes(ble.adv_calls[-1][1])
+        self.assertLessEqual(len(adv), 31)
+        self.assertIn(bytes.fromhex("9ecadc240ee5a9e093f3a3b50100406e"), adv)
+        self.assertIn(b"mcmpy-te", adv)
         self.assertEqual(transport._rx_handle, ble.rx_handle)
         self.assertEqual(transport._tx_handle, ble.tx_handle)
 
@@ -179,7 +290,7 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(transport.disconnect_count, 1)
 
     async def test_session_over_ble_with_chunking(self):
-        rt = mesh.Runtime(name="ble-node", lib_path=LIB)
+        rt = Runtime(name="ble-node", lib_path=LIB)
         rt.set_radio_params(869525, 62500, 8, 5)
         rt.add_channel("home", psk=b"secret")
         rt.add_contact(b"\x11" * 32, "alice", 1, 0, last_seen=100)
@@ -246,7 +357,7 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         # One companion connection total: while a TCP-side session holds the
         # runtime slot, the BLE service must not advertise; once it frees the
         # slot, BLE advertising starts and sessions work normally.
-        rt = mesh.Runtime(name="ble-dormant", lib_path=LIB)
+        rt = Runtime(name="ble-dormant", lib_path=LIB)
         rt.start(0)
         srv_t, cli_t = MemoryByteTransport.pair()
         holder = MeshCoreCompanionSession(rt, srv_t)
@@ -277,8 +388,78 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
                 except Exception:
                     t.cancel()
 
+    async def test_ubluepy_fallback_transport_and_session(self):
+        upy = FakeUbluepy()
+        ble = BleByteTransport(bt_module=upy, name="mcmpy-test")
+        ble.start()
+        periph = upy.peripherals[0]
+        self.assertEqual(len(periph.services), 1)
+        service = periph.services[0]
+        self.assertEqual(service.uuid.value, SERVICE_UUID_STR)
+        rx_char, tx_char = service.chars
+        self.assertEqual(rx_char.uuid.value, RX_CHAR_UUID_STR)
+        self.assertEqual(tx_char.uuid.value, TX_CHAR_UUID_STR)
+        self.assertEqual(rx_char.handle, ble._rx_handle)
+        self.assertEqual(tx_char.handle, ble._tx_handle)
+        self.assertFalse(rx_char.attrs & FakeUbluepy.Characteristic.ATTR_CCCD)
+        self.assertTrue(tx_char.attrs & FakeUbluepy.Characteristic.ATTR_CCCD)
+        # 128-bit service UUID advertising leaves room for an 8-byte name.
+        self.assertEqual(periph.advertise_calls[-1][0], "mcmpy-te")
+        self.assertEqual(periph.advertise_calls[-1][1], [service])
+
+        periph.connect(7)
+        # CCCD enable write to the TX characteristic must be ignored.
+        periph.write_handle(tx_char.cccd_handle, b"\x01\x00")
+        periph.write_handle(rx_char.handle, b"\x3c\x00")
+        periph.write_handle(rx_char.handle, b"\x05abc")
+        self.assertEqual(
+            await asyncio.wait_for(ble.read_exact(6), timeout=1),
+            b"\x3c\x00\x05abc",
+        )
+        await ble.write(bytes(range(50)))
+        self.assertEqual(len(tx_char.writes), 3)
+        self.assertTrue(all(len(chunk) <= 20 for chunk in tx_char.writes))
+        self.assertEqual(b"".join(tx_char.writes), bytes(range(50)))
+        self.assertEqual(ble.rx_bytes, 6)
+        self.assertEqual(ble.tx_bytes, 50)
+        periph.disconnect_event()
+        self.assertIsNone(await asyncio.wait_for(ble.read_exact(4), timeout=1))
+
+    async def test_ubluepy_companion_service(self):
+        rt = Runtime(name="ble-node", lib_path=LIB)
+        rt.start(0)
+        upy = FakeUbluepy()
+        transport = BleByteTransport(bt_module=upy, name="ble-node")
+        service = BleCompanionService(rt, transport, admin=True)
+        task = asyncio.create_task(service.run())
+        try:
+            await wait_for(lambda: len(upy.peripherals[0].advertise_calls) >= 1)
+            periph = upy.peripherals[0]
+            periph.connect(2)
+            rx_char, tx_char = periph.services[0].chars
+            wire = frame(bytes((CMD_APP_START, 3)))
+            for b in wire:
+                periph.write_handle(rx_char.handle, bytes((b,)))
+            await wait_for(lambda: len(parse_frames(b"".join(tx_char.writes))[0]) >= 1)
+            frames, rest = parse_frames(b"".join(tx_char.writes))
+            self.assertEqual(rest, b"")
+            self.assertEqual(frames[0][0], RESP_CODE_SELF_INFO)
+            self.assertEqual(frames[0][4:36], rt.pubkey)
+
+            adv_before = len(periph.advertise_calls)
+            periph.disconnect_event()
+            await wait_for(
+                lambda: service.sessions >= 2 and len(periph.advertise_calls) > adv_before
+            )
+        finally:
+            service.stop()
+            try:
+                await asyncio.wait_for(task, timeout=2)
+            except Exception:
+                task.cancel()
+
     async def test_service_stop_disconnects_client(self):
-        rt = mesh.Runtime(name="ble-stop", lib_path=LIB)
+        rt = Runtime(name="ble-stop", lib_path=LIB)
         rt.start(0)
         ble = FakeBLE()
         transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)

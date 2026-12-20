@@ -79,6 +79,8 @@ def validate_profile(profile):
         raise ValueError("radio must be an object")
     if not isinstance(radio.get("chip"), str) or not radio["chip"]:
         raise ValueError("radio.chip required")
+    if radio["chip"] not in ("sx1262", "lr1110"):
+        raise ValueError("radio.chip must be 'sx1262' or 'lr1110'")
     spi = radio.get("spi")
     if not isinstance(spi, dict):
         raise ValueError("radio.spi must be an object")
@@ -109,6 +111,15 @@ def validate_profile(profile):
             raise ValueError("radio.sync_word must be an integer 0..65535")
     if "rf_switch" in radio and radio["rf_switch"] not in ("dio2", "none"):
         raise ValueError("radio.rf_switch must be 'dio2' or 'none'")
+    if "rf_switch_table" in radio:
+        table = radio["rf_switch_table"]
+        if not isinstance(table, dict):
+            raise ValueError("radio.rf_switch_table must be an object")
+        for name in ("enable", "standby", "rx", "tx", "tx_hp", "gnss"):
+            if name in table:
+                value = table[name]
+                if not _is_int(value) or not (0 <= value <= 255):
+                    raise ValueError("radio.rf_switch_table.%s must be 0..255" % name)
     for key in ("rx_boosted_gain", "crc_on", "invert_iq"):
         if key in radio and not isinstance(radio[key], bool):
             raise ValueError("radio.%s must be a boolean" % key)
@@ -225,7 +236,9 @@ def radio_config(profile):
     fem = profile.get("fem")
     if fem and "pa_max_dbm" in fem:
         tx_power = min(tx_power, fem["pa_max_dbm"])
-    return {
+    chip = radio.get("chip", "sx1262")
+    cfg = {
+        "chip": chip,
         "freq_hz": int(defaults["freq_mhz"] * 1000000 + 0.5),
         "bw_hz": int(defaults["bw_khz"] * 1000 + 0.5),
         "sf": defaults["sf"],
@@ -234,12 +247,22 @@ def radio_config(profile):
         "tx_power": tx_power,
         "tcxo_mv": tcxo_mv,
         "tcxo_start_us": radio.get("tcxo_start_us", 5000),
-        "sync_word": radio.get("sync_word", 0x1424),
+        "sync_word": radio.get("sync_word", 0x12 if chip == "lr1110" else 0x1424),
         "crc_on": 1 if radio.get("crc_on", True) else 0,
         "invert_iq": 1 if radio.get("invert_iq", False) else 0,
         "rx_boost": 1 if radio.get("rx_boosted_gain", True) else 0,
-        "dio2_rf_switch": 1 if radio.get("rf_switch", "dio2") == "dio2" else 0,
     }
+    if chip == "lr1110":
+        table = radio.get("rf_switch_table", {})
+        cfg["rf_switch_enable"] = table.get("enable", 0)
+        cfg["rf_switch_standby"] = table.get("standby", 0)
+        cfg["rf_switch_rx"] = table.get("rx", 0)
+        cfg["rf_switch_tx"] = table.get("tx", 0)
+        cfg["rf_switch_tx_hp"] = table.get("tx_hp", 0)
+        cfg["rf_switch_gnss"] = table.get("gnss", 0)
+    else:
+        cfg["dio2_rf_switch"] = 1 if radio.get("rf_switch", "dio2") == "dio2" else 0
+    return cfg
 
 
 def init_radio(profile, machine=None, radio=None):

@@ -6,14 +6,15 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
-import mcmpy as mesh  # noqa: E402
+import mcmpy as mesh
+from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy._model import build_packet  # noqa: E402
 
 LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
 
 
 def make_rt(name="policy"):
-    rt = mesh.Runtime(name=name, lib_path=LIB)
+    rt = Runtime(name=name, lib_path=LIB)
     rt.start(0)
     return rt
 

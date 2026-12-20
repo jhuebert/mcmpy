@@ -103,6 +103,110 @@ class BoardTests(unittest.TestCase):
         antenna(0)
         self.assertEqual(res["rxen"].val, 1)
 
+    def test_heltec_v4_family_profiles(self):
+        expected_fem = {
+            "heltec_v4": ("gc1109", "cps"),
+            "heltec_v42": ("gc1109", "cps"),
+            "heltec_v43": ("kct8103l", "ctx"),
+            "heltec_v4_r8": ("kct8103l", "ctx"),
+        }
+        for board_id, (fem_type, control) in expected_fem.items():
+            p = load_profile(os.path.join(BOARDS, board_id + ".json"))
+            self.assertEqual(p["mcu"], "esp32s3")
+            self.assertEqual(p["image"], "connected")
+            self.assertEqual(p["flash_mb"], 16)
+            self.assertTrue(p["psram"])
+            self.assertEqual(p["radio"]["chip"], "sx1262")
+            self.assertEqual(p["fem"]["type"], fem_type)
+            self.assertIn(control, p["fem"]["pins"])
+            self.assertEqual(
+                p["mpy_board"],
+                "esp32/heltec_v4" if board_id != "heltec_v4_r8" else "esp32/heltec_v4_r8",
+            )
+            self.assertTrue(os.path.isdir(os.path.join(ROOT, "boards", "micropython", p["mpy_board"])))
+            cfg = radio_config(p)
+            self.assertEqual(cfg["freq_hz"], 869618000)
+            self.assertEqual(cfg["bw_hz"], 62500)
+            self.assertEqual((cfg["sf"], cfg["cr"], cfg["preamble"]), (8, 5, 32))
+            self.assertEqual(cfg["tx_power"], 22)
+            self.assertEqual(cfg["tcxo_mv"], 1800)
+            self.assertEqual(cfg["dio2_rf_switch"], 1)
+            self.assertEqual(cfg["rx_boost"], 1)
+
+            fake_radio = FakeRadio()
+            res = init_radio(p, machine=FakeMachine, radio=fake_radio)
+            kwargs = fake_radio.calls[0][3]
+            self.assertEqual(res["cs"].num, 8)
+            self.assertEqual(res["busy"].num, 13)
+            self.assertEqual(res["reset"].num, 12)
+            self.assertEqual(set(res["fem_pins"]), set(p["fem"]["pins"]))
+            antenna = kwargs["antenna"]
+            self.assertIsNotNone(antenna)
+            antenna(1)
+            for name, want in p["fem"]["tx"].items():
+                self.assertEqual(res["fem_pins"][name].val, want)
+            antenna(0)
+            for name, want in p["fem"]["rx"].items():
+                self.assertEqual(res["fem_pins"][name].val, want)
+
+    def test_t1000e_lr1110_profile(self):
+        p = load_profile(os.path.join(BOARDS, "t1000e.json"))
+        self.assertEqual(p["mcu"], "nrf52840")
+        self.assertEqual(p["image"], "connected")
+        self.assertEqual(p["flash_mb"], 1)
+        self.assertFalse(p["psram"])
+        self.assertEqual(p["mpy_board"], "nrf/t1000e")
+        self.assertTrue(os.path.isdir(os.path.join(ROOT, "boards", "micropython", p["mpy_board"])))
+        self.assertEqual(p["radio"]["chip"], "lr1110")
+        self.assertEqual(p["radio"]["spi"]["baudrate"], 2000000)
+        self.assertEqual(p["radio"]["spi"]["sck"], 11)
+        self.assertEqual(p["radio"]["spi"]["mosi"], 41)
+        self.assertEqual(p["radio"]["spi"]["miso"], 40)
+        self.assertEqual(p["radio"]["spi"]["cs"], 12)
+        self.assertEqual(p["radio"]["pins"], {
+            "reset": 42, "busy": 7, "dio1": 33, "rxen": None, "txen": None,
+        })
+        cfg = radio_config(p)
+        self.assertEqual(cfg["chip"], "lr1110")
+        self.assertEqual(cfg["freq_hz"], 869618000)
+        self.assertEqual(cfg["bw_hz"], 62500)
+        self.assertEqual((cfg["sf"], cfg["cr"], cfg["preamble"]), (8, 5, 32))
+        self.assertEqual(cfg["tx_power"], 22)
+        self.assertEqual(cfg["tcxo_mv"], 1600)
+        self.assertEqual(cfg["tcxo_start_us"], 5000)
+        self.assertEqual(cfg["sync_word"], 0x12)
+        self.assertEqual(cfg["rx_boost"], 1)
+        self.assertEqual(
+            [cfg["rf_switch_enable"], cfg["rf_switch_standby"], cfg["rf_switch_rx"],
+             cfg["rf_switch_tx"], cfg["rf_switch_tx_hp"], cfg["rf_switch_gnss"]],
+            [15, 0, 9, 11, 10, 4],
+        )
+        self.assertNotIn("dio2_rf_switch", cfg)
+
+        fake_radio = FakeRadio()
+        res = init_radio(p, machine=FakeMachine, radio=fake_radio)
+        spi, cs, busy, kwargs = fake_radio.calls[0]
+        self.assertEqual(spi.bus, 1)
+        self.assertEqual(spi.kwargs["baudrate"], 2000000)
+        self.assertEqual(spi.kwargs["sck"].num, 11)
+        self.assertEqual(spi.kwargs["mosi"].num, 41)
+        self.assertEqual(spi.kwargs["miso"].num, 40)
+        self.assertEqual(cs.num, 12)
+        self.assertEqual(busy.num, 7)
+        self.assertEqual(res["reset"].num, 42)
+        self.assertIsNone(kwargs["antenna"])
+        self.assertEqual(kwargs["chip"], "lr1110")
+
+        import copy
+        bad = copy.deepcopy(p)
+        bad["radio"]["chip"] = "sx1263"
+        with self.assertRaises(ValueError):
+            validate_profile(bad)
+        bad = copy.deepcopy(p)
+        bad["radio"]["rf_switch_table"]["rx"] = 256
+        with self.assertRaises(ValueError):
+            validate_profile(bad)
+
     def test_preamble_defaults_follow_meshcore_sf_rule(self):
         self.assertEqual(preamble_for_sf(5), 32)
         self.assertEqual(preamble_for_sf(8), 32)

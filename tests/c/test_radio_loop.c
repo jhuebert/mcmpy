@@ -202,8 +202,8 @@ int main(void) {
     mcmpy_kernel_set_identity(k, pub, "radio-node");
 
     mcmpy_radio_loop_t loop;
-    CHECK(mcmpy_radio_loop_init(NULL, &radio, k) == -1);
-    CHECK(mcmpy_radio_loop_init(&loop, &radio, k) == 0);
+    CHECK(mcmpy_radio_loop_init(NULL, &mcmpy_sx1262_radio_ops, &radio, k) == -1);
+    CHECK(mcmpy_radio_loop_init(&loop, &mcmpy_sx1262_radio_ops, &radio, k) == 0);
     CHECK(loop.radio == &radio && loop.kernel == k);
 
     /* RX frame -> kernel -> scheduled forwarding -> TX through the radio. */

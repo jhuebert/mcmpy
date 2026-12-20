@@ -1,0 +1,12 @@
+{
+  "mcu": "nrf52",
+  "product": "Seeed T1000-E",
+  "vendor": "Seeed Studio",
+  "features": [
+    "BLE",
+    "Battery",
+    "GPS",
+    "USB",
+    "USB-C"
+  ]
+}

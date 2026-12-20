@@ -54,6 +54,14 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("write_flash 0x0 fw.bin", res.stdout)
         self.assertNotIn("mpremote", res.stdout)  # firmware-only update
+        res = subprocess.run(
+            [script, "t1000e", "--firmware", "fw.uf2", "--dry-run"],
+            capture_output=True, text=True, cwd=ROOT,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("T1000-E", res.stdout)
+        self.assertIn("fw.uf2", res.stdout)
+        self.assertNotIn("mpremote", res.stdout)
 
     def test_companion_ping_parsers(self):
         path = os.path.join(ROOT, "tools", "companion_ping.py")

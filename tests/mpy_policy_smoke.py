@@ -1,5 +1,6 @@
 # MicroPython unix-port smoke test for the C declarative policy engine.
 import mcmpy as mesh
+from mcmpy._runtime import Runtime
 
 
 def inject(rt, now, payload, ptype=mesh.RAW_CUSTOM):
@@ -7,7 +8,7 @@ def inject(rt, now, payload, ptype=mesh.RAW_CUSTOM):
     return rt.backend.inject_rx(raw, -20, -70, now)
 
 
-rt = mesh.Runtime(name="mpy-policy")
+rt = Runtime(name="mpy-policy")
 rt.add_channel("home", psk=b"secret")
 seen = []
 

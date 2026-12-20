@@ -276,6 +276,24 @@ class StreamByteTransport:
             pass
 
 
+class _MemoryQueue:
+    """Minimal async FIFO that works on MicroPython and CPython asyncio."""
+
+    def __init__(self):
+        self._items = []
+
+    async def put(self, item):
+        self._items.append(item)
+
+    def put_nowait(self, item):
+        self._items.append(item)
+
+    async def get(self):
+        while not self._items:
+            await _sleep_ms(1)
+        return self._items.pop(0)
+
+
 class MemoryByteTransport:
     def __init__(self, q_in, q_out):
         self._q_in = q_in
@@ -284,8 +302,8 @@ class MemoryByteTransport:
 
     @staticmethod
     def pair():
-        q1 = asyncio.Queue()
-        q2 = asyncio.Queue()
+        q1 = _MemoryQueue()
+        q2 = _MemoryQueue()
         return MemoryByteTransport(q1, q2), MemoryByteTransport(q2, q1)
 
     async def read_exact(self, n):
