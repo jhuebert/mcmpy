@@ -402,6 +402,78 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(adv_seen[0].timestamp, 123)
         self.assertEqual(adv_seen[0].adv_type, 1)  # Companion -> ADV_TYPE_CHAT
 
+    def test_companion_defaults_headless(self):
+        cfg = mesh.CompanionConfig("headless-default", path=self.cfg_path("headless-default"))
+        comp = mesh.Companion(cfg, lib_path=LIB)
+        self.assertIsNone(comp.port)
+        self.assertFalse(comp.ble)
+        self.assertIsNone(comp._server)
+        self.assertIsNone(comp._ble_service)
+        self.assertIn("headless", comp.status())
+
+    def test_repeater_core_advert_schedule_and_persistence(self):
+        rcfg = mesh.RepeaterConfig("autoadv", path=self.cfg_path("autoadv"))
+        rpt = mesh.Repeater(rcfg, lib_path=LIB)
+        ccfg = mesh.CompanionConfig("autoadv-comp", path=self.cfg_path("autoadv-comp"))
+        comp = mesh.Companion(ccfg, port=None, lib_path=LIB)
+        if rcfg.is_empty():
+            rpt.name("autoadv")
+            rpt.private_key(SEED)
+            comp.name("autoadv-comp")
+            comp.private_key(SEED2)
+        self.assertEqual(rpt.advert_interval(), 120)
+        self.assertEqual(rpt.flood_advert_interval(), 47 * 3600)
+        rpt.advert_interval(10)
+        rpt.flood_advert_interval(20)
+        self.assertEqual(rpt.advert_interval(), 10)
+        self.assertEqual(rpt.flood_advert_interval(), 20)
+
+        dev = mesh.get_device()
+        dev.simulate_air = False
+        dev.start(0)
+        # No advert on boot, from either node.
+        self.assertEqual(dev.transmissions, [])
+        dev.run_for(10100, step_ms=100)
+        tx_local = list(dev.transmissions)
+        self.assertEqual(len(tx_local), 1)
+        src, frame = tx_local[0][1], tx_local[0][2]
+        self.assertIs(src, rpt)
+        pkt = mesh.Packet(frame)
+        self.assertEqual(pkt.payload_type, mesh.ADVERT)
+        self.assertTrue(pkt.is_direct)  # zero-hop
+        from mcmpy.messaging import Messenger
+        self.assertEqual(Messenger.parse_advert(pkt.payload)["adv_type"], 2)
+
+        dev.run_for(10000, step_ms=100)
+        new_tx = dev.transmissions[1:]
+        routes = [(mesh.Packet(frame).route) for _, src, frame, _ in new_tx if src is rpt]
+        self.assertIn(mesh.ROUTE_FLOOD, routes)
+        self.assertIn(mesh.ROUTE_DIRECT, routes)
+        self.assertTrue(all(src is rpt for _, src, _frame, _ in dev.transmissions))
+        # Companion never auto-advertises.
+        self.assertFalse(any(src is comp for _, src, _frame, _ in dev.transmissions))
+
+        # Disabling intervals cancels active timers (no more transmissions).
+        rpt.advert_interval(0)
+        rpt.flood_advert_interval(0)
+        before = len(dev.transmissions)
+        dev.run_for(30000, step_ms=100)
+        self.assertEqual(len(dev.transmissions), before)
+        rpt.advert_interval(10)
+        rpt.flood_advert_interval(20)
+
+        # Intervals persist in the repeater config state and reload.
+        rpt.save()
+        mesh.reset()
+        rpt2 = mesh.Repeater(mesh.RepeaterConfig("autoadv", path=self.cfg_path("autoadv")),
+                             lib_path=LIB)
+        self.assertEqual(rpt2.advert_interval(), 10)
+        self.assertEqual(rpt2.flood_advert_interval(), 20)
+        with self.assertRaises(ValueError):
+            rpt2.advert_interval(-1)
+        with self.assertRaises(TypeError):
+            rpt2.flood_advert_interval(1.5)
+
     def test_repeater_advert_type(self):
         rcfg = mesh.RepeaterConfig("advtype", path=self.cfg_path("advtype"))
         r = mesh.Repeater(rcfg, lib_path=LIB)
@@ -600,6 +672,26 @@ class CompanionServeTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         mesh.reset()
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    async def test_companion_starts_tcp_automatically_on_device_boot(self):
+        cfg = mesh.CompanionConfig("auto-start", path=self.state)
+        comp = mesh.Companion(cfg, port=0, ble=False, lib_path=LIB)
+        if cfg.is_empty():
+            comp.name("auto-start")
+            comp.private_key(SEED)
+        dev = mesh.get_device()
+        task = asyncio.create_task(dev._main_forever(5))
+        try:
+            for _ in range(40):
+                if comp._server is not None:
+                    break
+                await asyncio.sleep(0.02)
+            self.assertIsNotNone(comp._server)
+            self.assertIn("listening", comp.status())
+        finally:
+            dev._running = False
+            await asyncio.wait_for(task, 2)
+            comp.stop()
 
     async def test_companion_serves_tcp(self):
         cfg = mesh.CompanionConfig("serve-me", path=self.state)

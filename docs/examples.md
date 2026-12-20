@@ -502,15 +502,12 @@ def update_telemetry():
         + mesh.telemetry.encode_temperature(2, read_temp_c())
         + mesh.telemetry.encode_humidity(3, read_humidity_pct())
     )
-
-
-@mesh.every(seconds=300)
-def advertise():
-    sensor.send_advert()
 ```
 
 Clients connected to the companion endpoint use standard owner/status/
 telemetry requests; the built-in responder answers from `telemetry_lpp`.
+Companions never advertise automatically — a client can request an advert
+(`SEND_SELF_ADVERT`), or app code can call `sensor.send_advert()` explicitly.
 
 ## 10. Repeater + private ops companion sharing one radio
 
@@ -636,9 +633,8 @@ async def sync_clock():
     await net.sync_time()          # updates the shared device clock
 
 
-@mesh.every(seconds=180)
-def advertise_time():
-    beacon.send_advert()           # signed advert timestamp from accurate clock
+# No automatic adverts: call beacon.send_advert() explicitly when a signed
+# advert with the accurate clock timestamp should be sent out.
 ```
 
 ## 14. Remote repeater commands over RF
@@ -646,7 +642,9 @@ def advertise_time():
 `templates/main_repeater_remote_admin.py` shows a password-gated direct
 message handler on a repeater: a client connected to another device's companion
 adds the repeater contact and sends `"<password> status"`. Built-in encrypted
-status/telemetry/path-discovery requests work without app code.
+status/telemetry/path-discovery requests work without app code. Repeater core
+auto-adverts are built in (zero-hop every 120 s, flood every 47 h by default;
+no boot advert), so the example does not register advert timers.
 
 ## MicroPython networking notes
 

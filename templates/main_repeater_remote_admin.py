@@ -44,10 +44,8 @@ def direct_admin(msg):
         msg.reply("unknown command")
 
 
-@mesh.every(seconds=300)
-def advertise():
-    rpt.send_advert()
-
+# The Repeater core runs periodic adverts automatically; the "advert" command
+# above sends one explicitly when an operator requests it.
 
 if __name__ == "__main__":
     mesh.run()

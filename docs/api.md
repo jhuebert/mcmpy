@@ -43,10 +43,22 @@ filters, handles and (for a repeater) forwards independently.
   machine=None)` for an ADC divider; board profiles can declare
   `battery: {adc_pin, multiplier, offset_mv, vref_mv}` and `radio.init()`
   configures it automatically.
-- **`net`** — optional async network helpers: `await net.connect_wifi(ssid,
-  password, hostname=None, timeout_ms=15000)`, `await net.sync_time(host=...,
-  port=123)` (SNTP -> shared clock), `net.hostname(name)`. Raises RuntimeError
-  for WiFi on ports without `network`.
+- **`net`** — optional WiFi/NTP helpers for connected images:
+  - STA: `await net.start_sta(ssid, password=None, hostname=None,
+    timeout_ms=15000)` (alias `connect_wifi(...)`), `net.stop_sta()`
+  - AP: `net.start_ap(ssid, password=None, channel=None)` (open when password
+    omitted), `net.stop_ap()`
+  - Both simultaneously (ESP32 STA+AP coexistence): call `start_ap` +
+    `start_sta` in either order, or use declarative `net.configure(sta_ssid=...,
+    sta_password=..., sta_hostname=..., ap_ssid=..., ap_password=...,
+    ap_channel=...)`, which starts automatically with `mesh.run()` (no boot
+    handler needed; empty/None SSIDs disable that mode). `await
+    net.apply_configured()` applies it immediately; `net.wifi_status()` returns
+    `{'mode': 'off'|'sta'|'ap'|'sta+ap', 'sta': ..., 'ap': ...}`;
+    `net.stop_wifi()` stops both.
+  - `await net.sync_time(host=..., port=123)` (SNTP -> shared clock);
+    `net.hostname(name)`. Raises RuntimeError for WiFi on ports without
+    `network`.
 - **`mqtt`** — optional async MQTT 3.1.1 client (`mqtt.Client(url,
   client_id=..., username=..., password=..., keepalive=60, ssl=None)`):
   `await connect()`, `await subscribe(topic)`, `await next_message(timeout_ms)`
@@ -121,13 +133,16 @@ c1 = mesh.Companion(cConfig, port=5000, ble=False,
                     admin=False, read_only=False, allow_secrets=True,
                     idle_timeout_s=0, tls_cert="", tls_key="",
                     role=None)          # TCP binds 0.0.0.0 only; no host arg
-bot = mesh.Companion(mesh.CompanionConfig("bot_config"),
-                     port=None, ble=False)   # headless bot/sensor
+bot = mesh.Companion(mesh.CompanionConfig("bot_config"))  # headless defaults
 ```
 
-- Only one TCP port per companion; `port=None` disables TCP; `ble=True`
-  enables BLE companion (at most one BLE companion per device); one companion
-  connection slot exists per companion node across transports.
+- `Companion` defaults to **`port=None, ble=False`**, so `Companion(cfg)` is a
+  headless bot/sensor with no network endpoint. Set `port=5000` for TCP and/or
+  `ble=True` for BLE; both servers start/stop automatically with the node
+  (no `@mesh.boot` handler or manual server calls) and share the same session
+  ACL/role options. At most one TCP port per companion; at most one BLE-enabled
+  companion per device; one companion connection slot exists per companion
+  across transports. Companions never auto-advertise.
 - `config=None` (or omitting it) creates an in-memory ephemeral config; no
   flash writes. Passing a config already bound to another node raises.
 - Construction loads persisted node state from the config (`state` snapshot,
@@ -219,8 +234,16 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   `client` otherwise). `admin=True` is accepted as legacy alias for
   `role="admin"`.
 - `node.remove_handler(fn)`, `node.remove_command(name)` unregister.
-- No node-level timers: use `@mesh.every` / `@mesh.after` and close over the
-  node(s) you need.
+- No general node-level timer decorators: use device `@mesh.every` /
+  `@mesh.after` and close over the node(s) you need. The Repeater core owns
+  its advert schedule internally:
+  - `rpt.advert_interval(seconds=_UNSET)` gets/sets the zero-hop/local advert
+    interval (default 120 s; 0 disables).
+  - `rpt.flood_advert_interval(seconds=_UNSET)` gets/sets the flood advert
+    interval (default 47 hours; 0 disables).
+  - No advert is sent on boot; intervals persist in the repeater state.
+  - Companions never auto-advertise (neither boot nor periodic); clients can
+    request an advert explicitly or app code can call `node.send_advert()`.
 
 ### Packet, Message and Advert helpers
 

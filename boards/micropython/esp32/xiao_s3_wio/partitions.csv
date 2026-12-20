@@ -1,0 +1,8 @@
+# Partition table for ESP32-S3 connected boards (connected image).
+# 3 MB factory app leaves ~1.1 MB growth headroom; MicroPython auto-creates
+# LittleFS on all remaining physical flash (about 4.9 MB on 8 MB boards or
+# 12.9 MB on 16 MB XIAO ESP32S3 Plus).
+# Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,     0x9000,   0x6000,
+phy_init,   data, phy,     0xf000,   0x1000,
+factory,    app,  factory, 0x10000,  0x300000,

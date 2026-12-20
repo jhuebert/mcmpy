@@ -280,11 +280,14 @@ class BleByteTransport:
 class BleCompanionService:
     """Runs MeshCore companion sessions over a BLE transport, re-advertising."""
 
-    def __init__(self, runtime, transport, admin=False, on_session=None):
+    def __init__(self, runtime, transport, admin=False, on_session=None, acl=None, role=None, idle_timeout=None):
         self.runtime = runtime
         self.transport = transport
         self.admin = admin
         self.on_session = on_session
+        self.acl = acl
+        self.role = role
+        self.idle_timeout = idle_timeout
         self._stopped = False
         self._task = None
         self._current_session = None
@@ -302,7 +305,14 @@ class BleCompanionService:
                 await _sleep_ms(100)
                 continue
             self.transport.reset()
-            session = MeshCoreCompanionSession(self.runtime, self.transport, admin=self.admin)
+            session = MeshCoreCompanionSession(
+                self.runtime,
+                self.transport,
+                admin=self.admin,
+                acl=self.acl,
+                role=self.role,
+                idle_timeout=self.idle_timeout,
+            )
             self._current_session = session
             self.sessions += 1
             if self.on_session is not None:

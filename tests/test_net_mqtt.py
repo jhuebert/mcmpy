@@ -52,6 +52,139 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
             else:
                 sys.modules["network"] = old
 
+    async def test_wifi_sta_ap_individually_and_simultaneously(self):
+        class FakeWLAN:
+            def __init__(self, iface):
+                self.iface = iface
+                self._active = False
+                self._connected = False
+                self.configs = []
+                self.connect_calls = []
+
+            def active(self, value=None):
+                if value is None:
+                    return self._active
+                self._active = bool(value)
+                return True
+
+            def connect(self, *args):
+                self.connect_calls.append(args)
+                self._connected = True
+
+            def disconnect(self):
+                self._connected = False
+
+            def isconnected(self):
+                return self._connected
+
+            def config(self, **kwargs):
+                if self.iface == 0:
+                    raise TypeError("config not for STA")
+                self.configs.append(kwargs)
+
+            def ifconfig(self):
+                if self.iface == 0:
+                    return ("192.0.2.10", "255.255.255.0", "192.0.2.1", "192.0.2.1")
+                return ("192.168.4.1", "255.255.255.0", "192.168.4.1", "8.8.8.8")
+
+        fake = types.SimpleNamespace()
+        fake.STA_IF = 0
+        fake.AP_IF = 1
+        fake.AUTH_WPA_WPA2_PSK = 4
+        fake.AUTH_OPEN = 0
+        fake.hostname = lambda name: None
+        fake.WLAN = FakeWLAN
+        old = sys.modules.get("network")
+        sys.modules["network"] = fake
+        net._sta_iface = None
+        net._ap_iface = None
+        net._configured = None
+        net._auto_registered = False
+        try:
+            # AP only (open)
+            ip = net.start_ap("mcmpy-ap")
+            self.assertEqual(ip, "192.168.4.1")
+            st = net.wifi_status()
+            self.assertEqual(st["mode"], "ap")
+            self.assertTrue(st["ap"]["active"])
+            self.assertFalse(st["sta"]["active"])
+            self.assertEqual(net._ap_iface.configs[-1]["essid"], "mcmpy-ap")
+            self.assertEqual(net._ap_iface.configs[-1]["authmode"], 0)
+
+            # AP with password + channel, then STA added while AP stays up
+            ip = net.start_ap("mcmpy-ap", "secretpass", channel=6)
+            self.assertEqual(net._ap_iface.configs[-1]["authmode"], 4)
+            self.assertEqual(net._ap_iface.configs[-1]["channel"], 6)
+            sta_ip = await net.start_sta("home-ssid", "homepass", hostname="mcmpy")
+            self.assertEqual(sta_ip, "192.0.2.10")
+            st = net.wifi_status()
+            self.assertEqual(st["mode"], "sta+ap")
+            self.assertTrue(st["sta"]["active"] and st["ap"]["active"])
+            self.assertEqual(net._sta_iface.connect_calls[-1], ("home-ssid", "homepass"))
+
+            # Stopping STA leaves AP up; stopping AP leaves STA alone.
+            net.stop_sta()
+            st = net.wifi_status()
+            self.assertEqual(st["mode"], "ap")
+            self.assertFalse(st["sta"]["active"])
+            self.assertTrue(st["ap"]["active"])
+            net.stop_ap()
+            self.assertEqual(net.wifi_status()["mode"], "off")
+
+            # Declarative configure with both STA and AP applied via the auto hook.
+            mesh.reset()
+            net._sta_iface = None
+            net._ap_iface = None
+            net._auto_registered = False
+            net.configure(
+                sta_ssid="home-ssid",
+                sta_password="homepass",
+                sta_hostname="mcmpy",
+                ap_ssid="mcmpy-ap",
+                ap_password="secretpass",
+            )
+            await net.apply_configured()
+            st = net.wifi_status()
+            self.assertEqual(st["mode"], "sta+ap")
+            self.assertEqual(st["sta"]["ip"], "192.0.2.10")
+            self.assertEqual(st["ap"]["ip"], "192.168.4.1")
+            net.stop_sta()
+            net.stop_ap()
+
+            # configure() also runs automatically on mesh.run()/device boot.
+            mesh.reset()
+            net._sta_iface = None
+            net._ap_iface = None
+            net._auto_registered = False
+            net.configure(
+                sta_ssid="auto-sta",
+                sta_password="pw",
+                ap_ssid="auto-ap",
+                ap_password="ap-secret",
+            )
+            dev = mesh.get_device()
+            task = asyncio.create_task(dev._main_forever(5))
+            try:
+                for _ in range(40):
+                    if net.wifi_status()["mode"] == "sta+ap":
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(net.wifi_status()["mode"], "sta+ap")
+            finally:
+                dev._running = False
+                await asyncio.wait_for(task, 2)
+                net.stop_sta()
+                net.stop_ap()
+        finally:
+            net._sta_iface = None
+            net._ap_iface = None
+            net._configured = None
+            net._auto_registered = False
+            if old is None:
+                sys.modules.pop("network", None)
+            else:
+                sys.modules["network"] = old
+
     async def test_ntp_sync_against_local_udp_server(self):
         ready = threading.Event()
         state = {}

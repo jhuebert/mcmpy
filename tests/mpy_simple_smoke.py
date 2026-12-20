@@ -108,15 +108,16 @@ assert rep2.contact("alice") is not None
 # Headless companion shares the radio; message fan-out and global events.
 mesh.reset()
 ccfg = mesh.CompanionConfig("comp", path=BASE + "/comp.json")
-comp = mesh.Companion(ccfg, port=None, ble=False)
+comp = mesh.Companion(ccfg)  # defaults: port=None, ble=False (headless)
 assert comp.port is None and comp.ble is False
+assert "headless" in comp.status()
 comp.name("my-node")
 comp.private_key(SEED)
 comp.add_channel("home", psk=b"public shared secret")
 assert comp.channel("home") is not None
 
 ccfg2 = mesh.CompanionConfig("peer", path=BASE + "/peer.json")
-peer = mesh.Companion(ccfg2, port=None, ble=False)
+peer = mesh.Companion(ccfg2)
 peer.name("peer")
 peer.private_key(bytes(range(32, 64)))
 peer.add_channel("home", psk=b"public shared secret")

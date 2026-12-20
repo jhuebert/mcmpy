@@ -76,15 +76,27 @@ Templates in `templates/` demonstrate the core personalities:
 
 `main_repeater.py` and `main_companion.py` mirror what an upstream MeshCore
 firmware flashes with: 869.618 MHz, BW 62.5 kHz, SF 8, CR 5, TX power 22 dBm,
-automatic preamble (32 symbols at SF8), repeater advert type (Repeater) with
-boot/2-minute zero-hop adverts + 47-hour flood advert, Chat advert type for
-the companion, and repeater admin password `password` (change it). Change the
-frequency for your region.
+automatic preamble (32 symbols at SF8), repeater advert type (Repeater), Chat
+advert type for the companion, and repeater admin password `password` (change
+it). Change the frequency for your region.
 
-Set `WIFI_SSID` / `WIFI_PASSWORD` in connected templates, plus channels,
-regions, ports and `COMPANION_ADMIN` as needed. Node identities are generated
-and persisted automatically on first boot if `private_key()` is not called;
-config and learned state live in `/config/<name>.json`.
+The **Repeater core** owns its periodic advert schedule: zero-hop adverts
+every 120 s and flood adverts every 47 h by default, with no advert on boot.
+Configure per repeater via `rpt.advert_interval(seconds)` (0 disables) and
+`rpt.flood_advert_interval(seconds)` (0 disables). **Companions never
+auto-advertise** on boot or periodically. No template/example registers advert
+timers.
+
+`Companion(cfg, port=..., ble=...)` configures its endpoints; both default to
+`port=None, ble=False` (headless companion). TCP/BLE servers start and stop
+automatically with the node — no boot handler or manual server code needed.
+For connected boards, `net.configure(sta_ssid=..., sta_password=...,
+ap_ssid=..., ap_password=...)` brings up WiFi STA, AP, or both simultaneously
+when `mesh.run()` starts. Set `WIFI_SSID` / `WIFI_PASSWORD` and/or `AP_SSID` /
+`AP_PASSWORD` in the connected templates, plus channels, regions, ports and
+`COMPANION_ADMIN` as needed. Node identities are generated and persisted
+automatically on first boot if `private_key()` is not called; config and
+learned state live in `/config/<name>.json`.
 
 `mesh.run()` runs the asyncio device loop headless. Use
 `mesh.run_with_repl()` to keep the serial REPL interactive on ports with a
@@ -94,12 +106,18 @@ thread (`_thread`); otherwise Ctrl-C interrupts the loop for maintenance.
 
 The companion node exposes the MeshCore binary companion protocol:
 
-- **TCP**: `Companion(..., port=5000)` binds `0.0.0.0:5000` (connect Wi-Fi on
-  ESP32 so it is reachable on the LAN).
-- **BLE**: `Companion(..., ble=True)` exposes the NUS companion service (one
-  BLE-enabled companion max per device; only one connection total per
-  companion across TCP/BLE). The XIAO S3 WIO uses `/dev/ttyACM0` (native
-  USB-CDC); first flash may require holding BOOT while plugging USB.
+- **TCP**: `Companion(..., port=5000)` binds `0.0.0.0:5000` and starts the
+  server automatically on node boot (configure WiFi STA via `net.configure` or
+  `await net.connect_wifi(...)` so it is reachable on the LAN).
+- **BLE**: `Companion(..., ble=True)` exposes the NUS companion service
+  automatically (one BLE-enabled companion max per device; only one connection
+  total per companion across TCP/BLE). Defaults are `port=None, ble=False`.
+  The XIAO S3 WIO uses `/dev/ttyACM0` (native USB-CDC); first flash may
+  require holding BOOT while plugging USB.
+- **WiFi STA + AP**: `net.start_ap(ssid, password=None, channel=None)` starts
+  a SoftAP, `await net.start_sta(ssid, password)` connects STA, and both can
+  run simultaneously on ESP32 (`net.wifi_status()["mode"] == "sta+ap"`).
+  `net.configure(...)` does it automatically at `mesh.run()` boot.
 - `admin=True` enables the companion CLI extension (`RUN_CLI_COMMAND`); use
   the ACL/TLS options for untrusted networks.
 
@@ -121,8 +139,12 @@ A `Repeater` is an RF node, not a TCP/BLE server. The path is:
 client -> Companion (TCP/BLE) -> shared radio -> RF mesh -> Repeater
 ```
 
-Advertise periodically (`rpt.send_advert()`), let the client learn/add the
-repeater contact from its advert, then send direct messages or requests.
+The Repeater core advertises automatically (default zero-hop every 120 s and
+flood every 47 h; no boot advert; configure with `rpt.advert_interval()` /
+`rpt.flood_advert_interval()`). Companions never auto-advertise; a client can
+request an advert explicitly (`SEND_SELF_ADVERT`), or app code can call
+`rpt.send_advert()` on demand. Let the client learn/add the repeater contact
+from an advert, then send direct messages or requests.
 Built-in status, telemetry and path-discovery requests are answered
 automatically; custom remote commands can be handled in app code — see
 `templates/main_repeater_remote_admin.py` for a password-gated direct-message
@@ -139,10 +161,12 @@ On **Seeed XIAO ESP32-S3 + Wio-SX1262** (`xiao_s3_wio` connected image) the
 board definition enables the full 8 MB octal PSRAM (`CONFIG_SPIRAM=y`,
 `CONFIG_SPIRAM_MODE_OCT=y`, `CONFIG_SPIRAM_USE_MALLOC=y`) and MicroPython's
 split GC heap grows into PSRAM on demand. Flash size is auto-detected from the
-chip (8 MB standard or 16 MB XIAO Plus); MicroPython reserves the first 2 MB
-for bootloader/partition/app and exposes **all remaining flash** to LittleFS
-(~6 MB on 8 MB boards, ~14 MB on 16 MB boards). The same firmware therefore
-does not artificially cap larger flash/PSRAM variants.
+chip (8 MB standard or 16 MB XIAO Plus). Connected ESP32-S3 boards (Heltec V3
+and XIAO S3 WIO) use a 3 MB factory app partition: the connected image is
+~1.9 MB, leaving ~1.1 MB growth headroom, while MicroPython exposes **all
+remaining physical flash** to LittleFS (~4.9 MiB on 8 MB boards, ~12.9 MiB on
+16 MB boards). The same firmware therefore does not artificially cap larger
+flash/PSRAM variants.
 
 On a running node you can inspect live capacity with:
 

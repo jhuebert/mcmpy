@@ -1,12 +1,14 @@
 # Repeater + companion sharing one radio (ESP32 connected image).
-# The repeater relays MeshCore traffic; the companion exposes TCP (and
-# optionally BLE) for a client app while sharing the same SX1262 radio.
+# The repeater core relays MeshCore traffic and runs its own periodic advert
+# schedule; the companion exposes TCP/BLE automatically (no advert timers).
 import mcmpy as mesh
 from mcmpy import net, radio
 
 WIFI_SSID = ""
 WIFI_PASSWORD = ""
-COMPANION_PORT = 5000
+AP_SSID = ""
+AP_PASSWORD = ""
+COMPANION_PORT = 5000     # None disables TCP
 BLE_ENABLED = False
 COMPANION_ADMIN = False
 
@@ -25,23 +27,22 @@ if ccfg.is_empty():
     comp.name("companion")
     # comp.add_channel("#test")
 
+net.configure(
+    sta_ssid=WIFI_SSID,
+    sta_password=WIFI_PASSWORD,
+    sta_hostname="mcmpy-node",
+    ap_ssid=AP_SSID,
+    ap_password=AP_PASSWORD,
+)
+
+# Repeater core advert timers (zero-hop default 120 s, flood default 47 h):
+#   rpt.advert_interval(120)
+#   rpt.flood_advert_interval(47 * 3600)
+
 # Optional forwarding policy: drop weak packets, relay everything else.
 # @rpt.gate("forward")
 # def weak_filter(pkt):
 #     return mesh.DROP if pkt.snr < -15.0 else mesh.PASS
-
-
-@mesh.boot
-async def network_up():
-    if WIFI_SSID:
-        await net.connect_wifi(WIFI_SSID, WIFI_PASSWORD, hostname="mcmpy-node")
-
-
-@mesh.every(seconds=300)
-def advertise():
-    rpt.send_advert()
-    comp.send_advert()
-
 
 if __name__ == "__main__":
     mesh.run()

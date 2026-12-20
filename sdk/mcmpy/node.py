@@ -578,21 +578,102 @@ class BaseNode:
 
 
 class Repeater(BaseNode):
-    """Forwarding repeater node (at most one per device)."""
+    """Forwarding repeater node (at most one per device).
+
+    The repeater core owns its periodic advert schedule (separate from any
+    companion nodes): a zero-hop/local advert every ``advert_interval``
+    seconds (default 120) and a flood advert every ``flood_advert_interval``
+    seconds (default 47 hours). No advert is sent on boot; set either interval
+    to 0 to disable it. Intervals are persisted in the repeater's state.
+    """
 
     _config_type = RepeaterConfig
     _adv_type = 2  # MeshCore ADV_TYPE_REPEATER
+    DEFAULT_ADVERT_INTERVAL_S = 120
+    DEFAULT_FLOOD_ADVERT_INTERVAL_S = 47 * 60 * 60
+    _KV_ADVERT_INTERVAL = "sys.advert_interval"
+    _KV_FLOOD_ADVERT_INTERVAL = "sys.advert_flood"
 
     def __init__(self, config=None, lib_path=None):
         super().__init__(config, lib_path=lib_path)
+        self._advert_interval = self._load_interval(
+            self._KV_ADVERT_INTERVAL, self.DEFAULT_ADVERT_INTERVAL_S
+        )
+        self._flood_advert_interval = self._load_interval(
+            self._KV_FLOOD_ADVERT_INTERVAL, self.DEFAULT_FLOOD_ADVERT_INTERVAL_S
+        )
+        self._advert_timer_fns = []
+        self._sync_advert_timers()
+
+    def _load_interval(self, key, default):
+        raw = self.runtime.kv_get(key)
+        if not raw:
+            return default
+        try:
+            value = int(bytes(raw))
+        except Exception:
+            return default
+        return value if value >= 0 else default
+
+    @staticmethod
+    def _check_interval(seconds):
+        if isinstance(seconds, bool) or not isinstance(seconds, int):
+            raise TypeError("advert interval must be an integer number of seconds")
+        if seconds < 0:
+            raise ValueError("advert interval must be >= 0 (0 disables)")
+        return seconds
+
+    def _set_interval(self, key, seconds):
+        seconds = self._check_interval(seconds)
+        self.runtime.kv_set(key, str(seconds).encode())
+        self._sync_config()
+        return seconds
+
+    def advert_interval(self, seconds=_UNSET):
+        """Get or set the zero-hop/local advert interval in seconds (0=off)."""
+        if seconds is _UNSET:
+            return self._advert_interval
+        self._advert_interval = self._set_interval(self._KV_ADVERT_INTERVAL, seconds)
+        self._sync_advert_timers()
+        return self
+
+    def flood_advert_interval(self, seconds=_UNSET):
+        """Get or set the flood advert interval in seconds (0=off)."""
+        if seconds is _UNSET:
+            return self._flood_advert_interval
+        self._flood_advert_interval = self._set_interval(
+            self._KV_FLOOD_ADVERT_INTERVAL, seconds
+        )
+        self._sync_advert_timers()
+        return self
+
+    def _local_advert_tick(self):
+        self.send_advert(flood=False)
+
+    def _flood_advert_tick(self):
+        self.send_advert(flood=True)
+
+    def _sync_advert_timers(self):
+        for fn in self._advert_timer_fns:
+            self.runtime.remove_timer(fn)
+        self._advert_timer_fns = []
+        if self._advert_interval > 0:
+            fn = self._local_advert_tick
+            self.runtime.every(self._advert_interval, fn)
+            self._advert_timer_fns.append(fn)
+        if self._flood_advert_interval > 0:
+            fn = self._flood_advert_tick
+            self.runtime.every(self._flood_advert_interval, fn)
+            self._advert_timer_fns.append(fn)
 
 
 class Companion(BaseNode):
     """Companion node: exposes the MeshCore companion protocol over TCP/BLE.
 
-    Only one TCP port per companion; ``port=None`` disables TCP.  ``ble=True``
-    enables the BLE companion (at most one BLE companion per device).
-    ``port=None, ble=False`` is a headless companion (a bot, sensor, etc.).
+    Defaults to ``port=None, ble=False`` (headless companion/bot/sensor).
+    ``port=5000`` enables TCP on that port; ``ble=True`` enables BLE (at most
+    one BLE companion per device). TCP/BLE servers start and stop automatically
+    with the node.
     """
 
     _config_type = CompanionConfig
@@ -601,7 +682,7 @@ class Companion(BaseNode):
     def __init__(
         self,
         config=None,
-        port=5000,
+        port=None,
         ble=False,
         ble_name=None,
         admin=False,
@@ -636,14 +717,14 @@ class Companion(BaseNode):
     async def _start_companion(self):
         from .meshcore_companion import SessionACL, _create_task, create_tls_context
 
+        acl = SessionACL(
+            admin=self.admin,
+            read_only=self.read_only,
+            allow_secrets=self.allow_secrets,
+        )
         if self.port is not None:
             from .meshcore_companion import start_meshcore_tcp_server
 
-            acl = SessionACL(
-                admin=self.admin,
-                read_only=self.read_only,
-                allow_secrets=self.allow_secrets,
-            )
             ssl_ctx = None
             if self.tls_cert or self.tls_key:
                 if not (self.tls_cert and self.tls_key):
@@ -663,7 +744,14 @@ class Companion(BaseNode):
             from .ble_companion import BleByteTransport, BleCompanionService
 
             transport = BleByteTransport(name=self.ble_name)
-            self._ble_service = BleCompanionService(self.runtime, transport, admin=self.admin)
+            self._ble_service = BleCompanionService(
+                self.runtime,
+                transport,
+                admin=self.admin,
+                acl=acl,
+                role=self.role,
+                idle_timeout=self.idle_timeout_s or None,
+            )
             self._ble_task = _create_task(self._ble_service.run())
 
     def stop(self):
@@ -676,23 +764,32 @@ class Companion(BaseNode):
         return super().stop()
 
     def status(self):
+        parts = []
         if self.port is not None:
             if self._server is None:
-                return "stopped"
-            return "listening on 0.0.0.0:%d admin=%s read_only=%s clients=%d rejected=%d" % (
-                self.port,
-                self.admin,
-                self.read_only,
-                self._server.active_count(),
-                self._server.rejected,
-            )
-        if self._ble_service is None:
-            return "stopped"
-        return "ble advertising name=%s sessions=%d admin=%s" % (
-            self.ble_name,
-            self._ble_service.sessions,
-            self.admin,
-        )
+                parts.append("tcp stopped")
+            else:
+                parts.append(
+                    "listening on 0.0.0.0:%d admin=%s read_only=%s clients=%d rejected=%d"
+                    % (
+                        self.port,
+                        self.admin,
+                        self.read_only,
+                        self._server.active_count(),
+                        self._server.rejected,
+                    )
+                )
+        if self.ble:
+            if self._ble_service is None:
+                parts.append("ble stopped")
+            else:
+                parts.append(
+                    "ble advertising name=%s sessions=%d admin=%s"
+                    % (self.ble_name, self._ble_service.sessions, self.admin)
+                )
+        if not parts:
+            return "headless (no TCP/BLE endpoint)"
+        return "; ".join(parts)
 
 
 # Legacy compatibility helpers (advanced only); primary users import radio.

@@ -5,6 +5,12 @@ the node API in [docs/examples.md](../docs/examples.md); the modules here are
 the classic `Supervisor`/active-`Runtime` app style (loaded by
 `mcmpy.supervisor` and using `Config` handles via `.get()`).
 
+The simple node API handles companion networking behind the scenes:
+`Companion(cfg, port=5000, ble=True)` starts TCP/BLE automatically (defaults
+are `port=None, ble=False`), and `net.configure(...)` brings up WiFi STA/AP at
+boot. The companion apps below are legacy app-style equivalents and are not
+needed for normal nodes.
+
 | App | Shows | Notes |
 |---|---|---|
 | `filter_demo.py` | synchronous gate + `Config` + command | drop weak packets before forwarding |

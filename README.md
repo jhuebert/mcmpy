@@ -103,11 +103,12 @@ app_cfg = mesh.Config(
 mesh.run()  # or mesh.run_with_repl(); setup above is ordinary top-to-bottom code
 ```
 
-A companion (TCP port, BLE, or headless with `port=None, ble=False`) uses the
-same fixed-config/template shape. There is no `Bot` node type: a bot is a
-headless `Companion` with message handlers. **Multiple companions and one
-repeater may be created on the same device**; each RX frame is fanned out to
-all nodes through the shared radio.
+A companion (TCP port, BLE, or headless with the default
+`port=None, ble=False`) uses the same fixed-config/template shape. TCP/BLE
+servers start and stop automatically with the node. There is no `Bot` node
+type: a bot is a headless `Companion` with message handlers. **Multiple
+companions and one repeater may be created on the same device**; each RX frame
+is fanned out to all nodes through the shared radio.
 
 ```python
 cConfig = mesh.CompanionConfig("c1_config")
@@ -118,7 +119,7 @@ if cConfig.is_empty():
     c1.add_channel("home", psk=b"correct horse battery staple")
     c1.add_contact("alice", bytes.fromhex("aa" * 32))
 
-bot = mesh.Companion(mesh.CompanionConfig("bot_config"), port=None, ble=False)
+bot = mesh.Companion(mesh.CompanionConfig("bot_config"))  # headless defaults
 bot.add_channel("#test")
 
 @bot.on("message", channel="#test")

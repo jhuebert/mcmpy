@@ -1,8 +1,15 @@
 # Companion services
 
-A repeater can also act as a **companion endpoint** that phones, desktop apps
-or a dashboard can connect to over TCP or BLE — similar to what OpenHop exposes
-over TCP, but on the same MCU that runs the repeater.
+A device can expose a **Companion** node that phones, desktop apps or a
+dashboard connect to over TCP and/or BLE — similar to what OpenHop exposes over
+TCP, on the same MCU (optionally alongside a repeater sharing the radio).
+
+With the simple node API, `mesh.Companion(cfg, port=5000, ble=True)` configures
+the endpoints and the SDK starts/stops the TCP and BLE servers automatically
+when the node starts/stops — no boot handler, app, or manual server setup is
+needed. `Companion(cfg)` defaults to `port=None, ble=False` (headless).
+`net.configure(...)` can bring up WiFi STA, AP, or both at `mesh.run()` boot.
+Companion nodes never auto-advertise.
 
 **Implemented now:** the **MeshCore companion binary protocol** over TCP and
 in-memory byte transports (`sdk/mcmpy/meshcore_companion.py`), using the same
@@ -27,8 +34,9 @@ companion command coverage.
 
 ## MeshCore companion binary protocol
 
-The example app is `apps/companion_tcp.py` (`companion.enabled` defaults to
-false; `companion.admin` gates the CLI extension). It matches the frame
+The legacy Supervisor-style apps `apps/companion_tcp.py` and
+`apps/companion_ble.py` remain available for app-based setups; the simple
+`Companion` node API above is preferred. The protocol matches the frame
 format and payload layouts documented in MeshCore's `companion_protocol.md`
 and implemented by OpenHop.
 
@@ -104,8 +112,9 @@ telemetry (`0x03`, minimal CayenneLPP voltage) requests; apps can subscribe to
 ### Notes
 
 - `GET_CHANNEL` returns channel secrets, matching MeshCore/OpenHop behavior.
-  The TCP endpoint is off by default and has no authentication/TLS yet; treat
-  it as trusted-LAN/development until TLS/auth lands.
+  Companion endpoints are disabled by default (`port=None, ble=False`); set
+  `admin=True` only on trusted networks or configure `tls_cert`/`tls_key` and
+  the ACL/read-only/allow-secrets options for untrusted networks.
 - `CMD_RUN_CLI_COMMAND` is disabled unless `companion.admin` is true.
 
 ## Optional native JSON-lines protocol (debug/tools)

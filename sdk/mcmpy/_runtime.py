@@ -368,6 +368,29 @@ class Runtime:
             self._register_timer(spec)
         return fn
 
+    def remove_timer(self, fn):
+        """Remove timer callbacks registered with ``every``/``after``."""
+        removed = False
+        for spec in list(self._timer_specs):
+            if spec[0] is fn:
+                try:
+                    self._timer_specs.remove(spec)
+                except ValueError:
+                    pass
+                removed = True
+        for tid, entry in list(self._timers.items()):
+            if entry[0] is fn:
+                try:
+                    self.backend.timer_cancel(tid)
+                except Exception:
+                    pass
+                try:
+                    del self._timers[tid]
+                except KeyError:
+                    pass
+                removed = True
+        return removed
+
     def command(self, name, fn=None, admin=False, role=None, roles=None):
         if fn is None:
             return lambda f: self.command(name, f, admin=admin, role=role, roles=roles)

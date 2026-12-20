@@ -10,3 +10,9 @@ set(SDKCONFIG_DEFAULTS
     boards/sdkconfig.240mhz
     boards/sdkconfig.spiram_oct
 )
+
+# 3 MB factory app partition (connected image ~1.9 MB) for growth headroom;
+# LittleFS expands to all remaining physical flash (8 MB or 16 MB).
+file(WRITE "${CMAKE_BINARY_DIR}/sdkconfig.mcmpy_partition"
+    "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"${CMAKE_CURRENT_LIST_DIR}/partitions.csv\"\n")
+list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_BINARY_DIR}/sdkconfig.mcmpy_partition")

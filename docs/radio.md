@@ -202,7 +202,10 @@ flash, UART REPL and BLE but needs ESP-IDF to produce the image. The
 REPL, 8 MB flash with MicroPython auto-detecting the physical size (8 MB or
 16 MB XIAO Plus; the VFS/LittleFS partition grows to all remaining flash), and
 enables the 8 MB octal PSRAM (`sdkconfig.spiram_oct` + split GC heap auto-grow,
-so Python allocations can expand into PSRAM as needed).
+so Python allocations can expand into PSRAM as needed). Connected ESP32-S3
+boards (Heltec V3 and XIAO S3 WIO) use a custom `partitions.csv` with a 3 MB
+factory app partition (plenty of growth headroom over the ~1.9 MB image);
+MicroPython auto-extends LittleFS across all remaining physical flash.
 
 ## Not yet wired
 

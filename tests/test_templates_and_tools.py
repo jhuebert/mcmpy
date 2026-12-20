@@ -23,6 +23,12 @@ class TemplateTests(unittest.TestCase):
                 self.assertIn("bw_hz=62500", source)
                 self.assertIn("tx_power=22", source)
                 self.assertIn("cr=5", source)
+            code = "\n".join(line.split("#", 1)[0] for line in source.splitlines())
+            if os.path.basename(path) != "main_repeater_remote_admin.py":
+                self.assertNotIn("send_advert", code)
+            self.assertNotIn("boot_advert", code)
+            self.assertNotIn("@mesh.every", code)
+            self.assertNotIn("@mesh.boot", code)
 
 
 class ToolTests(unittest.TestCase):
