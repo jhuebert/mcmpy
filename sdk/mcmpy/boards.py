@@ -6,6 +6,7 @@ _mcmpy.radio_init() with the profile's wiring and radio defaults.
 """
 
 import os
+import time
 
 try:
     import json
@@ -35,6 +36,18 @@ def _is_int(v):
 
 def _is_num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _validate_control_table(table, label):
+    if not isinstance(table, dict):
+        raise ValueError("%s must be an object" % label)
+    for key, value in table.items():
+        if not isinstance(key, str) or not key:
+            raise ValueError("%s control names must be strings" % label)
+        if isinstance(value, bool):
+            continue
+        if not _is_int(value) or value not in (0, 1):
+            raise ValueError("%s.%s must be 0 or 1" % (label, key))
 
 
 def validate_profile(profile):
@@ -67,12 +80,28 @@ def validate_profile(profile):
     for pin_name in ("reset", "busy", "dio1", "rxen", "txen"):
         if pin_name in pins and pins[pin_name] is not None and not _is_int(pins[pin_name]):
             raise ValueError("radio.pins.%s must be an integer or null" % pin_name)
-    if "tx_power_dbm" in radio and not _is_int(radio["tx_power_dbm"]):
-        raise ValueError("radio.tx_power_dbm must be an integer")
+    if "tx_power_dbm" in radio:
+        p = radio["tx_power_dbm"]
+        if not _is_int(p) or not (-9 <= p <= 22):
+            raise ValueError("radio.tx_power_dbm must be an integer -9..22")
     if "tcxo_voltage" in radio:
         v = radio["tcxo_voltage"]
         if v is not None and (not _is_num(v) or v < 1.6 or v > 3.3):
             raise ValueError("radio.tcxo_voltage must be null or 1.6..3.3")
+    if "tcxo_start_us" in radio:
+        v = radio["tcxo_start_us"]
+        if not _is_int(v) or not (0 <= v <= 1000000):
+            raise ValueError("radio.tcxo_start_us must be an integer 0..1000000")
+    if "sync_word" in radio:
+        v = radio["sync_word"]
+        if not _is_int(v) or not (0 <= v <= 0xFFFF):
+            raise ValueError("radio.sync_word must be an integer 0..65535")
+    if "rf_switch" in radio and radio["rf_switch"] not in ("dio2", "none"):
+        raise ValueError("radio.rf_switch must be 'dio2' or 'none'")
+    for key in ("rx_boosted_gain", "crc_on", "invert_iq"):
+        if key in radio and not isinstance(radio[key], bool):
+            raise ValueError("radio.%s must be a boolean" % key)
+
     defaults = profile["defaults"]
     if not isinstance(defaults, dict):
         raise ValueError("defaults must be an object")
@@ -87,6 +116,58 @@ def validate_profile(profile):
         raise ValueError("defaults.sf must be 5..12")
     if not _is_int(defaults["cr"]) or not (5 <= defaults["cr"] <= 8):
         raise ValueError("defaults.cr must be 5..8")
+    if "preamble" in defaults:
+        p = defaults["preamble"]
+        if not _is_int(p) or not (1 <= p <= 65535):
+            raise ValueError("defaults.preamble must be an integer 1..65535")
+
+    # Optional front-end module (FEM/LNA/PA) truth table and limits.
+    if "fem" in profile:
+        fem = profile["fem"]
+        if not isinstance(fem, dict):
+            raise ValueError("fem must be an object")
+        if "type" in fem and (not isinstance(fem["type"], str) or not fem["type"]):
+            raise ValueError("fem.type must be a non-empty string")
+        for side in ("rx", "tx"):
+            if side in fem:
+                _validate_control_table(fem[side], "fem.%s" % side)
+        if "pins" in fem:
+            fpins = fem["pins"]
+            if not isinstance(fpins, dict):
+                raise ValueError("fem.pins must be an object")
+            for name, pin in fpins.items():
+                if not isinstance(name, str) or not name:
+                    raise ValueError("fem.pins names must be strings")
+                if pin is not None and not _is_int(pin):
+                    raise ValueError("fem.pins.%s must be an integer or null" % name)
+        if "pa_max_dbm" in fem:
+            v = fem["pa_max_dbm"]
+            if not _is_int(v) or not (-9 <= v <= 30):
+                raise ValueError("fem.pa_max_dbm must be an integer -9..30")
+        if "settle_us" in fem:
+            v = fem["settle_us"]
+            if not _is_int(v) or not (0 <= v <= 1000000):
+                raise ValueError("fem.settle_us must be an integer 0..1000000")
+
+    # Optional battery ADC calibration.
+    if "battery" in profile:
+        b = profile["battery"]
+        if not isinstance(b, dict):
+            raise ValueError("battery must be an object")
+        if "adc_pin" in b and b["adc_pin"] is not None and not _is_int(b["adc_pin"]):
+            raise ValueError("battery.adc_pin must be an integer or null")
+        if "multiplier" in b:
+            v = b["multiplier"]
+            if not _is_num(v) or v <= 0:
+                raise ValueError("battery.multiplier must be > 0")
+        if "offset_mv" in b:
+            v = b["offset_mv"]
+            if not _is_num(v) or not (-5000 <= v <= 5000):
+                raise ValueError("battery.offset_mv must be -5000..5000")
+        if "vref_mv" in b:
+            v = b["vref_mv"]
+            if not _is_num(v) or not (1000 <= v <= 5000):
+                raise ValueError("battery.vref_mv must be 1000..5000")
     return profile
 
 
@@ -96,11 +177,31 @@ def load_profile(path):
     return validate_profile(profile)
 
 
+def embedded_profile():
+    """Return the board profile frozen into this firmware, if any.
+
+    Images built by ``tools/build_image.sh <board>`` freeze a generated
+    ``_mcmpy_board`` module containing the selected ``boards/<id>.json`` so no
+    profile needs to be copied to the device filesystem.
+    """
+    try:
+        import _mcmpy_board
+    except ImportError:
+        return None
+    profile = getattr(_mcmpy_board, "PROFILE", None)
+    if profile is None:
+        return None
+    return validate_profile(profile)
+
+
 def find_profile(profile_id, boards_dir="boards"):
     path = _join(boards_dir, profile_id + ".json")
-    if not _exists(path):
-        raise ValueError("board profile %r not found in %s" % (profile_id, boards_dir))
-    return load_profile(path)
+    if _exists(path):
+        return load_profile(path)
+    profile = embedded_profile()
+    if profile is not None and profile.get("id") == profile_id:
+        return profile
+    raise ValueError("board profile %r not found in %s" % (profile_id, boards_dir))
 
 
 def radio_config(profile):
@@ -109,17 +210,22 @@ def radio_config(profile):
     defaults = profile["defaults"]
     tcxo_v = radio.get("tcxo_voltage")
     tcxo_mv = int(tcxo_v * 1000 + 0.5) if tcxo_v else 0
+    tx_power = radio.get("tx_power_dbm", 22)
+    fem = profile.get("fem")
+    if fem and "pa_max_dbm" in fem:
+        tx_power = min(tx_power, fem["pa_max_dbm"])
     return {
         "freq_hz": int(defaults["freq_mhz"] * 1000000 + 0.5),
         "bw_hz": int(defaults["bw_khz"] * 1000 + 0.5),
         "sf": defaults["sf"],
         "cr": defaults["cr"],
-        "tx_power": radio.get("tx_power_dbm", 22),
+        "preamble": defaults.get("preamble", 8),
+        "tx_power": tx_power,
         "tcxo_mv": tcxo_mv,
         "tcxo_start_us": radio.get("tcxo_start_us", 5000),
         "sync_word": radio.get("sync_word", 0x1424),
-        "crc_on": 1,
-        "invert_iq": 0,
+        "crc_on": 1 if radio.get("crc_on", True) else 0,
+        "invert_iq": 1 if radio.get("invert_iq", False) else 0,
         "rx_boost": 1 if radio.get("rx_boosted_gain", True) else 0,
         "dio2_rf_switch": 1 if radio.get("rf_switch", "dio2") == "dio2" else 0,
     }
@@ -154,13 +260,53 @@ def init_radio(profile, machine=None, radio=None):
     reset = Pin(pins["reset"], Pin.OUT, value=1) if pins.get("reset") is not None else None
     rxen = Pin(pins["rxen"], Pin.OUT, value=0) if pins.get("rxen") is not None else None
     txen = Pin(pins["txen"], Pin.OUT, value=0) if pins.get("txen") is not None else None
+    fem = profile.get("fem") or {}
+    fem_pins = {}
+    fem_pin_map = fem.get("pins", {})
+    fem_rx = fem.get("rx")
+    fem_tx = fem.get("tx")
+    if fem_rx is not None or fem_tx is not None:
+        rxen = None
+        txen = None
+        control_names = set()
+        if isinstance(fem_rx, dict):
+            control_names.update(fem_rx)
+        if isinstance(fem_tx, dict):
+            control_names.update(fem_tx)
+        for name in sorted(control_names):
+            pin_num = fem_pin_map.get(name)
+            if pin_num is None and name == "rxen":
+                pin_num = pins.get("rxen")
+            elif pin_num is None and name == "txen":
+                pin_num = pins.get("txen")
+            if pin_num is not None:
+                fem_pins[name] = Pin(pin_num, Pin.OUT, value=0)
     antenna = None
-    if rxen is not None or txen is not None:
+    if fem_pins or rxen is not None or txen is not None:
+        settle_us = int(fem.get("settle_us", 0) or 0)
+        default_rx = fem_rx if isinstance(fem_rx, dict) else {"rxen": 1, "txen": 0}
+        default_tx = fem_tx if isinstance(fem_tx, dict) else {"rxen": 0, "txen": 1}
+
+        def _sleep_settle():
+            if settle_us <= 0:
+                return
+            fn = getattr(time, "sleep_us", None)
+            if fn is not None:
+                fn(settle_us)
+            else:
+                time.sleep(settle_us / 1000000.0)
+
         def antenna(tx):
+            state = default_tx if tx else default_rx
+            for name, pin in fem_pins.items():
+                if name in state:
+                    pin.value(1 if state[name] else 0)
             if rxen is not None:
                 rxen.value(0 if tx else 1)
             if txen is not None:
                 txen.value(1 if tx else 0)
+            _sleep_settle()
+
     cfg = radio_config(profile)
     radio.radio_init(spi, cs, busy, reset=reset, antenna=antenna, **cfg)
     return {
@@ -170,6 +316,7 @@ def init_radio(profile, machine=None, radio=None):
         "reset": reset,
         "rxen": rxen,
         "txen": txen,
+        "fem_pins": fem_pins,
         "antenna": antenna,
         "config": cfg,
     }

@@ -139,6 +139,8 @@ class CtypesBackend:
         lib.mcmpy_kernel_shared_secret.restype = c.c_int
         lib.mcmpy_kernel_set_radio.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32, c.c_uint8, c.c_uint8]
         lib.mcmpy_kernel_set_radio.restype = None
+        lib.mcmpy_kernel_set_preamble.argtypes = [c.c_void_p, c.c_uint16]
+        lib.mcmpy_kernel_set_preamble.restype = None
         lib.mcmpy_kernel_set_name.argtypes = [c.c_void_p, c.c_char_p]
         lib.mcmpy_kernel_set_name.restype = None
         lib.mcmpy_kernel_get_name.argtypes = [c.c_void_p]
@@ -613,6 +615,10 @@ class CtypesBackend:
         self.lib.mcmpy_kernel_set_radio(self.k, freq_khz, bw_hz, sf, cr)
         return True
 
+    def set_preamble(self, preamble_len):
+        self.lib.mcmpy_kernel_set_preamble(self.k, int(preamble_len))
+        return True
+
     def set_tx_power(self, dbm):
         return True
 
@@ -693,7 +699,7 @@ _KERNEL_BOUND = frozenset(
         "contact_add", "contacts", "contact_find", "contact_remove",
         "contact_set_meta", "channels", "channel_find", "channel_add",
         "channel_remove", "channel_get_at", "channel_set_at", "set_name",
-        "get_name", "set_radio", "kv_set", "kv_get", "kv_del", "kv_list",
+        "get_name", "set_radio", "set_preamble", "kv_set", "kv_get", "kv_del", "kv_list",
         "stats", "reset_stats", "save_state", "load_state", "pubkey",
         "can_sign", "sign", "shared_secret",
     )
@@ -902,6 +908,12 @@ class MicroPythonBackend:
             rc = self._m.radio_set_modem(bw_hz, sf, cr)
             if rc != 0:
                 return False
+        return True
+
+    def set_preamble(self, preamble_len):
+        self._m.set_preamble(preamble_len)
+        if self._m.radio_status()[0]:
+            return self._m.radio_set_preamble(preamble_len) == 0
         return True
 
     def set_tx_power(self, dbm):

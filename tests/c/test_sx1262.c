@@ -409,6 +409,14 @@ static void test_config_and_errors(void) {
     CHECK(f.freq_reg == reg915);
 
     f.log_count = 0;
+    CHECK(mcmpy_sx1262_set_preamble(&dev, 16) == MCMPY_RADIO_OK);
+    uint8_t pkt16[6] = {0x00, 16, 0, 0xFF, 1, 0};
+    CHECK(cmd_matches(&f, 0x8C, pkt16, 6));
+    CHECK(find_cmd(&f, 0x82, 0) >= 0); /* RX restarted */
+    CHECK(dev.cfg.preamble_len == 16);
+    CHECK(mcmpy_sx1262_set_preamble(&dev, 0) == MCMPY_RADIO_ERR_ARG);
+
+    f.log_count = 0;
     CHECK(mcmpy_sx1262_set_tx_power(&dev, 14) == MCMPY_RADIO_OK);
     uint8_t pa14[4] = {0x02, 0x02, 0x00, 0x01};
     uint8_t tx22[2] = {22, 0x02};

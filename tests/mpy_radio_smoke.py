@@ -191,6 +191,7 @@ _mcmpy.radio_init(
     bw_hz=62500,
     sf=8,
     cr=5,
+    preamble=8,
     tx_power=22,
     tcxo_mv=1800,
     tcxo_start_us=5000,
@@ -201,6 +202,7 @@ assert st[0] == 1 and st[1] == 1 and st[2] == 0, st
 assert bus.set_rx_count >= 1 and bus.antenna_calls[-1] == 0
 assert bus.reset_calls[:2] == [0, 1]
 assert bus.mod_params == bytes((8, 3, 1, 0)), bus.mod_params
+assert bus.pkt_params[0:2] == bytes((0, 8)), bus.pkt_params
 assert bus.freq_reg == ((869525000 << 25) // 32000000) & 0xFFFFFFFF
 
 # RX frame -> kernel -> handler, then delayed forwarding through fake SX1262.
@@ -258,6 +260,8 @@ assert _mcmpy.radio_set_frequency(915000000) == 0
 assert bus.freq_reg == ((915000000 << 25) // 32000000) & 0xFFFFFFFF
 assert _mcmpy.radio_set_modem(125000, 11, 8) == 0
 assert bus.mod_params == bytes((11, 4, 4, 1)), bus.mod_params
+assert _mcmpy.radio_set_preamble(16) == 0
+assert bus.pkt_params[0:2] == bytes((0, 16)), bus.pkt_params
 assert _mcmpy.radio_set_tx_power(14) == 0
 
 # Low-power RX duty cycle.

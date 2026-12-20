@@ -21,8 +21,10 @@ _settings = {
     "bw_hz": 62500,
     "sf": 8,
     "cr": 5,
+    "preamble": 8,
     "tx_power": 20,
 }
+_user_set = set()
 _profile = None
 _board_id = ""
 board = ""
@@ -31,12 +33,13 @@ _mod = None
 _initialized = False
 
 
-def _valid(freq_khz, bw_hz, sf, cr):
+def _valid(freq_khz, bw_hz, sf, cr, preamble=8):
     return (
         100000 <= freq_khz <= 2500000
         and 7000 <= bw_hz <= 500000
         and 5 <= sf <= 12
         and 5 <= cr <= 8
+        and 1 <= preamble <= 65535
     )
 
 
@@ -49,9 +52,13 @@ def _auto_profile(boards_dir):
     if len(ids) == 1:
         return _boards.find_profile(ids[0], boards_dir)
     if not ids:
+        profile = _boards.embedded_profile()
+        if profile is not None:
+            return profile
         raise ValueError(
-            "no board profile found in %s; copy boards/<id>.json from the "
-            "mcmpy repo to the device, or pass a profile id/dict" % boards_dir
+            "no board profile found in %s and this image has no embedded "
+            "board profile; use a prebuilt mcmpy image or copy boards/<id>.json "
+            "to the device, or pass a profile id/dict" % boards_dir
         )
     raise ValueError(
         "multiple board profiles in %s (%s); pass one explicitly, "
@@ -68,6 +75,8 @@ def _apply_hardware():
             return
         mod.radio_set_frequency(_settings["freq_khz"] * 1000)
         mod.radio_set_modem(_settings["bw_hz"], _settings["sf"], _settings["cr"])
+        if hasattr(mod, "radio_set_preamble"):
+            mod.radio_set_preamble(_settings["preamble"])
         mod.radio_set_tx_power(_settings["tx_power"])
     except Exception:
         pass
@@ -84,25 +93,34 @@ def _propagate():
         pass
 
 
-def settings(freq_khz=None, bw_hz=None, sf=None, cr=None, tx_power=None):
-    """Get or update device-wide LoRa settings (any subset)."""
+def settings(freq_khz=None, bw_hz=None, sf=None, cr=None, tx_power=None, preamble=None):
+    """Get or update device-wide LoRa settings (any subset).
+
+    ``preamble`` is the LoRa preamble length in symbols (default 8, matching
+    MeshCore). Changing it is a network-wide compatibility decision: every
+    node on the mesh must use the same value.
+    """
     vals = dict(_settings)
-    if freq_khz is not None:
-        vals["freq_khz"] = int(freq_khz)
-    if bw_hz is not None:
-        vals["bw_hz"] = int(bw_hz)
-    if sf is not None:
-        vals["sf"] = int(sf)
-    if cr is not None:
-        vals["cr"] = int(cr)
-    if tx_power is not None:
-        vals["tx_power"] = int(tx_power)
-    if not _valid(vals["freq_khz"], vals["bw_hz"], vals["sf"], vals["cr"]):
+    supplied = []
+    for key, value in (
+        ("freq_khz", freq_khz),
+        ("bw_hz", bw_hz),
+        ("sf", sf),
+        ("cr", cr),
+        ("tx_power", tx_power),
+        ("preamble", preamble),
+    ):
+        if value is not None:
+            vals[key] = int(value)
+            supplied.append(key)
+    if not _valid(vals["freq_khz"], vals["bw_hz"], vals["sf"], vals["cr"], vals["preamble"]):
         raise ValueError("radio settings out of range")
     if not (-9 <= vals["tx_power"] <= 29):
         raise ValueError("tx power out of range")
     changed = vals != _settings
     _settings.update(vals)
+    for key in supplied:
+        _user_set.add(key)
     if changed:
         _apply_hardware()
         _propagate()
@@ -120,8 +138,8 @@ def init(profile=None, boards_dir=DEFAULT_BOARDS_DIR, machine=None, radio=None):
     """Explicitly initialize the global radio (advanced).
 
     With no profile argument the single board profile in ``boards_dir`` is
-    auto-detected.  Device start() calls this automatically when hardware is
-    available.
+    auto-detected, falling back to the profile embedded in the firmware image.
+    Device start() calls this automatically when hardware is available.
     """
     global _profile, _board_id, board, _parts, _mod, _initialized
     if profile is None:
@@ -145,7 +163,25 @@ def init(profile=None, boards_dir=DEFAULT_BOARDS_DIR, machine=None, radio=None):
     _parts = parts
     _mod = radio_mod
     _initialized = True
+    defaults = {
+        "freq_khz": int(parts["config"]["freq_hz"] // 1000),
+        "bw_hz": parts["config"]["bw_hz"],
+        "sf": parts["config"]["sf"],
+        "cr": parts["config"]["cr"],
+        "preamble": parts["config"].get("preamble", 8),
+        "tx_power": parts["config"]["tx_power"],
+    }
+    for key, value in defaults.items():
+        if key not in _user_set:
+            _settings[key] = value
     _apply_hardware()
+    # Board-profile battery ADC configuration (if any).
+    try:
+        from . import battery
+
+        battery._configure_profile(profile, machine=machine)
+    except Exception:
+        pass
     return status()
 
 

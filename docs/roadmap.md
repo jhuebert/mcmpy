@@ -13,7 +13,9 @@
 - Deterministic `VirtualMesh` simulator on CPython.
 - MicroPython unix-port build script + smoke test; C and Python test suites.
 - Example apps: filter, bot, scheduler, MQTT/Home Assistant bridge skeleton.
-- Board profile schema + example profiles (Heltec V3, Waveshare RP2040-LoRa).
+- Board profile schema + example profiles (Heltec V3, Waveshare RP2040-LoRa);
+  profile embedding, FEM/LNA truth table, preamble and battery ADC calibration
+  added later.
 
 Explicitly **not** in v0.1: SX1262 hardware driver, crypto/signing, adverts,
 group-text encryption, companion transports, OTA, low-power modes, Radio2.
@@ -114,9 +116,10 @@ Remaining:
 - Shared ref-counted RX packet buffers across C kernels and node-local views
   (currently Python Packets are immutable and device-level RX Packet is
   shared; node events still decode raw bytes per node).
-- Optional async network/MQTT/NTP helper layer for connected images; freeze
-  selected `micropython-lib` modules (`umqtt.*`, `ntptime`, `ssl`,
-  `bundle-networking`) into the ESP32 image manifest.
+- Optional async network/MQTT/NTP helper layer for connected images (`mcmpy.net`,
+  `mcmpy.mqtt`) — **done**; connected image manifest freezes `bundle-networking`
+  (`umqtt.simple`/`umqtt.robust`, `ntptime`, `webrepl`, `requests`) — **done**;
+  on-hardware WiFi/TLS validation remains.
 - Base firmware A/B OTA; USB serial companion transport; trace push with
   per-hop SNRs; contact export/import/share; region-map transport-code filter.
 

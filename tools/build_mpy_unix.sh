@@ -15,6 +15,26 @@ if [ ! -d "$MPY_DIR/.git" ]; then
     (cd "$MPY_DIR" && git submodule update --init --depth 1)
 fi
 
+if [ -n "${MCMPY_BOARD_PROFILE:-}" ]; then
+    PROFILE_PATH="$MCMPY_BOARD_PROFILE"
+    case "$PROFILE_PATH" in
+        /*) ;;
+        *) PROFILE_PATH="$ROOT/$PROFILE_PATH" ;;
+    esac
+    BOARD_MODULE="$BUILD_DIR/_mcmpy_board.py"
+    python3 - "$PROFILE_PATH" "$BOARD_MODULE" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "r") as f:
+    profile = json.load(f)
+with open(sys.argv[2], "w") as f:
+    f.write("# Auto-generated from boards/%s.json; do not edit.\n" % profile["id"])
+    f.write("PROFILE = %r\n" % (profile,))
+PY
+    export MCMPY_BOARD_PROFILE_MODULE="$BOARD_MODULE"
+fi
+
 VARIANT="${MPY_VARIANT:-standard}"
 cd "$MPY_DIR/ports/unix"
 MCMPY_SDK_DIR="$ROOT/sdk" make -j"$(nproc)" \

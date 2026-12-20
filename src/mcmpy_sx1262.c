@@ -324,7 +324,7 @@ int mcmpy_sx1262_init(mcmpy_sx1262_t *dev, const mcmpy_radio_hal_t *hal, const m
     dev->hal = *hal;
     dev->cfg = *cfg;
     if (dev->cfg.bw_hz == 0 || dev->cfg.sf < 5 || dev->cfg.sf > 12 || dev->cfg.cr < 5 || dev->cfg.cr > 8 ||
-        dev->cfg.freq_hz == 0) {
+        dev->cfg.freq_hz == 0 || dev->cfg.preamble_len == 0) {
         return MCMPY_RADIO_ERR_ARG;
     }
     if (dev->hal.reset) {
@@ -380,6 +380,19 @@ int mcmpy_sx1262_set_modem(mcmpy_sx1262_t *dev, uint32_t bw_hz, uint8_t sf, uint
     int was_rx = dev->rx_active;
     int rc = set_modulation_params(dev);
     if (rc != MCMPY_RADIO_OK) return rc;
+    return was_rx ? mcmpy_sx1262_resume_rx(dev) : MCMPY_RADIO_OK;
+}
+
+int mcmpy_sx1262_set_preamble(mcmpy_sx1262_t *dev, uint16_t preamble_len) {
+    if (!dev || !dev->initialized || preamble_len == 0) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    int was_rx = dev->rx_active;
+    dev->cfg.preamble_len = preamble_len;
+    int rc = set_packet_params(dev, 0xFF);
+    if (rc != MCMPY_RADIO_OK) {
+        return rc;
+    }
     return was_rx ? mcmpy_sx1262_resume_rx(dev) : MCMPY_RADIO_OK;
 }
 

@@ -121,6 +121,7 @@ class BaseNode:
             lib_path=lib_path,
         )
         self.runtime.tx_power = rs["tx_power"]
+        self.runtime.preamble = rs["preamble"]
         if state:
             if self.runtime.restore(state):
                 self._seed = self._seed  # keep config seed if present
@@ -160,11 +161,13 @@ class BaseNode:
         rt.bw_hz = rs["bw_hz"]
         rt.sf = rs["sf"]
         rt.cr = rs["cr"]
+        rt.preamble = rs["preamble"]
         rt.tx_power = rs["tx_power"]
         try:
             rt.backend.set_radio_params(
                 rs["freq_khz"], rs["bw_hz"], rs["sf"], rs["cr"]
             )
+            rt.backend.set_preamble(rs["preamble"])
             rt.backend.set_tx_power(rs["tx_power"])
         except Exception:
             pass

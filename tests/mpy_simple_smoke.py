@@ -53,8 +53,9 @@ except ValueError:
     pass
 
 # Device services and utilities.
-mesh.radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20)
+mesh.radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20, preamble=8)
 assert mesh.radio.status()["sf"] == 8
+assert mesh.radio.status()["preamble"] == 8
 battery.set_voltage_mv(3456)
 assert battery.voltage_mv() == 3456
 clock.set_unix(1700000000)

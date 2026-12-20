@@ -58,6 +58,7 @@ struct mcmpy_kernel {
     uint32_t bw_hz;
     uint8_t sf;
     uint8_t cr;
+    uint16_t preamble_len;
 
     mcmpy_tx_fn tx_cb;
     void *tx_ctx;
@@ -133,6 +134,7 @@ mcmpy_kernel_t *mcmpy_kernel_init(void *mem, size_t size) {
     k->bw_hz = 62500;
     k->sf = 8;
     k->cr = 5;
+    k->preamble_len = 8;
     k->forwarding_enabled = 1;
     k->rx_event_mask = 0xFFFF;
     k->tx_events_enabled = 1;
@@ -273,6 +275,13 @@ void mcmpy_kernel_set_radio(mcmpy_kernel_t *k, uint32_t freq_khz, uint32_t bw_hz
     if (cr >= 5 && cr <= 8) {
         k->cr = cr;
     }
+}
+
+void mcmpy_kernel_set_preamble(mcmpy_kernel_t *k, uint16_t preamble_len) {
+    if (!kernel_valid(k) || preamble_len == 0) {
+        return;
+    }
+    k->preamble_len = preamble_len;
 }
 
 void mcmpy_kernel_set_tx_cb(mcmpy_kernel_t *k, mcmpy_tx_fn fn, void *ctx) {
@@ -656,7 +665,7 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
                 uint8_t out_raw[MCMPY_MAX_FRAME];
                 int out_len = mcmpy_packet_write(&pkt, out_raw, sizeof(out_raw));
                 if (out_len > 0) {
-                    uint32_t airtime = mcmpy_lora_airtime_ms(k->bw_hz, k->sf, k->cr, len);
+                    uint32_t airtime = mcmpy_lora_airtime_ms(k->bw_hz, k->sf, k->cr, k->preamble_len, len);
                     double snr_db = (double)snr_q4 / 4.0;
                     double score = (snr_db + 20.0) / 25.0;
                     if (score < 0.0) {
@@ -762,7 +771,7 @@ static void tick_outbound(mcmpy_kernel_t *k, uint32_t now_ms) {
         outbound_t o = k->outbound[best];
         k->outbound[best].used = 0;
 
-        uint32_t airtime = mcmpy_lora_airtime_ms(k->bw_hz, k->sf, k->cr, o.len);
+        uint32_t airtime = mcmpy_lora_airtime_ms(k->bw_hz, k->sf, k->cr, k->preamble_len, o.len);
         k->stats.tx_total++;
         k->stats.tx_bytes += o.len;
         k->stats.tx_airtime_ms += airtime;
@@ -1173,7 +1182,7 @@ void mcmpy_kernel_reset_stats(mcmpy_kernel_t *k) {
 
 /* State snapshot ----------------------------------------------------------- */
 
-#define MCMPY_SNAP_VERSION 2
+#define MCMPY_SNAP_VERSION 3
 #define MCMPY_SNAP_MAGIC "MCMP"
 
 typedef struct {
@@ -1282,6 +1291,7 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
             snap_put(c, k->pubkey, MCMPY_PUBKEY_SIZE) != 0 ||
             snap_put(c, k->name, MCMPY_NAME_SIZE) != 0 || snap_u32(c, k->freq_khz) != 0 ||
             snap_u32(c, k->bw_hz) != 0 || snap_u8(c, k->sf) != 0 || snap_u8(c, k->cr) != 0 ||
+            snap_u16(c, k->preamble_len) != 0 ||
             snap_u8(c, k->contact_count) != 0 || snap_u8(c, k->channel_count) != 0 ||
             snap_u8(c, k->kv_count) != 0) {
             return -1;
@@ -1320,17 +1330,18 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
     uint32_t freq = 0, bw = 0, last_seen = 0, last_advert = 0;
     int32_t lat = 0, lon = 0;
     uint8_t sf = 0, cr = 0, cc = 0, hc = 0, kc = 0;
+    uint16_t preamble = 0;
     if (snap_get(c, got_magic, 4) != 0 || memcmp(got_magic, magic, 4) != 0 ||
         snap_get_u8(c, &version) != 0 || version != MCMPY_SNAP_VERSION ||
         snap_get(c, seed, 32) != 0 || snap_get_u8(c, &has_priv) != 0 || has_priv > 1 ||
         snap_get(c, pubkey, MCMPY_PUBKEY_SIZE) != 0 || snap_get(c, name, MCMPY_NAME_SIZE) != 0 ||
         snap_get_u32(c, &freq) != 0 || snap_get_u32(c, &bw) != 0 || snap_get_u8(c, &sf) != 0 ||
-        snap_get_u8(c, &cr) != 0 || snap_get_u8(c, &cc) != 0 || snap_get_u8(c, &hc) != 0 ||
-        snap_get_u8(c, &kc) != 0) {
+        snap_get_u8(c, &cr) != 0 || snap_get_u16(c, &preamble) != 0 ||
+        snap_get_u8(c, &cc) != 0 || snap_get_u8(c, &hc) != 0 || snap_get_u8(c, &kc) != 0) {
         return -1;
     }
     if (hc > MCMPY_MAX_CHANNELS || kc > MCMPY_MAX_KV || bw == 0 || sf < 5 ||
-        sf > 12 || cr < 5 || cr > 8) {
+        sf > 12 || cr < 5 || cr > 8 || preamble == 0) {
         return -1;
     }
     if (has_priv) {
@@ -1381,6 +1392,7 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
         snap_get(c, dst->pubkey, MCMPY_PUBKEY_SIZE) != 0 || snap_get(c, dst->name, MCMPY_NAME_SIZE) != 0 ||
         snap_get_u32(c, &dst->freq_khz) != 0 || snap_get_u32(c, &dst->bw_hz) != 0 ||
         snap_get_u8(c, &dst->sf) != 0 || snap_get_u8(c, &dst->cr) != 0 ||
+        snap_get_u16(c, &dst->preamble_len) != 0 ||
         snap_get_u8(c, &dst->contact_count) != 0 || snap_get_u8(c, &dst->channel_count) != 0 ||
         snap_get_u8(c, &dst->kv_count) != 0) {
         return -1;

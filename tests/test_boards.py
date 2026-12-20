@@ -69,6 +69,7 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(cfg["sf"], 8)
         self.assertEqual(cfg["cr"], 5)
         self.assertEqual(cfg["tx_power"], 22)
+        self.assertEqual(cfg["preamble"], 8)
         self.assertEqual(cfg["tcxo_mv"], 1800)
         self.assertEqual(cfg["dio2_rf_switch"], 1)
         self.assertEqual(cfg["rx_boost"], 1)
@@ -98,8 +99,104 @@ class BoardTests(unittest.TestCase):
         bad(lambda p: p["defaults"].__setitem__("bw_khz", 123))
         bad(lambda p: p["defaults"].__setitem__("cr", 4))
         bad(lambda p: p["radio"].__setitem__("tcxo_voltage", 5.0))
+        bad(lambda p: p["radio"].__setitem__("tx_power_dbm", 40))
+        bad(lambda p: p["radio"].__setitem__("sync_word", 70000))
+        bad(lambda p: p["radio"].__setitem__("rx_boosted_gain", "yes"))
+        bad(lambda p: p["defaults"].__setitem__("preamble", 0))
+        bad(lambda p: p.__setitem__("fem", "bad"))
+        bad(lambda p: p.__setitem__("fem", {"rx": {"rxen": 2}}))
+        bad(lambda p: p.__setitem__("fem", {"settle_us": -1}))
+        bad(lambda p: p.__setitem__("battery", {"multiplier": 0}))
         with self.assertRaises(ValueError):
             find_profile("does_not_exist", BOARDS)
+
+    def test_fem_and_battery_profile_config(self):
+        from mcmpy import battery
+
+        profile = {
+            "id": "femtest",
+            "mcu": "esp32s3",
+            "image": "connected",
+            "radio": {
+                "chip": "sx1262",
+                "spi": {"bus": 2, "sck": 9, "mosi": 10, "miso": 11, "cs": 8},
+                "pins": {"busy": 13, "reset": None},
+                "tx_power_dbm": 22,
+                "sync_word": 0x3444,
+                "crc_on": False,
+                "invert_iq": True,
+                "rx_boosted_gain": False,
+                "rf_switch": "none",
+            },
+            "fem": {
+                "type": "pa_lna",
+                "pins": {"rxen": 17, "txen": 18, "lna_gain": 19},
+                "rx": {"rxen": 1, "txen": 0, "lna_gain": 1},
+                "tx": {"rxen": 0, "txen": 1, "lna_gain": 0},
+                "pa_max_dbm": 18,
+                "settle_us": 0,
+            },
+            "battery": {
+                "adc_pin": 1,
+                "multiplier": 2.0,
+                "offset_mv": 25,
+                "vref_mv": 3300,
+            },
+            "defaults": {
+                "freq_mhz": 915.0,
+                "bw_khz": 125,
+                "sf": 9,
+                "cr": 6,
+                "preamble": 16,
+            },
+        }
+        validate_profile(profile)
+        cfg = radio_config(profile)
+        self.assertEqual(cfg["preamble"], 16)
+        self.assertEqual(cfg["tx_power"], 18)
+        self.assertEqual(cfg["sync_word"], 0x3444)
+        self.assertEqual(cfg["crc_on"], 0)
+        self.assertEqual(cfg["invert_iq"], 1)
+        self.assertEqual(cfg["rx_boost"], 0)
+        self.assertEqual(cfg["dio2_rf_switch"], 0)
+
+        class FakeADC:
+            ATTN_11DB = object()
+
+            def __init__(self, pin):
+                self.pin = pin
+                self.atten_val = None
+
+            def atten(self, val):
+                self.atten_val = val
+
+            def read_u16(self):
+                return 32768  # ~1.65 V at the pin
+
+        class FakeMachine2(FakeMachine):
+            @staticmethod
+            def ADC(pin):
+                return FakeADC(pin)
+
+        fake_radio = FakeRadio()
+        res = init_radio(profile, machine=FakeMachine2, radio=fake_radio)
+        antenna = fake_radio.calls[0][3]["antenna"]
+        self.assertIsNotNone(antenna)
+        antenna(1)
+        self.assertEqual(res["fem_pins"]["rxen"].val, 0)
+        self.assertEqual(res["fem_pins"]["txen"].val, 1)
+        self.assertEqual(res["fem_pins"]["lna_gain"].val, 0)
+        antenna(0)
+        self.assertEqual(res["fem_pins"]["rxen"].val, 1)
+        self.assertEqual(res["fem_pins"]["txen"].val, 0)
+        self.assertEqual(res["fem_pins"]["lna_gain"].val, 1)
+
+        battery.set_voltage_mv(None)
+        battery.configure(None)
+        battery._configure_profile(profile, machine=FakeMachine2)
+        mv = battery.voltage_mv()
+        self.assertTrue(3300 <= mv <= 3330, mv)  # 1.65V * 2 + 25mV
+        battery.configure(None)
 
     def test_init_radio_with_fakes(self):
         profile = {
@@ -135,6 +232,7 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(kwargs["bw_hz"], 125000)
         self.assertEqual(kwargs["sf"], 9)
         self.assertEqual(kwargs["cr"], 6)
+        self.assertEqual(kwargs["preamble"], 8)
         self.assertEqual(kwargs["tx_power"], 20)
         self.assertEqual(kwargs["tcxo_mv"], 1800)
         self.assertEqual(kwargs["dio2_rf_switch"], 1)
@@ -155,6 +253,40 @@ class BoardTests(unittest.TestCase):
         res2 = init_radio(p2, machine=FakeMachine, radio=fake_radio2)
         self.assertIsNone(fake_radio2.calls[0][3]["antenna"])
         self.assertIsNone(res2["reset"])
+
+    def test_embedded_profile_fallback_and_override(self):
+        import json
+        import shutil
+        import tempfile
+        import types
+        from mcmpy import radio as radio_mod
+
+        profile = load_profile(os.path.join(BOARDS, "heltec_v3.json"))
+        tmp = tempfile.mkdtemp(prefix="mcmpy-boards-")
+        sys.modules["_mcmpy_board"] = types.SimpleNamespace(PROFILE=profile)
+        try:
+            self.assertEqual(radio_mod._boards.embedded_profile()["id"], "heltec_v3")
+            self.assertEqual(radio_mod._auto_profile(tmp)["id"], "heltec_v3")
+            self.assertEqual(find_profile("heltec_v3", tmp)["id"], "heltec_v3")
+
+            # A single /boards/*.json file still overrides the embedded profile.
+            override = json.loads(json.dumps(profile))
+            override["defaults"]["sf"] = 9
+            with open(os.path.join(tmp, "heltec_v3.json"), "w") as f:
+                json.dump(override, f)
+            self.assertEqual(radio_mod._auto_profile(tmp)["defaults"]["sf"], 9)
+            self.assertEqual(find_profile("heltec_v3", tmp)["defaults"]["sf"], 9)
+        finally:
+            sys.modules.pop("_mcmpy_board", None)
+            shutil.rmtree(tmp, ignore_errors=True)
+
+        # Without a /boards file or embedded module, the error still explains.
+        tmp2 = tempfile.mkdtemp(prefix="mcmpy-boards-")
+        try:
+            with self.assertRaises(ValueError):
+                radio_mod._auto_profile(tmp2)
+        finally:
+            shutil.rmtree(tmp2, ignore_errors=True)
 
 
 if __name__ == "__main__":

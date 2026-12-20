@@ -192,6 +192,7 @@ int mcmpy_kernel_shared_secret(mcmpy_kernel_t *k, const uint8_t peer_pub[MCMPY_P
 void mcmpy_kernel_set_name(mcmpy_kernel_t *k, const char *name);
 const char *mcmpy_kernel_get_name(mcmpy_kernel_t *k);
 void mcmpy_kernel_set_radio(mcmpy_kernel_t *k, uint32_t freq_khz, uint32_t bw_hz, uint8_t sf, uint8_t cr);
+void mcmpy_kernel_set_preamble(mcmpy_kernel_t *k, uint16_t preamble_len);
 void mcmpy_kernel_set_tx_cb(mcmpy_kernel_t *k, mcmpy_tx_fn fn, void *ctx);
 void mcmpy_kernel_set_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx);
 /* Forwarding-only gate: called after the RX gate; DROP skips relay but still
@@ -276,7 +277,7 @@ int mcmpy_packet_append_path_hash(mcmpy_packet_t *pkt, const uint8_t *hash, uint
 int mcmpy_packet_consume_path_hash(mcmpy_packet_t *pkt, const uint8_t *hash, uint8_t hash_size);
 
 /* LoRa airtime estimate (ms) for the configured modem parameters. */
-uint32_t mcmpy_lora_airtime_ms(uint32_t bw_hz, uint8_t sf, uint8_t cr, size_t payload_len);
+uint32_t mcmpy_lora_airtime_ms(uint32_t bw_hz, uint8_t sf, uint8_t cr, uint16_t preamble_len, size_t payload_len);
 
 #ifdef __cplusplus
 }

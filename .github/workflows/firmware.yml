@@ -1,0 +1,55 @@
+name: Firmware images
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  rp2040:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Arm toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi
+      - name: Build RP2040 kernel image
+        run: tools/build_image.sh waveshare_rp2040_lora
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcmpy-waveshare_rp2040_lora-kernel
+          path: dist/mcmpy-waveshare_rp2040_lora-kernel.uf2
+      - name: Attach to GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/mcmpy-waveshare_rp2040_lora-kernel.uf2
+
+  esp32:
+    runs-on: ubuntu-latest
+    container: espressif/idf:release-v5.4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Mark workspace safe for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Build ESP32-S3 connected image
+        run: |
+          . "$IDF_PATH/export.sh"
+          tools/build_image.sh heltec_v3 --image connected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcmpy-heltec_v3-connected
+          path: dist/mcmpy-heltec_v3-connected.bin
+      - name: Attach to GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/mcmpy-heltec_v3-connected.bin

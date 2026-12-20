@@ -83,6 +83,7 @@ int mcmpy_sx1262_init(mcmpy_sx1262_t *dev, const mcmpy_radio_hal_t *hal, const m
 /* Update frequency/modem/power and restart RX if the radio was receiving. */
 int mcmpy_sx1262_set_frequency(mcmpy_sx1262_t *dev, uint32_t freq_hz);
 int mcmpy_sx1262_set_modem(mcmpy_sx1262_t *dev, uint32_t bw_hz, uint8_t sf, uint8_t cr);
+int mcmpy_sx1262_set_preamble(mcmpy_sx1262_t *dev, uint16_t preamble_len);
 int mcmpy_sx1262_set_tx_power(mcmpy_sx1262_t *dev, int8_t dbm);
 
 /* timeout_ms == 0 means continuous RX (0xFFFFFF). */

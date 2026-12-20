@@ -22,7 +22,7 @@ battery/filter/bot/observer/HA/web examples):
 import mcmpy as mesh
 from mcmpy import radio
 
-radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20)
+radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20, preamble=8)
 cfg = mesh.RepeaterConfig("rpt")
 rpt = mesh.Repeater(cfg)
 if cfg.is_empty():

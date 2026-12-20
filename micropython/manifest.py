@@ -1,10 +1,57 @@
 # Freeze the mcmpy SDK (and asyncio) into the firmware.
 # Set MCMPY_SDK_DIR to the absolute path of this repo's sdk/ directory when
 # building MicroPython (the helper script does this for you).
+#
+# Optional environment:
+#   MCMPY_BOARD_PROFILE_MODULE  path to generated _mcmpy_board.py profile module
+#   MCMPY_IMAGE                 kernel | connected | full (default: full)
 import os
 
 SDK_DIR = os.getenv("MCMPY_SDK_DIR")
 if not SDK_DIR:
     raise Exception("MCMPY_SDK_DIR must point at the mcmpy sdk/ directory")
+IMAGE = os.getenv("MCMPY_IMAGE", "full")
+if not IMAGE:
+    IMAGE = "full"
+
 include("$(MPY_DIR)/extmod/asyncio")
-freeze(SDK_DIR, "mcmpy")
+
+# Optional advanced/development modules are omitted from small kernel images;
+# user apps can copy them to LittleFS if needed. Connected/full images freeze
+# the entire SDK.
+_KERNEL_OPTIONAL = frozenset(
+    (
+        "supervisor.py",
+        "bundle.py",
+        "distribution.py",
+        "companion.py",
+        "ble_companion.py",
+        "meshcore_companion.py",
+        "sim.py",
+    )
+)
+if IMAGE == "kernel":
+    _pkg_dir = os.path.join(SDK_DIR, "mcmpy")
+    _files = []
+    for _name in sorted(os.listdir(_pkg_dir)):
+        if _name.endswith(".py") and _name not in _KERNEL_OPTIONAL:
+            _files.append("mcmpy/" + _name)
+    freeze(SDK_DIR, _files)
+else:
+    freeze(SDK_DIR, "mcmpy")
+
+# Connected images get the standard micropython-lib networking modules frozen
+# (umqtt, ntptime, webrepl, requests/urequests, mip, ssl helpers).
+if IMAGE == "connected":
+    require("bundle-networking")
+    require("umqtt.simple")
+    require("umqtt.robust")
+
+# Hardware image builds freeze the selected board profile as _mcmpy_board so
+# the device does not need a /boards/*.json file copied to LittleFS.
+BOARD_PROFILE_MODULE = os.getenv("MCMPY_BOARD_PROFILE_MODULE")
+if BOARD_PROFILE_MODULE:
+    freeze(
+        os.path.dirname(BOARD_PROFILE_MODULE),
+        os.path.basename(BOARD_PROFILE_MODULE),
+    )

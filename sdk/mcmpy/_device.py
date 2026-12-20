@@ -153,10 +153,12 @@ class Device:
                 rt.bw_hz = st["bw_hz"]
                 rt.sf = st["sf"]
                 rt.cr = st["cr"]
+                rt.preamble = st["preamble"]
                 rt.tx_power = st["tx_power"]
                 rt.backend.set_radio_params(
                     st["freq_khz"], st["bw_hz"], st["sf"], st["cr"]
                 )
+                rt.backend.set_preamble(st["preamble"])
                 rt.backend.set_tx_power(st["tx_power"])
             except Exception:
                 pass

@@ -18,13 +18,15 @@ filters, handles and (for a repeater) forwards independently.
 ### Device services
 
 - **`radio`** — global singleton, never created by user code:
-  - `radio.settings(freq_khz=..., bw_hz=..., sf=..., cr=..., tx_power=...)`
-    (getter with no args; partial updates allowed and validated)
+  - `radio.settings(freq_khz=..., bw_hz=..., sf=..., cr=..., tx_power=..., preamble=...)`
+    (getter with no args; partial updates allowed and validated; `preamble`
+    defaults to 8 symbols and must match the rest of the mesh)
   - `radio.status()` -> dict with `board`, `initialized`, current values
   - `radio.board` -> board profile id string
   - `radio.init(profile=None, boards_dir="/boards", machine=None, radio=None)`
     advanced explicit hardware init; normal `mesh.run()` initializes from the
-    single `/boards/*.json` profile automatically.
+    single `/boards/*.json` profile, or the board profile embedded in the
+    firmware image (`_mcmpy_board`) when no `/boards/` profile is present.
   - `radio.set_rx_duty_cycle(rx_ms, sleep_ms)`, `radio.deinit()`
   - Settings are device-wide, not persisted in node configs; declare them in
     `/main.py` each boot. Changing them applies immediately to existing nodes.
@@ -34,7 +36,21 @@ filters, handles and (for a repeater) forwards independently.
   - `clock.iso()`, `clock.hms()`, `clock.dmy()` UTC formatters
   - `mesh.build_epoch()` / `mesh.BUILD_EPOCH` firmware build timestamp.
 - **`battery`** — `battery.voltage_mv()` (None if unsupported);
-  `set_voltage_mv()` / `set_voltage_provider(fn)` for integration/simulation.
+  `set_voltage_mv()` / `set_voltage_provider(fn)` for integration/simulation;
+  `battery.configure(pin, multiplier=2.0, offset_mv=0, vref_mv=3300,
+  machine=None)` for an ADC divider; board profiles can declare
+  `battery: {adc_pin, multiplier, offset_mv, vref_mv}` and `radio.init()`
+  configures it automatically.
+- **`net`** — optional async network helpers: `await net.connect_wifi(ssid,
+  password, hostname=None, timeout_ms=15000)`, `await net.sync_time(host=...,
+  port=123)` (SNTP -> shared clock), `net.hostname(name)`. Raises RuntimeError
+  for WiFi on ports without `network`.
+- **`mqtt`** — optional async MQTT 3.1.1 client (`mqtt.Client(url,
+  client_id=..., username=..., password=..., keepalive=60, ssl=None)`):
+  `await connect()`, `await subscribe(topic)`, `await next_message(timeout_ms)`
+  -> `Message(topic, payload)`, `publish(topic, payload, retain=False)` (QoS 0
+  queue; `await client.publish_async(...)` or `await client.drain()`),
+  `await disconnect()`. Avoids blocking the radio/companion loop.
 - **`util`** — generic non-MeshCore helpers:
   - `util.RateLimiter(seconds, max_keys=None)` -> `.allow(key=None)`, `.reset()`
   - `util.Hysteresis(low, high, samples=3)` -> `.update(value) -> changed`,
@@ -253,6 +269,12 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   allocated dynamically when nodes are created by `_mcmpy` (up to 8 per
   device). Converting remaining C pools to lazy heap tables is tracked on the
   roadmap.
+- Firmware images freeze the selected board profile as `_mcmpy_board`; a single
+  `/boards/*.json` file overrides it. `kernel` images freeze only the core SDK
+  (optional advanced modules `supervisor`, `bundle`, `distribution`,
+  `companion`, `ble_companion`, `meshcore_companion`, `sim` live in
+  `connected`/full builds or on LittleFS); `connected` images also freeze
+  `umqtt.simple`, `umqtt.robust`, `ntptime`, `webrepl` and `requests`.
 
 ## Advanced Runtime API (legacy/escape hatch)
 

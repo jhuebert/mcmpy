@@ -29,13 +29,18 @@ behave independently.
   and fixed core node configs (`RepeaterConfig`/`CompanionConfig`) own the
   node state schema. Autosave is on by default.
 - **Small core, user code owns policy.** The SDK ships generic utilities
-  (`mcmpy.util`: rate limiter, hysteresis, bounded queue, median, jitter), not
-  feature objects. Bots, filters, battery gates, mesh clock sync, MQTT
-  observers and Home Assistant bridges are ordinary app code.
+  (`mcmpy.util`: rate limiter, hysteresis, bounded queue, median, jitter) and
+  optional async network helpers (`mcmpy.net`, `mcmpy.mqtt`), not feature
+  objects. Bots, filters, battery gates, mesh clock sync, MQTT observers and
+  Home Assistant bridges are ordinary app code.
 
 ## Quick start (no hardware needed)
 
 Requirements: `gcc`, `make`, `python3`, `git`.
+
+New here? See [docs/quickstart.md](docs/quickstart.md) for the streamlined
+prebuilt-firmware -> flash/deploy -> `main.py` -> companion-client flow
+(`tools/deploy.sh`, `templates/`, `tools/companion_ping.py`).
 
 ```bash
 # C kernel + SDK tests (uses libmcmpy.so via ctypes)
@@ -50,6 +55,9 @@ python3 tools/sim_demo.py
 # Hardware image build (RP2040 kernel .uf2; ESP32 needs ESP-IDF)
 tools/build_image.sh --list
 tools/build_image.sh waveshare_rp2040_lora
+
+# Deploy a prebuilt/built image + main.py to a board
+tools/deploy.sh waveshare_rp2040_lora --main templates/main_repeater.py
 ```
 
 `tools/build_mpy_unix.sh` clones MicroPython into `build/micropython-src` on
@@ -60,8 +68,10 @@ first run, or set `MICROPYTHON_DIR` to reuse a checkout. Run everything with
 
 A freshly flashed image contains only MicroPython, the `_mcmpy` C module and
 the frozen `mcmpy` SDK — no `main.py` is shipped. The node boots to the serial
-REPL with the radio uninitialized; `/main.py` is the node's personality. Copy a
-board profile to `/boards/<id>.json` (single profile is auto-detected).
+REPL with the radio uninitialized; `/main.py` is the node's personality. Board
+profiles are frozen into each image at build time (`tools/build_image.sh
+<board>`), so no `/boards/<id>.json` file needs to be copied to the device; a
+single `/boards/*.json` file still overrides it for custom boards.
 
 The fundamental API is `Repeater` and `Companion`, both extending abstract
 `BaseNode`. Radio tuning is device-global:
@@ -70,7 +80,7 @@ The fundamental API is `Repeater` and `Companion`, both extending abstract
 import mcmpy as mesh
 from mcmpy import radio
 
-radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20)
+radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20, preamble=8)
 
 rConfig = mesh.RepeaterConfig("rpt_config")
 rpt = mesh.Repeater(rConfig)
@@ -187,10 +197,13 @@ available as an advanced option, but simple nodes do not need it.
 - MQTT command bridge and GPS/NTP time beacon
 
 MicroPython networking notes: WiFi/`network` is ESP32/port-specific
-(RP2040 Waveshare kernel image has no WiFi/BLE); MQTT (`umqtt.simple` /
-`umqtt.robust`) and NTP (`ntptime`) are micropython-lib modules that mcmpy
-builds must freeze into connected images; ESP32 has mDNS hostname responder/
-`.local` queries built in; web servers can use `asyncio.start_server`.
+(RP2040 Waveshare kernel image has no WiFi/BLE); connected images freeze the
+standard micropython-lib networking bundle (`umqtt.simple`/`umqtt.robust`,
+`ntptime`, `webrepl`, `requests`); the optional async helpers
+`mcmpy.net` (`connect_wifi`, `sync_time`, `hostname`) and `mcmpy.mqtt`
+(`Client` with async connect/subscribe/next_message and QoS 0 publish) are
+available for non-blocking bridges; ESP32 has mDNS hostname responder/`.local`
+queries built in; web servers can use `asyncio.start_server`.
 
 ## Advanced Runtime API
 

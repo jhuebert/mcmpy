@@ -194,19 +194,24 @@ class NodeApiTests(unittest.TestCase):
     def test_radio_is_global_settings(self):
         before = mesh.radio.settings()
         st = mesh.radio.settings(
-            freq_khz=915000, bw_hz=125000, sf=9, cr=6, tx_power=17
+            freq_khz=915000, bw_hz=125000, sf=9, cr=6, tx_power=17, preamble=12
         )
         self.assertEqual(st["freq_khz"], 915000)
+        self.assertEqual(st["preamble"], 12)
         self.assertEqual(mesh.radio.status()["tx_power"], 17)
         r = mesh.Repeater(mesh.RepeaterConfig("rglob", path=self.cfg_path("rglob")),
                           lib_path=LIB)
         self.assertEqual((r.runtime.freq_khz, r.runtime.sf), (915000, 9))
-        mesh.radio.settings(sf=10)
+        self.assertEqual(r.runtime.preamble, 12)
+        mesh.radio.settings(sf=10, preamble=16)
         self.assertEqual(r.runtime.sf, 10)
+        self.assertEqual(r.runtime.preamble, 16)
         with self.assertRaises(ValueError):
             mesh.radio.settings(sf=20)
+        with self.assertRaises(ValueError):
+            mesh.radio.settings(preamble=0)
         # restore defaults for other tests
-        mesh.radio.settings(**{k: before[k] for k in ("freq_khz", "bw_hz", "sf", "cr", "tx_power")})
+        mesh.radio.settings(**{k: before[k] for k in ("freq_khz", "bw_hz", "sf", "cr", "tx_power", "preamble")})
 
     def test_repeater_provisioning_autosave_and_reload(self):
         cfg = mesh.RepeaterConfig("hilltop", path=self.cfg_path("hilltop"))
@@ -496,6 +501,36 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(plain.route_char, "D")
         self.assertEqual(plain.src_hash, 0x11)
         self.assertIsNone(plain.channel_hash)
+
+    def test_battery_adc_configuration(self):
+        class FakePin:
+            def __init__(self, num):
+                self.num = num
+
+        class FakeADC:
+            ATTN_11DB = object()
+
+            def __init__(self, pin):
+                self.pin = pin
+                self.attened = False
+
+            def atten(self, val):
+                self.attened = True
+
+            def read_u16(self):
+                return 32768
+
+        class FakeMachine:
+            Pin = FakePin
+            ADC = FakeADC
+
+        battery.set_voltage_mv(None)
+        battery.configure(None)
+        battery.configure(1, multiplier=2.0, offset_mv=25, machine=FakeMachine)
+        mv = battery.voltage_mv()
+        self.assertTrue(3300 <= mv <= 3330, mv)
+        battery.configure(None)
+        self.assertIsNone(battery.voltage_mv())
 
     def test_clock_and_battery_services(self):
         clock.set_unix(1700000000)

@@ -146,10 +146,12 @@ static void test_path_ops(void) {
 }
 
 static void test_airtime(void) {
-    uint32_t t = mcmpy_lora_airtime_ms(62500, 8, 5, 50);
+    uint32_t t = mcmpy_lora_airtime_ms(62500, 8, 5, 8, 50);
     CHECK(t > 200 && t < 500);
-    CHECK(mcmpy_lora_airtime_ms(0, 8, 5, 50) == 0);
-    CHECK(mcmpy_lora_airtime_ms(250000, 7, 5, 50) < mcmpy_lora_airtime_ms(62500, 8, 5, 50));
+    CHECK(mcmpy_lora_airtime_ms(0, 8, 5, 8, 50) == 0);
+    CHECK(mcmpy_lora_airtime_ms(62500, 8, 5, 0, 50) == 0);
+    CHECK(mcmpy_lora_airtime_ms(250000, 7, 5, 8, 50) < mcmpy_lora_airtime_ms(62500, 8, 5, 8, 50));
+    CHECK(mcmpy_lora_airtime_ms(62500, 8, 5, 16, 50) > mcmpy_lora_airtime_ms(62500, 8, 5, 8, 50));
 }
 
 static void test_kernel_forwarding(void) {

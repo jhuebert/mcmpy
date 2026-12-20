@@ -255,9 +255,9 @@ def maintenance_gate(pkt):
 
 Observer behaviour is not a firmware module: it is an app using device-level
 `@mesh.on("rx"|"tx")`, immutable shared packets, `util.Queue`, and user-side
-schema/JWT encoding. `network`/`ntptime`/`umqtt` availability depends on the
-image manifest (ESP32 connected images normally include upstream networking
-modules; mcmpy builds must freeze the modules they want).
+schema/JWT encoding. Connected images include `mcmpy.net`/`mcmpy.mqtt` plus
+the frozen micropython-lib networking bundle (`umqtt.simple`/`umqtt.robust`,
+`ntptime`, `requests`, `webrepl`).
 
 ```python
 import json
@@ -314,8 +314,8 @@ public MeshCore analyzers or username/password for a private broker).
 ## 7. Home Assistant over MQTT
 
 Using the standard MicroPython `network`, `ntptime` and `umqtt.robust` modules
-(freeze them into an ESP32 connected image with `bundle-networking`/`umqtt.*`
-in the manifest; RP2040 kernel image has no WiFi):
+(frozen into mcmpy connected images; RP2040 kernel image has no WiFi). For a
+non-blocking asyncio version see section 12 (`mcmpy.net`/`mcmpy.mqtt`):
 
 ```python
 import asyncio
@@ -587,7 +587,7 @@ def relay_command(args):
 
 ```python
 import json
-from mcmpy import net, mqtt    # async network/MQTT helper surface (optional)
+from mcmpy import net, mqtt    # optional async network/MQTT helpers (frozen SDK)
 
 cfg = mesh.CompanionConfig("outbox-bridge")
 node = mesh.Companion(cfg, port=None, ble=False)
@@ -614,6 +614,11 @@ async def bridge():
             pass
 ```
 
+`client.publish(topic, payload, retain=False)` queues a QoS 0 PUBLISH without
+blocking the radio loop; use `await client.publish_async(...)` or
+`await client.drain()` to flush. Incoming QoS 1/2 messages are acknowledged
+automatically.
+
 ## 13. GPS/NTP time beacon feeding mesh clock sync
 
 ```python
@@ -636,19 +641,26 @@ def advertise_time():
     beacon.send_advert()           # signed advert timestamp from accurate clock
 ```
 
+## 14. Remote repeater commands over RF
+
+`templates/main_repeater_remote_admin.py` shows a password-gated direct
+message handler on a repeater: a client connected to another device's companion
+adds the repeater contact and sends `"<password> status"`. Built-in encrypted
+status/telemetry/path-discovery requests work without app code.
+
 ## MicroPython networking notes
 
-- **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). RP2040
-  Waveshare LoRa `kernel` images have no WiFi/BLE/TLS.
-- **MQTT**: not in MicroPython core; `umqtt.simple`/`umqtt.robust` are
-  pure-Python `micropython-lib` modules. Upstream ESP32 manifests freeze them,
-  but mcmpy's custom `FROZEN_MANIFEST` must explicitly add `umqtt.*`,
-  `ntptime`, `ssl`, etc. `umqtt` is synchronous/basic (TCP/TLS, no WebSocket);
-  use it carefully around the LoRa loop or add an async wrapper. The
-  `mcmpy.net`/`mcmpy.mqtt` calls in the MQTT bridge sketch are a proposed
-  optional async helper layer, not yet in the frozen SDK.
-- **NTP**: `ntptime` is a micropython-lib module, not core C; freeze it or
-  implement a small socket-based NTP sync helper.
+- **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use
+  `await net.connect_wifi(ssid, password, hostname=...)` or the raw
+  `network` module; RP2040 Waveshare LoRa `kernel` images have no WiFi/BLE/TLS
+  (networking helpers raise RuntimeError).
+- **MQTT**: `mcmpy.mqtt` is the optional async MQTT 3.1.1 client
+  (`Client`/`Message`, QoS 0 publish/subscribe, async `connect`, `subscribe`,
+  `next_message`, `publish_async`; no WebSocket support). Connected images
+  also freeze `umqtt.simple`/`umqtt.robust` (synchronous clients) and
+  `ntptime` from micropython-lib; kernel images omit network extras.
+- **NTP**: `mcmpy.net.sync_time()` performs SNTP over UDP and steps the shared
+  device clock; `ntptime` is also frozen into connected images.
 - **mDNS**: ESP32 MicroPython ports have the ESP-IDF mDNS responder/`.local`
   query support built in; `network.hostname("name")` before WLAN connect
   advertises `name.local`, and `socket.getaddrinfo("peer.local", ...)` performs

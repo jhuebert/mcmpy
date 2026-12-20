@@ -159,8 +159,8 @@ int mcmpy_packet_consume_path_hash(mcmpy_packet_t *pkt, const uint8_t *hash, uin
     return 1;
 }
 
-uint32_t mcmpy_lora_airtime_ms(uint32_t bw_hz, uint8_t sf, uint8_t cr, size_t payload_len) {
-    if (bw_hz == 0 || sf < 5 || sf > 12) {
+uint32_t mcmpy_lora_airtime_ms(uint32_t bw_hz, uint8_t sf, uint8_t cr, uint16_t preamble_len, size_t payload_len) {
+    if (bw_hz == 0 || sf < 5 || sf > 12 || preamble_len == 0) {
         return 0;
     }
     if (cr < 5 || cr > 8) {
@@ -174,6 +174,6 @@ uint32_t mcmpy_lora_airtime_ms(uint32_t bw_hz, uint8_t sf, uint8_t cr, size_t pa
     if (num > 0.0) {
         payload_syms = ceil(num / den) * (double)cr;
     }
-    double total_syms = 8.0 + 4.25 + 8.0 + payload_syms;
+    double total_syms = (double)preamble_len + 4.25 + 8.0 + payload_syms;
     return (uint32_t)(total_syms * tsym_ms + 0.5);
 }

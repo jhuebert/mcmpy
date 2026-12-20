@@ -45,26 +45,65 @@ simulated radio: RX -> dedup/forward -> delayed TX -> TX_DONE -> RX.
 > RF hardware. The MicroPython glue and image build tooling exist; on-air
 > validation on real ESP32-S3/RP2040 boards is still required.
 
-## Board wiring
+## Board wiring and hardware profiles
 
-Board profiles in `boards/` describe the pins the HAL glue needs:
+Board profiles in `boards/` describe the hardware definition; user RF settings
+belong in `radio.settings(...)`:
 
-- SPI: SCK, MOSI, MISO, CS
+- SPI: SCK, MOSI, MISO, CS (optional `bus`/`baudrate`)
 - control: BUSY, DIO1, RESET (optional)
-- RF switch: DIO2 as switch and/or RXEN/TXEN pins via the `antenna` callback
-- TCXO voltage/start time
-- defaults: frequency, bandwidth, SF, CR
+- RF switch: `rf_switch` (`"dio2"` or `"none"`) and/or RXEN/TXEN pins via the
+  `antenna` callback
+- radio hardware options: `tx_power_dbm` (-9..22), `tcxo_voltage`,
+  `tcxo_start_us`, `sync_word`, `crc_on`, `invert_iq`, `rx_boosted_gain`
+- defaults: `freq_mhz`, `bw_khz`, `sf`, `cr`, optional `preamble` (symbols,
+  default 8)
+- optional `fem` (front-end/LNA/PA) truth table and limits:
+
+  ```json
+  "fem": {
+    "type": "e22p",
+    "pins": {"rxen": 17, "txen": 18, "lna_gain": 19},
+    "rx": {"rxen": 1, "txen": 0, "lna_gain": 1},
+    "tx": {"rxen": 0, "txen": 1, "lna_gain": 0},
+    "pa_max_dbm": 22,
+    "settle_us": 100
+  }
+  ```
+
+  `fem.pins` names can be arbitrary control lines; `rxen`/`txen` fall back to
+  `radio.pins`. On every RX/TX switch the listed pins are driven to the truth
+  table values and the optional settling delay is applied before radio
+  activity. `fem.pa_max_dbm` caps the configured TX power. Boards with
+  register-level FEM/LNA sequences need a board-specific HAL as well.
+
+- optional `battery` ADC calibration:
+
+  ```json
+  "battery": {"adc_pin": 1, "multiplier": 2.0, "offset_mv": 0, "vref_mv": 3300}
+  ```
+
+  `radio.init()` configures `battery` to read
+  `adc.read_u16() / 65535 * vref_mv * multiplier + offset_mv` (mV). Apps can
+  still override with `battery.set_voltage_mv()` /
+  `battery.set_voltage_provider()`. `set_voltage_mv`/provider take precedence
+  over the board ADC if set.
+
+Profiles are validated strictly (`mcmpy.boards.validate_profile`); standalone
+boards can also override the embedded image profile by copying one
+`/boards/<id>.json` file to the device.
 
 ## MicroPython glue
 
 `_mcmpy` now bridges the SX1262 HAL to ordinary MicroPython objects:
 
-- `_mcmpy.radio_init(spi, cs, busy=None, reset=None, antenna=None, freq_hz=..., bw_hz=..., sf=..., cr=..., tx_power=..., tcxo_mv=..., ...)`
+- `_mcmpy.radio_init(spi, cs, busy=None, reset=None, antenna=None, freq_hz=..., bw_hz=..., sf=..., cr=..., preamble=8, tx_power=..., tcxo_mv=..., ...)`
   stores the SPI/Pin objects as GC roots, runs the SX1262 init sequence and
   starts continuous RX. `_mcmpy.tick(now_ms)` also services the radio loop, so
   `Runtime.step()`/`mesh.run()` drive RX/TX automatically.
 - `_mcmpy.radio_status()`, `radio_set_frequency()`, `radio_set_modem()`,
-  `radio_set_tx_power()`, `radio_sleep()`, `radio_standby()`, `radio_deinit()`.
+  `radio_set_preamble()`, `radio_set_tx_power()`, `radio_sleep()`,
+  `radio_standby()`, `radio_deinit()`.
 - On ports with `machine.SPI` (`MICROPY_PY_MACHINE_SPI` /
   `MICROPY_PY_MACHINE_SOFTSPI`), `_mcmpy` uses a **native C SPI fast path**:
   it calls the MicroPython SPI protocol `transfer()` directly with no Python
@@ -81,13 +120,23 @@ create or own it. Configure it outside node code:
 from mcmpy import radio
 
 radio.settings(freq_khz=915000, bw_hz=125000, sf=9, cr=6, tx_power=20)
+radio.settings(preamble=8)   # LoRa preamble symbols; default 8 (MeshCore)
 ```
 
-`mesh.run()` lazily initializes the SX1262 from the single board profile in
-`/boards/` (or `radio.init(profile=...)` explicitly when several profiles are
-present). Settings apply immediately to hardware and to all existing node
-runtimes. Underneath, `mcmpy.boards` validates board profiles, derives radio
-settings and builds the `machine.SPI`/`Pin` objects (`find_profile`,
+Preamble is validated (1..65535 symbols) and applied live via
+`mcmpy_sx1262_set_preamble()` (re-writes packet params and restarts the
+configured RX mode). The C kernel stores the preamble and includes it in LoRa
+airtime estimates used for forwarding delays and TX statistics. Changing
+preamble is a network-wide compatibility decision: all nodes on the mesh must
+use the same value.
+
+`mesh.run()` lazily initializes the SX1262 from a single board profile in
+`/boards/`, or from the profile embedded in the firmware image
+(`_mcmpy_board`) when `/boards/` is absent (`radio.init(profile=...)` remains
+available for explicit/multi-profile setups). Settings apply immediately to
+hardware and to all existing node runtimes. Underneath, `mcmpy.boards`
+validates board profiles, derives radio settings and builds the
+`machine.SPI`/`Pin` objects and antenna/FEM callback (`find_profile`,
 `init_radio`, `radio_config`).
 
 On the C side, each logical node owns a kernel handle while the radio loop
@@ -136,19 +185,27 @@ tools/build_image.sh heltec_v3 --image connected
 ```
 
 The script clones MicroPython into `build/micropython-src` if needed, builds
-with `_mcmpy`, the frozen SDK and `micropython/manifest.py`, and copies the
-artifact to `dist/`. The RP2040 kernel image builds locally (~515 KB flash,
-28 KB RAM, 1376 KB LittleFS); the ESP32-S3 board definition uses 8 MB flash,
-UART REPL and BLE but needs ESP-IDF to produce the image.
+with `_mcmpy`, the frozen SDK, the embedded `_mcmpy_board` profile and
+`micropython/manifest.py`, and copies the artifact to `dist/`. Kernel images
+freeze only the core SDK modules; connected images freeze the full SDK plus
+`bundle-networking`, `umqtt.simple`, `umqtt.robust` and `ntptime` from
+micropython-lib. `.github/workflows/firmware.yml` builds both images on `v*`
+tags/actions and attaches them to GitHub releases. The RP2040 kernel image
+builds locally with 1376 KB LittleFS; the ESP32-S3 board definition uses 8 MB
+flash, UART REPL and BLE but needs ESP-IDF to produce the image.
 
 ## Not yet wired
 
 - No autostart by design: images ship no `main.py`, so a flashed node boots
   to the REPL with the radio uninitialized. The user's `/main.py` chooses
-  the personality (repeater, companion, both, custom apps). Note the build
-  script does not copy board profiles or apps onto the device filesystem —
-  copy `boards/<id>.json` to `/boards/` (or pass a profile dict inline) and
-  any apps you import from `main.py`.
+  the personality (repeater, companion, both, custom apps).
+- Board profile embedding: `tools/build_image.sh <board>` freezes the selected
+  `boards/<id>.json` into the image as the `_mcmpy_board` module, so
+  `mesh.run()` auto-initializes the radio without any files copied to
+  `/boards/`. A single `/boards/*.json` file on the device still overrides the
+  embedded profile (custom boards/rev changes), or pass a profile id/dict to
+  `radio.init(...)`. Apps are not baked into firmware; copy only the files your
+  `main.py` imports.
 - On-air validation on real ESP32-S3/RP2040 boards (radio IRQ/TX/RX, TCP
   companion, BLE companion)
 - CAD/LBT and region/duty-cycle enforcement in the kernel

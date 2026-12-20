@@ -15,7 +15,7 @@ The older ``Runtime`` API and ``with rt:`` module-level decorators remain
 available as the advanced escape hatch.
 """
 
-from . import battery, clock, radio, util
+from . import battery, clock, mqtt, net, radio, util
 from . import telemetry
 from ._constants import (
     ACK,
@@ -131,6 +131,8 @@ __all__ = [
     "clock",
     "battery",
     "util",
+    "net",
+    "mqtt",
     "telemetry",
     "init_radio",
     "current_radio",
