@@ -30,6 +30,7 @@ typedef struct {
     uint8_t rx_len;
     uint8_t rx_ptr;
     uint8_t rssi_raw;
+    uint16_t rssi_inst_raw;
     int8_t snr_raw;
     uint32_t millis;
     int busy_force;
@@ -155,6 +156,12 @@ static void fake_spi(void *ctx, const uint8_t *tx, uint8_t *rx, size_t len) {
                 f->resp[2] = (uint8_t)f->snr_raw;
                 f->resp[3] = 0;
                 f->resp_len = 4;
+                break;
+            case 0x15:
+                f->resp[0] = f->status;
+                f->resp[1] = (uint8_t)(f->rssi_inst_raw >> 8);
+                f->resp[2] = (uint8_t)(f->rssi_inst_raw & 0xFF);
+                f->resp_len = 3;
                 break;
             case 0xC0:
                 f->resp[0] = f->status;
@@ -442,6 +449,9 @@ static void test_config_and_errors(void) {
     uint16_t err = 0;
     CHECK(mcmpy_sx1262_get_error(&dev, &err) == MCMPY_RADIO_OK && err == 0x0020);
     CHECK(mcmpy_sx1262_clear_error(&dev) == MCMPY_RADIO_OK);
+    f.rssi_inst_raw = 210; /* -105 dBm at -value/2 scale */
+    int16_t rssi_inst = 0;
+    CHECK(mcmpy_sx1262_get_rssi_inst(&dev, &rssi_inst) == MCMPY_RADIO_OK && rssi_inst == -105);
 
     f.log_count = 0;
     CHECK(mcmpy_sx1262_sleep(&dev, 1) == MCMPY_RADIO_OK);

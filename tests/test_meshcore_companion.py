@@ -228,6 +228,19 @@ class ProtocolUnitTests(unittest.TestCase):
             self.assertEqual(len(f), expected_len)
         self.assertEqual(self.cmd(CMD_GET_STATS, b"\x09")[0][0], RESP_CODE_ERR)
 
+        class FakeRadioMod:
+            @staticmethod
+            def radio_status():
+                return (1, 1, 0, 0, 0, 0, -105)
+
+        old_mod = mesh.radio._mod
+        mesh.radio._mod = FakeRadioMod
+        try:
+            f = self.cmd(CMD_GET_STATS, bytes((1,)))[0]
+            self.assertEqual(struct.unpack_from("<h", f, 2)[0], -105)
+        finally:
+            mesh.radio._mod = old_mod
+
         self.assertEqual(self.cmd(CMD_SYNC_NEXT_MESSAGE)[0], bytes((RESP_CODE_NO_MORE_MESSAGES,)))
         pub = b"\x11" * 32
         self.assertEqual(self.cmd(CMD_HAS_CONNECTION, pub)[0], bytes((RESP_CODE_ERR, ERR_CODE_NOT_FOUND)))

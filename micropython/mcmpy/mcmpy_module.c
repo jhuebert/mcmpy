@@ -1053,19 +1053,21 @@ static MP_DEFINE_CONST_FUN_OBJ_0(mpy_radio_deinit_obj, mpy_radio_deinit);
 
 static mp_obj_t mpy_radio_status(void) {
     if (!g_radio_ready || !g_radio_ops || !g_radio_ctx) {
-        mp_obj_t items[6] = {mp_obj_new_int(0), mp_obj_new_int(0), mp_obj_new_int(0),
-                             mp_obj_new_int_from_uint(0), mp_obj_new_int_from_uint(0), mp_obj_new_int(0)};
-        return mp_obj_new_tuple(6, items);
+        mp_obj_t items[7] = {mp_obj_new_int(0), mp_obj_new_int(0), mp_obj_new_int(0),
+                             mp_obj_new_int_from_uint(0), mp_obj_new_int_from_uint(0), mp_obj_new_int(0),
+                             mp_obj_new_int(0)};
+        return mp_obj_new_tuple(7, items);
     }
-    mp_obj_t items[6] = {
+    mp_obj_t items[7] = {
         mp_obj_new_int(1),
         mp_obj_new_int(g_radio_ops->rx_active(g_radio_ctx)),
         mp_obj_new_int(g_radio_ops->tx_busy(g_radio_ctx)),
         mp_obj_new_int_from_uint(g_radio_loop.rx_frames),
         mp_obj_new_int_from_uint(g_radio_loop.tx_dropped),
         mp_obj_new_int(g_radio_ops->last_irq(g_radio_ctx)),
+        mp_obj_new_int(mcmpy_radio_loop_noise_floor(&g_radio_loop)),
     };
-    return mp_obj_new_tuple(6, items);
+    return mp_obj_new_tuple(7, items);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_radio_status_obj, mpy_radio_status);
 

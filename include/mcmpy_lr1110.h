@@ -81,6 +81,7 @@ int mcmpy_lr1110_read_rx(mcmpy_lr1110_t *dev, uint8_t *buf, size_t cap, size_t *
                          int16_t *snr_q4, int16_t *rssi);
 int mcmpy_lr1110_sleep(mcmpy_lr1110_t *dev, int warm_start);
 int mcmpy_lr1110_standby(mcmpy_lr1110_t *dev);
+int mcmpy_lr1110_get_rssi_inst(mcmpy_lr1110_t *dev, int16_t *dbm);
 int mcmpy_lr1110_get_status(mcmpy_lr1110_t *dev, uint8_t *status);
 int mcmpy_lr1110_get_error(mcmpy_lr1110_t *dev, uint16_t *error);
 int mcmpy_lr1110_clear_error(mcmpy_lr1110_t *dev);

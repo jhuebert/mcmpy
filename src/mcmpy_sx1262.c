@@ -22,6 +22,7 @@
 #define SX1262_CMD_GET_IRQ_STATUS 0x12
 #define SX1262_CMD_GET_RX_BUFFER_STATUS 0x13
 #define SX1262_CMD_GET_PACKET_STATUS 0x14
+#define SX1262_CMD_GET_RSSI_INST 0x15
 #define SX1262_CMD_GET_STATUS 0xC0
 #define SX1262_CMD_GET_ERROR 0x17
 #define SX1262_CMD_CLR_ERRORS 0x07
@@ -634,6 +635,22 @@ int mcmpy_sx1262_get_error(mcmpy_sx1262_t *dev, uint16_t *error) {
     return rc;
 }
 
+int mcmpy_sx1262_get_rssi_inst(mcmpy_sx1262_t *dev, int16_t *dbm) {
+    if (!dev || !dbm || !dev->initialized) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    uint8_t hdr[1] = {SX1262_CMD_GET_RSSI_INST};
+    uint8_t res[3] = {0, 0, 0};
+    int rc = spi_cmd(dev, hdr, 1, res, 3);
+    if (rc == MCMPY_RADIO_OK) {
+        /* Datasheet scale: RSSI result is -value/2 dBm, like packet RSSI.
+         * res[0] is the status byte clocked on the first NOP. */
+        uint16_t value = (uint16_t)((res[1] << 8) | res[2]);
+        *dbm = (int16_t)(-(int)(value / 2));
+    }
+    return rc;
+}
+
 int mcmpy_sx1262_clear_error(mcmpy_sx1262_t *dev) {
     uint8_t args[2] = {0, 0};
     return cmd_write(dev, SX1262_CMD_CLR_ERRORS, args, 2);
@@ -693,6 +710,9 @@ static int sx_op_get_error(void *ctx, uint16_t *error) {
 static int sx_op_clear_error(void *ctx) {
     return mcmpy_sx1262_clear_error((mcmpy_sx1262_t *)ctx);
 }
+static int sx_op_get_rssi_inst(void *ctx, int16_t *dbm) {
+    return mcmpy_sx1262_get_rssi_inst((mcmpy_sx1262_t *)ctx, dbm);
+}
 
 const mcmpy_radio_ops_t mcmpy_sx1262_radio_ops = {
     .set_frequency = sx_op_set_frequency,
@@ -712,4 +732,5 @@ const mcmpy_radio_ops_t mcmpy_sx1262_radio_ops = {
     .get_status = sx_op_get_status,
     .get_error = sx_op_get_error,
     .clear_error = sx_op_clear_error,
+    .get_rssi_inst = sx_op_get_rssi_inst,
 };

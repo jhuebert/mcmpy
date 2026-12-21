@@ -58,6 +58,59 @@ int mcmpy_radio_loop_add_kernel(mcmpy_radio_loop_t *loop, mcmpy_kernel_t *kernel
     return 0;
 }
 
+/* Noise floor calibration constants mirror upstream MeshCore
+ * RadioLibWrapper: 64 accepted samples per batch, samples at or above
+ * floor+14 dBm are interference and skipped, publish the average
+ * clamped at -120 dBm, recalibrate every 60 s with a 5 s window. */
+#define NOISE_FLOOR_SAMPLES 64
+#define NOISE_FLOOR_MIN_SAMPLES 16
+#define NOISE_FLOOR_THRESHOLD_DB 14
+#define NOISE_FLOOR_MIN_DBM (-120)
+#define NOISE_FLOOR_INTERVAL_MS 60000u
+#define NOISE_FLOOR_WINDOW_MS 5000u
+
+static void radio_loop_sample_noise_floor(mcmpy_radio_loop_t *loop, uint32_t now_ms,
+                                          uint16_t irq) {
+    const mcmpy_radio_ops_t *ops = loop->ops;
+    if (!ops->get_rssi_inst || loop->tx_in_flight || loop->tx_count > 0 || irq != 0) {
+        return;
+    }
+    if (!ops->rx_active(loop->radio)) {
+        return;
+    }
+    if (loop->noise_floor_samples == 0 && (int32_t)(now_ms - loop->noise_floor_next_ms) < 0) {
+        return;
+    }
+    if (loop->noise_floor_samples == 0) {
+        loop->noise_floor_window_end_ms = now_ms + NOISE_FLOOR_WINDOW_MS;
+    }
+    int16_t rssi = 0;
+    if (ops->get_rssi_inst(loop->radio, &rssi) != MCMPY_RADIO_OK) {
+        return;
+    }
+    if (rssi < loop->noise_floor_dbm + NOISE_FLOOR_THRESHOLD_DB) {
+        loop->noise_floor_sum += rssi;
+        loop->noise_floor_samples++;
+    }
+    if (loop->noise_floor_samples >= NOISE_FLOOR_SAMPLES ||
+        (int32_t)(now_ms - loop->noise_floor_window_end_ms) >= 0) {
+        if (loop->noise_floor_samples >= NOISE_FLOOR_MIN_SAMPLES) {
+            int32_t avg = loop->noise_floor_sum / loop->noise_floor_samples;
+            if (avg < NOISE_FLOOR_MIN_DBM) {
+                avg = NOISE_FLOOR_MIN_DBM;
+            }
+            loop->noise_floor_dbm = (int16_t)avg;
+        }
+        loop->noise_floor_samples = 0;
+        loop->noise_floor_sum = 0;
+        loop->noise_floor_next_ms = now_ms + NOISE_FLOOR_INTERVAL_MS;
+    }
+}
+
+int16_t mcmpy_radio_loop_noise_floor(const mcmpy_radio_loop_t *loop) {
+    return loop ? loop->noise_floor_dbm : 0;
+}
+
 void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
     if (!radio_ready(loop)) {
         return;
@@ -86,6 +139,8 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
             }
         }
     }
+
+    radio_loop_sample_noise_floor(loop, now_ms, irq);
 
     if (!loop->tx_in_flight && loop->tx_count > 0) {
         uint8_t idx = loop->tx_head;

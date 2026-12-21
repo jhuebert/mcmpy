@@ -2029,7 +2029,8 @@ class Runtime:
             )
         if line.startswith("stats-radio"):
             st = self.stats()
-            return '{"noise_floor":0,"last_rssi":%d,"last_snr":%.2f,"tx_air_secs":%d,"rx_air_secs":0}' % (
+            return '{"noise_floor":%d,"last_rssi":%d,"last_snr":%.2f,"tx_air_secs":%d,"rx_air_secs":0}' % (
+                int(_radio.status().get("noise_floor_dbm", 0) or 0),
                 int(getattr(self.messaging, "last_rssi", 0) or 0),
                 float(getattr(self.messaging, "last_snr", 0.0) or 0.0),
                 (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,

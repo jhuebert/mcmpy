@@ -131,6 +131,15 @@ def status():
     out = _effective()
     out["board"] = _board_id
     out["initialized"] = _initialized
+    noise_floor = 0
+    if _mod is not None and hasattr(_mod, "radio_status"):
+        try:
+            st = _mod.radio_status()
+            if len(st) > 6:
+                noise_floor = int(st[6])
+        except Exception:
+            pass
+    out["noise_floor_dbm"] = noise_floor
     return out
 
 

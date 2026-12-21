@@ -19,6 +19,7 @@ typedef struct {
     uint8_t rx_len;
     uint8_t rx_ptr;
     uint8_t rssi_raw;
+    uint16_t rssi_inst_raw;
     int8_t snr_raw;
     uint8_t tx_buf[256];
     int tx_len;
@@ -100,6 +101,12 @@ static void xfer(void *ctx, const uint8_t *tx, uint8_t *rx, size_t len) {
                 f->resp[2] = (uint8_t)f->snr_raw;
                 f->resp[3] = 0;
                 f->resp_len = 4;
+                break;
+            case 0x15: /* GetRssiInst */
+                f->resp[0] = f->status;
+                f->resp[1] = (uint8_t)(f->rssi_inst_raw >> 8);
+                f->resp[2] = (uint8_t)(f->rssi_inst_raw & 0xFF);
+                f->resp_len = 3;
                 break;
             case 0xC0: /* GetStatus */
                 f->resp[0] = f->status;
@@ -320,6 +327,28 @@ int main(void) {
     fake_set_rx(&f, frame, (size_t)flen, -20, 80);
     mcmpy_radio_loop_poll(&loop, 6000);
     CHECK(f.set_rx_count == rx_before + 1);
+
+    /* Noise floor: 64 accepted idle-RSSI samples publish their average. */
+    loop.noise_floor_dbm = 0;
+    loop.noise_floor_sum = 0;
+    loop.noise_floor_samples = 0;
+    loop.noise_floor_next_ms = 0;
+    f.irq = 0;
+    f.rssi_inst_raw = 210; /* -105 dBm */
+    for (int i = 0; i < 70; i++) {
+        mcmpy_radio_loop_poll(&loop, 10000 + (uint32_t)i * 10);
+    }
+    CHECK(mcmpy_radio_loop_noise_floor(&loop) == -105);
+    /* Loud samples at/above floor+14 dBm are rejected as interference. */
+    loop.noise_floor_samples = 0;
+    loop.noise_floor_sum = 0;
+    loop.noise_floor_next_ms = 0;
+    f.rssi_inst_raw = 20; /* -10 dBm */
+    for (int i = 0; i < 10; i++) {
+        mcmpy_radio_loop_poll(&loop, 20000 + (uint32_t)i * 10);
+    }
+    CHECK(mcmpy_radio_loop_noise_floor(&loop) == -105);
+    CHECK(loop.noise_floor_samples == 0);
 
     mcmpy_kernel_set_tx_cb(k, NULL, NULL);
     mcmpy_kernel_destroy(k);

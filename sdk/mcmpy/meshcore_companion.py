@@ -1634,11 +1634,13 @@ class MeshCoreCompanionSession:
             return [frame]
         if stats_type == STATS_TYPE_RADIO:
             tx_air = (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF
+            noise = int(_radio.status().get("noise_floor_dbm", 0) or 0)
+            noise = max(-32768, min(32767, noise))
             frame = struct.pack(
                 "<BBhbbII",
                 RESP_CODE_STATS,
                 STATS_TYPE_RADIO,
-                0,
+                noise,
                 _clamp(int(self.last_rssi), -128, 127),
                 _clamp(int(self.last_snr * 4), -128, 127),
                 tx_air,

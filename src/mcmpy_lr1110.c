@@ -637,6 +637,17 @@ int mcmpy_lr1110_get_error(mcmpy_lr1110_t *dev, uint16_t *error) {
     return MCMPY_RADIO_OK;
 }
 
+int mcmpy_lr1110_get_rssi_inst(mcmpy_lr1110_t *dev, int16_t *dbm) {
+    if (!dev || !dbm || !dev->initialized) return MCMPY_RADIO_ERR_ARG;
+    if (lr1110_ready(dev) != 0) return MCMPY_RADIO_ERR_IO;
+    int8_t rssi = 0;
+    if (lr11xx_radio_get_rssi_inst(dev, &rssi) != LR11XX_STATUS_OK) {
+        return MCMPY_RADIO_ERR_IO;
+    }
+    *dbm = (int16_t)rssi;
+    return MCMPY_RADIO_OK;
+}
+
 int mcmpy_lr1110_clear_error(mcmpy_lr1110_t *dev) {
     if (!dev) return MCMPY_RADIO_ERR_ARG;
     return lr1110_ok(lr11xx_system_clear_errors(dev));
@@ -696,6 +707,9 @@ static int op_get_error(void *ctx, uint16_t *error) {
 static int op_clear_error(void *ctx) {
     return mcmpy_lr1110_clear_error((mcmpy_lr1110_t *)ctx);
 }
+static int op_get_rssi_inst(void *ctx, int16_t *dbm) {
+    return mcmpy_lr1110_get_rssi_inst((mcmpy_lr1110_t *)ctx, dbm);
+}
 
 const mcmpy_radio_ops_t mcmpy_lr1110_radio_ops = {
     .set_frequency = op_set_frequency,
@@ -715,4 +729,5 @@ const mcmpy_radio_ops_t mcmpy_lr1110_radio_ops = {
     .get_status = op_get_status,
     .get_error = op_get_error,
     .clear_error = op_clear_error,
+    .get_rssi_inst = op_get_rssi_inst,
 };

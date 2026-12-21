@@ -95,6 +95,8 @@ typedef struct {
     int (*get_status)(void *ctx, uint8_t *status);
     int (*get_error)(void *ctx, uint16_t *error);
     int (*clear_error)(void *ctx);
+    /* Instantaneous RSSI in dBm (whole dB), valid in RX. Optional. */
+    int (*get_rssi_inst)(void *ctx, int16_t *dbm);
 } mcmpy_radio_ops_t;
 
 extern const mcmpy_radio_ops_t mcmpy_sx1262_radio_ops;
@@ -128,6 +130,7 @@ int mcmpy_sx1262_read_rx(mcmpy_sx1262_t *dev, uint8_t *buf, size_t cap, size_t *
 
 int mcmpy_sx1262_sleep(mcmpy_sx1262_t *dev, int warm_start);
 int mcmpy_sx1262_standby(mcmpy_sx1262_t *dev);
+int mcmpy_sx1262_get_rssi_inst(mcmpy_sx1262_t *dev, int16_t *dbm);
 int mcmpy_sx1262_get_status(mcmpy_sx1262_t *dev, uint8_t *status);
 int mcmpy_sx1262_get_error(mcmpy_sx1262_t *dev, uint16_t *error);
 int mcmpy_sx1262_clear_error(mcmpy_sx1262_t *dev);
