@@ -497,6 +497,11 @@ Companions never advertise automatically — a client can request an advert
 Every RX frame fans out to all nodes; only the repeater forwards. The private
 ops channel hash is never relayed, while the ops companion decrypts and acts
 on it. The operator can connect to the ops companion on TCP port 5000.
+Traffic between the co-located nodes themselves (for example a companion
+client logging in to the repeater, or one companion DMing another) is
+looped back locally and direct packets to a co-located node are not
+transmitted on LoRa; flood packets still go on air and are also delivered
+to the co-located kernels.
 
 ```python
 rpt = mesh.Repeater("edge-rpt")

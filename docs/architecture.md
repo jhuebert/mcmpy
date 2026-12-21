@@ -63,6 +63,13 @@ handles on demand; PSKs are never returned to Python.
 6. The kernel emits an RX event (original frame + metadata) and, when a queued
    frame reaches its due time in `tick()`, calls the TX callback and emits a TX
    event.
+7. Co-located nodes cannot hear the shared radio's own transmissions, so the
+   radio loop also delivers each queued TX frame directly to the other
+   attached kernels like over-air RX. Frames positively addressed to a
+   co-located kernel (direct first-hop hash match, or zero-hop direct
+   datagram destination match) skip LoRa TX entirely; flood frames still
+   transmit and are copied locally. The Python device simulator mirrors
+   this when `simulate_air` is enabled.
 
 Outbound frames are marked in the dedup ring too, so an echo of our own packet
 is never forwarded back into the mesh.
@@ -99,7 +106,7 @@ Measured from the current build:
   are shared across device-level consumers and messages carry per-node
   decrypted views over the raw frame.
 - Connected image measurements with pinned MicroPython `v1.29.0`:
-  - `xiao_s3_wio`: app 1,973,504 B of 3 MiB (1,172,224 B free); DIRAM
+  - `xiao_s3_wio`: app 1,974,720 B of 3 MiB (1,171,008 B free); DIRAM
     148,635 B used / 193,125 B free of 341,760 B.
   - `heltec_v42`: app 1,948,032 B of 4 MiB (2,246,272 B free); DIRAM
     145,367 B used / 196,393 B free of 341,760 B.

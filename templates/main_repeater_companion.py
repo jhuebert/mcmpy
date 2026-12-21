@@ -9,10 +9,11 @@ WIFI_PASSWORD = ""
 AP_SSID = ""
 AP_PASSWORD = ""
 COMPANION_PORT = 5000     # None disables TCP
-BLE_ENABLED = False
+BLE_ENABLED = True
 COMPANION_ADMIN = False
 
 rpt = mesh.Repeater("repeater")
+# rpt.admin_password("change-me")             # default repeater login password is "password"
 # rpt.name("repeater")                        # defaults to the config name
 # rpt.set_position(45.5, -122.5)
 # rpt.add_region("#your-region")

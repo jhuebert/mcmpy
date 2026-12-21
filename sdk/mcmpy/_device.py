@@ -12,7 +12,14 @@ from . import radio as _radio
 from ._backend import ed25519_verify
 from ._constants import (
     PAYLOAD_ADVERT,
+    PAYLOAD_ANON_REQ,
+    PAYLOAD_PATH,
+    PAYLOAD_REQ,
+    PAYLOAD_RESPONSE,
+    PAYLOAD_TXT_MSG,
     RX_FLAG_DUPLICATE,
+    ROUTE_DIRECT,
+    ROUTE_TRANSPORT_DIRECT,
 )
 from ._model import Packet
 from .messaging import Messenger
@@ -268,6 +275,42 @@ class Device:
              self.default_snr_db, -80)
         )
 
+    def _is_local_direct(self, pkt, source):
+        """True when a direct packet is addressed to a co-located node.
+
+        Mirrors the C radio loop: direct first-hop hash match, or a
+        zero-hop direct datagram whose destination prefix byte matches a
+        co-located node's public key. Such frames are delivered locally
+        instead of being transmitted on LoRa.
+        """
+        if pkt is None or pkt.route not in (ROUTE_DIRECT, ROUTE_TRANSPORT_DIRECT):
+            return False
+        others = [n for n in self.nodes if n is not source]
+        if not others:
+            return False
+
+        def _pubkey(n):
+            try:
+                return bytes(n.runtime.pubkey)
+            except Exception:
+                return b""
+
+        if pkt.path_hash_count > 0:
+            hs = pkt.path_hash_size or 1
+            first = bytes(pkt.path[:hs])
+            return any(_pubkey(n)[:hs] == first for n in others)
+        if pkt.payload_type not in (
+            PAYLOAD_REQ,
+            PAYLOAD_RESPONSE,
+            PAYLOAD_TXT_MSG,
+            PAYLOAD_PATH,
+            PAYLOAD_ANON_REQ,
+        ):
+            return False
+        if not pkt.payload:
+            return False
+        return any(_pubkey(n)[:1] == bytes(pkt.payload[:1]) for n in others)
+
     def _on_node_tx(self, node, frame, airtime_ms):
         pkt = None
         try:
@@ -279,7 +322,12 @@ class Device:
         if pkt is not None:
             self._dispatch("tx", pkt)
         if self.simulate_air:
-            self._schedule_radio_tx(node, frame, airtime_ms)
+            if self._is_local_direct(pkt, node):
+                # Addressed to a co-located node: deliver locally (like
+                # the C radio loop on hardware) with no LoRa transmission.
+                self.inject_rx(frame, self.default_snr_db, -80, source=node)
+            else:
+                self._schedule_radio_tx(node, frame, airtime_ms)
         else:
             now = self.now_ms
             airtime = airtime_ms if airtime_ms and airtime_ms > 0 else 1

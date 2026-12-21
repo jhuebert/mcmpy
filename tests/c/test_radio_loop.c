@@ -350,6 +350,69 @@ int main(void) {
     CHECK(mcmpy_radio_loop_noise_floor(&loop) == -105);
     CHECK(loop.noise_floor_samples == 0);
 
+    /* Co-located loopback: a second kernel on the same loop cannot hear
+     * the shared radio transmit, so queued TX frames are delivered to it
+     * directly; frames addressed to it skip LoRa TX entirely. */
+    mcmpy_kernel_t *k2 = mcmpy_kernel_create();
+    uint8_t pub2[32];
+    memset(pub2, 0xBB, sizeof(pub2));
+    mcmpy_kernel_set_identity(k2, pub2, "radio-node2");
+    CHECK(mcmpy_radio_loop_add_kernel(&loop, k2) == 0);
+
+    /* Flood TX: copied to k2 locally and still transmitted on LoRa. */
+    f.tx_len = 0;
+    f.tx_count = 0;
+    f.set_tx_count = 0;
+    f.irq = 0;
+    CHECK(mcmpy_kernel_send_packet(k, 30000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload2, 3, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 30000);
+    mcmpy_radio_loop_poll(&loop, 30000);
+    CHECK(f.set_tx_count == 1 && f.tx_count == 1);
+    CHECK(mcmpy_kernel_pop_event(k2, &ev) == 1 && ev.type == MCMPY_EVENT_RX);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 30010);
+    f.irq = 0;
+    CHECK(loop.tx_in_flight == 0);
+
+    /* Zero-hop direct datagram to k2: local only, no LoRa TX. */
+    uint8_t dm[3] = {0xBB, 'h', 'i'};
+    f.tx_len = 0;
+    f.tx_count = 0;
+    f.set_tx_count = 0;
+    CHECK(mcmpy_kernel_send_packet(k, 31000, MCMPY_ROUTE_DIRECT, MCMPY_PAYLOAD_TXT_MSG, dm, 3, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 31000);
+    mcmpy_radio_loop_poll(&loop, 31000);
+    CHECK(f.set_tx_count == 0 && loop.tx_count == 0);
+    CHECK(mcmpy_kernel_pop_event(k2, &ev) == 1 && ev.type == MCMPY_EVENT_RX &&
+          ev.payload_type == MCMPY_PAYLOAD_TXT_MSG);
+
+    /* Direct with first hop k2: local only, no LoRa TX. */
+    uint8_t dm2[2] = {0xBB, 'x'};
+    uint8_t hop[1] = {0xBB};
+    f.set_tx_count = 0;
+    CHECK(mcmpy_kernel_send_packet(k, 32000, MCMPY_ROUTE_DIRECT, MCMPY_PAYLOAD_TXT_MSG, dm2, 2, hop, 1, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 32000);
+    mcmpy_radio_loop_poll(&loop, 32000);
+    CHECK(f.set_tx_count == 0 && loop.tx_count == 0);
+    CHECK(mcmpy_kernel_pop_event(k2, &ev) == 1 && ev.type == MCMPY_EVENT_RX);
+
+    /* Zero-hop direct to an external node: radio TX plus a local copy. */
+    uint8_t dm3[2] = {0xCC, 'y'};
+    f.tx_len = 0;
+    f.tx_count = 0;
+    f.set_tx_count = 0;
+    CHECK(mcmpy_kernel_send_packet(k, 33000, MCMPY_ROUTE_DIRECT, MCMPY_PAYLOAD_TXT_MSG, dm3, 2, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 33000);
+    mcmpy_radio_loop_poll(&loop, 33000);
+    CHECK(f.set_tx_count == 1 && f.tx_count == 1);
+    CHECK(mcmpy_kernel_pop_event(k2, &ev) == 1 && ev.type == MCMPY_EVENT_RX);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 33010);
+    f.irq = 0;
+
+    mcmpy_kernel_set_tx_cb(k2, NULL, NULL);
+    mcmpy_kernel_destroy(k2);
+
     mcmpy_kernel_set_tx_cb(k, NULL, NULL);
     mcmpy_kernel_destroy(k);
 

@@ -153,6 +153,86 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertEqual(len(replies), 1)
         self.assertGreaterEqual(len(replies[0]), 9)  # sender_ts + clock + features (+ padding)
 
+    def test_direct_companion_repeater_loopback_no_lora(self):
+        dev, rpt, cli, session, events = self._pair()
+        # Flood login still works (and still uses the air).
+        session.handle_payload(bytes((CMD_SEND_LOGIN,)) + rpt.pubkey + b"secret")
+        dev.run_for(1500, step_ms=20)
+        logins = [o for k, o in events if k == "response" and o.get("kind") == "login"]
+        self.assertEqual(len(logins), 1)
+
+        def direct_transmissions():
+            out = []
+            for _t, _src, frame, _a in dev.transmissions:
+                pkt = mesh.Packet(frame)
+                if pkt.route == mesh.DIRECT:
+                    out.append(pkt)
+            return out
+
+        # Direct CLI request to the co-located repeater: delivered locally,
+        # no direct packet is transmitted on LoRa (the flood reply may be).
+        dev.transmissions.clear()
+        events.clear()
+        cli.runtime.messaging.clear_inbox()
+        session.handle_payload(
+            bytes((CMD_SEND_TXT_MSG, 1, 0))
+            + struct.pack("<I", 4321)
+            + rpt.pubkey[:6]
+            + b"get name"
+        )
+        dev.run_for(2500, step_ms=20)
+        msg = cli.runtime.next_message()
+        self.assertIsNotNone(msg)
+        self.assertEqual(msg.text, "> rpt")
+        self.assertEqual(direct_transmissions(), [])
+
+        # Status request/response between the co-located nodes stays local.
+        dev.transmissions.clear()
+        events.clear()
+        session.handle_payload(bytes((CMD_SEND_STATUS_REQ,)) + rpt.pubkey)
+        dev.run_for(2000, step_ms=20)
+        statuses = [o for k, o in events if k == "response" and o.get("kind") == "status"]
+        self.assertEqual(len(statuses), 1)
+        self.assertEqual(direct_transmissions(), [])
+
+        # Trace ending at the co-located repeater reports back to the
+        # companion session.
+        events.clear()
+        session.handle_payload(
+            bytes((CMD_SEND_TRACE_PATH,))
+            + struct.pack("<IIB", 0x11223344, 0x55667788, 0)
+            + rpt.pubkey[:1]
+        )
+        dev.run_for(2000, step_ms=20)
+        traces = [o for k, o in events if k == "trace"]
+        self.assertEqual(len(traces), 1)
+
+    def test_direct_companion_dm_loopback_no_lora(self):
+        a = mesh.Companion("comp-a", port=None, ble=False, lib_path=LIB)
+        b = mesh.Companion("comp-b", port=None, ble=False, lib_path=LIB)
+        a.add_contact("b", b.pubkey, type=1, out_path=b"", out_path_len=0)
+        b.add_contact("a", a.pubkey, type=1, out_path=b"", out_path_len=0)
+        got = []
+
+        @b.dm()
+        def on_dm(msg):
+            got.append((msg.contact_name, msg.text))
+
+        dev = mesh.get_device()
+        dev.simulate_air = True
+        dev.start(0)
+        res = a.send_dm("b", "hello sibling", timestamp=1234)
+        dev.run_for(2500, step_ms=20)
+        self.assertTrue(res.success)
+        self.assertEqual(got, [("a", "hello sibling")])
+        # The DM itself is delivered locally; no TXT_MSG goes on LoRa.
+        txt_tx = [
+            mesh.Packet(frame)
+            for _t, _src, frame, _air in dev.transmissions
+            if mesh.Packet(frame).payload_type == mesh.TXT
+        ]
+        self.assertEqual(txt_tx, [])
+
     def test_repeater_default_password_and_repeat_persistence(self):
         r = mesh.Repeater("defaults", lib_path=LIB)
         r.name("defaults")
