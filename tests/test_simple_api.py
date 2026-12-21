@@ -846,6 +846,21 @@ class NodeApiTests(unittest.TestCase):
         self.assertGreaterEqual(clock.now_seconds(), 1700000000)
         clock.adjust(10)
         self.assertGreaterEqual(clock.now_seconds(), 1700000010)
+        # Uptime is monotonic: wall-clock steps (NTP) must not inflate it.
+        before = clock.uptime_seconds()
+        clock.set_unix(2000000000)
+        after = clock.uptime_seconds()
+        self.assertLess(abs(after - before), 5)
+        self.assertLess(after, 7 * 86400)
+        # Simulated device-loop time: uptime tracks the override deltas.
+        old_override = clock._now_ms_override
+        try:
+            clock._set_now_ms(10000)
+            first = clock.uptime_seconds()
+            clock._set_now_ms(16000)
+            self.assertEqual(clock.uptime_seconds() - first, 6)
+        finally:
+            clock._set_now_ms(old_override)
         self.assertIn("T", clock.iso())
         self.assertEqual(len(clock.hms().split(":")), 3)
         self.assertEqual(len(clock.dmy().split("/")), 3)

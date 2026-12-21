@@ -240,6 +240,53 @@ def _iface_status(iface, sta=False):
     return info
 
 
+def _scan_text(value):
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value).decode("utf-8", "replace")
+    return str(value or "")
+
+
+def scan_wifi():
+    """Scan for nearby WiFi networks (best effort, STA interface).
+
+    Returns a list of dicts sorted by signal strength with ``ssid``,
+    ``bssid``, ``channel``, ``rssi`` and ``authmode`` where the port
+    reports them. Raises RuntimeError on ports without WiFi or scan
+    support. The STA interface is activated for the scan and left on.
+    """
+    network = _import_network()
+    if not hasattr(network, "STA_IF"):
+        raise RuntimeError("this port has no WiFi station interface")
+    iface = _get_sta(network)
+    scan = getattr(iface, "scan", None)
+    if scan is None:
+        raise RuntimeError("WiFi scan is not available on this port")
+    if not iface.active():
+        iface.active(True)
+    out = []
+    for row in scan() or []:
+        try:
+            ssid = _scan_text(row[0]) if len(row) > 0 else ""
+            bssid_raw = bytes(row[1]) if len(row) > 1 else b""
+            channel = int(row[2]) if len(row) > 2 else None
+            rssi = int(row[3]) if len(row) > 3 else None
+            authmode = int(row[4]) if len(row) > 4 else None
+        except Exception:
+            continue
+        bssid = ":".join("%02x" % b for b in bssid_raw)
+        out.append(
+            {
+                "ssid": ssid,
+                "bssid": bssid,
+                "channel": channel,
+                "rssi": rssi,
+                "authmode": authmode,
+            }
+        )
+    out.sort(key=lambda r: (r["rssi"] is None, -(r["rssi"] or 0), r["ssid"]))
+    return out
+
+
 def wifi_status():
     """Return ``{'mode', 'sta', 'ap'}`` with active/IP state for both ifaces."""
     try:

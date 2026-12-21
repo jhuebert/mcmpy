@@ -38,12 +38,26 @@ def load_example(filename, module_name):
 class ExampleCompileTests(unittest.TestCase):
     def test_all_examples_compile(self):
         paths = sorted(glob.glob(os.path.join(ROOT, "examples", "*.py")))
-        self.assertGreaterEqual(len(paths), 3)
+        paths.append(os.path.join(ROOT, "examples", "webui", "main.py"))
+        self.assertGreaterEqual(len(paths), 4)
         for path in paths:
             with open(path, "r") as f:
                 source = f.read()
             compile(source, path, "exec")
             self.assertIn("mesh.run()", source)
+
+    def test_webui_directory_assets_exist_and_are_offline(self):
+        webui = os.path.join(ROOT, "examples", "webui")
+        for name in ("main.py", "index.html", "style.css", "app.js"):
+            self.assertTrue(os.path.exists(os.path.join(webui, name)), name)
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "examples", "webui.py")))
+        with open(os.path.join(webui, "index.html")) as f:
+            html = f.read()
+        self.assertIn('href="/style.css"', html)
+        self.assertIn('src="/app.js"', html)
+        lowered = html.lower()
+        for marker in ("cdn", "googleapis", "unpkg", "jsdelivr"):
+            self.assertNotIn(marker, lowered)
 
 
 class ExampleBehaviourTests(unittest.TestCase):

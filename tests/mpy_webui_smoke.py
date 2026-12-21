@@ -1,11 +1,11 @@
 # MicroPython unix-port smoke test for the WebUI example. Kept in its own
-# process: importing webui builds a repeater plus two companions, and the
+# process: importing main builds a repeater plus two companions, and the
 # MicroPython kernel pool (8 slots) is shared across this process.
 import os
 import sys
 
 sys.path.insert(0, "sdk")
-sys.path.insert(0, "examples")
+sys.path.insert(0, "examples/webui")
 
 import mcmpy as mesh
 
@@ -14,7 +14,14 @@ try:
 except ImportError:
     import ujson as json
 
-ROOT = "/tmp/mcmpy-mpy-webui"
+# Unique root per run: state mutated by this smoke must not leak into the next.
+try:
+    _suffix = bytes(os.urandom(4)).hex()
+except Exception:
+    import time
+
+    _suffix = "%d" % int(time.time())
+ROOT = "/tmp/mcmpy-mpy-webui-" + _suffix
 try:
     os.mkdir(ROOT)
 except OSError:
@@ -22,24 +29,42 @@ except OSError:
 
 _orig_run = mesh.run
 mesh.run = lambda *a, **k: None
-import webui
+import main as webui
 
 mesh.run = _orig_run
 mesh.reset()
 
-mgr = webui.make_webui(state_path=ROOT + "/webui/state.json")
+mgr = webui.make_webui(
+    state_path=ROOT + "/webui/state.json", asset_dir="examples/webui"
+)
 
 status, ctype, body = mgr.dispatch("GET", "/")
 assert status == 200 and ctype == "text/html" and b"mcmpy WebUI" in body
+assert b"/style.css" in body and b"/app.js" in body and b"Conversations" in body
+
+status, ctype, body = mgr.dispatch("GET", "/style.css")
+assert status == 200 and ctype == "text/css" and b".conv-layout" in body
+
+status, ctype, body = mgr.dispatch("GET", "/app.js")
+assert status == 200 and b"EventSource" in body and b"localStorage" in body
 
 status, ctype, body = mgr.dispatch("GET", "/api/state")
 assert status == 200
 doc = json.loads(body)
 assert doc["repeater"]["enabled"]
 assert doc["ble_id"] == "c1"
-assert len(doc["companions"]) == 2
+assert [n["id"] for n in doc["nodes"]] == ["repeater", "c1", "c2"]
 assert doc["companions"][0]["port"] == 5000 and doc["companions"][0]["ble"]
 assert doc["companions"][1]["port"] is None
+assert doc["nodes"][1]["channels"]
+
+status, ctype, body = mgr.dispatch("GET", "/api/messages?node=c1")
+assert status == 200 and json.loads(body)["messages"] == []
+
+status, ctype, body = mgr.dispatch(
+    "POST", "/api/nodes/c1/channels", json.dumps({"action": "add", "name": "#smoke"}).encode()
+)
+assert status == 200, body
 
 status, ctype, body = mgr.dispatch(
     "POST", "/api/companions", json.dumps({"name": "Smoke Bot", "port": 5001}).encode()
@@ -61,6 +86,9 @@ status, ctype, body = mgr.dispatch(
     "POST", "/api/radio", json.dumps({"sf": 9}).encode()
 )
 assert status == 200 and json.loads(body)["ok"]
+
+status, ctype, body = mgr.dispatch("POST", "/api/nodes/c1/command", json.dumps({"line": "help"}).encode())
+assert status == 200 and b"commands:" in body
 
 mesh.reset()
 print("MicroPython WebUI smoke test: OK")

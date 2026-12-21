@@ -169,6 +169,34 @@ class RepeaterServer:
         except Exception:
             pass
 
+    def acl_snapshot(self):
+        """Return persisted ACL clients as plain dicts (pubkey as bytes)."""
+        out = []
+        for pub, client in self.clients.items():
+            if not int(client.get("permissions", 0) or 0):
+                continue
+            out.append(
+                {
+                    "pubkey": bytes(pub),
+                    "permissions": int(client["permissions"]) & 0xFF,
+                    "shared_login": bool(client.get("shared_login", False)),
+                    "last_activity": int(client.get("last_activity", 0) or 0),
+                    "last_timestamp": int(client.get("last_timestamp", 0) or 0),
+                    "out_path_len": int(client.get("out_path_len", 0xFF)),
+                }
+            )
+        out.sort(key=lambda c: c["pubkey"])
+        return out
+
+    def remove_acl_client(self, pubkey):
+        """Remove one ACL client by exact pubkey and persist the ACL."""
+        pub = bytes(pubkey)
+        if pub not in self.clients:
+            return False
+        del self.clients[pub]
+        self._save_acl()
+        return True
+
     def _client_for(self, pubkey):
         client = self.clients.get(bytes(pubkey))
         if client is None:

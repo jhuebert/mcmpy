@@ -1070,6 +1070,15 @@ class Runtime:
     async def request(self, peer, request, timeout_ms=8000, delay_ms=0):
         return await self.messaging.request(peer, request, timeout_ms, delay_ms)
 
+    def send_trace(self, path, hash_size=1, tag=None, auth=0, delay_ms=0):
+        return self.messaging.send_trace(path, hash_size, tag, auth, delay_ms)
+
+    def send_path_discovery(self, peer, timeout_ms=8000, delay_ms=0):
+        return self.messaging.send_path_discovery(peer, timeout_ms, delay_ms)
+
+    async def path_discovery(self, peer, timeout_ms=8000):
+        return await self.messaging.path_discovery(peer, timeout_ms)
+
     def send_response(self, peer, tag, data=b"", **kwargs):
         return self.messaging.send_response(peer, tag, data, **kwargs)
 

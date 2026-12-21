@@ -798,6 +798,18 @@ class BaseNode:
     def send_login(self, peer, password, **kwargs):
         return self.runtime.send_login(peer, password, **kwargs)
 
+    def send_trace(self, path, hash_size=1, tag=None, auth=0, delay_ms=0):
+        """Send a direct TRACE through concatenated hop hash tokens."""
+        return self.runtime.send_trace(path, hash_size, tag, auth, delay_ms)
+
+    def send_path_discovery(self, peer, timeout_ms=8000, delay_ms=0):
+        """Send a flood path-discovery request to a contact."""
+        return self.runtime.send_path_discovery(peer, timeout_ms, delay_ms)
+
+    async def path_discovery(self, peer, timeout_ms=8000):
+        """Send a path-discovery request and await forward/return paths."""
+        return await self.runtime.path_discovery(peer, timeout_ms)
+
     def reply(self, pkt, payload, **kwargs):
         return self.runtime.reply(pkt, payload, **kwargs)
 
@@ -828,6 +840,94 @@ class BaseNode:
 
     def errors(self):
         return self.runtime.errors()
+
+    # -- inbox / neighbours --------------------------------------------------
+
+    def pending_messages(self):
+        """Number of messages queued for a companion client on this node."""
+        return self.runtime.pending_messages()
+
+    def next_message(self):
+        """Pop the oldest queued companion message (consumes the inbox)."""
+        return self.runtime.next_message()
+
+    def clear_inbox(self):
+        self.runtime.messaging.clear_inbox()
+
+    def inbox_limit(self, value=_UNSET):
+        """Get or set the companion inbox cap (``None`` = heap-limited).
+
+        Observing nodes (apps, the WebUI) do not drain the inbox, so long
+        running nodes should set a finite cap. When the cap is exceeded the
+        oldest channel message is dropped first, then the oldest message.
+        """
+        if value is _UNSET:
+            return self.runtime.messaging.max_inbox
+        if value is not None:
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("inbox limit must be None or an integer >= 0")
+        self.runtime.messaging.max_inbox = value
+        return self
+
+    def _resolve_pubkey_ref(self, ref, candidates):
+        """Resolve a Contact/name/hex-prefix/bytes ref against pubkey candidates."""
+        if isinstance(ref, Contact):
+            ref = ref.pubkey
+        if isinstance(ref, (bytes, bytearray, memoryview)):
+            prefix = bytes(ref)
+            matches = [p for p in candidates if bytes(p).startswith(prefix)]
+            return matches[0] if len(matches) == 1 else None
+        if isinstance(ref, str):
+            text = ref.strip()
+            contact = self.contact(text)
+            if contact is not None:
+                return bytes(contact.pubkey) if bytes(contact.pubkey) in candidates else None
+            hex_text = text.replace(":", "").replace(" ", "")
+            try:
+                if len(hex_text) >= 4 and len(hex_text) % 2 == 0:
+                    prefix = bytes.fromhex(hex_text)
+                    matches = [p for p in candidates if bytes(p).startswith(prefix)]
+                    if len(matches) == 1:
+                        return matches[0]
+            except Exception:
+                pass
+        return None
+
+    def neighbors(self):
+        """Return zero-hop repeater neighbours heard by this node.
+
+        Each entry is a dict with ``pubkey`` (bytes), ``name`` (known
+        contact name or empty), ``snr``, ``heard_timestamp`` and
+        ``advert_timestamp``.
+        """
+        out = []
+        for info in getattr(self.runtime, "neighbors", {}).values():
+            try:
+                pub = bytes(info["pubkey"])
+            except Exception:
+                continue
+            contact = self.runtime.contact_find(pub) if hasattr(self.runtime, "contact_find") else None
+            out.append(
+                {
+                    "pubkey": pub,
+                    "name": contact.name if contact is not None else "",
+                    "snr": int(info.get("snr_q4", 0)) / 4.0,
+                    "rssi": None,
+                    "heard_timestamp": int(info.get("heard_timestamp", 0) or 0),
+                    "advert_timestamp": int(info.get("advert_timestamp", 0) or 0),
+                }
+            )
+        out.sort(key=lambda n: (-n["heard_timestamp"], n["pubkey"]))
+        return out
+
+    def remove_neighbor(self, ref):
+        """Forget a neighbour by pubkey, Contact, name or hex prefix."""
+        table = getattr(self.runtime, "neighbors", {})
+        pub = self._resolve_pubkey_ref(ref, list(table.keys()))
+        if pub is None:
+            return False
+        del table[pub]
+        return True
 
     def now_ms(self):
         return self.runtime.now_ms
@@ -893,6 +993,23 @@ class Repeater(BaseNode):
 
         self.server = RepeaterServer(self)
         self.runtime._server = self.server
+
+    def acl_clients(self):
+        """Return persisted repeater ACL clients (see RepeaterServer)."""
+        return self.server.acl_snapshot()
+
+    def remove_acl_client(self, ref):
+        """Remove a repeater ACL client by pubkey, Contact, name or hex prefix."""
+        snapshot = self.server.acl_snapshot()
+        pub = self._resolve_pubkey_ref(ref, [c["pubkey"] for c in snapshot])
+        if pub is None:
+            return False
+        return self.server.remove_acl_client(pub)
+
+    def discover_neighbors(self):
+        """Send a node-discovery request for nearby repeaters."""
+        self.server.send_discover_request()
+        return self
 
     def _load_interval(self, key, default):
         raw = self.runtime.kv_get(key)

@@ -739,34 +739,60 @@ behind TLS/ACL controls. For a MeshCore-style RF remote CLI, combine
 
 ## 18. OpenHop-style WebUI (repeater + companions over HTTP)
 
-`examples/webui.py` is a self-contained web UI app for connected boards
-(ESP32-S3 with WiFi, such as the XIAO S3 WIO). It serves a styled
-single-page UI plus a small JSON API on port 8080 (`WEBUI_PORT` at the top
-of the file) and boots one repeater (optional) plus a list of companions
-sharing the one radio:
+`examples/webui/` is the premier WebUI example: a full device app for
+connected boards (ESP32-S3 with WiFi, such as the XIAO S3 WIO) split into
+`main.py` (state, JSON API, HTTP and Server-Sent Events server),
+`index.html`, `style.css` and `app.js` (deployed to `/webui/`). It needs
+no internet, CDN or external asset: every byte is served from the device
+flash. It boots one repeater (optional) plus a list of companions sharing
+the one radio, and is a deliberate stress test of the framework:
 
-- **Overview**: device board/version, storage, battery, uptime, WiFi IP,
-  repeater/radio/companion summary cards, one-click repeater advert and
-  reboot.
-- **Repeater**: name, position, owner info, guest/read-only passwords,
-  allow-read-only, repeat, advert location policy, zero-hop and flood
-  advert intervals, path hash mode, multi-ACK, new admin password, and the
-  enabled switch. Field changes apply to the running node immediately.
-- **Radio**: frequency (MHz), bandwidth, SF, CR, TX power, preamble
-  (0 = auto). Saved through `radio.config()` and applied to hardware
-  immediately.
-- **Companions**: table of companions (name, pubkey, TCP/headless endpoint,
-  BLE badge, admin, advert/remove actions), an add-companion form
-  (name, TCP port with 0 = headless, admin), and a **BLE picker**: choose
-  exactly one companion (or none) to expose over BLE; its BLE name is
-  `MeshCore-<name>`.
-- **Network**: WiFi STA SSID/password and an optional WebUI password
-  (HTTP Basic, user name ignored). With no WebUI password set, anyone on
-  the LAN can change settings, so set one on untrusted networks.
+- **Overview**: board, storage, heap, battery, clock, WiFi, setup
+  checklist, traffic history sparkline, RF health (noise floor, CAD busy),
+  one-click advert, NTP sync and reboot.
+- **Repeater**: name, position (with browser geolocation fill), owner info,
+  guest/read-only passwords, allow-read-only, repeat, advert location
+  policy, zero-hop and flood advert intervals, path hash mode, multi-ACK,
+  new admin password, enabled switch, zero-hop/flood advert now, and
+  neighbour discovery. Field changes apply immediately.
+- **Radio**: MeshCore presets, frequency, bandwidth, SF, CR, TX power,
+  preamble (0 = auto) and RX duty cycle, saved through `radio.config()`
+  and applied to hardware immediately, plus noise-floor/CAD diagnostics.
+- **Mesh**: per-node channels (hashtag derivation and private PSKs),
+  regions/flood scopes, contacts with learned routes, zero-hop neighbours
+  (`node.neighbors()`) and repeater ACL clients (`node.acl_clients()`),
+  all applied live.
+- **Conversations**: browser chat per node (channels and DMs) with unread
+  badges, search, byte-aware composer limits, mentions, hop/path/SNR
+  metadata, and ACK tracking for outgoing DMs. The WebUI registers
+  `on("message")` observers only: it never drains companion inboxes, so
+  messages remain queued for an eventual TCP/BLE client, and headless
+  companions are still visible in the browser. Recent history is mirrored
+  in browser `localStorage` (scoped per device pubkey), so chat survives
+  page reloads and device reboots without storing messages on the device.
+- **Monitor**: live packet ring (RX/TX, type, route, hops, SNR/RSSI, path,
+  payload and raw hex inspector), session type/route/signal statistics,
+  recent adverts and a combined activity/error list.
+- **Diagnostics**: offline SVG topology graph from contact locations,
+  neighbours and learned paths (no map tiles), flood path discovery
+  (`node.send_path_discovery()`) with forward/return paths, and direct
+  traces (`node.send_trace()`) with per-hop SNR.
+- **Companions**: table (name, pubkey, TCP/headless endpoint, BLE badge,
+  role, queued inbox count), add-companion form (name, TCP port with
+  0 = headless, admin/read-only/allow-secrets, advert type), advert and
+  live BLE PIN actions, and a **BLE picker**: choose exactly one companion
+  (or none) to expose over BLE; its BLE name is `MeshCore-<name>`.
+- **Terminal**: per-node CLI (`node.run_command`) with quick commands.
+- **Network**: WiFi STA SSID/password, best-effort WiFi scan
+  (`net.scan_wifi()`), NTP clock sync, topology backup export/import
+  (secrets redacted by default), an optional WebUI password (HTTP Basic,
+  user name ignored), and reboot. With no WebUI password set, anyone on
+  the LAN can change settings, so set one on untrusted networks. Live
+  updates use SSE (`GET /api/events`) with automatic polling fallback.
 
 Desired topology is persisted in `/config/webui/state.json` (repeater
-enabled, companion list with config names/ports/admin flags, `ble_id`,
-WiFi credentials, WebUI password) and nodes are built from it on every
+enabled, companion list with config names/ports/roles, `ble_id`, WiFi
+credentials, WebUI password, RX duty cycle, setup flag) and nodes are built from it on every
 boot. The C kernel owns a fixed pool of node slots and cannot free them
 live, so adding/removing companions, changing a companion port, picking
 a different BLE companion, toggling the repeater, and changing WiFi are
@@ -782,17 +808,25 @@ join fails, it starts a fallback setup AP (`mcmpy-webui` /
 `mcmpy-webui`) so the UI stays reachable at `http://192.168.4.1:8080/`:
 
 ```bash
-tools/deploy.sh xiao_s3_wio --main examples/webui.py --port /dev/ttyACM0
+tools/deploy.sh xiao_s3_wio --main examples/webui/main.py \
+  --file examples/webui/index.html:webui/index.html \
+  --file examples/webui/style.css:webui/style.css \
+  --file examples/webui/app.js:webui/app.js --port /dev/ttyACM0
 # then open http://<device-IP>:8080/  (or http://mcmpy-webui.local:8080/
 # on mDNS-capable networks; port 80 works too if you change WEBUI_PORT)
 ```
 
-The JSON API (`GET /`, `GET /api/state`, `POST /api/repeater`,
-`POST /api/radio`, `POST /api/companions`,
-`POST /api/companions/<id>[/delete]`, `POST /api/ble`, `POST /api/wifi`,
-`POST /api/security`, `POST /api/advert`, `POST /api/reboot`) is pure
-request dispatch on `WebUIManager`, covered by `tests/test_webui.py` and
-`tests/mpy_webui_smoke.py`.
+The JSON API (static `/`, `/style.css`, `/app.js`; `GET /api/state`,
+`/api/messages`, `/api/packets`, `/api/events` SSE, `/api/backup`;
+`POST /api/repeater`, `/api/radio`, `/api/radio-duty`, `/api/companions`,
+`/api/companions/<id>[/delete]`, `/api/ble`, `/api/wifi`, `/api/wifi/scan`,
+`/api/security`, `/api/setup`, `/api/clock/sync`, `/api/advert`,
+`/api/messages/send`, `/api/backup/import`, `/api/reboot`, and per-node
+`/api/nodes/<id>/channels|regions|contacts|command|advert|discover|ble-pin|path-discovery|trace`
+plus `neighbors/remove` and `acl/remove`) is pure request dispatch on
+`WebUIManager`, covered by `tests/test_webui.py` and
+`tests/mpy_webui_smoke.py`. Packet and message history on the device is
+bounded RAM only; the browser mirror is the durable copy, per browser.
 
 ## MicroPython networking notes
 

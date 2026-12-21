@@ -54,6 +54,43 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
             else:
                 sys.modules["network"] = old
 
+    def test_wifi_scan_with_fake_network(self):
+        class FakeWLAN:
+            def __init__(self, iface):
+                self.iface = iface
+                self._active = False
+
+            def active(self, value=None):
+                if value is None:
+                    return self._active
+                self._active = value
+                return True
+
+            def scan(self):
+                return [
+                    (b"weak-net", b"\xaa\xbb\xcc\xdd\xee\xff", 6, -80, 3),
+                    ("strong-net", b"\x11\x22\x33\x44\x55\x66", 1, -35, 4),
+                ]
+
+        fake = types.SimpleNamespace()
+        fake.STA_IF = 0
+        fake.WLAN = FakeWLAN
+        old = sys.modules.get("network")
+        old_iface = net._sta_iface
+        sys.modules["network"] = fake
+        net._sta_iface = None
+        try:
+            found = net.scan_wifi()
+            self.assertEqual([n["ssid"] for n in found], ["strong-net", "weak-net"])
+            self.assertEqual(found[0]["bssid"], "11:22:33:44:55:66")
+            self.assertEqual(found[1]["rssi"], -80)
+        finally:
+            net._sta_iface = old_iface
+            if old is None:
+                sys.modules.pop("network", None)
+            else:
+                sys.modules["network"] = old
+
     async def test_wifi_sta_ap_individually_and_simultaneously(self):
         class FakeWLAN:
             def __init__(self, iface):

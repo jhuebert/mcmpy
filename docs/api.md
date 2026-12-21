@@ -63,7 +63,9 @@ filters, handles and (for a repeater) forwards independently.
     handler needed; empty/None SSIDs disable that mode). `await
     net.apply_configured()` applies it immediately; `net.wifi_status()` returns
     `{'mode': 'off'|'sta'|'ap'|'sta+ap', 'sta': ..., 'ap': ...}`;
-    `net.stop_wifi()` stops both.
+    `net.stop_wifi()` stops both. `net.scan_wifi()` returns nearby networks
+  as `{ssid, bssid, channel, rssi, authmode}` dicts sorted by signal (best
+  effort; raises RuntimeError where the port has no STA scan support).
   - `await net.sync_time(host=..., port=123)` (SNTP -> shared clock);
     `net.hostname(name)`. Raises RuntimeError for WiFi on ports without
     `network`. NTP sync starts automatically in the background when STA
@@ -213,11 +215,31 @@ Common methods on `BaseNode`:
 - Contacts: `add_contact(name, pubkey, type=1, flags=0, **meta)` where
   `pubkey` is 32 bytes (the old `(pubkey, name)` order is gone);
   `remove_contact(ref)` accepts Contact/name/pubkey prefix; `contact(ref)`,
-  `contact_find(prefix)`, `contacts()`.
+  `contact_find(prefix)`, `contacts()`. `Contact` handles carry
+  `out_path`/`out_path_len` (encoded hash width and hop count) for the
+  learned direct route.
+- Neighbours and repeater ACL: `neighbors()` returns zero-hop repeater
+  neighbours heard by the node as `{pubkey, name, snr, heard_timestamp,
+  advert_timestamp}` dicts; `remove_neighbor(ref)` forgets one by
+  Contact/name/hex prefix. On a `Repeater`, `acl_clients()` returns
+  persisted ACL clients as `{pubkey, permissions, shared_login,
+  last_activity, last_timestamp, out_path_len}` dicts,
+  `remove_acl_client(ref)` removes and persists one, and
+  `discover_neighbors()` sends a node-discovery request.
+- Companion inbox: `pending_messages()`, `next_message()` (consumes),
+  `clear_inbox()`, and `inbox_limit()` get/set the companion inbox cap
+  (`None` = heap-limited, the default). Observing a node through
+  `on("message")` never drains the inbox; a finite cap is recommended for
+  long-running observer apps (oldest channel message drops first).
 - Messaging: `send_channel_message`, `send_message(..., txt_type=...,
   signed_prefix=None)`, `send_dm(contact, text, **kwargs)` (alias for a
   contact DM to a specific Contact/name/pubkey), `send_channel_data`,
   `send_advert`, `send_request`, `await request`, `send_response`,
+  `send_trace(path, hash_size=1)` (direct TRACE through concatenated hop
+  hash tokens; the return path arrives as a `trace` event),
+  `send_path_discovery(peer)` / `await path_discovery(peer)` (flood probe;
+  the awaited form returns peer, tag, data, return `in_path` with its
+  encoded length, and the contact's learned forward `out_path`),
   `send_login(peer, password, sync_since=None)` (defaults to the contact's
   stored room sync timestamp), `reply`, `send_raw`, `send`.
   `send_message`/`send_dm` return a `SendResult` with the expected `ack` and
@@ -369,7 +391,8 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   shared/exported contacts survive reboot; Repeater ACL state uses
   `<config-dir>/acl.json`.
 - Ephemeral/RAM-only, never written to flash: RX/TX packets, message inbox
-  (no fixed count cap by default; optional `Messenger(max_inbox=N)`),
+  (no fixed count cap by default; set one with `node.inbox_limit(N)` or
+  `Messenger(max_inbox=N)`),
   pending ACK/request futures, dedup/seen caches, companion session/outbox
   state, stats/errors/timers/rate-limit state.
 - Packet buffers are shared at device level; `Packet` objects are immutable.

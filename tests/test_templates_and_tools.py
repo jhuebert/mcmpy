@@ -46,6 +46,19 @@ class ToolTests(unittest.TestCase):
         self.assertIn("mpremote connect /dev/ttyUSB0 cp main.py :main.py", res.stdout)
         self.assertIn("mpremote connect /dev/ttyUSB0 reset", res.stdout)
         res = subprocess.run(
+            [
+                script, "xiao_s3_wio", "--main", "examples/webui/main.py",
+                "--file", "examples/webui/index.html:webui/index.html",
+                "--file", "examples/webui/app.js:webui/app.js",
+                "--port", "/dev/ttyACM0", "--no-flash", "--dry-run",
+            ],
+            capture_output=True, text=True, cwd=ROOT,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("os.mkdir", res.stdout)
+        self.assertIn("cp examples/webui/index.html :webui/index.html", res.stdout)
+        self.assertIn("cp examples/webui/app.js :webui/app.js", res.stdout)
+        res = subprocess.run(
             [script, "xiao_s3_wio", "--firmware", "fw.bin", "--port", "/dev/ttyACM0",
              "--dry-run"],
             capture_output=True, text=True, cwd=ROOT,

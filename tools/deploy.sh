@@ -266,6 +266,14 @@ if [ "$copy_needed" = 1 ]; then
             echo "file not found: $src" >&2
             exit 1
         fi
+        dst="${dst#/}"
+        case "$dst" in
+            */*)
+                parent="${dst%/*}"
+                echo "==> ensuring /$parent exists"
+                run_mp eval "exec('import os\nparts=\"$parent\".split(\"/\")\ncur=\"\"\nfor _part in parts:\n    if not _part:\n        continue\n    cur += \"/\" + _part\n    try:\n        os.mkdir(cur)\n    except OSError:\n        pass\n')"
+                ;;
+        esac
         echo "==> copying $src -> /$dst"
         run_mp cp "$src" ":$dst"
     done

@@ -11,6 +11,7 @@ companion protocol and emitted as ``message``/``advert``/``ack``/``path``/
 """
 
 import hashlib
+import os
 import struct
 import time
 
@@ -294,12 +295,14 @@ class AckFuture:
 class RequestFuture(AckFuture):
     """Awaitable completion handle for a request/response exchange."""
 
-    __slots__ = ("tag", "kind")
+    __slots__ = ("tag", "kind", "in_path", "in_path_len_enc")
 
     def __init__(self, tag, created_ms=0, kind="binary"):
         AckFuture.__init__(self, tag, created_ms)
         self.tag = tag
         self.kind = kind
+        self.in_path = b""
+        self.in_path_len_enc = 0
 
 
 class Messenger:
@@ -1074,6 +1077,80 @@ class Messenger:
             delay_ms=delay_ms,
         ) == 0
 
+    def send_trace(self, path, hash_size=1, tag=None, auth=0, delay_ms=0):
+        """Send a direct TRACE packet through ``path`` (concatenated hash tokens).
+
+        ``hash_size`` is the trace hop width in bytes (1, 2 or 4, matching
+        the companion SEND_TRACE_PATH flags encoding). The trace response is
+        delivered to ``trace`` event handlers when it returns.
+        """
+        if hash_size not in (1, 2, 4):
+            raise ValueError("trace hash_size must be 1, 2 or 4")
+        path = bytes(path or b"")
+        if len(path) % hash_size:
+            raise ValueError("trace path length must be a multiple of hash_size")
+        hops = len(path) // hash_size
+        if hops > 64:
+            raise ValueError("trace path is too long (max 64 hops)")
+        if tag is None:
+            tag = self._next_tag()
+        flags = {1: 0, 2: 1, 4: 2}[hash_size]
+        payload = struct.pack("<IIB", int(tag) & 0xFFFFFFFF, int(auth) & 0xFFFFFFFF, flags) + path
+        rc = self.runtime.send(
+            payload, route=2, payload_type=PAYLOAD_TRACE, path=b"", delay_ms=delay_ms
+        )
+        timeout_ms = 5000 + len(path) * 200
+        return SendResult(
+            rc == 0, is_flood=False, ack=int(tag) & 0xFFFFFFFF,
+            timeout_ms=timeout_ms, tag=int(tag) & 0xFFFFFFFF, payload=payload,
+        )
+
+    def send_path_discovery(self, peer, timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS, delay_ms=0):
+        """Send a flood path-discovery request to a contact.
+
+        The response arrives as a ``response`` event with
+        ``kind == "path_discovery"`` (and as the return value of
+        :meth:`path_discovery` when awaited).
+        """
+        try:
+            rand4 = bytes(os.urandom(4))
+        except Exception:
+            rand4 = struct.pack("<I", self._timestamp() & 0xFFFFFFFF)
+        req = bytes((3, 0xFE, 0, 0, 0)) + rand4
+        return self.send_request(
+            peer, req, timeout_ms=timeout_ms, delay_ms=delay_ms,
+            force_flood=True, kind="path_discovery",
+        )
+
+    async def path_discovery(self, peer, timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS):
+        """Send a path-discovery request and await forward/return path data."""
+        contact = self._resolve_contact(peer)
+        if contact is None:
+            return None
+        result = self.send_path_discovery(contact, timeout_ms=timeout_ms)
+        if result is None:
+            return None
+        fut = self._pending_requests.get(result.tag)
+        if fut is None:
+            return None
+        start = _now_ms()
+        while not fut.done:
+            if _now_ms() - start >= timeout_ms:
+                self._pending_requests.pop(result.tag, None)
+                return None
+            await _sleep_ms(10)
+        fresh = self.runtime.contact_find(contact.pubkey) or contact
+        return {
+            "peer": bytes(contact.pubkey),
+            "contact": fresh,
+            "tag": result.tag,
+            "data": bytes(fut.result or b""),
+            "in_path": bytes(getattr(fut, "in_path", b"") or b""),
+            "in_path_len_enc": int(getattr(fut, "in_path_len_enc", 0) or 0),
+            "out_path": bytes(getattr(fresh, "out_path", b"") or b""),
+            "out_path_len": int(getattr(fresh, "out_path_len", 0xFF)),
+        }
+
     def send_response(self, peer, tag, data=b"", delay_ms=RESPONSE_DELAY_MS, request=None):
         contact = self._resolve_contact(peer)
         if contact is None and request is not None:
@@ -1806,6 +1883,8 @@ class Messenger:
             self._pending_requests.pop(login["tag"], None)
             self._pending_anon.pop(login["tag"], None)
             if not fut.done:
+                fut.in_path = bytes(in_path)
+                fut.in_path_len_enc = int(in_path_len_enc)
                 fut.resolve(bytes(data))
                 kind = "login"
             else:
@@ -1814,6 +1893,8 @@ class Messenger:
             fut = self._pending_requests.pop(tag, None)
             self._pending_anon.pop(tag, None)
             if fut is not None:
+                fut.in_path = bytes(in_path)
+                fut.in_path_len_enc = int(in_path_len_enc)
                 fut.resolve(bytes(data))
                 kind = getattr(fut, "kind", "binary")
         self._emit(

@@ -104,7 +104,7 @@ same way (`--main examples/<name>.py`):
 
 | Example | Use |
 |---|---|
-| `examples/webui.py` | Styled web UI on port 8080: configure the repeater and radio live, add/remove companions, pick the BLE companion (topology applies on reboot) |
+| `examples/webui/` | Premier offline WebUI on port 8080 (`main.py` + `index.html`/`style.css`/`app.js` deployed to `/webui/`): configure repeater/radio/mesh live, browser chat and packet monitor, diagnostics, add/remove companions and pick the BLE companion (topology applies on reboot) |
 | `examples/room_server.py` | MeshCore-compatible room server companion (login, posts, push sync, CLI) |
 | `examples/bbs.py` | persistent direct-message BBS bot |
 | `examples/python_cli.py` | admin-only `py` command over companion/repeater CLI |

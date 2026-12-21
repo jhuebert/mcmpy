@@ -9,7 +9,18 @@ except ImportError:  # pragma: no cover
 
 _offset_s = 0
 _now_ms_override = None
-_boot_wall = int(time.time()) if hasattr(time, "time") else 0
+_boot_now_ms = None
+
+
+def _mono_ms_raw():
+    if hasattr(time, "ticks_ms"):
+        return int(time.ticks_ms())
+    if hasattr(time, "monotonic"):
+        return int(time.monotonic() * 1000)
+    return 0
+
+
+_boot_mono_ms = _mono_ms_raw()
 
 
 def now_ms():
@@ -23,7 +34,9 @@ def now_ms():
 
 
 def _set_now_ms(value):
-    global _now_ms_override
+    global _now_ms_override, _boot_now_ms
+    if value is not None and _now_ms_override is None:
+        _boot_now_ms = int(value)
     _now_ms_override = value
 
 
@@ -51,7 +64,22 @@ def adjust(seconds):
 
 
 def uptime_seconds():
-    return max(0, now_seconds() - _boot_wall)
+    """Seconds since boot from the monotonic clock (never wall-clock steps).
+
+    NTP sync and manual ``set_unix`` steps must not change uptime. When the
+    device loop drives a simulated ``now_ms`` override, uptime is measured
+    from the first override value instead of the raw ticks clock.
+    """
+    if _now_ms_override is not None:
+        base = _boot_now_ms if _boot_now_ms is not None else int(_now_ms_override)
+        return max(0, (int(_now_ms_override) - int(base)) // 1000)
+    now = _mono_ms_raw()
+    if hasattr(time, "ticks_diff"):
+        try:
+            return max(0, int(time.ticks_diff(now, _boot_mono_ms)) // 1000)
+        except Exception:
+            pass
+    return max(0, (now - _boot_mono_ms) // 1000)
 
 
 def _gmtime(epoch):
