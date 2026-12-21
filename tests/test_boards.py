@@ -102,6 +102,11 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(res["rxen"].val, 0)
         antenna(0)
         self.assertEqual(res["rxen"].val, 1)
+        sdkconfig_board = os.path.join(
+            ROOT, "boards", "micropython", p["mpy_board"], "sdkconfig.board"
+        )
+        with open(sdkconfig_board, "r") as f:
+            self.assertIn("CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n", f.read())
 
     def test_heltec_v4_family_profiles(self):
         expected_fem = {

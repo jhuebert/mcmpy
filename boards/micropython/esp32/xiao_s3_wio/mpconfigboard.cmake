@@ -9,6 +9,7 @@ set(SDKCONFIG_DEFAULTS
     boards/sdkconfig.flash_qio_80m
     boards/sdkconfig.240mhz
     boards/sdkconfig.spiram_oct
+    ${CMAKE_CURRENT_LIST_DIR}/sdkconfig.board
 )
 
 # 3 MB factory app partition (connected image ~1.9 MB) for growth headroom;

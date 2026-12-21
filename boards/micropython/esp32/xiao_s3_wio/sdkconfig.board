@@ -1,0 +1,3 @@
+# Home routers advertising WPA2/WPA3 mixed mode can fail WPA3-SAE
+# association on ESP32-S3; disable WPA3-Personal so station uses WPA2.
+CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n
