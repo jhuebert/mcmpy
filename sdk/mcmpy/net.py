@@ -331,46 +331,49 @@ async def sync_time(host="pool.ntp.org", port=123, timeout_s=3.0, retries=2):
     infos = socket.getaddrinfo(host, port)
     if not infos:
         raise OSError("could not resolve NTP host %r" % (host,))
-    addr = infos[0][4]
     last_exc = None
-    for _ in range(max(1, retries)):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            sock.settimeout(timeout_s)
-            request = b"\x1b" + b"\x00" * 47
-            sock.sendto(request, addr)
-            data, _peer = sock.recvfrom(48)
-            if len(data) < 48:
-                raise OSError("short NTP response")
-            secs = (
-                (data[40] << 24)
-                | (data[41] << 16)
-                | (data[42] << 8)
-                | data[43]
-            ) - 2208988800
-            frac = (
-                (data[44] << 24)
-                | (data[45] << 16)
-                | (data[46] << 8)
-                | data[47]
-            )
-            epoch = secs + int((frac + (1 << 31)) >> 32)
-            if secs < 0:
-                raise OSError("invalid NTP timestamp")
-            _clock.set_unix(epoch)
-            return epoch
-        except Exception as exc:
-            last_exc = exc
-        finally:
+    # Try every resolved address: pool DNS rotation can return an
+    # unreachable server first, which otherwise delays sync by minutes.
+    for info in infos:
+        addr = info[4]
+        for _ in range(max(1, retries)):
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
-                sock.close()
-            except Exception:
-                pass
+                sock.settimeout(timeout_s)
+                request = b"\x1b" + b"\x00" * 47
+                sock.sendto(request, addr)
+                data, _peer = sock.recvfrom(48)
+                if len(data) < 48:
+                    raise OSError("short NTP response")
+                secs = (
+                    (data[40] << 24)
+                    | (data[41] << 16)
+                    | (data[42] << 8)
+                    | data[43]
+                ) - 2208988800
+                frac = (
+                    (data[44] << 24)
+                    | (data[45] << 16)
+                    | (data[46] << 8)
+                    | data[47]
+                )
+                epoch = secs + int((frac + (1 << 31)) >> 32)
+                if secs < 0:
+                    raise OSError("invalid NTP timestamp")
+                _clock.set_unix(epoch)
+                return epoch
+            except Exception as exc:
+                last_exc = exc
+            finally:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
     raise OSError("NTP sync failed: %r" % (last_exc,))
 
 
 _NTP_INTERVAL_S = 3600
-_NTP_BACKOFF_S = (5, 15, 60, 300)
+_NTP_BACKOFF_S = (5, 15, 60)
 
 
 async def _ntp_sync_loop():

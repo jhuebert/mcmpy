@@ -219,6 +219,17 @@ class BackendTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_now_seconds_uses_shared_clock(self):
+        rt = make_rt("clockrt")
+        old_offset = mesh.clock._offset_s
+        try:
+            mesh.clock.set_unix(1800000000)
+            self.assertGreaterEqual(rt.now_seconds(), 1800000000)
+            rt.time_offset = 60
+            self.assertGreaterEqual(rt.now_seconds(), 1800000060)
+        finally:
+            mesh.clock._offset_s = old_offset
+
     def test_commands_and_config(self):
         rt = make_rt("cfg")
         cfg = mesh.Config(

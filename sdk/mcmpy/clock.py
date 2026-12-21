@@ -56,7 +56,10 @@ def uptime_seconds():
 
 def _gmtime(epoch):
     try:
-        return time.gmtime(int(epoch))
+        # Some MicroPython ports (ESP32) use a 2000-01-01 epoch for
+        # time.gmtime; convert the Unix epoch accordingly.
+        base = 946684800 if time.gmtime(0)[0] == 2000 else 0
+        return time.gmtime(int(epoch) - base)
     except Exception:
         return (1970, 1, 1, 0, 0, 0, 3, 1)
 

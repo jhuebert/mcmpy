@@ -18,6 +18,7 @@ except ImportError:  # MicroPython: single active runtime is enough
     _active_var = None
 
 from ._backend import make_backend
+from . import clock as _clock
 from . import radio as _radio
 from ._constants import (
     ACTION_DROP,
@@ -1019,10 +1020,15 @@ class Runtime:
         return self.backend.policy_count()
 
     def now_seconds(self):
+        # Shared clock service first (NTP/app-synced), plus any manual
+        # per-runtime offset from SET_DEVICE_TIME / CLI clock commands.
         try:
-            base = int(time.time())
+            base = int(_clock.now_seconds())
         except Exception:
-            base = int(self.now_ms // 1000)
+            try:
+                base = int(time.time())
+            except Exception:
+                base = int(self.now_ms // 1000)
         return (base + int(self.time_offset)) & 0xFFFFFFFF
 
     def send_message(

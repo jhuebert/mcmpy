@@ -262,6 +262,15 @@ and LittleFS files survive normal flashing (do not pass `--erase` /
 erase_flash unless you want a factory reset). esptool also auto-resets the
 board after flashing.
 
+XIAO ESP32-S3 images use the USB Serial/JTAG console (not TinyUSB CDC;
+see `boards/micropython/esp32/xiao_s3_wio`), so esptool resets the board
+into ROM download mode over CDC line states by itself: flashing or
+updating a XIAO needs no BOOT button press. TinyUSB CDC builds ignore
+those line states and cannot be auto-reset (software pad-hold tricks do
+not survive ROM strap sampling either); for those, hold the front B
+button by the USB-C port, tap R once, then release B to enter download
+mode manually.
+
 - App changes only (`/main.py`, helper files): rerun `tools/deploy.sh <board>
   --main main.py --no-flash` (or `mpremote cp`); no firmware flash needed.
 - Kernel images (`waveshare_rp2040_lora`) freeze the core SDK without the

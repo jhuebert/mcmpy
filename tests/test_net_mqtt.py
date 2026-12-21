@@ -220,12 +220,13 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
         t = threading.Thread(target=server, daemon=True)
         t.start()
         ready.wait(2)
+        old_offset = clock._offset_s
         try:
-            old_base = clock.now_seconds
             epoch = await net.sync_time("127.0.0.1", port=state["port"], timeout_s=1.0)
             self.assertEqual(epoch, 1700000000)
             self.assertGreaterEqual(clock.now_seconds(), 1700000000)
         finally:
+            clock._offset_s = old_offset
             stop.set()
             t.join(2)
 
@@ -301,6 +302,67 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
                 sys.modules.pop("network", None)
             else:
                 sys.modules["network"] = old
+
+
+    async def test_ntp_sync_tries_all_resolved_addresses(self):
+        ready = threading.Event()
+        state = {}
+        stop = threading.Event()
+
+        def server():
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.bind(("127.0.0.1", 0))
+            sock.settimeout(0.2)
+            state["port"] = sock.getsockname()[1]
+            ready.set()
+            resp = bytearray(48)
+            resp[0] = 0x24
+            resp[40:44] = (1700000000 + 2208988800).to_bytes(4, "big")
+            while not stop.is_set():
+                try:
+                    data, addr = sock.recvfrom(64)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                if len(data) >= 48:
+                    sock.sendto(bytes(resp), addr)
+            sock.close()
+
+        t = threading.Thread(target=server, daemon=True)
+        t.start()
+        ready.wait(2)
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.bind(("127.0.0.1", 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+        old_offset = clock._offset_s
+        real_getaddrinfo = socket.getaddrinfo
+        socket.getaddrinfo = lambda host, port: [
+            (socket.AF_INET, socket.SOCK_DGRAM, 0, "", ("127.0.0.1", dead_port)),
+            (socket.AF_INET, socket.SOCK_DGRAM, 0, "", ("127.0.0.1", state["port"])),
+        ]
+        try:
+            epoch = await net.sync_time("pool.example", timeout_s=0.5, retries=1)
+            self.assertEqual(epoch, 1700000000)
+        finally:
+            socket.getaddrinfo = real_getaddrinfo
+            clock._offset_s = old_offset
+            stop.set()
+            t.join(2)
+
+    def test_clock_iso_with_2000_epoch_gmtime(self):
+        import time as time_mod
+        from unittest import mock
+
+        real_gmtime = time_mod.gmtime
+
+        def fake_gmtime(secs=0):
+            # Simulate a MicroPython port whose gmtime epoch is 2000-01-01.
+            return real_gmtime(int(secs) + 946684800)
+
+        with mock.patch.object(clock.time, "gmtime", fake_gmtime):
+            self.assertTrue(clock.iso(1797878095).startswith("2026-12-21T18:34:55"))
 
 
 class FakeBroker:

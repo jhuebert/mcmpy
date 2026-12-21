@@ -857,15 +857,15 @@ class MeshCoreCompanionSession:
         if self._time_offset >= 0x80000000:
             self._time_offset -= 0x100000000
         try:
-            self.runtime.time_offset = (secs - int(time.time())) & 0xFFFFFFFF
-            if self.runtime.time_offset >= 0x80000000:
-                self.runtime.time_offset -= 0x100000000
-        except Exception:
-            pass
-        try:
             from . import clock
 
             clock.set_unix(secs)
+        except Exception:
+            pass
+        try:
+            self.runtime.time_offset = (
+                int(self.runtime.time_offset) + secs - int(self.runtime.now_seconds())
+            )
         except Exception:
             pass
         return [self._ok()]

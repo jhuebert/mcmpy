@@ -101,7 +101,8 @@ class PolicyTests(unittest.TestCase):
 
     def test_quiet_hours(self):
         self.rt.quiet_hours(22 * 60, 6 * 60)
-        base = int(time.time())
+        self.rt.time_offset = 0
+        base = int(self.rt.now_seconds())
         # 23:00 local
         self.rt.time_offset = (23 * 3600 - (base % 86400)) % 86400
         self.rt.step(0)
