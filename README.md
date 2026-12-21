@@ -1,83 +1,42 @@
 # mcmpy
 
-**MeshCore MicroPython — a hackable MeshCore runtime.**
+**MeshCore in MicroPython: a fast C kernel, hackable Python nodes, one radio.**
 
-`mcmpy` splits a MeshCore node into a portable **C kernel** and a frozen
-**MicroPython SDK**. A device has one global SX1262 or LR1110 radio and can
-run multiple logical nodes (one `Repeater` plus multiple `Companion`s,
-including headless bots/sensors) sharing that radio. Each node owns its
-identity, channels, contacts and persistent config; RX frames fan out to
-every node and nodes behave independently.
+mcmpy turns supported LoRa boards into MeshCore nodes you program in ordinary
+MicroPython. A small portable C kernel owns the radio fast path and protocol
+state; a frozen `mcmpy` SDK gives you `Repeater` and `Companion` nodes, typed
+configuration, device services and decorators. Your node is just `/main.py`
+plus any helper files you copy to LittleFS.
 
-> Status: **v0.3 SDK redesign (hardware validation pending)**. C kernel,
-> multi-kernel `_mcmpy` module, SX1262 + LR1110 drivers/radio loop,
-> crypto/messaging, companion binary protocol (TCP/BLE/TLS/ACL), persistence,
-> policies, REPL and hardware image build scripts work (MicroPython is pinned
-> by `micropython.version` and updated by Renovate). Supported profiles
-> include Heltec V3/V4/V4.2/V4.3/V4-R8, Seeed XIAO ESP32-S3 + Wio-SX1262,
-> Seeed T1000-E (nRF52840 + LR1110) and Waveshare RP2040-LoRa. Legacy
-> Supervisor/app-bundle surfaces have been removed. See
-> [docs/roadmap.md](docs/roadmap.md).
+One radio can run a repeater, multiple companions and headless bots or sensors
+at the same time. Every received frame fans out to each node, and each node
+decides what to decrypt, handle or forward. Underneath, nodes speak MeshCore
+wire framing and the MeshCore companion protocol over TCP and BLE, so existing
+MeshCore clients and other nodes can join the same mesh.
 
-## Why this split
+## Why it is fun
 
-- **RAM/flash first.** Device services are global (`radio`, `clock`,
-  `battery`); nodes have dynamic Python state and per-node kernel handles
-  allocated only when created. User apps are small files on LittleFS; the SDK
-  is frozen bytecode.
-- **Fast path stays fast.** The C kernel parses MeshCore frames, dedups,
-  forwards and schedules TX without Python. Gates run synchronously with a
-  time budget; async handlers run as tasks.
-- **Config is first-class.** Generic `Config` objects are typed, schema-backed
-  persistent documents (fields are handles: `cfg.min_snr.get()/set()/schema()`)
-  and fixed core node configs (`RepeaterConfig`/`CompanionConfig`) own the
-  node state schema. Autosave is on by default.
-- **Small core, user code owns policy.** The SDK ships generic utilities
-  (`mcmpy.util`: rate limiter, hysteresis, bounded queue, median, jitter) and
-  optional async network helpers (`mcmpy.net`, `mcmpy.mqtt`), not feature
-  objects. Bots, filters, battery gates, mesh clock sync, MQTT observers and
-  Home Assistant bridges are ordinary app code.
+- **Small things are tiny.** A repeater is a config object and a node. A
+  companion is the same shape with `port=5000` or `ble=True`. A bot is a
+  `Companion` with no network endpoint at all.
+- **Advanced things are still just Python.** Filter forwarding by SNR, channel,
+  sender, text or path length. Add admin commands, typed settings, event
+  observers, MQTT bridges, WiFi endpoints and custom telemetry with decorators
+  and ordinary functions.
+- **One radio, many personalities.** Run a repeater next to a companion, keep
+  a private ops channel local while the repeater forwards everything else, or
+  put a room server and a sensor on the same board.
+- **MeshCore protocol compatibility.** Packet framing, adverts, encrypted group
+  and direct messaging, ACKs, path discovery and the companion binary protocol
+  are implemented over RF, TCP and BLE.
+- **No hardware needed to explore.** The test suite drives the same C kernel
+  from CPython through ctypes and a deterministic virtual mesh, so you can
+  build and test nodes on your laptop before flashing anything.
+- **Built for MCUs.** Protocol state, dedup, forwarding decisions, airtime and
+  delay scheduling live in C. User apps stay small on LittleFS; there is no
+  app bundle or Supervisor layer to fight.
 
-## Quick start (no hardware needed)
-
-Requirements: `gcc`, `make`, `python3`, `git`.
-
-New here? See [docs/quickstart.md](docs/quickstart.md) for the streamlined
-prebuilt-firmware -> flash/deploy -> `main.py` -> companion-client flow
-(`tools/deploy.sh`, `templates/`, `tools/companion_ping.py`).
-
-```bash
-# C kernel + SDK tests (uses libmcmpy.so via ctypes)
-make test-c test-py
-
-# Build MicroPython unix port with _mcmpy + frozen SDK, run all smoke tests
-MICROPYTHON_DIR=/path/to/micropython make test-mpy
-
-# Hardware image build (RP2040 kernel .uf2; ESP32 needs ESP-IDF; nRF uses Arm GCC)
-tools/build_image.sh --list
-tools/build_image.sh waveshare_rp2040_lora
-
-# Deploy a prebuilt/built image + main.py to a board
-tools/deploy.sh waveshare_rp2040_lora --main templates/main_repeater.py
-```
-
-`tools/build_image.sh` clones the exact MicroPython tag from
-`micropython.version` into `build/micropython-src` on first run, or set
-`MICROPYTHON_DIR` to reuse a checkout at that tag (a mismatched tag is
-rejected). Renovate tracks the MicroPython GitHub release via `renovate.json`.
-Run everything with `make test`.
-
-## What runs by default: nothing
-
-A freshly flashed image contains only MicroPython, the `_mcmpy` C module and
-the frozen `mcmpy` SDK — no `main.py` is shipped. The node boots to the serial
-REPL with the radio uninitialized; `/main.py` is the node's personality. Board
-profiles are frozen into each image at build time (`tools/build_image.sh
-<board>`), so no `/boards/<id>.json` file needs to be copied to the device; a
-single `/boards/*.json` file still overrides it for custom boards.
-
-The fundamental API is `Repeater` and `Companion`, both extending abstract
-`BaseNode`. Radio tuning is device-global:
+## A repeater is this small
 
 ```python
 import mcmpy as mesh
@@ -85,149 +44,255 @@ from mcmpy import radio
 
 radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
 
-rConfig = mesh.RepeaterConfig("rpt_config")
-rpt = mesh.Repeater(rConfig)
-if rConfig.is_empty():
+cfg = mesh.RepeaterConfig("hilltop")
+rpt = mesh.Repeater(cfg)
+if cfg.is_empty():
     rpt.name("hilltop")
-    rpt.private_key(bytes.fromhex("..."))
-    rpt.set_position(45.5, -122.5)
-    rpt.add_region("#oma")
-    rpt.add_channel("#test")
+    rpt.admin_password("change-me")
 
-@rpt.gate("forward")
-def forward_gate(pkt):
-    return mesh.DROP if pkt.snr < -15.0 else mesh.PASS
-
-app_cfg = mesh.Config(
-    "app_settings",
-    min_snr=mesh.Float(-12.0, min=-30.0, max=10.0, help="drop threshold"),
-)
-
-mesh.run()  # or mesh.run_with_repl(); setup above is ordinary top-to-bottom code
+mesh.run()
 ```
 
-A companion (TCP port, BLE, or headless with the default
-`port=None, ble=False`) uses the same fixed-config/template shape. TCP/BLE
-servers start and stop automatically with the node. There is no `Bot` node
-type: a bot is a headless `Companion` with message handlers. **Multiple
-companions and one repeater may be created on the same device**; each RX frame
-is fanned out to all nodes through the shared radio.
+That is a working MeshCore repeater. Identity is generated and persisted on
+first boot if you do not supply a private key. The repeater core owns its
+advert schedule: zero-hop adverts every 120 seconds, flood adverts every 47
+hours and none on boot. Change the frequency, region and admin password for
+your deployment.
+
+## A companion adds a network endpoint
 
 ```python
-cConfig = mesh.CompanionConfig("c1_config")
-c1 = mesh.Companion(cConfig, port=5000, ble=False)
-if cConfig.is_empty():
-    c1.name("c1")
-    c1.private_key(bytes.fromhex("..."))
-    c1.add_channel("home", psk=b"correct horse battery staple")
-    c1.add_contact("alice", bytes.fromhex("aa" * 32))
+import mcmpy as mesh
+from mcmpy import net, radio
 
-bot = mesh.Companion(mesh.CompanionConfig("bot_config"))  # headless defaults
-bot.add_channel("#test")
+radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
+net.configure(sta_ssid="...", sta_password="...")  # ESP32 connected images
+
+cfg = mesh.CompanionConfig("gateway")
+comp = mesh.Companion(cfg, port=5000, ble=True)
+if cfg.is_empty():
+    comp.name("gateway")
+
+mesh.run()
+```
+
+The TCP and BLE servers start and stop automatically with the node; there is
+no server setup or boot handler to write. Connect a MeshCore mobile app over
+BLE, or `meshcore-cli`, `meshcore_py` or any companion client over TCP:
+
+```bash
+python3 tools/companion_ping.py <device-ip> --port 5000
+```
+
+`net.configure(...)` can bring up WiFi STA, AP or both on ESP32 connected
+images. For untrusted networks, pass `tls_cert`/`tls_key`, set `read_only`,
+`allow_secrets` or `idle_timeout_s`, or use the lower-level `SessionACL`
+server API.
+
+## A bot is a Companion with no socket
+
+```python
+import mcmpy as mesh
+from mcmpy import radio
+
+radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
+
+cfg = mesh.CompanionConfig("pingbot")
+bot = mesh.Companion(cfg)              # port=None, ble=False by default
+if cfg.is_empty():
+    bot.name("pingbot")
+    bot.add_channel("#test")
 
 @bot.on("message", channel="#test")
 def on_test(msg):
     if (msg.text or "").strip().lower() == "!ping":
         msg.reply("pong")
+
+mesh.run()
 ```
 
-Config is independent and generic: it can be used standalone for user
-settings, has typed field handles (`get/set/schema`), validates `min/max`,
-and autosaves by default (dirty state is flushed at node/device start, on
-mutations, and clean stop; explicit `.save()` is only for immediate durability
-or standalone configs). Config files are flat JSON key/value objects (no
-wrapper/header): unknown/deleted keys are ignored on load and dropped on the
-next save, new fields get defaults and are written, and `Bytes` values are hex
-strings. Node state is persisted in its `RepeaterConfig` / `CompanionConfig`
-file (default `/config/<name>.json`). Messages/packets/queues are RAM-only and
-never written to flash.
+Companions never auto-advertise. Call `send_advert()` when you want one, or
+let a client request it. For a sensor, set `node.telemetry_lpp` to CayenneLPP
+bytes and the built-in telemetry responder does the rest.
 
-## Device-level vs node-level API
+## Make it clever
 
-Device-wide events and timers live on `mesh`:
+### Filter forwarding in Python
 
 ```python
-@mesh.boot
-def start(): ...
-@mesh.every(seconds=5)
-def tick(): ...
-@mesh.on("rx")        # every parsed RX frame, shared read-only Packet
-def capture_rx(pkt): ...
-@mesh.on("tx")
-def capture_tx(pkt): ...
-@mesh.on("advert")    # verified/unverified Advert (attribute + dict access)
-def clock_sync(adv): ...
+@rpt.gate("forward", budget_ms=1)
+def filter(pkt):
+    if pkt.channel == "#weather" and pkt.sender == "WeatherStation":
+        return mesh.FORWARD            # terminal allow
+    if pkt.is_flood and pkt.hops >= 3:
+        return mesh.DROP
+    if pkt.channel == "#test" and pkt.snr < -12.0:
+        return mesh.DROP
+    return mesh.PASS
 ```
 
-Node-local behaviour lives on the node:
+Forward gates run synchronously with a hard time budget. They see raw packet
+fields always, plus decrypted `channel`, `sender` and `text` when the node has
+the channel keys. `DROP` skips forwarding but local handlers still run;
+`gate("rx")` drops local handling too. Return `PASS`, `DROP` or `FORWARD`.
+
+### Share the radio with a private ops channel
 
 ```python
-@node.on("message", channel="#test", kind="channel")
-def on_msg(msg):
-    # msg.sender, msg.text (body without "sender: "), msg.channel, msg.hops, msg.path_text()
-    msg.reply("pong")
-@node.gate("forward", budget_ms=2)   # or gate("rx")
-def filter(pkt): return mesh.PASS
-@node.command("interval", role="admin")
-def set_interval(args): ...
+ops_cfg = mesh.CompanionConfig("edge-ops")
+ops = mesh.Companion(ops_cfg)          # headless, co-located with the repeater
+if ops_cfg.is_empty():
+    ops.name("edge-ops")
+    ops.add_channel("ops", psk=bytes.fromhex("00112233445566778899aabbccddeeff"))
+
+OPS_HASH = ops.channel("ops").hash
+
+@rpt.gate("forward")
+def keep_ops_local(pkt):
+    return mesh.DROP if pkt.channel_hash == OPS_HASH else mesh.PASS
+
+@ops.on("message", channel="ops")
+def ops_console(msg):
+    if (msg.text or "").strip() == "status":
+        msg.reply("all quiet")
 ```
 
-`gate("forward")` can inspect a node-local read-only packet view with
-decrypted fields (`pkt.channel`, `pkt.sender`, `pkt.text`, plus `pkt.region`
-and raw `channel_hash`, `src_hash`, `hops`, `path`, `path_hash_size`,
-`payload_len`, `snr`, `rssi`). Content fields exist when this node has the
-matching channel key; direct-routed group traffic is not decrypted for content
-rules. Gates return `mesh.PASS`, `mesh.DROP`, or `mesh.FORWARD` (terminal
-allow). `gate("rx")` drops local processing/forwarding; `gate("forward")`
-skips relaying while local handlers still run.
+The repeater never relays the private ops channel, while the headless
+companion on the same radio still decrypts and handles it. That is the
+multi-node model in one example.
 
-Commands use string roles: `@node.command("x", role="admin")`,
-`roles=("admin", "operator")`, or no role for any command-capable caller.
+### Typed settings and admin CLI commands
 
-## Write an app / examples
+```python
+settings = mesh.Config(
+    "edge_settings",
+    interval=mesh.Int(60, min=5, max=3600),
+    label=mesh.Str("edge", max_len=16),
+)
 
-There is no Supervisor or app-bundle layer: nodes are ordinary Python in
-`/main.py` plus any helper files you copy to LittleFS. `docs/examples.md`
-contains focused examples for:
+@rpt.command("interval", role="admin")
+def set_interval(args):
+    try:
+        settings.interval.set(int(args.strip()))
+    except ValueError:
+        return "usage: interval <5..3600>"
+    return "interval=%d" % settings.interval.get()
+```
 
-- `#test` chat bot companion
-- battery-gated repeater
-- mesh clock sync from signed adverts
-- hard-coded forwarding filters (full MeshCore filter input coverage)
-- CLI commands that update typed config / runtime state
-- MQTT observer (user app; not baked into firmware)
-- Home Assistant send/receive over MQTT
-- web server + ESP32 mDNS hostname
-- sensor telemetry companion
-- repeater + private ops companion sharing one radio
-- client-controlled GPIO companion
-- MQTT command bridge and GPS/NTP time beacon
+`Config` fields are typed handles with validation and schema metadata. Changes
+autosave to flat JSON atomically, and constructing a config writes nothing.
+Commands are exposed through the companion CLI extension when the companion is
+created with `admin=True`, and through `node.run_command()`. Roles are named
+strings (`role="admin"`, `roles=("admin", "operator")`); the repeater admin
+password defaults to `"password"`, so change it.
 
-Runnable examples live in `examples/`:
-- `examples/room_server.py` — MeshCore-compatible room server built as a
-  headless `Companion(..., adv_type=ADV_TYPE_ROOM)`: room login, 32-post ring,
-  signed post pushes/ACK sync, room admin CLI (`room.post`, RF CLI commands).
-- `examples/bbs.py` — lightweight persistent direct-message BBS bot with
-  `post` / `read` / `latest` / `del` commands over contact DMs.
-- `examples/python_cli.py` — registers an admin-only `py` CLI command that
-  evals/execs MicroPython in a persistent namespace via the companion
-  `RUN_CLI_COMMAND` extension (or `node.run_command`); works on a Repeater too.
+### Watch the whole device and bridge outside the mesh
 
-MicroPython networking notes: WiFi/`network` is ESP32/port-specific
-(RP2040 Waveshare kernel image has no WiFi/BLE; nRF52840/T1000-E connected
-images are BLE-only); connected ESP32 images freeze the standard
-micropython-lib networking bundle (`umqtt.simple`/`umqtt.robust`, `ntptime`,
-`webrepl`, `requests`); the optional async helpers
-`mcmpy.net` (`connect_wifi`, `sync_time`, `hostname`) and `mcmpy.mqtt`
-(`Client` with async connect/subscribe/next_message and QoS 0 publish) are
-available for non-blocking bridges; ESP32 has mDNS hostname responder/`.local`
-queries built in; web servers can use `asyncio.start_server`.
+```python
+from mcmpy import battery
+
+@mesh.every(seconds=30)
+def battery_tick():
+    print("battery:", battery.voltage_mv(), "mV")
+
+@mesh.on("advert")
+def heard_advert(adv):
+    if adv.verified:
+        print(adv.name, adv.snr)
+```
+
+Device-wide `@mesh.on("rx")`, `@mesh.on("tx")` and `@mesh.on("advert")`
+handlers see shared immutable packets and adverts. Global services include
+`radio`, `clock`, `battery`, optional `net` and `mqtt` helpers, and small
+utilities in `util` (rate limiter, hysteresis, bounded queue, median, jitter).
+The recipes in [docs/examples.md](docs/examples.md) build an MQTT observer, a
+Home Assistant bridge, a web status page, mesh clock sync, a battery-gated
+repeater and more.
+
+## Ready-to-run examples
+
+| Path | What it demonstrates |
+|---|---|
+| [`templates/main_repeater.py`](templates/main_repeater.py) | Basic MeshCore repeater starter |
+| [`templates/main_companion.py`](templates/main_companion.py) | Basic TCP/BLE companion starter |
+| [`templates/main_repeater_companion.py`](templates/main_repeater_companion.py) | Repeater and companion sharing one radio |
+| [`templates/main_repeater_remote_admin.py`](templates/main_repeater_remote_admin.py) | Password-gated remote admin commands |
+| [`examples/room_server.py`](examples/room_server.py) | MeshCore-compatible room server with login, posts, signed pushes and CLI |
+| [`examples/bbs.py`](examples/bbs.py) | Persistent direct-message BBS bot |
+| [`examples/python_cli.py`](examples/python_cli.py) | Admin-only MicroPython `py` command over the companion CLI |
+
+Templates run at top level and can be copied straight to `/main.py`.
+
+## Try it without hardware
+
+Requirements are `gcc`, `make`, `python3` and `git`.
+
+```bash
+git clone https://github.com/jhuebert/mcmpy.git
+cd mcmpy
+make test-c test-py
+```
+
+That runs the C kernel and driver tests, then exercises the Python SDK through
+ctypes and the virtual mesh. The full `make test` gate also builds the
+MicroPython unix port and runs the frozen-SDK smoke tests.
+
+## Flash a board
+
+Prebuilt firmware images are attached to GitHub releases. You can also build
+locally and deploy a starter `main.py`:
+
+```bash
+tools/build_image.sh --list
+tools/build_image.sh waveshare_rp2040_lora
+tools/deploy.sh waveshare_rp2040_lora --main templates/main_repeater.py
+```
+
+ESP32 builds need ESP-IDF exported; the full walkthrough, per-board port
+notes, WiFi/BLE checks and client connection steps are in
+[docs/quickstart.md](docs/quickstart.md). Board profiles are frozen into the
+image, so no `/boards` file is needed on the device. A single
+`/boards/<id>.json` file can still override the embedded profile.
+
+## How it fits together
+
+- **C kernel:** portable C owns identity keys, contacts, channels and PSKs,
+  KV, dedup, forwarding policy, outbound queue, timers, event ring and stats.
+  No hidden clock or hot-path allocation. See
+  [docs/architecture.md](docs/architecture.md).
+- **Radio layer:** SX1262 and LR1110 drivers sit behind one HAL and radio loop,
+  with board profiles for SPI pins, RF switches, FEM truth tables, PA limits
+  and battery ADC calibration. See [docs/radio.md](docs/radio.md).
+- **Frozen SDK:** `Repeater`, `Companion`, `Config`, `Packet`, `Message` and
+  device decorators live in `sdk/mcmpy/` and are frozen into firmware. The
+  daily edit loop is your `/main.py` on LittleFS. See [docs/api.md](docs/api.md).
+- **Companion protocol:** binary MeshCore framing, encrypted messaging, ACKs,
+  adverts, path discovery, telemetry, pushes, TCP/BLE transports, TLS and ACLs
+  live in [docs/companion.md](docs/companion.md).
+- **Persistence:** core node state and typed config are saved atomically as
+  flat JSON; packets, inboxes, pending ACKs, dedup caches, session state and
+  stats stay in RAM. See [docs/api.md](docs/api.md) for the memory model.
+
+## Documentation
+
+| I want to... | Start here |
+|---|---|
+| Build, flash, deploy and connect a client | [docs/quickstart.md](docs/quickstart.md) |
+| Use the SDK API and decorators | [docs/api.md](docs/api.md) |
+| Copy focused recipes for bots, filters, MQTT, telemetry and more | [docs/examples.md](docs/examples.md) |
+| Understand companion commands, pushes, TCP/BLE, TLS and ACLs | [docs/companion.md](docs/companion.md) |
+| Work on radio drivers and board profiles | [docs/radio.md](docs/radio.md), [boards/README.md](boards/README.md) |
+| Understand layers, ownership rules and memory model | [docs/architecture.md](docs/architecture.md) |
+| Check status, hardware validation and scope | [docs/roadmap.md](docs/roadmap.md) |
 
 ## Hardware images and measured footprints
 
-Prebuilt firmware is built by `.github/workflows/firmware.yml` for RP2040,
-ESP32-S3 and nRF52840 profiles. `tools/build_image.sh --list` shows every
-profile; each image freezes the selected `boards/<id>.json` profile.
+Board profiles cover Heltec V3/V4/V4.2/V4.3/V4-R8, Seeed XIAO ESP32-S3 with
+Wio-SX1262, Seeed T1000-E (nRF52840 + LR1110) and Waveshare RP2040 LoRa. Run
+`tools/build_image.sh --list` for every target and image flavor (`kernel` or
+`connected`). ESP32 connected images include WiFi/BLE/TLS and the frozen
+micropython-lib networking bundle; nRF52840 connected images are BLE-only;
+the RP2040 kernel image has no network stack.
 
 Connected-image measurements from a clean build with pinned MicroPython
 `v1.29.0` (ESP32 via ESP-IDF `v5.4.2`, Arm GCC 14.2.1 for nRF52840):
@@ -244,7 +309,9 @@ flash becomes LittleFS at runtime. For `t1000e`, the app slot is
 `0x27000-0xD4000`, followed by a 128 KiB LittleFS partition
 (`0xD4000-0xF4000`) and a 48 KiB UF2 bootloader.
 
-The internal engine behind the device/node API lives in `mcmpy._runtime` and
-is used by tests and the CPython/simulator backend; it is not part of the
-public SDK surface. See [docs/api.md](docs/api.md) and
-[docs/examples.md](docs/examples.md).
+## Status and scope
+
+mcmpy is in active development. Wire framing and companion protocol interop
+with MeshCore are compatibility targets; full MeshCore feature parity is not.
+Current hardware validation status, remaining work and deliberate exclusions
+live in [docs/roadmap.md](docs/roadmap.md).
