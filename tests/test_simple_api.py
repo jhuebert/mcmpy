@@ -13,6 +13,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
+from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy import battery, clock, util  # noqa: E402
 from mcmpy._model import build_packet  # noqa: E402
 from mcmpy.meshcore_companion import RESP_CODE_SELF_INFO  # noqa: E402
@@ -26,26 +27,27 @@ SEED2 = bytes(range(32, 64))
 
 class ConfigTests(unittest.TestCase):
     def setUp(self):
+        self._old_config_root = config_mod._CONFIG_ROOT
         self.tmp = tempfile.mkdtemp(prefix="mcmpy-config-")
-        self.path = os.path.join(self.tmp, "app")
+        config_mod._CONFIG_ROOT = self.tmp
+        self.path = os.path.join(self.tmp, "filter") + "/"
         self.config_file = os.path.join(self.path, "config.json")
 
     def tearDown(self):
+        config_mod._CONFIG_ROOT = self._old_config_root
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_typed_fields_get_set_schema_and_persistence(self):
         cfg = mesh.Config(
             "filter",
-            path=self.path,
             min_snr=mesh.Float(-12.0, min=-30.0, max=10.0, help="drop threshold"),
             count=mesh.Int(3, min=0, max=10),
             label=mesh.Str("hi", max_len=8),
             enabled=mesh.Bool(True),
             token=mesh.Bytes(b"abc", min_len=1, max_len=8, secret=True),
         )
-        self.assertTrue(cfg.is_empty())
         self.assertTrue(cfg.autosave())
-        self.assertTrue(cfg.is_empty())  # construction alone writes nothing
+        self.assertFalse(os.path.exists(self.config_file))  # construction alone writes nothing
         self.assertEqual(cfg.min_snr.get(), -12.0)
         self.assertEqual(cfg.token.get(), b"abc")
         self.assertEqual(cfg.min_snr.schema()["type"], "float")
@@ -60,7 +62,6 @@ class ConfigTests(unittest.TestCase):
             cfg.min_snr = 1.0
 
         cfg.min_snr.set(-5.0)          # autosave default true
-        self.assertFalse(cfg.is_empty())
         self.assertEqual(cfg.path, self.path)
         self.assertTrue(os.path.exists(self.config_file))
         cfg.label.set("hello")
@@ -76,14 +77,12 @@ class ConfigTests(unittest.TestCase):
 
         cfg2 = mesh.Config(
             "filter",
-            path=self.path,
             min_snr=mesh.Float(0.0),
             count=mesh.Int(0),
             label=mesh.Str(""),
             enabled=mesh.Bool(False),
             token=mesh.Bytes(b""),
         )
-        self.assertFalse(cfg2.is_empty())
         self.assertEqual(cfg2.min_snr.get(), -5.0)
         self.assertEqual(cfg2.count.get(), 7)
         self.assertEqual(cfg2.label.get(), "hello")
@@ -92,16 +91,15 @@ class ConfigTests(unittest.TestCase):
 
         cfg.autosave(False)
         cfg.min_snr.set(-1.0)
-        self.assertEqual(mesh.Config("filter", path=self.path,
+        self.assertEqual(mesh.Config("filter",
                                     min_snr=mesh.Float(0.0)).min_snr.get(), -5.0)
         cfg.save()
-        self.assertEqual(mesh.Config("filter", path=self.path,
+        self.assertEqual(mesh.Config("filter",
                                     min_snr=mesh.Float(0.0)).min_snr.get(), -1.0)
 
     def test_flat_json_document_and_schema_evolution(self):
         cfg = mesh.Config(
             "filter",
-            path=self.path,
             min_snr=mesh.Float(-12.0),
             count=mesh.Int(3),
             label=mesh.Str("hi"),
@@ -127,7 +125,6 @@ class ConfigTests(unittest.TestCase):
             json.dump({"min_snr": -4.0, "label": "kept", "obsolete": 123}, f)
         cfg2 = mesh.Config(
             "filter",
-            path=self.path,
             min_snr=mesh.Float(0.0),
             count=mesh.Int(4),
             label=mesh.Str("default"),
@@ -152,11 +149,18 @@ class ConfigTests(unittest.TestCase):
         self.assertNotIn("obsolete", doc)
 
     def test_config_dir_default_path_and_bak_fallback(self):
-        self.assertEqual(mesh.Config("hilltop").path, "/config/hilltop/")
-        cfg = mesh.Config("fallback", path=self.path, value=mesh.Int(5))
+        self.assertEqual(mesh.Config("hilltop").path, os.path.join(self.tmp, "hilltop") + "/")
+        old_root = config_mod._CONFIG_ROOT
+        config_mod._CONFIG_ROOT = "/config"
+        try:
+            self.assertEqual(mesh.Config("hilltop").path, "/config/hilltop/")
+        finally:
+            config_mod._CONFIG_ROOT = old_root
+        cfg = mesh.Config("fallback", value=mesh.Int(5))
         cfg.value.set(7)
-        os.rename(self.config_file, self.config_file + ".bak")
-        cfg2 = mesh.Config("fallback", path=self.path, value=mesh.Int(0))
+        fallback_file = os.path.join(self.tmp, "fallback", "config.json")
+        os.rename(fallback_file, fallback_file + ".bak")
+        cfg2 = mesh.Config("fallback", value=mesh.Int(0))
         self.assertEqual(cfg2.value.get(), 7)
 
     def test_in_memory_config_and_invalid_fields(self):
@@ -170,20 +174,33 @@ class ConfigTests(unittest.TestCase):
             mesh.Config("bad", app=mesh.Int(1))  # reserved
 
     def test_node_configs_are_fixed(self):
-        rcfg = mesh.RepeaterConfig("r", path=self.path)
-        self.assertTrue(rcfg.is_empty())
+        mesh.reset()
+        r = mesh.Repeater("r", lib_path=LIB)
+        rcfg = r.config()
         self.assertIn("private_key", rcfg.schema())
+        self.assertEqual(rcfg.version.get(), 1)
+        self.assertEqual(rcfg.public_key.get(), r.pubkey)
+        self.assertEqual(r.name(), "r")
+        self.assertTrue(rcfg.repeat.get())
+        self.assertEqual(rcfg.advert_loc_policy.get(), 2)
+        self.assertEqual(rcfg.direct_tx_delay_factor.get(), 0.3)
         with self.assertRaises(TypeError):
             mesh.RepeaterConfig("r", extra=mesh.Int(1))
-        ccfg = mesh.CompanionConfig("c", path=self.path + ".c")
+        with self.assertRaises(TypeError):
+            mesh.Repeater(mesh.RepeaterConfig("r2"), lib_path=LIB)
+        c = mesh.Companion("c", lib_path=LIB)
+        ccfg = c.config()
+        self.assertEqual(c.name(), "c")
+        self.assertFalse(ccfg.repeat.get())
+        self.assertEqual(ccfg.advert_loc_policy.get(), 0)
+        self.assertEqual(ccfg.direct_tx_delay_factor.get(), 0.2)
         with self.assertRaises(AttributeError):
             ccfg.min_snr = 1
         with self.assertRaises(TypeError):
-            mesh.Repeater(ccfg)
+            mesh.Companion(ccfg, lib_path=LIB)
+        with self.assertRaises(TypeError):
+            mesh.RadioConfig("r", extra=mesh.Int(1))
         mesh.reset()
-        r = mesh.Repeater(rcfg, lib_path=LIB)
-        self.assertEqual(rcfg.version.get(), 1)
-        self.assertEqual(rcfg.public_key.get(), r.pubkey)
 
 
 class UtilityTests(unittest.TestCase):
@@ -233,6 +250,10 @@ class UtilityTests(unittest.TestCase):
         self.assertEqual(util.median([3, 1, 2]), 2)
         self.assertEqual(util.median([4, 1, 2, 3]), 3)  # upper-middle
         self.assertIsNone(util.median([]))
+        self.assertEqual(util.average([1, 2, 3]), 2)
+        self.assertEqual(util.average([2, 4]), 3.0)
+        self.assertIsNone(util.average([]))
+        self.assertEqual((min([3, 1, 2]), max([3, 1, 2])), (1, 3))
         self.assertTrue(1 <= util.jitter_ms(1, 1) <= 1)
 
 
@@ -242,83 +263,99 @@ class NodeApiTests(unittest.TestCase):
         battery.set_voltage_mv(None)
         clock.set_unix(1700000000)
         clock._set_now_ms(0)
+        self._old_config_root = config_mod._CONFIG_ROOT
         self.tmp = tempfile.mkdtemp(prefix="mcmpy-node-")
+        config_mod._CONFIG_ROOT = self.tmp
 
     def tearDown(self):
         mesh.reset()
         clock._set_now_ms(None)
+        config_mod._CONFIG_ROOT = self._old_config_root
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def cfg_path(self, name):
-        return os.path.join(self.tmp, name)
-
     def cfg_file(self, name):
-        return os.path.join(self.cfg_path(name), "config.json")
+        return os.path.join(self.tmp, name, "config.json")
 
     def test_radio_is_global_settings(self):
-        before = mesh.radio.settings()
-        self.assertEqual(before["cr"], 5)
+        self.assertFalse(hasattr(mesh.radio, "settings"))
+        cfg = mesh.radio.config()
+        self.assertIsInstance(cfg, mesh.RadioConfig)
+        self.assertEqual(cfg.path, os.path.join(self.tmp, "radio") + "/")
+        radio_file = os.path.join(self.tmp, "radio", "config.json")
+        self.assertFalse(os.path.exists(radio_file))  # construction writes nothing
+        self.assertEqual(cfg.freq_khz.get(), 869618)
+        self.assertEqual(cfg.bw_hz.get(), 62500)
+        self.assertEqual(cfg.sf.get(), 8)
+        self.assertEqual(cfg.cr.get(), 5)
+        self.assertEqual(cfg.tx_power.get(), 22)
+        self.assertEqual(cfg.preamble.get(), 0)  # 0 = automatic by SF
+        before = mesh.radio.status()
         self.assertEqual(before["preamble"], 32)
         self.assertTrue(before["preamble_auto"])
-        st = mesh.radio.settings(
-            freq_khz=915000, bw_hz=125000, sf=9, cr=6, tx_power=17
-        )
+        cfg.freq_khz.set(915000)
+        cfg.bw_hz.set(125000)
+        cfg.sf.set(9)
+        cfg.cr.set(6)
+        cfg.tx_power.set(17)
+        st = mesh.radio.status()
         self.assertEqual(st["freq_khz"], 915000)
         self.assertEqual(st["cr"], 6)
         self.assertEqual(st["preamble"], 16)  # auto: SF>8 -> 16
         self.assertTrue(st["preamble_auto"])
-        self.assertEqual(mesh.radio.status()["tx_power"], 17)
-        r = mesh.Repeater(mesh.RepeaterConfig("rglob", path=self.cfg_path("rglob")),
-                          lib_path=LIB)
+        self.assertEqual(st["tx_power"], 17)
+        self.assertTrue(os.path.exists(radio_file))
+        r = mesh.Repeater("rglob", lib_path=LIB)
         self.assertEqual((r.runtime.freq_khz, r.runtime.sf), (915000, 9))
         self.assertEqual(r.runtime.preamble, 16)
         self.assertTrue(r.runtime.preamble_auto)
-        mesh.radio.settings(sf=7)
+        cfg.sf.set(7)
         self.assertEqual(mesh.radio.status()["preamble"], 32)
         self.assertEqual(r.runtime.preamble, 32)
-        # Explicit override, then return to SF-based automatic mode.
-        st = mesh.radio.settings(preamble=12)
-        self.assertEqual(st["preamble"], 12)
-        self.assertFalse(st["preamble_auto"])
+        # Explicit override, then back to automatic with 0.
+        cfg.preamble.set(12)
+        self.assertEqual(mesh.radio.status()["preamble"], 12)
+        self.assertFalse(mesh.radio.status()["preamble_auto"])
         self.assertEqual(r.runtime.preamble, 12)
         self.assertFalse(r.runtime.preamble_auto)
-        mesh.radio.settings(sf=10)
+        cfg.sf.set(10)
         self.assertEqual(mesh.radio.status()["preamble"], 12)  # pinned
-        st = mesh.radio.settings(sf=10, preamble="auto")
-        self.assertEqual(st["preamble"], 16)
-        self.assertTrue(st["preamble_auto"])
+        self.assertEqual(r.runtime.preamble, 12)
+        cfg.preamble.set(0)
+        self.assertEqual(mesh.radio.status()["preamble"], 16)
+        self.assertTrue(mesh.radio.status()["preamble_auto"])
         self.assertEqual(r.runtime.preamble, 16)
+        self.assertTrue(r.runtime.preamble_auto)
         with self.assertRaises(ValueError):
-            mesh.radio.settings(sf=20)
+            cfg.sf.set(20)
         with self.assertRaises(ValueError):
-            mesh.radio.settings(preamble=0)
-        # restore defaults for other tests
-        mesh.radio.settings(
-            freq_khz=before["freq_khz"],
-            bw_hz=before["bw_hz"],
-            sf=before["sf"],
-            cr=before["cr"],
-            tx_power=before["tx_power"],
-            preamble="auto" if before["preamble_auto"] else before["preamble"],
-        )
+            cfg.tx_power.set(30)
+        with self.assertRaises(ValueError):
+            cfg.preamble.set(-1)
+        # Config persistence across a reload of the config object.
+        mesh.radio._radio_config = None
+        cfg2 = mesh.radio.config()
+        self.assertEqual(cfg2.freq_khz.get(), 915000)
+        self.assertEqual(cfg2.bw_hz.get(), 125000)
+        self.assertEqual(cfg2.sf.get(), 10)
+        self.assertEqual(cfg2.cr.get(), 6)
+        self.assertEqual(cfg2.tx_power.get(), 17)
+        self.assertEqual(cfg2.preamble.get(), 0)
+        # Node snapshots no longer carry radio configuration in KV.
+        self.assertIsNone(r.runtime.kv_get("sys.freq"))
+        self.assertIsNone(r.runtime.kv_get("sys.tx_power"))
 
     def test_repeater_provisioning_autosave_and_reload(self):
-        cfg = mesh.RepeaterConfig("hilltop", path=self.cfg_path("hilltop"))
-        r = mesh.Repeater(cfg, lib_path=LIB)
-        self.assertTrue(cfg.is_empty())
+        r = mesh.Repeater("hilltop", lib_path=LIB)
         self.assertIsInstance(r, mesh.BaseNode)
-        if cfg.is_empty():
-            r.name("hilltop")
-            r.private_key(SEED)
-            r.set_position(45.5, -122.5)
-            self.assertIs(r.add_region("#oma"), r)
-            self.assertIs(r.add_channel("#test"), r)
-            r.add_contact("alice", b"\xaa" * 32)
+        r.private_key(SEED)
+        r.set_position(45.5, -122.5)
+        self.assertIs(r.add_region("#oma"), r)
+        self.assertIs(r.add_channel("#test"), r)
+        r.add_contact("alice", b"\xaa" * 32)
         self.assertEqual(r.name(), "hilltop")
         from mcmpy import _backend
         self.assertEqual(r.pubkey, _backend.ed25519_public(SEED))
         self.assertEqual(r.position(), (45.5, -122.5))
-        self.assertFalse(cfg.is_empty())
         self.assertTrue(os.path.exists(self.cfg_file("hilltop")))
         key = hashlib.sha256(b"#oma").digest()[:16]
         self.assertEqual(r.regions, [("#oma", key)])
@@ -331,9 +368,7 @@ class NodeApiTests(unittest.TestCase):
 
         pub = r.pubkey
         mesh.reset()
-        cfg2 = mesh.RepeaterConfig("hilltop", path=self.cfg_path("hilltop"))
-        self.assertFalse(cfg2.is_empty())
-        r2 = mesh.Repeater(cfg2, lib_path=LIB)
+        r2 = mesh.Repeater("hilltop", lib_path=LIB)
         self.assertEqual(r2.pubkey, pub)
         self.assertEqual(r2.name(), "hilltop")
         self.assertEqual(r2.position(), (45.5, -122.5))
@@ -342,16 +377,14 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(r2.regions, [("#oma", key)])
 
         with self.assertRaises(ValueError):
-            mesh.Repeater(mesh.RepeaterConfig("r2", path=self.cfg_path("r2")),
-                          lib_path=LIB)
+            mesh.Repeater("r2", lib_path=LIB)
         with self.assertRaises(TypeError):
-            mesh.Companion(mesh.RepeaterConfig("r3", path=self.cfg_path("r3")),
+            mesh.Companion(mesh.RepeaterConfig("r3"),
                            lib_path=LIB)
 
     def test_dynamic_contacts_and_admin_password(self):
-        cfg = mesh.RepeaterConfig("dyn", path=self.cfg_path("dyn"))
-        r = mesh.Repeater(cfg, lib_path=LIB)
-        cfg.autosave(False)
+        r = mesh.Repeater("dyn", lib_path=LIB)
+        r.config().autosave(False)
         for i in range(40):
             r.add_contact("c%d" % i, bytes((i + 1,)) * 32)
         self.assertEqual(len(r.contacts()), 40)
@@ -365,7 +398,7 @@ class NodeApiTests(unittest.TestCase):
         self.assertFalse(r.check_admin_password("secret"))
 
     def test_private_channels_and_contacts(self):
-        r = mesh.Repeater(mesh.RepeaterConfig("ch", path=self.cfg_path("ch")),
+        r = mesh.Repeater("ch",
                           lib_path=LIB)
         psk = b"0123456789abcdef"
         r.add_channel("home", psk=psk)
@@ -380,10 +413,10 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(r.channel("home"), "home")
 
     def test_node_commands_roles_and_config_changes(self):
-        r = mesh.Repeater(mesh.RepeaterConfig("cmd", path=self.cfg_path("cmd")),
+        r = mesh.Repeater("cmd",
                           lib_path=LIB)
         APP = mesh.Config(
-            "settings", path=self.cfg_path("settings"),
+            "settings",
             interval=mesh.Int(30, min=5, max=3600),
             label=mesh.Str("node"),
         )
@@ -416,11 +449,8 @@ class NodeApiTests(unittest.TestCase):
 
     def test_dm_decorator_and_send_dm(self):
         def make(name, seed):
-            cfg = mesh.CompanionConfig(name, path=self.cfg_path(name))
-            c = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
-            if cfg.is_empty():
-                c.name(name)
-                c.private_key(seed)
+            c = mesh.Companion(name, port=None, ble=False, lib_path=LIB)
+            c.private_key(seed)
             return c
 
         alice = make("alice", SEED)
@@ -466,13 +496,12 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(reply2.text, "re:from carol")
 
     def test_multi_acks_config_persists(self):
-        cfg = mesh.CompanionConfig("acks", path=self.cfg_path("acks"))
-        comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
+        comp = mesh.Companion("acks", port=None, ble=False, lib_path=LIB)
         self.assertFalse(comp.multi_acks())
-        self.assertFalse(cfg.multi_acks.get())
+        self.assertFalse(comp.config().multi_acks.get())
         comp.multi_acks(True)
         self.assertTrue(comp.multi_acks())
-        self.assertTrue(cfg.multi_acks.get())
+        self.assertTrue(comp.config().multi_acks.get())
         with open(self.cfg_file("acks"), "r") as f:
             doc = json.load(f)
         self.assertIs(doc["multi_acks"], True)
@@ -480,19 +509,15 @@ class NodeApiTests(unittest.TestCase):
             comp.multi_acks("yes")
 
         mesh.reset()
-        cfg2 = mesh.CompanionConfig("acks", path=self.cfg_path("acks"))
-        comp2 = mesh.Companion(cfg2, port=None, ble=False, lib_path=LIB)
-        self.assertTrue(cfg2.multi_acks.get())
+        comp2 = mesh.Companion("acks", port=None, ble=False, lib_path=LIB)
+        self.assertTrue(comp2.config().multi_acks.get())
         self.assertTrue(comp2.multi_acks())
 
     def test_multi_node_fanout_and_shared_radio(self):
         def make_comp(name, seed):
-            cfg = mesh.CompanionConfig(name, path=self.cfg_path(name))
-            c = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
-            if cfg.is_empty():
-                c.name(name)
-                c.private_key(seed)
-                c.add_channel("#test")
+            c = mesh.Companion(name, port=None, ble=False, lib_path=LIB)
+            c.private_key(seed)
+            c.add_channel("#test")
             return c
 
         a = make_comp("alice", SEED)
@@ -538,24 +563,29 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(adv_seen[0].adv_type, 1)  # Companion -> ADV_TYPE_CHAT
 
     def test_companion_defaults_headless(self):
-        cfg = mesh.CompanionConfig("headless-default", path=self.cfg_path("headless-default"))
-        comp = mesh.Companion(cfg, lib_path=LIB)
+        comp = mesh.Companion(
+            "headless-default", lib_path=LIB
+        )
+        self.assertEqual(comp.name(), "headless-default")
+        self.assertTrue(comp.admin)
+        self.assertEqual(comp.role, "admin")
+        self.assertFalse(comp.config().repeat.get())
         self.assertIsNone(comp.port)
         self.assertFalse(comp.ble)
         self.assertIsNone(comp._server)
         self.assertIsNone(comp._ble_service)
         self.assertIn("headless", comp.status())
+        client = mesh.Companion("headless-client", admin=False, lib_path=LIB)
+        self.assertFalse(client.admin)
+        self.assertEqual(client.role, "client")
 
     def test_repeater_core_advert_schedule_and_persistence(self):
-        rcfg = mesh.RepeaterConfig("autoadv", path=self.cfg_path("autoadv"))
-        rpt = mesh.Repeater(rcfg, lib_path=LIB)
-        ccfg = mesh.CompanionConfig("autoadv-comp", path=self.cfg_path("autoadv-comp"))
-        comp = mesh.Companion(ccfg, port=None, lib_path=LIB)
-        if rcfg.is_empty():
-            rpt.name("autoadv")
-            rpt.private_key(SEED)
-            comp.name("autoadv-comp")
-            comp.private_key(SEED2)
+        rpt = mesh.Repeater("autoadv", lib_path=LIB)
+        comp = mesh.Companion(
+            "autoadv-comp", port=None, lib_path=LIB
+        )
+        rpt.private_key(SEED)
+        comp.private_key(SEED2)
         self.assertEqual(rpt.advert_interval(), 120)
         self.assertEqual(rpt.flood_advert_interval(), 47 * 3600)
         rpt.advert_interval(10)
@@ -600,7 +630,7 @@ class NodeApiTests(unittest.TestCase):
         # Intervals persist in the repeater config state and reload.
         rpt.save()
         mesh.reset()
-        rpt2 = mesh.Repeater(mesh.RepeaterConfig("autoadv", path=self.cfg_path("autoadv")),
+        rpt2 = mesh.Repeater("autoadv",
                              lib_path=LIB)
         self.assertEqual(rpt2.advert_interval(), 10)
         self.assertEqual(rpt2.flood_advert_interval(), 20)
@@ -610,11 +640,8 @@ class NodeApiTests(unittest.TestCase):
             rpt2.flood_advert_interval(1.5)
 
     def test_repeater_manual_and_custom_timer_adverts(self):
-        rcfg = mesh.RepeaterConfig("customadv", path=self.cfg_path("customadv"))
-        rpt = mesh.Repeater(rcfg, lib_path=LIB)
-        if rcfg.is_empty():
-            rpt.name("customadv")
-            rpt.private_key(SEED)
+        rpt = mesh.Repeater("customadv", lib_path=LIB)
+        rpt.private_key(SEED)
         rpt.advert_interval(0)
         rpt.flood_advert_interval(0)
 
@@ -644,11 +671,8 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(len(dev.transmissions), 1 + len(hits))
 
     def test_repeater_advert_type(self):
-        rcfg = mesh.RepeaterConfig("advtype", path=self.cfg_path("advtype"))
-        r = mesh.Repeater(rcfg, lib_path=LIB)
-        if rcfg.is_empty():
-            r.name("advtype")
-            r.private_key(SEED)
+        r = mesh.Repeater("advtype", lib_path=LIB)
+        r.private_key(SEED)
         res = r.send_advert(flood=False, timestamp=10)
         self.assertTrue(res.success)
         # Parse the advert appdata flags from the signed advert payload:
@@ -656,13 +680,13 @@ class NodeApiTests(unittest.TestCase):
         from mcmpy.messaging import Messenger
         adv = Messenger.parse_advert(res.payload)
         self.assertEqual(adv["adv_type"], 2)  # ADV_TYPE_REPEATER
-        comp = mesh.Companion(mesh.CompanionConfig("advtype-c", path=self.cfg_path("advtype-c")),
+        comp = mesh.Companion("advtype-c",
                               port=None, ble=False, lib_path=LIB)
         res2 = comp.send_advert(flood=False, timestamp=11)
         adv2 = Messenger.parse_advert(res2.payload)
         self.assertEqual(adv2["adv_type"], 1)  # ADV_TYPE_CHAT
         room = mesh.Companion(
-            mesh.CompanionConfig("advtype-room", path=self.cfg_path("advtype-room")),
+            "advtype-room",
             port=None, ble=False, lib_path=LIB, adv_type=mesh.ADV_TYPE_ROOM,
         )
         res3 = room.send_advert(flood=False, timestamp=12)
@@ -672,19 +696,13 @@ class NodeApiTests(unittest.TestCase):
 
     def test_repeater_forward_gate_and_private_ops_companion(self):
         tmp = self.tmp
-        r = mesh.Repeater(mesh.RepeaterConfig("edge", path=self.cfg_path("edge")),
-                          lib_path=LIB)
-        if r.config.is_empty():
-            r.name("edge")
-            r.private_key(SEED)
-            r.add_channel("#public", psk=b"public-secret")
+        r = mesh.Repeater("edge", lib_path=LIB)
+        r.private_key(SEED)
+        r.add_channel("#public", psk=b"public-secret")
         ops_psk = b"private-ops-key!"
-        ocfg = mesh.CompanionConfig("ops", path=self.cfg_path("ops"))
-        ops = mesh.Companion(ocfg, port=None, ble=False, lib_path=LIB)
-        if ocfg.is_empty():
-            ops.name("ops")
-            ops.private_key(SEED2)
-            ops.add_channel("ops", psk=ops_psk)
+        ops = mesh.Companion("ops", port=None, ble=False, lib_path=LIB)
+        ops.private_key(SEED2)
+        ops.add_channel("ops", psk=ops_psk)
         ops_hash = ops.channel("ops").hash
 
         state = {"maintenance": False}
@@ -711,13 +729,10 @@ class NodeApiTests(unittest.TestCase):
         mesh.get_device().start(0)
         # Ops channel traffic: repeater refuses to relay, companion handles it.
         ops_psk_sender = mesh.Companion(
-            mesh.CompanionConfig("remote", path=self.cfg_path("remote")),
-            port=None, ble=False, lib_path=LIB,
+            "remote", port=None, ble=False, lib_path=LIB
         )
-        if ops_psk_sender.config.is_empty():
-            ops_psk_sender.name("remote")
-            ops_psk_sender.private_key(bytes(range(64, 96)))
-            ops_psk_sender.add_channel("ops", psk=ops_psk)
+        ops_psk_sender.private_key(bytes(range(64, 96)))
+        ops_psk_sender.add_channel("ops", psk=ops_psk)
         ops_psk_sender.send_channel_message("ops", "maintenance on")
         mesh.get_device().run_for(2500, step_ms=50)
         self.assertIn(("remote", "maintenance on"), messages)
@@ -732,7 +747,7 @@ class NodeApiTests(unittest.TestCase):
         self.assertTrue(any(h == ops_hash for h in gate_seen))
 
     def test_forward_gate_terminal_forward_and_budget(self):
-        r = mesh.Repeater(mesh.RepeaterConfig("fg", path=self.cfg_path("fg")),
+        r = mesh.Repeater("fg",
                           lib_path=LIB)
         calls = []
 
@@ -753,7 +768,7 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(len(mesh.get_device().transmissions), 1)
 
     def test_device_boot_every_after_timers(self):
-        c = mesh.Companion(mesh.CompanionConfig("timers", path=self.cfg_path("timers")),
+        c = mesh.Companion("timers",
                            port=None, ble=False, lib_path=LIB)
         hits = []
 
@@ -843,19 +858,20 @@ class NodeApiTests(unittest.TestCase):
 class CompanionServeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         mesh.reset()
+        self._old_config_root = config_mod._CONFIG_ROOT
         self.tmp = tempfile.mkdtemp(prefix="mcmpy-simple-serve-")
-        self.state = os.path.join(self.tmp, "state")
+        config_mod._CONFIG_ROOT = self.tmp
 
     def tearDown(self):
         mesh.reset()
+        config_mod._CONFIG_ROOT = self._old_config_root
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     async def test_companion_starts_tcp_automatically_on_device_boot(self):
-        cfg = mesh.CompanionConfig("auto-start", path=self.state)
-        comp = mesh.Companion(cfg, port=0, ble=False, lib_path=LIB)
-        if cfg.is_empty():
-            comp.name("auto-start")
-            comp.private_key(SEED)
+        comp = mesh.Companion(
+            "auto-start", port=0, ble=False, lib_path=LIB
+        )
+        comp.private_key(SEED)
         dev = mesh.get_device()
         task = asyncio.create_task(dev._main_forever(5))
         try:
@@ -871,12 +887,11 @@ class CompanionServeTests(unittest.IsolatedAsyncioTestCase):
             comp.stop()
 
     async def test_companion_serves_tcp(self):
-        cfg = mesh.CompanionConfig("serve-me", path=self.state)
-        comp = mesh.Companion(cfg, port=0, ble=False, lib_path=LIB)
-        if cfg.is_empty():
-            comp.name("serve-me")
-            comp.private_key(SEED)
-            comp.add_channel("home", psk=b"secret")
+        comp = mesh.Companion(
+            "serve-me", port=0, ble=False, lib_path=LIB
+        )
+        comp.private_key(SEED)
+        comp.add_channel("home", psk=b"secret")
         await comp._start_companion()
         try:
             self.assertIsNotNone(comp._server)

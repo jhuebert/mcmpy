@@ -74,7 +74,7 @@ class RepeaterServer:
         self._anon_count = 0
         self._discover_window_start = 0
         self._discover_count = 0
-        self._acl_path = config_file_path(node.config.path, ACL_FILENAME)
+        self._acl_path = config_file_path(node.config().path, ACL_FILENAME)
         self._load_acl()
 
     def _rate_allow(self, attr_prefix, maximum, secs):
@@ -687,12 +687,12 @@ class RepeaterServer:
         return str(text).strip().lower() in ("on", "1", "true", "yes")
 
     def _get_radio_text(self):
-        rt = self.runtime
+        st = _radio.status()
         return "> %s,%s,%d,%d" % (
-            self._ftoa(rt.freq_khz / 1000.0),
-            self._ftoa3(rt.bw_hz / 1000.0),
-            int(rt.sf),
-            int(rt.cr),
+            self._ftoa(st["freq_khz"] / 1000.0),
+            self._ftoa3(st["bw_hz"] / 1000.0),
+            int(st["sf"]),
+            int(st["cr"]),
         )
 
     def _set_radio(self, text):
@@ -708,11 +708,16 @@ class RepeaterServer:
             return "Error, invalid radio params"
         if not _radio._valid_params(freq_khz, bw_hz, sf, cr, 150000):
             return "Error, invalid radio params"
-        if not self.runtime.set_radio_params(freq_khz, bw_hz, sf, cr):
+        cfg = _radio.config()
+        try:
+            cfg.freq_khz.set(freq_khz)
+            cfg.bw_hz.set(bw_hz)
+            cfg.sf.set(sf)
+            cfg.cr.set(cr)
+        except (TypeError, ValueError):
             return "Error, invalid radio params"
-        self.runtime.sync_radio_module()
-        self.runtime.persist_settings()
-        return "OK - reboot to apply"
+        self.runtime.apply_radio_settings(_radio.status())
+        return "OK"
 
     def _get_value(self, key):
         rt = self.runtime
@@ -721,9 +726,9 @@ class RepeaterServer:
         if key == "radio":
             return self._get_radio_text()
         if key == "freq":
-            return "> %s" % self._ftoa(rt.freq_khz / 1000.0)
+            return "> %s" % self._ftoa(_radio.status()["freq_khz"] / 1000.0)
         if key == "tx":
-            return "> %d" % int(rt.tx_power)
+            return "> %d" % int(_radio.status()["tx_power"])
         if key == "af":
             return "> %s" % self._ftoa(getattr(rt, "airtime_factor", 1.0))
         if key == "dutycycle":
@@ -803,13 +808,21 @@ class RepeaterServer:
                 freq_khz = int(round(float(value) * 1000))
             except Exception:
                 return "Error, invalid frequency"
-            if not _radio._valid_params(freq_khz, rt.bw_hz, rt.sf, rt.cr, 150000):
+            cfg = _radio.config()
+            if not _radio._valid_params(
+                freq_khz,
+                int(cfg.bw_hz.get()),
+                int(cfg.sf.get()),
+                int(cfg.cr.get()),
+                150000,
+            ):
                 return "Error, invalid frequency"
-            if not rt.set_radio_params(freq_khz, rt.bw_hz, rt.sf, rt.cr):
+            try:
+                cfg.freq_khz.set(freq_khz)
+            except (TypeError, ValueError):
                 return "Error, invalid frequency"
-            rt.sync_radio_module()
-            rt.persist_settings()
-            return "OK - reboot to apply"
+            self.runtime.apply_radio_settings(_radio.status())
+            return "OK"
         if key == "tx":
             try:
                 power = int(value)
@@ -817,10 +830,11 @@ class RepeaterServer:
                 return "Error, invalid tx power"
             if not (-9 <= power <= 22):
                 return "Error, invalid tx power"
-            if not rt.set_tx_power(power):
+            try:
+                _radio.config().tx_power.set(power)
+            except (TypeError, ValueError):
                 return "Error, invalid tx power"
-            rt.sync_radio_module()
-            rt.persist_settings()
+            self.runtime.apply_radio_settings(_radio.status())
             return "OK"
         if key == "af":
             af = self._parse_float(value, -1.0)

@@ -20,7 +20,7 @@ import os
 import struct
 
 import mcmpy as mesh
-from mcmpy import clock, radio
+from mcmpy import clock
 
 ROOM_NAME = "Room Server"
 ADMIN_PASSWORD = "password"
@@ -48,17 +48,11 @@ def _unique_time(state):
     return now
 
 
-def make_room(config_path=None):
-    radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
-
-    cfg = mesh.CompanionConfig("room", path=config_path)
-    room = mesh.Companion(
-        cfg, port=None, ble=False, adv_type=mesh.ADV_TYPE_ROOM
-    )
-    if cfg.is_empty():
-        room.name(ROOM_NAME)
-        room.admin_password(ADMIN_PASSWORD)
-        room.advert_loc_policy(2)
+def make_room():
+    room = mesh.Companion("room", port=None, ble=False, adv_type=mesh.ADV_TYPE_ROOM)
+    room.name(ROOM_NAME)
+    room.admin_password(ADMIN_PASSWORD)
+    room.advert_loc_policy(2)
 
     state = {
         "posts": [],

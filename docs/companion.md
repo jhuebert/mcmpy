@@ -4,10 +4,11 @@ A device can expose a **Companion** node that phones, desktop apps or a
 dashboard connect to over TCP and/or BLE — similar to what OpenHop exposes over
 TCP, on the same MCU (optionally alongside a repeater sharing the radio).
 
-With the simple node API, `mesh.Companion(cfg, port=5000, ble=True)` configures
-the endpoints and the SDK starts/stops the TCP and BLE servers automatically
-when the node starts/stops — no boot handler, app, or manual server setup is
-needed. `Companion(cfg)` defaults to `port=None, ble=False` (headless).
+With the simple node API, `mesh.Companion("gateway", port=5000, ble=True)`
+configures the endpoints and the SDK starts/stops the TCP and BLE servers
+automatically when the node starts/stops — no boot handler, app, or manual
+server setup is needed. `Companion("bot")` defaults to `port=None, ble=False`
+(headless).
 `net.configure(...)` can bring up WiFi STA, AP, or both at `mesh.run()` boot.
 Companion nodes never auto-advertise.
 
@@ -49,8 +50,8 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 | 8 | SET_ADVERT_NAME | updates node name, OK |
 | 9 | ADD_UPDATE_CONTACT | adds/updates core contact including path/lat-lon/timestamps, OK |
 | 10 | SYNC_NEXT_MESSAGE | returns next queued CONTACT_MSG_RECV[_V3], CHANNEL_MSG_RECV[_V3] or CHANNEL_DATA_RECV, else NO_MORE_MESSAGES |
-| 11 | SET_RADIO_PARAMS | validates frequency/bandwidth/SF/CR, optional repeat flag + allowed repeat frequency, updates radio, OK |
-| 12 | SET_RADIO_TX_POWER | validates and updates radio power, OK |
+| 11 | SET_RADIO_PARAMS | validates frequency/bandwidth/SF/CR, optional repeat flag + allowed repeat frequency, updates global RadioConfig immediately and persists it, OK |
+| 12 | SET_RADIO_TX_POWER | validates and updates global RadioConfig power immediately and persists it, OK |
 | 13 | RESET_PATH | clears a contact's learned out_path, OK/NOT_FOUND |
 | 14 | SET_ADVERT_LATLON | stores microdegree lat/lon, OK |
 | 15 | REMOVE_CONTACT | removes by full pubkey, OK/NOT_FOUND |
@@ -102,8 +103,9 @@ to `request` events to answer custom request types.
 - Valid signed named adverts push `PUSH_CODE_NEW_ADVERT` (0x8A) with the full
   contact frame for new contacts, or `PUSH_CODE_ADVERT` (0x80) + 32-byte pubkey
   for known contacts; stale/replayed adverts are ignored.
-- Every received RF frame pushes `PUSH_CODE_LOG_RX_DATA` (0x88) + snr/rssi +
-  raw frame; direct RAW_CUSTOM frames push `PUSH_CODE_RAW_DATA` (0x84).
+- Every received RF frame, including repeated copies filtered by dedup, pushes
+  `PUSH_CODE_LOG_RX_DATA` (0x88) + snr/rssi + raw frame; direct RAW_CUSTOM
+  frames push `PUSH_CODE_RAW_DATA` (0x84).
 - New decrypted messages queue and push `PUSH_CODE_MSG_WAITING` (0x83).
 - Matched message ACKs push `PUSH_CODE_SEND_CONFIRMED` (0x82) + ack + trip time.
 - Learned contact paths push `PUSH_CODE_PATH_UPDATED` (0x81) + pubkey.
@@ -119,9 +121,12 @@ to `request` events to answer custom request types.
 ### Notes
 
 - `GET_CHANNEL` returns channel secrets, matching MeshCore/OpenHop behavior.
-  Companion endpoints are disabled by default (`port=None, ble=False`); set
-  `admin=True` only on trusted networks or configure `tls_cert`/`tls_key` and
-  the ACL/read-only/allow-secrets options for untrusted networks.
+  Companion endpoints are disabled by default (`port=None, ble=False`).
+  Radio tuning lives in the device-global persisted `RadioConfig`
+  (`/config/radio/config.json`), shared with co-located repeaters.
+  `admin` defaults to true; pass `admin=False` or configure
+  `tls_cert`/`tls_key` and the ACL/read-only/allow-secrets options for
+  untrusted networks.
 - Direct-message ACKs follow MeshCore: matched ACKs push
   `PUSH_CODE_SEND_CONFIRMED`. With `node.multi_acks(True)` (SELF_INFO
   `multi_acks` / `CMD_SET_OTHER_PARAMS`), direct-path DM ACKs send a multipart
@@ -169,7 +174,8 @@ to `request` events to answer custom request types.
   `create_tls_context(cert, key)` to the lower-level server); works on CPython
   and ports whose `asyncio.start_server` supports `ssl`.
 - Works on MicroPython and CPython (unix port) for tests and Linux gateways.
-- Security: default off; `companion.admin` gates `RUN_CLI_COMMAND`; never
+- Security: `companion.admin` is true by default; pass `admin=False` to gate
+  `RUN_CLI_COMMAND`, or use TLS/read-only ACLs on untrusted networks. Never
   expose a raw REPL over TCP. Without TLS + `allow_secrets=false` the endpoint
   returns channel secrets as the MeshCore protocol requires, so treat it as
   trusted-LAN only until TLS is enabled.
@@ -193,7 +199,11 @@ legacy `ubluepy` API (T1000-E):
   (`MeshCore-...` by default for companions); the complete GAP name is sent in
   the scan response. Optional fixed-passkey pairing (default 123456 unless a
   6-digit `ble_pin` is configured) is configured when the BLE stack supports
-  pairing/bonding.
+  pairing/bonding. Starting the transport activates the BLE radio
+  automatically. RX/TX characteristics require an encrypted, authenticated
+  link, and bond secrets live in RAM for the current boot. Advertising does
+  not claim the single companion connection slot; the service takes it only
+  once a BLE client connects, so TCP stays usable while BLE is idle.
 - On nRF52840 the `_UbluepyBle` adapter maps `Peripheral`/`Service`/
   `Characteristic` onto the same transport, advertises the 128-bit service
   UUID (with an 8-byte name limit to fit the 31-byte advertising packet) and

@@ -53,7 +53,7 @@ The selected `boards/<id>.json` profile is frozen into each image, so no
 tools/deploy.sh waveshare_rp2040_lora --main templates/main_repeater.py
 
 # Heltec V3 (UART REPL through CP2102 -> /dev/ttyUSB0)
-tools/deploy.sh heltec_v3 --main templates/main_companion.py --port /dev/ttyUSB0
+tools/deploy.sh heltec_v3 --main templates/main_companion_ble.py --port /dev/ttyUSB0
 
 # Heltec V4/V4.2/V4.3/V4-R8 (native USB-CDC -> /dev/ttyACM0)
 tools/deploy.sh heltec_v42 --main templates/main_repeater.py --port /dev/ttyACM0
@@ -62,7 +62,7 @@ tools/deploy.sh heltec_v42 --main templates/main_repeater.py --port /dev/ttyACM0
 tools/deploy.sh xiao_s3_wio --main templates/main_repeater.py --port /dev/ttyACM0
 
 # Seeed T1000-E (nRF52840 + LR1110; UF2 bootloader drive labelled T1000-E)
-tools/deploy.sh t1000e --main templates/main_companion.py --port /dev/ttyACM0
+tools/deploy.sh t1000e --main templates/main_companion_ble.py --port /dev/ttyACM0
 ```
 
 Useful options: `--build` (rebuild even if `dist/` has an image), `--erase`
@@ -94,7 +94,8 @@ guard; copy them directly to `/main.py`) and demonstrate the core personalities:
 | Template | Use |
 |---|---|
 | `main_repeater.py` | basic MeshCore repeater (matches upstream firmware defaults) |
-| `main_companion.py` | basic MeshCore companion (TCP/BLE) |
+| `main_companion_ble.py` | basic MeshCore BLE companion |
+| `main_companion_tcp.py` | basic MeshCore TCP/WiFi companion |
 | `main_repeater_companion.py` | repeater + companion sharing one radio |
 | `main_repeater_remote_admin.py` | repeater with password-protected remote commands |
 
@@ -107,11 +108,14 @@ same way (`--main examples/<name>.py`):
 | `examples/bbs.py` | persistent direct-message BBS bot |
 | `examples/python_cli.py` | admin-only `py` command over companion/repeater CLI |
 
-`main_repeater.py` and `main_companion.py` mirror what an upstream MeshCore
-firmware flashes with: 869.618 MHz, BW 62.5 kHz, SF 8, CR 5, TX power 22 dBm,
-automatic preamble (32 symbols at SF8), repeater advert type (Repeater), Chat
-advert type for the companion, and repeater admin password `password` (change
-it). Change the frequency for your region.
+`RadioConfig` defaults match what an upstream MeshCore firmware flashes with:
+869.618 MHz, BW 62.5 kHz, SF 8, CR 5, TX power 22 dBm, automatic preamble (32
+symbols at SF8), repeater advert type (Repeater), Chat advert type for the
+companion, and repeater admin password `password` (change it). The templates
+use these defaults until changed through a MeshCore client, repeater CLI
+`set radio`/`set freq`/`set tx`, or `radio.config()`. Radio tuning persists in
+`/config/radio/config.json`; change the frequency there or through a client
+for your region instead of redeclaring it in `/main.py`.
 
 The **Repeater core** owns its periodic advert schedule: zero-hop adverts
 every 120 s and flood adverts every 47 h by default, with no advert on boot.
@@ -121,17 +125,18 @@ auto-advertise** on boot or periodically. No template/example registers advert
 timers, but manual `send_advert()` calls and custom app `@mesh.every` /
 `@mesh.after` timers remain available.
 
-`Companion(cfg, port=..., ble=...)` configures its endpoints; both default to
+`Companion("name", port=..., ble=...)` configures its endpoints; both default to
 `port=None, ble=False` (headless companion). TCP/BLE servers start and stop
-automatically with the node — no boot handler or manual server code needed.
+automatically with the node, with no boot handler or manual server code needed.
 For connected boards, `net.configure(sta_ssid=..., sta_password=...,
 ap_ssid=..., ap_password=...)` brings up WiFi STA, AP, or both simultaneously
 when `mesh.run()` starts. Set `WIFI_SSID` / `WIFI_PASSWORD` and/or `AP_SSID` /
 `AP_PASSWORD` in the connected templates, plus channels, regions, ports and
 `COMPANION_ADMIN` as needed. Node identities are generated and persisted
 automatically on first boot if `private_key()` is not called; flat JSON
-config and learned state live in `/config/<name>/config.json` (unknown keys
-are ignored on load, new fields get defaults and are saved).
+config and learned state live in `/config/<name>/config.json`, and radio
+settings live in `/config/radio/config.json` (unknown keys are ignored on
+load, new fields get defaults and are saved).
 
 `mesh.run()` runs the asyncio device loop headless. Use
 `mesh.run_with_repl()` to keep the serial REPL interactive on ports with a
@@ -155,8 +160,9 @@ The companion node exposes the MeshCore binary companion protocol:
   a SoftAP, `await net.start_sta(ssid, password)` connects STA, and both can
   run simultaneously on ESP32 (`net.wifi_status()["mode"] == "sta+ap"`).
   `net.configure(...)` does it automatically at `mesh.run()` boot.
-- `admin=True` enables the companion CLI extension (`RUN_CLI_COMMAND`); use
-  the ACL/TLS options for untrusted networks.
+- `admin=True` is the default and enables the companion CLI extension
+  (`RUN_CLI_COMMAND`); pass `admin=False` and use ACL/TLS for untrusted
+  networks.
 
 Quick host-side smoke test (stdlib only):
 

@@ -3,10 +3,12 @@ import hashlib
 import os
 
 import mcmpy as mesh
+from mcmpy import _config as config_mod
 from mcmpy import battery, clock, util
 from mcmpy.messaging import Message
 
 BASE = "/tmp/opencode/mcmpy_mpy_simple_smoke"
+config_mod._CONFIG_ROOT = BASE
 try:
     os.mkdir(BASE)
 except OSError:
@@ -28,7 +30,8 @@ def clean(name):
     return p
 
 
-STATE = clean("state")
+clean("hilltop")
+clean("radio")
 clean("smoke")
 clean("comp")
 clean("peer")
@@ -37,17 +40,20 @@ SEED = bytes(range(32))
 # Generic typed Config: field handles, schema, autosave default true.
 CFG = mesh.Config(
     "smoke",
-    path=BASE + "/smoke",
     threshold=mesh.Float(-10.0, min=-30.0, max=10.0, help="threshold"),
     label=mesh.Str("hi", max_len=8),
     flag=mesh.Bool(True),
     raw=mesh.Bytes(b"ab", max_len=4),
 )
-assert CFG.is_empty()
+try:
+    os.stat(BASE + "/smoke/config.json")
+    raise AssertionError("construction alone should not write")
+except OSError:
+    pass
 assert CFG.threshold.get() == -10.0
 assert CFG.threshold.schema()["type"] == "float"
 CFG.threshold.set(-5.0)
-assert not CFG.is_empty()
+assert "config.json" in os.listdir(BASE + "/smoke")
 assert CFG.label.get() == "hi"
 assert CFG.flag.get() is True
 assert CFG.raw.get() == b"ab"
@@ -58,15 +64,29 @@ except ValueError:
     pass
 
 # Device services and utilities.
-mesh.radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20)
+rcfg = mesh.radio.config()
+assert rcfg.path == BASE + "/radio/"
+assert rcfg.freq_khz.get() == 869618
+assert rcfg.bw_hz.get() == 62500
+assert rcfg.sf.get() == 8
+assert rcfg.cr.get() == 5
+assert rcfg.tx_power.get() == 22
+assert rcfg.preamble.get() == 0
 assert mesh.radio.status()["sf"] == 8
 assert mesh.radio.status()["cr"] == 5
 assert mesh.radio.status()["preamble"] == 32
 assert mesh.radio.status()["preamble_auto"] is True
-mesh.radio.settings(sf=9)
+rcfg.sf.set(9)
 assert mesh.radio.status()["preamble"] == 16
-mesh.radio.settings(sf=8)
+rcfg.sf.set(8)
 assert mesh.radio.status()["preamble"] == 32
+rcfg.preamble.set(12)
+assert mesh.radio.status()["preamble"] == 12
+assert mesh.radio.status()["preamble_auto"] is False
+rcfg.preamble.set(0)
+assert mesh.radio.status()["preamble"] == 32
+assert mesh.radio.status()["preamble_auto"] is True
+assert "config.json" in os.listdir(BASE + "/radio")
 battery.set_voltage_mv(3456)
 assert battery.voltage_mv() == 3456
 clock.set_unix(1700000000)
@@ -80,13 +100,14 @@ q.push(2)
 q.push(3)
 assert len(q) == 2 and q.pop() == 2
 assert util.median([3, 1, 2]) == 2
+assert util.average([2, 4, 6]) == 4
+assert util.average([]) is None
 
 # Repeater node provisioning with fixed config + autosave.
 mesh.reset()
-rcfg = mesh.RepeaterConfig("hilltop", path=STATE)
-rep = mesh.Repeater(rcfg)
-assert rcfg.is_empty()
-rep.name("hilltop")
+rep = mesh.Repeater("hilltop")
+assert rep.name() == "hilltop"
+assert rep.config().name.get() == "hilltop"
 rep.private_key(SEED)
 rep.set_position(45.5, -122.5)
 rep.add_region("#oma")
@@ -94,7 +115,6 @@ rep.add_channel("#test")
 rep.add_contact("alice", b"\xaa" * 32)
 assert rep.name() == "hilltop"
 assert rep.pubkey == rep.runtime.backend.ed25519_public(SEED)
-assert not rcfg.is_empty()
 key = hashlib.sha256(b"#oma").digest()[:16]
 assert rep.channel("#oma").hash == hashlib.sha256(key).digest()[0]
 assert rep.regions == [("#oma", key)]
@@ -103,7 +123,7 @@ pub = rep.pubkey
 
 # Reload from persisted config.
 mesh.reset()
-rep2 = mesh.Repeater(mesh.RepeaterConfig("hilltop", path=STATE))
+rep2 = mesh.Repeater("hilltop")
 assert rep2.pubkey == pub
 assert rep2.name() == "hilltop"
 assert rep2.position() == (45.5, -122.5)
@@ -112,8 +132,7 @@ assert rep2.contact("alice") is not None
 
 # Headless companion shares the radio; message fan-out and global events.
 mesh.reset()
-ccfg = mesh.CompanionConfig("comp", path=BASE + "/comp")
-comp = mesh.Companion(ccfg)  # defaults: port=None, ble=False (headless)
+comp = mesh.Companion("comp")  # defaults: port=None, ble=False (headless)
 assert comp.port is None and comp.ble is False
 assert "headless" in comp.status()
 comp.name("my-node")
@@ -121,8 +140,7 @@ comp.private_key(SEED)
 comp.add_channel("home", psk=b"public shared secret")
 assert comp.channel("home") is not None
 
-ccfg2 = mesh.CompanionConfig("peer", path=BASE + "/peer")
-peer = mesh.Companion(ccfg2)
+peer = mesh.Companion("peer")
 peer.name("peer")
 peer.private_key(bytes(range(32, 64)))
 peer.add_channel("home", psk=b"public shared secret")
@@ -175,7 +193,7 @@ try:
 except AttributeError:
     pass
 
-for name in ("state", "comp", "peer", "smoke"):
+for name in ("hilltop", "radio", "comp", "peer", "smoke"):
     clean(name)
 try:
     os.rmdir(BASE)

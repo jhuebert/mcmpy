@@ -63,8 +63,8 @@ command for firmware >= 0x0303, retried reads, RX duty cycle and sleep/wakeup.
 
 ## Board wiring and hardware profiles
 
-Board profiles in `boards/` describe the hardware definition; user RF settings
-belong in `radio.settings(...)`:
+Board profiles in `boards/` describe the hardware definition; runtime RF
+settings live in the device-global `RadioConfig` (`radio.config()`):
 
 - SPI: SCK, MOSI, MISO, CS (optional `bus`/`baudrate`)
 - control: BUSY, DIO1, RESET (optional)
@@ -135,34 +135,47 @@ boards can also override the embedded image profile by copying one
   replace those with direct GPIO register writes if needed.
 
 Radio is a device-wide singleton service imported as `radio`; nodes never
-create or own it. Configure it outside node code:
+create, own or persist it. Tuning lives in one fixed-schema `RadioConfig`
+at `/config/radio/config.json`, returned by `radio.config()`:
 
 ```python
 from mcmpy import radio
 
-radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
-# preamble is automatic by default: SF<=8 -> 32 symbols, SF>8 -> 16 symbols
-# (MeshCore's preambleLengthForSF rule). Override explicitly if needed:
-radio.settings(preamble=16)       # pinned override
-radio.settings(preamble="auto")   # return to SF-based automatic preamble
+cfg = radio.config()
+cfg.freq_khz.set(869618)
+cfg.bw_hz.set(62500)
+cfg.sf.set(8)
+cfg.cr.set(5)
+cfg.tx_power.set(22)
+# preamble 0 = automatic by SF (SF<=8 -> 32 symbols, SF>8 -> 16 symbols)
+cfg.preamble.set(0)
+cfg.preamble.set(16)  # pinned override
 ```
 
-Preamble is validated (1..65535 symbols) and applied live via
+Defaults are `869618` kHz, `62500` Hz, SF 8, CR 5, 22 dBm and `preamble=0`.
+Field changes validate, persist atomically, and apply immediately to hardware
+and every node runtime. Construction and reads write nothing. Repeaters and
+companions have no radio fields in their node configs; repeater CLI
+`set radio`/`set freq`/`set tx` and companion `SET_RADIO_PARAMS` /
+`SET_RADIO_TX_POWER` update the same `RadioConfig`.
+
+An explicit preamble is validated (1..65535 symbols) and applied live via
 `mcmpy_sx1262_set_preamble()` (re-writes packet params and restarts the
 configured RX mode). Tracking the SF when automatic matches upstream MeshCore;
-the C kernel stores the preamble and includes it in LoRa airtime estimates
-used for forwarding delays and TX statistics. Changing preamble is a
+the C kernel stores the resolved preamble and includes it in LoRa airtime
+estimates used for forwarding delays and TX statistics. Changing preamble is a
 network-wide compatibility decision: all nodes on the mesh must use the same
-value. `radio.status()["preamble_auto"]` reports whether it is automatic.
+value. `radio.status()` reports the effective `preamble` and derives
+`preamble_auto` from `config().preamble == 0`.
 
 `mesh.run()` lazily initializes the configured radio (SX1262 or LR1110) from
 a single board profile in `/boards/`, or from the profile embedded in the
 firmware image (`_mcmpy_board`) when `/boards/` is absent
 (`radio.init(profile=...)` remains available for explicit/multi-profile
-setups). Settings apply immediately to hardware and to all existing node
-runtimes. Underneath, `mcmpy.boards` validates board profiles, derives radio
-settings and builds the `machine.SPI`/`Pin` objects and antenna/FEM callback
-(`find_profile`, `init_radio`, `radio_config`).
+setups). The active `RadioConfig` is applied immediately to hardware and to all
+existing node runtimes. Underneath, `mcmpy.boards` validates board profiles,
+derives hardware bring-up settings and builds the `machine.SPI`/`Pin` objects
+and antenna/FEM callback (`find_profile`, `init_radio`, `radio_config`).
 
 On the C side, each logical node owns a kernel handle while the radio loop
 fans out each received frame to all kernels and services one shared TX queue
@@ -210,7 +223,9 @@ select their FEM wiring via the embedded profile (`heltec_v4.json` /
 has its own board definition for octal 8 MB PSRAM and also uses KCT8103L.
 All Heltec V4 variants use 16 MB flash, native USB-CDC REPL and a 4 MB factory
 app partition. `xiao_s3_wio` uses native USB-CDC, 8 MB octal PSRAM and a 3 MB
-factory app partition (physical flash size 8/16 MB is auto-detected at boot).
+factory app partition (physical flash size 8/16 MB is auto-detected at boot);
+its board config disables WPA3-SAE so WPA2/WPA3 transition routers associate
+using WPA2.
 `t1000e` uses the nRF52840 with LR1110, S140 7.3.0 SoftDevice, 128 KiB
 LittleFS and the factory UF2 bootloader layout (`0xF4000-0x100000`).
 
@@ -245,7 +260,7 @@ Clean build with pinned MicroPython `v1.29.0` (ESP-IDF `v5.4.2`, Arm GCC
 
 | Board | Flash app used / free | Static RAM used / free |
 |---|---|---|
-| `xiao_s3_wio` | 2,002,608 / 1,143,120 B of 3 MiB (full image 2,068,144 B) | DIRAM 148,811 / 192,949 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 1,975,008 / 1,170,720 B of 3 MiB (full image 2,040,544 B) | DIRAM 148,635 / 193,125 B of 341,760 B; IRAM 16,383 / 1 B |
 | `heltec_v42` | 1,948,032 / 2,246,272 B of 4 MiB (full image 2,013,568 B) | DIRAM 145,367 / 196,393 B of 341,760 B; IRAM 16,383 / 1 B |
 | `t1000e` | 498,716 / 209,892 B of 708,608 B (0xAD000 app slot; UF2 997,888 B) | data+bss 6,276 B used of 204,800 B app RAM (198,524 B free; 8 KiB stack + 190,332 B GC heap) |
 

@@ -17,13 +17,18 @@ filters, handles and (for a repeater) forwards independently.
 
 ### Device services
 
-- **`radio`** — global singleton, never created by user code:
-  - `radio.settings(freq_khz=..., bw_hz=..., sf=..., cr=..., tx_power=..., preamble=...)`
-    (getter with no args; partial updates allowed and validated; default CR is
-    5; `preamble` is automatic by default — 32 symbols for SF<=8, 16 for
-    SF>8, matching MeshCore's `preambleLengthForSF`; pass an integer to pin it
-    or `"auto"` to restore automatic mode; it must match the rest of the mesh)
-  - `radio.status()` -> dict with `board`, `initialized`, current values
+- **`radio`**: global singleton, never created by user code:
+  - `radio.config()` -> fixed-schema `RadioConfig` stored at
+    `/config/radio/config.json` with fields `freq_khz` (default 869618),
+    `bw_hz` (62500), `sf` (8), `cr` (5), `tx_power` (22), and `preamble`
+    (0 = automatic by SF: 32 symbols for SF<=8, 16 for SF>8; 1..65535 pins
+    an explicit length). Field changes validate, apply immediately to hardware
+    and every node, and autosave. Construction and reads do not write flash.
+    Radio settings are device-wide and owned only here; repeaters and
+    companions do not keep separate radio fields or `sys.*` KV keys.
+  - `radio.status()` -> dict with `board`, `initialized`, and effective values
+    (`preamble` is resolved, `preamble_auto` is derived from
+    `config().preamble == 0`)
   - `radio.board` -> board profile id string
   - `radio.init(profile=None, boards_dir="/boards", machine=None, radio=None)`
     advanced explicit hardware init; normal `mesh.run()` initializes from the
@@ -32,9 +37,9 @@ filters, handles and (for a repeater) forwards independently.
     Supported profiles include Heltec V3/V4/V4.2/V4.3/V4-R8, Seeed XIAO S3
     WIO, Seeed T1000-E (LR1110) and Waveshare RP2040-LoRa; see
     [radio.md](radio.md).
-  - `radio.set_rx_duty_cycle(rx_ms, sleep_ms)`, `radio.deinit()`
-  - Settings are device-wide, not persisted in node configs; declare them in
-    `/main.py` each boot. Changing them applies immediately to existing nodes.
+  - `radio.set_rx_duty_cycle(rx_ms, sleep_ms)`, `radio.deinit()`.
+  - Companion `SET_RADIO_PARAMS`/`SET_RADIO_TX_POWER` and repeater CLI
+    `set radio`/`set freq`/`set tx` update the same `RadioConfig` immediately.
 - **`clock`** — shared device clock:
   - `clock.now_ms()`, `clock.now_seconds()`, `clock.set_unix(epoch)`,
     `clock.adjust(seconds)`, `clock.uptime_seconds()`
@@ -74,7 +79,10 @@ filters, handles and (for a repeater) forwards independently.
     `.active`, `.reset()`
   - `util.Queue(limit=8)` -> `.push/.append` (drops oldest), `.pop()`,
     `.peek()`, `.empty()`, `len()`
-  - `util.median(values)` (upper-middle for even counts), `util.jitter_ms(lo, hi)`
+  - `util.median(values)` (upper-middle for even counts), `util.average(values)`
+    (always returns a float; None for empty), `util.jitter_ms(lo, hi)`.
+    Python/MicroPython built-ins `min(values)` and `max(values)` cover the
+    extrema.
 
 ### Config
 
@@ -85,7 +93,6 @@ typed handles.
 ```python
 cfg = mesh.Config(
     "filter",
-    path="/config/filter/",              # config directory; default "/config/<name>/"
     min_snr=mesh.Float(-12.0, min=-30.0, max=10.0, help="drop threshold"),
     interval=mesh.Int(60, min=1, max=3600),
     label=mesh.Str("home", max_len=16),
@@ -93,14 +100,14 @@ cfg = mesh.Config(
     token=mesh.Bytes(b"...", max_len=32, secret=True),
 )
 
-cfg.is_empty()          # True until loaded/saved; construction writes nothing
-cfg.min_snr.get()       # typed value
-cfg.min_snr.set(-5.0)   # validates, marks dirty, autosaves by default
 cfg.min_snr.schema()    # {name, type/kind, default, min, max, ..., help, secret}
 cfg.schema()            # dict of all field schemas
 cfg.autosave()          # True by default; .autosave(False) for manual save
 cfg.save()              # immediate persistence (explicit/manual mode)
 ```
+
+Every field starts at its declared default when no persisted value is loaded;
+construction writes nothing.
 
 Each config directory holds its main document as `config.json`. Config files
 are plain flat JSON key/value objects mapping field names to values, with no
@@ -120,59 +127,68 @@ wrapper or metadata header:
   saved. Fixed node configs still carry a `version` field like any other key.
 - Autosave defaults on: field changes write atomically; explicit `.save()` is
   only needed for immediate durability or standalone configs without a loop.
-- `cfg.config_name`, `cfg.path` (the config directory); duplicate config field names/methods rejected.
+- `cfg.config_name`, `cfg.path` (always `<root>/<name>/`, default `/config/<name>/`); duplicate config field names/methods rejected.
 - `cfg` standalone does not require any node. A node's CLI/companion `get`/
   `set` config commands only see configs explicitly registered on the low-level
   runtime (for example `rpt.runtime.register_config(SETTINGS)`); device-level
   `Config` objects are not implicitly attached to any node.
 
-**Fixed node configs** — `mesh.RepeaterConfig("name", path=None)` and
-`mesh.CompanionConfig("name", path=None)` have closed core schemas
-(`version`, `name`, `private_key`, `public_key`, `latitude`, `longitude`,
-`multi_acks`, radio/companion/repeater settings such as `repeat`,
-`path_hash_mode`, `autoadd_config`, `autoadd_max_hops`,
-`manual_add_contacts`, `telemetry_modes`, `advert_loc_policy`, `ble_pin`,
-tuning/flood settings, `guest_password`, `read_only_password`,
-`allow_read_only`, `owner_info`, `default_scope_*`, and `state`). Users may
-only choose name/path; extra field kwargs raise `TypeError`.
-`Repeater` requires a `RepeaterConfig`; `Companion` requires `CompanionConfig`.
-Core node implementations own writes to those fields; user code uses node
-methods. User-specific settings always use separate generic `Config` objects.
+**Fixed configs**:
+- `Repeater` and `Companion` create a fixed-schema config internally from the
+  config name passed to the constructor and expose it through `node.config()`.
+  The closed schema covers `version`, `name`, `private_key`, `public_key`,
+  `latitude`, `longitude`, `multi_acks`, companion/repeater settings such as
+  `repeat`, `path_hash_mode`, `autoadd_config`, `autoadd_max_hops`,
+  `manual_add_contacts`, `telemetry_modes`, `advert_loc_policy`, `ble_pin`,
+  tuning/flood settings, `guest_password`, `read_only_password`,
+  `allow_read_only`, `owner_info`, `default_scope_*`, and `state`. Fresh
+  configs take schema defaults directly (for example Repeater `repeat=True`,
+  `advert_loc_policy=2`, `direct_tx_delay_factor=0.3`; a fresh node's display
+  name defaults to the config name). Core node implementations own writes to
+  those fields; user code uses node methods. User-specific settings always use
+  separate generic `Config` objects. Passing a config object to a node
+  constructor raises `TypeError`; pass the config name string instead.
+- `RadioConfig` is the device-global fixed schema returned by `radio.config()`
+  and stored at `/config/radio/config.json`; see the radio service above.
+  Radio tuning is not stored in node configs.
 
 ### Nodes
 
 All nodes extend abstract **`BaseNode`** (not instantiated directly):
 
 ```python
-rConfig = mesh.RepeaterConfig("rpt_config")
-rpt = mesh.Repeater(rConfig)            # one Repeater per device
+rpt = mesh.Repeater("rpt_config")       # one Repeater per device
 
-cConfig = mesh.CompanionConfig("c_config")
-c1 = mesh.Companion(cConfig, port=5000, ble=False,
-                    admin=False, read_only=False, allow_secrets=True,
+c1 = mesh.Companion("c_config", port=5000, ble=False,
+                    admin=True, read_only=False, allow_secrets=True,
                     idle_timeout_s=0, tls_cert="", tls_key="",
                     role=None, adv_type=None)  # TCP binds 0.0.0.0 only; no host arg
-bot = mesh.Companion(mesh.CompanionConfig("bot_config"))  # headless defaults
+bot = mesh.Companion("bot_config")      # headless defaults
+cfg = bot.config()                      # fixed-schema config object
 ```
 
-- `Companion` defaults to **`port=None, ble=False`**, so `Companion(cfg)` is a
-  headless bot/sensor with no network endpoint. Set `port=5000` for TCP and/or
-  `ble=True` for BLE; both servers start/stop automatically with the node
-  (no `@mesh.boot` handler or manual server calls) and share the same session
-  ACL/role options. At most one TCP port per companion; at most one BLE-enabled
-  companion per device; one companion connection slot exists per companion
-  across transports. `adv_type` defaults to Chat (`ADV_TYPE_CHAT`); pass
-  `adv_type=mesh.ADV_TYPE_ROOM` for a room-server companion (SELF_INFO and the
-  built-in `advert` CLI command use it). Companions never auto-advertise.
-- `config=None` (or omitting it) creates an in-memory ephemeral config; no
-  flash writes. Passing a config already bound to another node raises.
+- `Repeater("name")` and `Companion("name")` take the config name string;
+  configs live under `/config/<name>/`. Construction does not write flash by
+  itself.
+- `Companion` defaults to **`admin=True, port=None, ble=False`**, so
+  `Companion("bot")` is an admin-capable headless bot/sensor with no network
+  endpoint. Pass `admin=False` for client-only sessions. Set `port=5000` for TCP
+  and/or `ble=True` for BLE; both servers start/stop automatically with the
+  node (no `@mesh.boot` handler or manual server calls) and share the same
+  session ACL/role options. At most one TCP port per companion; at most one
+  BLE-enabled companion per device; one companion connection slot exists per
+  companion across transports. `adv_type` defaults to Chat
+  (`ADV_TYPE_CHAT`); pass `adv_type=mesh.ADV_TYPE_ROOM` for a room-server
+  companion (SELF_INFO and the built-in `advert` CLI command use it).
+  Companions never auto-advertise.
 - Construction loads persisted node state from the config (`state` snapshot,
-  position, identity, regions, contacts, channels); it never writes flash by
-  itself. `is_empty()` is still true until provisioning/autosave/start saves.
-  Autosave persists mutations; `node.start()` flushes dirty/generated state.
+  position, identity, regions, contacts, channels); missing fields take their
+  defaults. Autosave persists mutations; `node.start()` flushes
+  dirty/generated state.
 
 Common methods on `BaseNode`:
 
+- `config()` returns the node's fixed-schema config object.
 - Identity: `name()` getter / `name("hilltop")` setter; `private_key(key)`
   setter only (32-byte seed or 64-byte MeshCore Ed25519 private key);
   `pubkey` read-only bytes property; `position()` getter returning
@@ -340,7 +356,9 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
 
 - Node config directories hold an atomic flat JSON key/value document at
   `<config-dir>/config.json` (`.tmp` → rename with `.bak` fallback via
-  `mcmpy.storage`). Autosave is default; snapshot state includes identity
+  `mcmpy.storage`). Radio tuning lives in its own fixed `RadioConfig` at
+  `/config/radio/config.json`; node configs no longer carry radio `sys.*` KV
+  entries. Autosave is default; snapshot state includes identity
   seed/pubkey, name, contacts + learned paths/meta, channels/PSKs,
   KV/regions/admin verifier. Own position is stored in config fields and
   re-applied on load. Contact advert blobs for companion export/share are

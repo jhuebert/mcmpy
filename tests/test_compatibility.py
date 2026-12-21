@@ -9,6 +9,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
+from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy._model import build_packet  # noqa: E402
 from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
@@ -42,28 +43,27 @@ class RepeaterProtocolTests(unittest.TestCase):
         mesh.reset()
         mesh.clock.set_unix(1700000000)
         mesh.clock._set_now_ms(0)
+        self._old_config_root = config_mod._CONFIG_ROOT
         self.tmp = tempfile.mkdtemp(prefix="mcmpy-compat-")
+        config_mod._CONFIG_ROOT = self.tmp
 
     def tearDown(self):
         mesh.reset()
         mesh.clock._set_now_ms(None)
+        config_mod._CONFIG_ROOT = self._old_config_root
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _pair(self):
-        rcfg = mesh.RepeaterConfig("rpt", path=os.path.join(self.tmp, "rpt"))
-        rpt = mesh.Repeater(rcfg, lib_path=LIB)
-        if rcfg.is_empty():
-            rpt.name("rpt")
-            rpt.admin_password("secret")
-            rpt.guest_password("guest")
-            rpt.read_only_password("ro")
-            rpt.owner_info("owner here")
-            rpt.add_region("#test")
-        ccfg = mesh.CompanionConfig("cli", path=os.path.join(self.tmp, "cli"))
-        cli = mesh.Companion(ccfg, port=None, ble=False, lib_path=LIB)
-        if ccfg.is_empty():
-            cli.name("cli")
-            cli.add_contact("rpt", rpt.pubkey, type=2)
+        rpt = mesh.Repeater("rpt", lib_path=LIB)
+        rpt.admin_password("secret")
+        rpt.guest_password("guest")
+        rpt.read_only_password("ro")
+        rpt.owner_info("owner here")
+        rpt.add_region("#test")
+        cli = mesh.Companion(
+            "cli", port=None, ble=False, lib_path=LIB
+        )
+        cli.add_contact("rpt", rpt.pubkey, type=2)
         dev = mesh.get_device()
         dev.simulate_air = True
         dev.start(0)
@@ -154,8 +154,7 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertGreaterEqual(len(replies[0]), 9)  # sender_ts + clock + features (+ padding)
 
     def test_repeater_default_password_and_repeat_persistence(self):
-        path = os.path.join(self.tmp, "defaults")
-        r = mesh.Repeater(mesh.RepeaterConfig("defaults", path=path), lib_path=LIB)
+        r = mesh.Repeater("defaults", lib_path=LIB)
         r.name("defaults")
         self.assertTrue(r.check_admin_password("password"))
         self.assertTrue(r.repeat())
@@ -165,7 +164,7 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertTrue(r.check_admin_password("newpass"))
         self.assertFalse(r.check_admin_password("password"))
         mesh.reset()
-        r2 = mesh.Repeater(mesh.RepeaterConfig("defaults", path=path), lib_path=LIB)
+        r2 = mesh.Repeater("defaults", lib_path=LIB)
         self.assertFalse(r2.repeat())
         self.assertFalse(r2.runtime._forwarding_enabled)
         self.assertTrue(r2.check_admin_password("newpass"))
@@ -173,7 +172,7 @@ class RepeaterProtocolTests(unittest.TestCase):
         # Explicitly clearing the password disables the default too.
         r2.admin_password(None)
         mesh.reset()
-        r3 = mesh.Repeater(mesh.RepeaterConfig("defaults", path=path), lib_path=LIB)
+        r3 = mesh.Repeater("defaults", lib_path=LIB)
         self.assertFalse(r3.check_admin_password("password"))
         self.assertFalse(r3.check_admin_password(""))
 
@@ -198,9 +197,48 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertEqual(rpt.server.execute_cli("region list allowed"), "*,test")
         self.assertEqual(rpt.server.execute_cli("region list denied"), "-none-")
 
+    def test_repeater_cli_radio_changes_apply_and_persist(self):
+        rpt = mesh.Repeater("radio-cli", lib_path=LIB)
+        self.assertEqual(rpt.server.execute_cli("set radio 915,125,9,6"), "OK")
+        self.assertEqual(
+            (rpt.runtime.freq_khz, rpt.runtime.bw_hz, rpt.runtime.sf, rpt.runtime.cr),
+            (915000, 125000, 9, 6),
+        )
+        self.assertEqual(rpt.runtime.preamble, 16)
+        self.assertEqual(rpt.server.execute_cli("get radio"), "> 915.0,125,9,6")
+        self.assertEqual(rpt.server.execute_cli("set tx 17"), "OK")
+        self.assertEqual(rpt.server.execute_cli("get tx"), "> 17")
+        cfg = mesh.radio.config()
+        self.assertEqual(
+            (
+                cfg.freq_khz.get(),
+                cfg.bw_hz.get(),
+                cfg.sf.get(),
+                cfg.cr.get(),
+                cfg.tx_power.get(),
+            ),
+            (915000, 125000, 9, 6, 17),
+        )
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "radio", "config.json")))
+        mesh.reset()
+        mesh.radio._radio_config = None
+        rpt2 = mesh.Repeater("radio-cli", lib_path=LIB)
+        self.assertEqual(
+            (
+                rpt2.runtime.freq_khz,
+                rpt2.runtime.bw_hz,
+                rpt2.runtime.sf,
+                rpt2.runtime.cr,
+                rpt2.runtime.tx_power,
+            ),
+            (915000, 125000, 9, 6, 17),
+        )
+        self.assertEqual(rpt2.runtime.preamble, 16)
+
     def test_companion_private_key_import_validation(self):
-        cfg = mesh.CompanionConfig("keys", path=os.path.join(self.tmp, "keys"))
-        comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
+        comp = mesh.Companion(
+            "keys", port=None, ble=False, lib_path=LIB
+        )
         session = MeshCoreCompanionSession(comp.runtime, None, admin=True)
         f = session.handle_payload(bytes((CMD_EXPORT_PRIVATE_KEY,)))[0]
         self.assertEqual(f[0], 14)
@@ -216,9 +254,7 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertEqual(comp.pubkey, pub)
 
     def test_app_config_persists_across_reload(self):
-        path = os.path.join(self.tmp, "persist")
-        cfg = mesh.CompanionConfig("persist", path=path)
-        comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
+        comp = mesh.Companion("persist", port=None, ble=False, lib_path=LIB)
         comp.name("mynode")
         session = MeshCoreCompanionSession(comp.runtime, None, admin=True)
         from mcmpy.meshcore_companion import (
@@ -241,15 +277,23 @@ class RepeaterProtocolTests(unittest.TestCase):
             bytes((CMD_SET_DEFAULT_FLOOD_SCOPE,)) + b"#home".ljust(31, b"\x00") + bytes(range(16))
         )
         self.assertEqual(comp.channels()[0].name, "Public")
-        # Template defaults are applied before reload; persisted state wins.
+        self.assertIsNone(comp.runtime.kv_get("sys.freq"))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "radio", "config.json")))
+        # RadioConfig plus persisted node state survive a reboot.
         mesh.reset()
-        mesh.radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
-        comp2 = mesh.Companion(
-            mesh.CompanionConfig("persist", path=path), port=None, ble=False, lib_path=LIB
-        )
+        mesh.radio._radio_config = None
+        comp2 = mesh.Companion("persist", port=None, ble=False, lib_path=LIB)
         rt = comp2.runtime
         self.assertEqual(comp2.name(), "mynode")
         self.assertEqual((rt.freq_khz, rt.bw_hz, rt.sf, rt.cr, rt.tx_power), (869495, 125000, 9, 6, 17))
+        self.assertEqual(
+            (mesh.radio.config().freq_khz.get(),
+             mesh.radio.config().bw_hz.get(),
+             mesh.radio.config().sf.get(),
+             mesh.radio.config().cr.get(),
+             mesh.radio.config().tx_power.get()),
+            (869495, 125000, 9, 6, 17),
+        )
         self.assertTrue(rt.repeat_en)
         self.assertTrue(rt.multi_acks)
         self.assertEqual(rt.advert_loc_policy, 1)
@@ -263,10 +307,9 @@ class RepeaterProtocolTests(unittest.TestCase):
 
 
     def test_imported_advert_blob_persists_across_reboot(self):
-        path = os.path.join(self.tmp, "blob")
-        cfg = mesh.CompanionConfig("blob", path=path)
-        comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
+        comp = mesh.Companion("blob", port=None, ble=False, lib_path=LIB)
         comp.name("blob")
+        blob_path = os.path.join(self.tmp, "blob")
         peer = Runtime(name="peer", lib_path=LIB)
         ts = 1234
         appdata = peer.messaging.encode_advert_data(1, "peer", 0, 0, has_location=False)
@@ -281,13 +324,11 @@ class RepeaterProtocolTests(unittest.TestCase):
         f = session.handle_payload(bytes((CMD_EXPORT_CONTACT,)) + peer.pubkey)[0]
         self.assertEqual(f[0], RESP_CODE_EXPORT_CONTACT)
         self.assertEqual(f[1:], raw)
-        self.assertTrue(os.path.exists(os.path.join(path, "config.json")))
-        self.assertTrue(os.path.exists(os.path.join(path, "adverts.json")))
+        self.assertTrue(os.path.exists(os.path.join(blob_path, "config.json")))
+        self.assertTrue(os.path.exists(os.path.join(blob_path, "adverts.json")))
         # Reboot: contact + advert blob are restored from config + sidecar.
         mesh.reset()
-        comp2 = mesh.Companion(
-            mesh.CompanionConfig("blob", path=path), port=None, ble=False, lib_path=LIB
-        )
+        comp2 = mesh.Companion("blob", port=None, ble=False, lib_path=LIB)
         self.assertIsNotNone(comp2.contact_find(peer.pubkey))
         session2 = MeshCoreCompanionSession(comp2.runtime, None, admin=True)
         f = session2.handle_payload(bytes((CMD_EXPORT_CONTACT,)) + peer.pubkey)[0]
@@ -362,24 +403,26 @@ class TraceAndAdvertPushTests(unittest.TestCase):
 class FactoryResetTests(unittest.TestCase):
     def setUp(self):
         mesh.reset()
+        self._old_config_root = config_mod._CONFIG_ROOT
         self.tmp = tempfile.mkdtemp(prefix="mcmpy-fr-")
+        config_mod._CONFIG_ROOT = self.tmp
 
     def tearDown(self):
         mesh.reset()
+        config_mod._CONFIG_ROOT = self._old_config_root
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_factory_reset_erases_node_files_without_resaving(self):
-        path = os.path.join(self.tmp, "node")
-        config_file = os.path.join(path, "config.json")
-        cfg = mesh.CompanionConfig("node", path=path)
-        comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
+        node_path = os.path.join(self.tmp, "node")
+        config_file = os.path.join(node_path, "config.json")
+        comp = mesh.Companion("node", port=None, ble=False, lib_path=LIB)
         comp.name("factory-node")
         comp.save()
         for target in (
             config_file + ".bak",
             config_file + ".tmp",
-            os.path.join(path, "acl.json"),
-            os.path.join(path, "adverts.json"),
+            os.path.join(node_path, "acl.json"),
+            os.path.join(node_path, "adverts.json"),
         ):
             with open(target, "w") as f:
                 f.write("stale")
@@ -396,14 +439,13 @@ class FactoryResetTests(unittest.TestCase):
         # The delayed reboot must not flush the old config back to flash.
         mesh.get_device().start(0)
         mesh.get_device().run_for(1500, step_ms=50)
-        self.assertFalse(os.path.exists(path))
+        self.assertFalse(os.path.exists(node_path))
         self.assertTrue(os.path.exists(os.path.join(other, "config.json")))
-        # A fresh boot gets a new identity/default name.
+        # A fresh boot gets a new identity/default name from its config name.
         mesh.reset()
-        cfg2 = mesh.CompanionConfig("node", path=path)
-        comp2 = mesh.Companion(cfg2, port=None, ble=False, lib_path=LIB)
+        comp2 = mesh.Companion("node", port=None, ble=False, lib_path=LIB)
         self.assertNotEqual(comp2.pubkey, comp.pubkey)
-        self.assertEqual(comp2.name(), "mcmpy")
+        self.assertEqual(comp2.name(), "node")
 
 
 if __name__ == "__main__":

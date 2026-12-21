@@ -294,6 +294,14 @@ def median(values):
     return values[len(values) // 2]
 
 
+def average(values):
+    """Arithmetic mean of a sequence; returns None for an empty sequence."""
+    values = list(values)
+    if not values:
+        return None
+    return sum(values) / len(values)
+
+
 def jitter_ms(lo, hi):
     if random is None:
         return lo

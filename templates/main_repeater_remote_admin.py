@@ -2,16 +2,11 @@
 # A MeshCore client connected to a (different) companion adds this repeater as
 # a contact, then sends encrypted direct text: "<password> status", etc.
 import mcmpy as mesh
-from mcmpy import battery, radio
+from mcmpy import battery
 
-radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
-
-rcfg = mesh.RepeaterConfig("repeater")
-rpt = mesh.Repeater(rcfg)
-if rcfg.is_empty():
-    rpt.name("repeater")
-    rpt.admin_password("change-me")
-    # rpt.add_region("#your-region")
+rpt = mesh.Repeater("repeater")
+rpt.admin_password("change-me")
+# rpt.add_region("#your-region")
 
 
 @rpt.on("message", kind="contact")

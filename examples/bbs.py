@@ -61,11 +61,8 @@ def _load_posts(path):
     return out
 
 
-def make_bbs(config_path=None, posts_path=POSTS_PATH):
-    cfg = mesh.CompanionConfig("bbs", path=config_path)
-    node = mesh.Companion(cfg, port=None, ble=False)
-    if cfg.is_empty():
-        node.name("bbs")
+def make_bbs(posts_path=POSTS_PATH):
+    node = mesh.Companion("bbs")
 
     posts = _load_posts(posts_path)
     state = {"next_id": max([p["id"] for p in posts] + [0]) + 1}

@@ -10,14 +10,11 @@ accessed through bound field handles::
     cfg.min_snr.get()
     cfg.min_snr.set(-10.0)
     cfg.min_snr.schema()
-    cfg.is_empty()
     cfg.save()
 
 There is intentionally no generic ``cfg.get("key")``/``cfg.set("key", value)``
 API: the schema is known up front, which keeps validation and migration exact.
-
-``RepeaterConfig`` and ``CompanionConfig`` are fixed-schema node configs owned
-by the core: only the config name/path can be selected by user code.
+Every field starts at its declared default when no persisted value is present.
 """
 
 try:
@@ -44,26 +41,16 @@ def config_file_path(path, filename=CONFIG_FILENAME):
     return path + "/" + filename
 
 
+_CONFIG_ROOT = "/config"
+
+
 def _default_path(name):
     if not name:
         return None
-    # On MicroPython devices persistent state lives under /config.  On CPython
-    # keep the same convention for explicit paths; if no path was supplied
-    # and the directory is unavailable, autosave simply leaves the config in
-    # memory unless the caller supplies a path.
-    return "/config/%s/" % name
-
-
-def _basename_noext(path):
-    base = path
-    while len(base) > 1 and base.endswith("/"):
-        base = base[:-1]
-    idx = base.rfind("/")
-    if idx >= 0:
-        base = base[idx + 1 :]
-    if base.endswith(".json"):
-        base = base[:-5]
-    return base
+    root = _CONFIG_ROOT
+    if root.endswith("/"):
+        return root + name + "/"
+    return root + "/" + name + "/"
 
 
 def _is_name_char(ch):
@@ -346,7 +333,6 @@ _CONFIG_RESERVED = frozenset(
         "config_name",
         "app",
         "path",
-        "is_empty",
         "save",
         "autosave",
         "schema",
@@ -368,35 +354,25 @@ class Config:
 
     _FIXED_FIELDS = None
 
-    def __init__(self, name=None, path=None, autosave=True, **fields):
+    def __init__(self, name=None, autosave=True, **fields):
         object.__setattr__(self, "_fields", {})
         object.__setattr__(self, "_values", {})
         object.__setattr__(self, "_listeners", [])
         object.__setattr__(self, "_dirty", False)
         object.__setattr__(self, "_persisted", False)
-        object.__setattr__(self, "_loaded_keys", set())
 
         fixed = self._FIXED_FIELDS
+        if name is not None and not isinstance(name, str):
+            raise TypeError("config name must be a string")
+        config_name = name or ""
         if fixed is not None:
             if fields:
                 raise TypeError(
                     "%s has a fixed schema; extra fields are not allowed"
                     % type(self).__name__
                 )
-            if name is None and path is not None:
-                name = _basename_noext(path)
-            if name is not None and not isinstance(name, str):
-                raise TypeError("config name must be a string")
             definitions = dict(fixed)
-            config_name = name or ""
-            if not config_name and path:
-                config_name = _basename_noext(path)
         else:
-            if name is not None and not isinstance(name, str):
-                raise TypeError("config name must be a string")
-            config_name = name or ""
-            if not config_name and path:
-                config_name = _basename_noext(path)
             definitions = {}
             for key, definition in fields.items():
                 if not isinstance(definition, Field):
@@ -409,9 +385,7 @@ class Config:
                 definitions[key] = definition
 
         object.__setattr__(self, "config_name", config_name)
-        if path is None:
-            path = _default_path(config_name)
-        object.__setattr__(self, "_path", path)
+        object.__setattr__(self, "_path", _default_path(config_name))
         object.__setattr__(self, "_autosave", bool(autosave))
 
         # Bind fields and defaults.
@@ -450,10 +424,6 @@ class Config:
 
     # -- persistence ------------------------------------------------------
 
-    def is_empty(self):
-        """True when no persisted document has been loaded or saved yet."""
-        return not self._persisted
-
     def is_dirty(self):
         return bool(self._dirty)
 
@@ -489,7 +459,6 @@ class Config:
             except Exception:
                 continue
             self._values[key] = value
-            self._loaded_keys.add(key)
         object.__setattr__(self, "_persisted", True)
         object.__setattr__(self, "_dirty", False)
         return True
@@ -552,13 +521,6 @@ class Config:
     def remove_listener(self, fn):
         _remove_listener(self._listeners, fn)
 
-    def _set_loaded_value(self, name, value):
-        if name in self._fields:
-            self._fields[name].definition.validate(value)
-            self._values[name] = value
-            self._loaded_keys.add(name)
-            object.__setattr__(self, "_persisted", True)
-
     # -- introspection ----------------------------------------------------
 
     def schema(self):
@@ -576,8 +538,8 @@ class Config:
         )
 
 
-# Fixed node config schemas.  Core node implementations own these fields; user
-# code only selects the config name/path and interacts through node methods.
+# Fixed node config schemas. Core node implementations own these fields; user
+# code selects the node config name and interacts through node methods.
 _NODE_FIELDS = {
     "version": Int(1, min=1, help="node config schema version"),
     "name": Str("", max_len=31, help="node display name"),
@@ -621,9 +583,46 @@ class _NodeConfig(Config):
     _FIXED_FIELDS = _NODE_FIELDS
 
 
+def _node_fields(**overrides):
+    fields = dict(_NODE_FIELDS)
+    fields.update(overrides)
+    return fields
+
+
 class RepeaterConfig(_NodeConfig):
     """Fixed-schema configuration for a Repeater node."""
+
+    _FIXED_FIELDS = _node_fields(
+        repeat=Bool(True, help="forwarding/repeat mode enabled"),
+        advert_loc_policy=Int(2, min=0, max=2, help="advert location policy"),
+        direct_tx_delay_factor=Float(
+            0.3, min=0.0, max=2.0, help="direct tx delay factor"
+        ),
+    )
 
 
 class CompanionConfig(_NodeConfig):
     """Fixed-schema configuration for a Companion node."""
+
+    _FIXED_FIELDS = _node_fields()
+
+
+_RADIO_FIELDS = {
+    "freq_khz": Int(869618, min=150000, max=2500000, help="center frequency in kHz"),
+    "bw_hz": Int(62500, min=7000, max=500000, help="LoRa bandwidth in Hz"),
+    "sf": Int(8, min=5, max=12, help="spreading factor 5..12"),
+    "cr": Int(5, min=5, max=8, help="coding rate 5..8 (4/5..4/8)"),
+    "tx_power": Int(22, min=-9, max=22, help="TX power in dBm"),
+    "preamble": Int(
+        0,
+        min=0,
+        max=65535,
+        help="preamble symbols; 0 = automatic by SF (32 for SF<=8, 16 for SF>8)",
+    ),
+}
+
+
+class RadioConfig(Config):
+    """Fixed-schema configuration for the device-global radio."""
+
+    _FIXED_FIELDS = _RADIO_FIELDS

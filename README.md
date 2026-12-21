@@ -40,38 +40,29 @@ MeshCore clients and other nodes can join the same mesh.
 
 ```python
 import mcmpy as mesh
-from mcmpy import radio
 
-radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
-
-cfg = mesh.RepeaterConfig("hilltop")
-rpt = mesh.Repeater(cfg)
-if cfg.is_empty():
-    rpt.name("hilltop")
-    rpt.admin_password("change-me")
+rpt = mesh.Repeater("hilltop")
+rpt.admin_password("change-me")
 
 mesh.run()
 ```
 
 That is a working MeshCore repeater. Identity is generated and persisted on
-first boot if you do not supply a private key. The repeater core owns its
-advert schedule: zero-hop adverts every 120 seconds, flood adverts every 47
-hours and none on boot. Change the frequency, region and admin password for
-your deployment.
+first boot if you do not supply a private key. Radio tuning is device-wide and
+persisted in `RadioConfig` (`radio.config()`, `/config/radio/config.json`) with
+upstream MeshCore defaults. The repeater core owns its advert schedule:
+zero-hop adverts every 120 seconds, flood adverts every 47 hours and none on
+boot. Change the region and admin password for your deployment.
 
 ## A companion adds a network endpoint
 
 ```python
 import mcmpy as mesh
-from mcmpy import net, radio
+from mcmpy import net
 
-radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
 net.configure(sta_ssid="...", sta_password="...")  # ESP32 connected images
 
-cfg = mesh.CompanionConfig("gateway")
-comp = mesh.Companion(cfg, port=5000, ble=True)
-if cfg.is_empty():
-    comp.name("gateway")
+comp = mesh.Companion("gateway", port=5000, ble=True)
 
 mesh.run()
 ```
@@ -93,15 +84,9 @@ server API.
 
 ```python
 import mcmpy as mesh
-from mcmpy import radio
 
-radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
-
-cfg = mesh.CompanionConfig("pingbot")
-bot = mesh.Companion(cfg)              # port=None, ble=False by default
-if cfg.is_empty():
-    bot.name("pingbot")
-    bot.add_channel("#test")
+bot = mesh.Companion("pingbot")        # port=None, ble=False by default
+bot.add_channel("#test")
 
 @bot.on("message", channel="#test")
 def on_test(msg):
@@ -139,11 +124,8 @@ the channel keys. `DROP` skips forwarding but local handlers still run;
 ### Share the radio with a private ops channel
 
 ```python
-ops_cfg = mesh.CompanionConfig("edge-ops")
-ops = mesh.Companion(ops_cfg)          # headless, co-located with the repeater
-if ops_cfg.is_empty():
-    ops.name("edge-ops")
-    ops.add_channel("ops", psk=bytes.fromhex("00112233445566778899aabbccddeeff"))
+ops = mesh.Companion("edge-ops")       # headless, co-located with the repeater
+ops.add_channel("ops", psk=bytes.fromhex("00112233445566778899aabbccddeeff"))
 
 OPS_HASH = ops.channel("ops").hash
 
@@ -214,7 +196,8 @@ repeater and more.
 | Path | What it demonstrates |
 |---|---|
 | [`templates/main_repeater.py`](templates/main_repeater.py) | Basic MeshCore repeater starter |
-| [`templates/main_companion.py`](templates/main_companion.py) | Basic TCP/BLE companion starter |
+| [`templates/main_companion_ble.py`](templates/main_companion_ble.py) | Basic BLE companion starter |
+| [`templates/main_companion_tcp.py`](templates/main_companion_tcp.py) | Basic TCP/WiFi companion starter |
 | [`templates/main_repeater_companion.py`](templates/main_repeater_companion.py) | Repeater and companion sharing one radio |
 | [`templates/main_repeater_remote_admin.py`](templates/main_repeater_remote_admin.py) | Password-gated remote admin commands |
 | [`examples/room_server.py`](examples/room_server.py) | MeshCore-compatible room server with login, posts, signed pushes and CLI |
@@ -299,7 +282,7 @@ Connected-image measurements from a clean build with pinned MicroPython
 
 | Board | Artifact | Flash app used / free | Static RAM used / free |
 |---|---|---|---|
-| `xiao_s3_wio` | `mcmpy-xiao_s3_wio-connected.bin` (2,068,144 B full image) | 2,002,608 / 1,143,120 B (of 3 MiB factory app) | DIRAM 148,811 / 192,949 B (of 341,760 B); IRAM 16,383 / 1 B (of 16,384 B) |
+| `xiao_s3_wio` | `mcmpy-xiao_s3_wio-connected.bin` (2,040,544 B full image) | 1,975,008 / 1,170,720 B (of 3 MiB factory app) | DIRAM 148,635 / 193,125 B (of 341,760 B); IRAM 16,383 / 1 B (of 16,384 B) |
 | `heltec_v42` | `mcmpy-heltec_v42-connected.bin` (2,013,568 B full image) | 1,948,032 / 2,246,272 B (of 4 MiB factory app) | DIRAM 145,367 / 196,393 B (of 341,760 B); IRAM 16,383 / 1 B (of 16,384 B) |
 | `t1000e` | `mcmpy-t1000e-connected.uf2` (997,888 B) | 498,716 / 209,892 B (of 708,608 B / 0xAD000 app slot) | data+bss 6,276 B used of 204,800 B app RAM (198,524 B free; 8 KiB stack + 190,332 B GC heap) |
 

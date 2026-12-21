@@ -1,21 +1,16 @@
 """Fundamental node API: BaseNode, Repeater, Companion.
 
 Nodes are logical MeshCore identities attached to the device-global radio.
-Radio tuning lives in ``mcmpy.radio`` and shared lifecycle/timers/events in
-``mcmpy`` (device-level).  A node owns its persistent config, identity,
-channels, contacts, messaging and node-local handlers/gates/commands.
+Radio tuning lives in ``mcmpy.radio.config()`` and shared lifecycle/timers/
+events in ``mcmpy`` (device-level).  A node owns its persistent config,
+identity, channels, contacts, messaging and node-local handlers/gates/commands.
 
     import mcmpy as mesh
-    from mcmpy import radio
 
-    radio.settings(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
-
-    cfg = mesh.RepeaterConfig("rpt_config")
-    rpt = mesh.Repeater(cfg)
-    if cfg.is_empty():
-        rpt.name("hilltop")
-        rpt.private_key(bytes.fromhex("..."))
-        rpt.add_region("#oma")
+    rpt = mesh.Repeater("rpt_config")
+    rpt.name("hilltop")
+    rpt.private_key(bytes.fromhex("..."))
+    rpt.add_region("#oma")
 
     mesh.run()
 """
@@ -80,18 +75,15 @@ class BaseNode:
     _config_type = None
     _adv_type = None
 
-    def __init__(self, config=None, lib_path=None):
+    def __init__(self, config_name=None, lib_path=None):
         if type(self) is BaseNode:
             raise TypeError("BaseNode is abstract; create a Repeater or Companion")
-        if config is None:
-            config = self._config_type(None)
-        if not isinstance(config, self._config_type):
+        if not isinstance(config_name, str) or not config_name:
             raise TypeError(
-                "%s requires a %s" % (type(self).__name__, self._config_type.__name__)
+                "%s config name must be a non-empty string" % type(self).__name__
             )
-        if getattr(config, "_node", None) is not None:
-            raise ValueError("config is already bound to another node")
-        self.config = config
+        config = self._config_type(config_name)
+        self._config = config
         config._node = self
         self._runtime_dirty = False
         self._seed = None
@@ -113,7 +105,7 @@ class BaseNode:
                     b"mcmpy-identity:" + str(config.config_name or "node").encode()
                 ).digest()
         name = config.name.get() if "name" in config._fields else ""
-        name = name or "mcmpy"
+        name = name or config.config_name or "mcmpy"
         rs = _radio.status()
         seed_for_init = self._seed
         if seed_for_init is None:
@@ -140,15 +132,6 @@ class BaseNode:
             self.runtime.adv_type = int(self._adv_type) & 0x0F
         if "multi_acks" in config._fields:
             self.runtime.multi_acks = 1 if config.multi_acks.get() else 0
-        # Per-role defaults (official firmware) before applying persisted fields.
-        if isinstance(self, Repeater):
-            self.runtime.repeat_en = 1
-            self.runtime.advert_loc_policy = 2
-            self.runtime.direct_tx_delay_factor = 0.3
-        else:
-            self.runtime.repeat_en = 0
-            self.runtime.advert_loc_policy = 0
-            self.runtime.direct_tx_delay_factor = 0.2
         restored = False
         if state:
             if self.runtime.restore(state):
@@ -184,6 +167,10 @@ class BaseNode:
         self._sync_config(save=False, include_state=False)
         get_device().add_node(self)
 
+    def config(self):
+        """Return this node's fixed-schema config object."""
+        return self._config
+
     # -- internal config sync --------------------------------------------
 
     def _mark_runtime_dirty(self):
@@ -193,7 +180,7 @@ class BaseNode:
         self.runtime.apply_radio_settings(_radio.status())
 
     def _advert_blob_path(self):
-        path = getattr(self.config, "path", None)
+        path = getattr(self._config, "path", None)
         if not path:
             return None
         return config_file_path(path, ADVERTS_FILENAME)
@@ -235,15 +222,13 @@ class BaseNode:
             pass
 
     def _load_node_settings(self, restored):
-        cfg = self.config
+        cfg = self._config
         rt = self.runtime
-        loaded = getattr(cfg, "_loaded_keys", set())
-        # Radio settings are device-global but persisted in the node snapshot KV
-        # so app/CLI changes survive reboot over template defaults.
-        radio_loaded = self._load_radio_settings()
-        if not radio_loaded:
-            self._apply_radio_settings()
-        # Non-radio settings stored as typed node config fields.
+        # Radio settings are device-global and owned by radio.config(); always
+        # apply the active RadioConfig after a snapshot restore.
+        self._apply_radio_settings()
+        # Non-radio node settings stored as typed config fields. Every field
+        # has a default, so all of them are applied on every load.
         for key, attr, conv in (
             ("repeat", "repeat_en", int),
             ("path_hash_mode", "path_hash_mode", int),
@@ -273,80 +258,19 @@ class BaseNode:
             ("direct_tx_delay_factor", "direct_tx_delay_factor", float),
             ("multi_acks", "multi_acks", _flag),
         ):
-            if key in cfg._fields and key in loaded:
+            if key in cfg._fields:
                 try:
                     setattr(rt, attr, conv(cfg._fields[key].get()))
                 except Exception:
                     pass
-        if "default_scope_key" in cfg._fields and "default_scope_key" in loaded:
+        if "default_scope_key" in cfg._fields:
             val = cfg.default_scope_key.get()
             if len(val) == 16:
                 rt.default_scope_key = bytes(val)
-        if "tuning_rx_ms" in cfg._fields and "tuning_rx_ms" in loaded:
+        if "tuning_rx_ms" in cfg._fields:
             rt.rx_delay_base = rt.tuning_rx_ms / 1000.0
-        if "tuning_af_ms" in cfg._fields and "tuning_af_ms" in loaded:
+        if "tuning_af_ms" in cfg._fields:
             rt.airtime_factor = rt.tuning_af_ms / 1000.0
-
-    def _radio_kv_int(self, key, default):
-        raw = self.runtime.kv_get(key)
-        if not raw:
-            return default
-        try:
-            return int(bytes(raw))
-        except Exception:
-            return default
-
-    def _load_radio_settings(self):
-        rt = self.runtime
-        if self.runtime.kv_get("sys.freq") is None:
-            return False
-        try:
-            freq = self._radio_kv_int("sys.freq", int(rt.freq_khz))
-            bw = self._radio_kv_int("sys.bw", int(rt.bw_hz))
-            sf = self._radio_kv_int("sys.sf", int(rt.sf))
-            cr = self._radio_kv_int("sys.cr", int(rt.cr))
-            txp = self._radio_kv_int("sys.tx_power", int(rt.tx_power))
-            preamble = self._radio_kv_int("sys.preamble", int(rt.preamble))
-            auto_raw = self.runtime.kv_get("sys.preamble_auto")
-            auto = True if auto_raw is None else bool(int(bytes(auto_raw)))
-        except Exception:
-            return False
-        if not _radio._valid_params(freq, bw, sf, cr):
-            return False
-        if not (-9 <= txp <= 29):
-            txp = int(rt.tx_power)
-        if auto:
-            preamble = _radio.preamble_for_sf(sf)
-        if not (1 <= preamble <= 65535):
-            preamble = _radio.preamble_for_sf(sf)
-        rt.apply_radio_settings(
-            {
-                "freq_khz": freq,
-                "bw_hz": bw,
-                "sf": sf,
-                "cr": cr,
-                "preamble": preamble,
-                "preamble_auto": auto,
-                "tx_power": txp,
-            }
-        )
-        # Make the persisted radio parameters the device-global settings too
-        # (overrides template radio.settings defaults).
-        rt.sync_radio_module()
-        return True
-
-    def _save_radio_settings(self):
-        rt = self.runtime
-        try:
-            self.runtime.kv_set("sys.freq", str(int(rt.freq_khz)).encode())
-            self.runtime.kv_set("sys.bw", str(int(rt.bw_hz)).encode())
-            self.runtime.kv_set("sys.sf", str(int(rt.sf)).encode())
-            self.runtime.kv_set("sys.cr", str(int(rt.cr)).encode())
-            self.runtime.kv_set("sys.preamble", str(int(rt.preamble)).encode())
-            self.runtime.kv_set("sys.preamble_auto", b"1" if rt.preamble_auto else b"0")
-            self.runtime.kv_set("sys.tx_power", str(int(rt.tx_power)).encode())
-        except Exception:
-            pass
 
     def _save_now(self):
         try:
@@ -364,16 +288,16 @@ class BaseNode:
             pass
 
     def _set_cfg(self, key, value):
-        if key not in self.config._fields:
+        if key not in self._config._fields:
             return
         try:
-            if self.config._fields[key].get() != value:
-                self.config._set_internal(key, value)
+            if self._config._fields[key].get() != value:
+                self._config._set_internal(key, value)
         except Exception:
             pass
 
     def _sync_config(self, save=True, include_state=True):
-        cfg = self.config
+        cfg = self._config
         rt = self.runtime
         self._set_cfg("version", 1)
         self._set_cfg("name", rt.name)
@@ -423,7 +347,6 @@ class BaseNode:
         self._set_cfg("int_thresh", int(getattr(rt, "int_thresh", 0)) & 0xFF)
         self._set_cfg("agc_reset_interval", int(getattr(rt, "agc_reset_interval", 0)) & 0xFFFF)
         self._set_cfg("cad_enabled", bool(getattr(rt, "cad_enabled", 0)))
-        self._save_radio_settings()
         if include_state:
             try:
                 state = rt.snapshot()
@@ -445,9 +368,9 @@ class BaseNode:
 
     def save(self):
         self._sync_config(save=False, include_state=True)
-        if not self.config.path:
+        if not self._config.path:
             return False
-        return self.config.save()
+        return self._config.save()
 
     # -- identity / common properties -------------------------------------
 
@@ -922,7 +845,7 @@ class BaseNode:
             self.runtime.start(now_ms)
         if self.runtime.is_dirty() or self._runtime_dirty:
             self._sync_config(save=True, include_state=True)
-        elif self._seed is not None and self.config.autosave() and self.config.is_empty():
+        elif self._seed is not None and self._config.autosave() and not self._config._persisted:
             self._sync_config(save=True, include_state=True)
 
     def start(self, now_ms=None):
@@ -955,8 +878,8 @@ class Repeater(BaseNode):
     _KV_ADVERT_INTERVAL = "sys.advert_interval"
     _KV_FLOOD_ADVERT_INTERVAL = "sys.advert_flood"
 
-    def __init__(self, config=None, lib_path=None):
-        super().__init__(config, lib_path=lib_path)
+    def __init__(self, config_name="repeater", lib_path=None):
+        super().__init__(config_name, lib_path=lib_path)
         self._advert_interval = self._load_interval(
             self._KV_ADVERT_INTERVAL, self.DEFAULT_ADVERT_INTERVAL_S
         )
@@ -1046,11 +969,11 @@ class Companion(BaseNode):
 
     def __init__(
         self,
-        config=None,
+        config_name="companion",
         port=None,
         ble=False,
         ble_name=None,
-        admin=False,
+        admin=True,
         read_only=False,
         allow_secrets=True,
         idle_timeout_s=0,
@@ -1075,7 +998,7 @@ class Companion(BaseNode):
         self._server = None
         self._ble_service = None
         self._ble_task = None
-        super().__init__(config, lib_path=lib_path)
+        super().__init__(config_name, lib_path=lib_path)
         self.runtime.set_forwarding(bool(self.runtime.repeat_en))
         if not self.runtime.channels():
             self.runtime.add_channel(

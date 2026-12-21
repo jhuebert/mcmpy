@@ -21,12 +21,8 @@ class TemplateTests(unittest.TestCase):
             compile(source, path, "exec")
             self.assertIn("mesh.run()", source)
             self.assertNotIn("__main__", source)
-            if os.path.basename(path) in ("main_repeater.py", "main_companion.py"):
-                self.assertIn("freq_khz=869618", source)
-                self.assertIn("bw_hz=62500", source)
-                self.assertIn("tx_power=22", source)
-                self.assertIn("cr=5", source)
             code = "\n".join(line.split("#", 1)[0] for line in source.splitlines())
+            self.assertNotIn("radio.settings", code)
             if os.path.basename(path) != "main_repeater_remote_admin.py":
                 self.assertNotIn("send_advert", code)
             self.assertNotIn("boot_advert", code)

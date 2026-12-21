@@ -18,7 +18,9 @@ Done:
   - one global radio shared by all nodes, RX fan-out; one repeater max,
     multiple companions allowed; headless companions (`port=None, ble=False`)
     act as bots/sensors.
-  - typed standalone `Config` plus fixed `RepeaterConfig`/`CompanionConfig`.
+  - typed standalone `Config` plus fixed node config schemas returned by
+    `node.config()`, and device-global `RadioConfig` returned by
+    `radio.config()`.
   - device decorators `@mesh.boot`, `@mesh.shutdown`, `@mesh.every`,
     `@mesh.after`, `@mesh.on("rx"|"tx"|"advert")`; node handlers/gates/commands
     with named roles (`role=`, `roles=`, `admin=True` alias).
@@ -35,8 +37,9 @@ Done:
   to nRF52840 `ubluepy` on T1000-E.
 - Persistence: C kernel identity/channel/contact/KV snapshot, atomic JSON node
   config autosave with `.bak` fallback, embedded `_mcmpy_board` profile.
-- Radio defaults match MeshCore: CR 5, automatic preamble (32 symbols for
-  SF<=8, 16 for SF>8), explicit override/`"auto"` supported; RX duty cycle.
+- Radio defaults match MeshCore: CR 5 and a single preamble setting (0 =
+  automatic: 32 symbols for SF<=8, 16 for SF>8; explicit override supported),
+  persisted in the device-global `RadioConfig`; RX duty cycle.
 - Connected networking: Wi-Fi STA/AP/STA+AP and NTP helpers (`mcmpy.net`),
   async MQTT client (`mcmpy.mqtt`), frozen micropython-lib networking bundle on
   ESP32 connected images; nRF52840/T1000-E connected images are BLE-only.

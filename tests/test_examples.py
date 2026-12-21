@@ -12,6 +12,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
+from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_RUN_CLI_COMMAND,
     RESP_CODE_CLI_REPLY,
@@ -50,22 +51,23 @@ class ExampleBehaviourTests(unittest.TestCase):
         mesh.reset()
         mesh.clock.set_unix(1700000000)
         mesh.clock._set_now_ms(0)
+        self._old_config_root = config_mod._CONFIG_ROOT
         self.tmp = tempfile.mkdtemp(prefix="mcmpy-examples-")
+        config_mod._CONFIG_ROOT = self.tmp
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
 
     def tearDown(self):
         mesh.reset()
         mesh.clock._set_now_ms(None)
+        config_mod._CONFIG_ROOT = self._old_config_root
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_python_cli_example(self):
         mod = load_example("python_cli.py", "example_python_cli")
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
-        node = mod.make_python_cli(
-            config_path=os.path.join(self.tmp, "python_cli"), port=None
-        )
+        node = mod.make_python_cli(port=None)
         self.assertEqual(node.run_command("py 1 + 2"), "3")
         self.assertEqual(node.run_command("py x = 5"), "ok")
         self.assertEqual(node.run_command("py x * 3"), "15")
@@ -92,13 +94,9 @@ class ExampleBehaviourTests(unittest.TestCase):
         mod = load_example("bbs.py", "example_bbs")
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
-        cfg_path = os.path.join(self.tmp, "bbs_node")
         posts_path = os.path.join(self.tmp, "bbs", "posts.json")
-        node = mod.make_bbs(config_path=cfg_path, posts_path=posts_path)
-        cfg = mesh.CompanionConfig("other", path=os.path.join(self.tmp, "other"))
-        other = mesh.Companion(cfg, port=None, ble=False)
-        if cfg.is_empty():
-            other.name("alice")
+        node = mod.make_bbs(posts_path=posts_path)
+        other = mesh.Companion("alice", port=None, ble=False)
         node.add_contact("alice", other.pubkey)
         other.add_contact("bbs", node.pubkey)
         self.dev.start(0)
@@ -131,14 +129,11 @@ class ExampleBehaviourTests(unittest.TestCase):
         mod = load_example("room_server.py", "example_room_server")
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
-        room = mod.make_room(config_path=os.path.join(self.tmp, "room"))
+        room = mod.make_room()
 
         def make_client(name):
-            cfg = mesh.CompanionConfig(name, path=os.path.join(self.tmp, name))
-            node = mesh.Companion(cfg, port=None, ble=False)
-            if cfg.is_empty():
-                node.name(name)
-                node.add_contact("room", room.pubkey, type=mesh.ADV_TYPE_ROOM)
+            node = mesh.Companion(name, port=None, ble=False)
+            node.add_contact("room", room.pubkey, type=mesh.ADV_TYPE_ROOM)
             responses = []
 
             @node.on("response")

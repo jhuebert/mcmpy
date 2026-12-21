@@ -988,15 +988,18 @@ class MeshCoreCompanionSession:
                     break
             if not allowed:
                 return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        if not self.runtime.set_radio_params(freq_khz, bw, sf, cr):
+        cfg = _radio.config()
+        try:
+            cfg.freq_khz.set(freq_khz)
+            cfg.bw_hz.set(bw)
+            cfg.sf.set(sf)
+            cfg.cr.set(cr)
+        except (TypeError, ValueError):
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        self.runtime.apply_radio_settings(_radio.status())
         self.runtime.repeat_en = 1 if repeat else 0
         try:
             self.runtime.set_forwarding(bool(self.runtime.repeat_en))
-        except Exception:
-            pass
-        try:
-            self.runtime.sync_radio_module()
         except Exception:
             pass
         self._persist()
@@ -1010,13 +1013,11 @@ class MeshCoreCompanionSession:
         power = _signed_byte(data[0])
         if power < -9 or power > MAX_TX_POWER:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        if not self.runtime.set_tx_power(power):
-            return [self._err(ERR_CODE_ILLEGAL_ARG)]
         try:
-            self.runtime.sync_radio_module()
-        except Exception:
-            pass
-        self._persist()
+            _radio.config().tx_power.set(power)
+        except (TypeError, ValueError):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        self.runtime.apply_radio_settings(_radio.status())
         return [self._ok()]
 
     def _cmd_13(self, data):  # RESET_PATH
@@ -1530,7 +1531,7 @@ class MeshCoreCompanionSession:
             node = getattr(self.runtime, "_node", None)
             if node is not None:
                 try:
-                    node.config.autosave(False)
+                    node.config().autosave(False)
                 except Exception:
                     pass
                 node._runtime_dirty = False

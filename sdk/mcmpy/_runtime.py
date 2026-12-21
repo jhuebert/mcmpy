@@ -1131,7 +1131,8 @@ class Runtime:
     def restore(self, data):
         ok = self.backend.restore(data)
         if ok:
-            # A snapshot restores identity, name and radio parameters in C.
+            # A snapshot restores identity, name and radio parameters in C;
+            # node startup applies the global RadioConfig afterwards.
             self.pubkey = bytes(self.backend.get_pubkey())
             self.name = self.backend.get_name()
             self._seed = None
@@ -1360,32 +1361,6 @@ class Runtime:
 
     def export_private_key(self):
         return self.backend.export_private_key()
-
-    def sync_radio_module(self):
-        try:
-            _radio.settings(
-                freq_khz=int(self.freq_khz),
-                bw_hz=int(self.bw_hz),
-                sf=int(self.sf),
-                cr=int(self.cr),
-                tx_power=int(self.tx_power),
-                preamble="auto" if getattr(self, "preamble_auto", True) else int(self.preamble),
-            )
-        except Exception:
-            return
-        # Radio settings are device-global: keep every node's persisted config
-        # in sync so whichever node boots first restores the same parameters.
-        try:
-            from ._device import get_device
-
-            dev = get_device()
-            for node in list(getattr(dev, "nodes", []) or []):
-                try:
-                    node._sync_config(save=True, include_state=True)
-                except Exception:
-                    pass
-        except Exception:
-            pass
 
     def persist_settings(self):
         cb = getattr(self, "_save_node_config", None)

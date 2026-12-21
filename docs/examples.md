@@ -6,7 +6,7 @@ dirty config is flushed by the node/device lifecycle and field mutations.
 
 ```python
 import mcmpy as mesh
-from mcmpy import battery, clock, radio, util
+from mcmpy import battery, clock, util
 ```
 
 ## Common node setup
@@ -16,16 +16,10 @@ from mcmpy import battery, clock, radio, util
 fields; user settings use a separate `mesh.Config`.
 
 ```python
-# Device-wide radio settings belong outside nodes.
-radio.settings(freq_khz=869525, bw_hz=62500, sf=8, cr=5, tx_power=20)
-
-rcfg = mesh.RepeaterConfig("hilltop")
-rpt = mesh.Repeater(rcfg)
-if rcfg.is_empty():
-    rpt.name("hilltop")
-    rpt.private_key(bytes.fromhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))
-    rpt.set_position(45.5, -122.5)
-    rpt.add_region("#oma")
+rpt = mesh.Repeater("hilltop")
+rpt.private_key(bytes.fromhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))
+rpt.set_position(45.5, -122.5)
+rpt.add_region("#oma")
 
 app = mesh.Config(
     "snr_filter",
@@ -40,12 +34,9 @@ handler. Case-insensitive exact triggers; global 5-second reply gate; replies
 use the received path and preserve incoming scope/profile.
 
 ```python
-cfg = mesh.CompanionConfig("test_bot")
-bot = mesh.Companion(cfg, port=None, ble=False)
-if cfg.is_empty():
-    bot.name("test-bot")
-    bot.private_key(bytes.fromhex("..."))
-    bot.add_channel("#test")            # hashtag key derived from name
+bot = mesh.Companion("test-bot", port=None, ble=False)
+bot.private_key(bytes.fromhex("..."))
+bot.add_channel("#test")                # hashtag key derived from name
 
 BOT_NAME = "TestBot"
 TRIGGERS = {
@@ -156,12 +147,10 @@ packet fields (`channel_hash`, `hops`, `path_hash_size`, `src_hash`, `region`,
 is not decrypted for content rules, matching MeshCore repeater behaviour.
 
 ```python
-cfg = mesh.RepeaterConfig("filtered_rpt")
-rpt = mesh.Repeater(cfg)
-if cfg.is_empty():
-    rpt.add_region("#oma")
-    for name in ("#memes", "#weather", "#wardriving", "#local", "#test"):
-        rpt.add_channel(name)       # keys needed for content filters
+rpt = mesh.Repeater("filtered_rpt")
+rpt.add_region("#oma")
+for name in ("#memes", "#weather", "#wardriving", "#local", "#test"):
+    rpt.add_channel(name)           # keys needed for content filters
 
 SENDER_LIMIT = util.RateLimiter(60, max_keys=256)
 BLOCKED_SENDERS = {"SpamBot", "BeaconBot"}
@@ -271,9 +260,7 @@ OBS = mesh.Config(
     interval=mesh.Int(300, min=1, max=3600),
 )
 queue = util.Queue(8)                 # RAM only, drop-oldest
-node = mesh.Companion(mesh.CompanionConfig("observer"), port=None, ble=False)
-if node.config.is_empty():
-    node.name("observer")
+node = mesh.Companion("observer", port=None, ble=False)
 
 # Observer capture happens before node gates/forwarding/dedup decisions.
 @mesh.on("rx")
@@ -335,9 +322,8 @@ HA = mesh.Config(
     base_topic=mesh.Str("mcmpy/ha-bridge"),
     channel=mesh.Str("home"),
 )
-node = mesh.Companion(mesh.CompanionConfig("ha-bridge"), port=None, ble=False)
-if node.config.is_empty():
-    node.add_channel("home", psk=bytes.fromhex("..."))
+node = mesh.Companion("ha-bridge", port=None, ble=False)
+node.add_channel("home", psk=bytes.fromhex("..."))
 
 BASE = HA.base_topic.get()
 STATE_TOPIC = BASE + "/last_message"
@@ -483,11 +469,8 @@ not a website server.
 ## 9. Sensor telemetry companion
 
 ```python
-cfg = mesh.CompanionConfig("greenhouse")
-sensor = mesh.Companion(cfg, port=5000, ble=False)
-if cfg.is_empty():
-    sensor.name("greenhouse")
-    sensor.position(47.6, -122.3)
+sensor = mesh.Companion("greenhouse", port=5000, ble=False)
+sensor.position(47.6, -122.3)
 
 
 @mesh.boot
@@ -516,14 +499,11 @@ ops channel hash is never relayed, while the ops companion decrypts and acts
 on it. The operator can connect to the ops companion on TCP port 5000.
 
 ```python
-rpt = mesh.Repeater(mesh.RepeaterConfig("edge-rpt"))
+rpt = mesh.Repeater("edge-rpt")
 ops_psk = bytes.fromhex("...")
-ocfg = mesh.CompanionConfig("edge-ops")
-ops = mesh.Companion(ocfg, port=5000, ble=False)
-if ocfg.is_empty():
-    ops.name("edge-ops")
-    ops.private_key(bytes.fromhex("..."))
-    ops.add_channel("ops", psk=ops_psk)
+ops = mesh.Companion("edge-ops", port=5000, ble=False)
+ops.private_key(bytes.fromhex("..."))
+ops.add_channel("ops", psk=ops_psk)
 OPS_HASH = ops.channel("ops").hash
 state = {"maintenance": False}
 
@@ -559,11 +539,8 @@ commands; role-gating and optional admin password protect state changes.
 from machine import Pin
 
 relay = Pin(5, Pin.OUT, value=0)
-cfg = mesh.CompanionConfig("relay")
-node = mesh.Companion(cfg, port=5000, ble=False, admin=True)
-if cfg.is_empty():
-    node.name("relay")
-    node.admin_password("change-me")
+node = mesh.Companion("relay", port=5000, ble=False, admin=True)
+node.admin_password("change-me")
 
 
 @node.command("relay", role="admin")
@@ -586,10 +563,8 @@ def relay_command(args):
 import json
 from mcmpy import net, mqtt    # optional async network/MQTT helpers (frozen SDK)
 
-cfg = mesh.CompanionConfig("outbox-bridge")
-node = mesh.Companion(cfg, port=None, ble=False)
-if cfg.is_empty():
-    node.add_channel("house", psk=bytes.fromhex("..."))
+node = mesh.Companion("outbox-bridge", port=None, ble=False)
+node.add_channel("house", psk=bytes.fromhex("..."))
 
 
 @mesh.boot
@@ -619,12 +594,10 @@ automatically.
 ## 13. GPS/NTP time beacon feeding mesh clock sync
 
 ```python
-cfg = mesh.CompanionConfig("time-beacon")
-beacon = mesh.Companion(cfg, port=None, ble=False)
-if cfg.is_empty():
-    beacon.name("gps-time")
-    beacon.private_key(bytes.fromhex("..."))
-    beacon.position(47.6, -122.3)
+beacon = mesh.Companion("time-beacon", port=None, ble=False)
+beacon.name("gps-time")
+beacon.private_key(bytes.fromhex("..."))
+beacon.position(47.6, -122.3)
 
 
 @mesh.boot
@@ -651,7 +624,7 @@ remain available if you want a different schedule.
 ## 15. MeshCore room server (fancy companion)
 
 `examples/room_server.py` is a runnable, wire-compatible MeshCore room server
-built on a headless `Companion(cfg, adv_type=mesh.ADV_TYPE_ROOM)`. A room
+built on a headless `Companion("room", adv_type=mesh.ADV_TYPE_ROOM)`. A room
 server is just a companion that stores posts and uses the room login/sync
 protocol:
 
@@ -729,8 +702,7 @@ rather than baking it into the core:
 # copy examples/python_cli.py next to /main.py
 from python_cli import install_python_command
 
-cfg = mesh.CompanionConfig("shell")
-node = mesh.Companion(cfg, port=5000, ble=False, admin=True)
+node = mesh.Companion("shell", port=5000, ble=False, admin=True)
 install_python_command(node, "py", "admin")
 ```
 
@@ -748,7 +720,7 @@ python3 tools/companion_ping.py 192.168.1.50 --port 5000 --cli "py x * 3"
 The same function can be attached to a repeater:
 
 ```python
-rpt = mesh.Repeater(mesh.RepeaterConfig("hilltop"))
+rpt = mesh.Repeater("hilltop")
 install_python_command(rpt, "py", "admin")
 # local console/command path: rpt.run_command("py 1 + 2", role="admin")
 ```

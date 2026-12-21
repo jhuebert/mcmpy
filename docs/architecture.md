@@ -48,7 +48,8 @@ handles on demand; PSKs are never returned to Python.
 
 1. Radio (or simulator) delivers a frame to `mcmpy_kernel_rx_frame()`.
 2. Kernel parses the MeshCore wire format and checks the 160-slot dedup ring.
-   Duplicates are dropped silently in C (stats only).
+   Duplicates never forward or reach node handlers; an RX event flagged
+   `DUPLICATE` still reaches runtime listeners such as the companion RX log.
 3. If a gate callback is registered, the kernel calls it synchronously with the
    raw frame and RX metadata. The SDK runs matching Python gate functions in
    order with a per-gate budget; over-budget or failing gates are disabled and
@@ -98,8 +99,8 @@ Measured from the current build:
   are shared across device-level consumers and messages carry per-node
   decrypted views over the raw frame.
 - Connected image measurements with pinned MicroPython `v1.29.0`:
-  - `xiao_s3_wio`: app 2,002,608 B of 3 MiB (1,143,120 B free); DIRAM
-    148,811 B used / 192,949 B free of 341,760 B.
+  - `xiao_s3_wio`: app 1,975,008 B of 3 MiB (1,170,720 B free); DIRAM
+    148,635 B used / 193,125 B free of 341,760 B.
   - `heltec_v42`: app 1,948,032 B of 4 MiB (2,246,272 B free); DIRAM
     145,367 B used / 196,393 B free of 341,760 B.
   - `t1000e`: app 498,716 B of 708,608 B (209,892 B free); static RAM
@@ -162,7 +163,9 @@ radio config, contacts (with out_path/location/advert metadata), channels
 The internal runtime engine and `node.save()` expose persistence; node config
 files are flat JSON key/value documents (unknown/deleted keys ignored on load,
 new fields saved with defaults) and autosave dirty changes with atomic write +
-`.bak` fallback.
+`.bak` fallback. The device-global `RadioConfig` at
+`/config/radio/config.json` is the authoritative persisted radio tuning; node
+startup applies it over any radio fields carried in a kernel snapshot.
 Snapshots are validated completely before a kernel is modified; loading also
 clears transient dedup/outbound/event state. The identity seed stays inside the
 C kernel (never exposed as a Python bytes object except via explicit snapshot

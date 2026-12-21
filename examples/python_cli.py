@@ -96,11 +96,9 @@ def install_python_command(node, name="py", role="admin", namespace=None):
     return run_python
 
 
-def make_python_cli(config_path=None, port=PORT, ble=False, admin=ADMIN):
-    cfg = mesh.CompanionConfig("python_cli", path=config_path)
-    node = mesh.Companion(cfg, port=port, ble=ble, admin=admin)
-    if cfg.is_empty():
-        node.name("python-cli")
+def make_python_cli(port=PORT, ble=False, admin=ADMIN):
+    node = mesh.Companion("python_cli", port=port, ble=ble, admin=admin)
+    node.name("python-cli")
     install_python_command(node, "py", "admin")
     return node
 

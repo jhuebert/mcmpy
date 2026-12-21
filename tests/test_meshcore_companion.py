@@ -2,14 +2,17 @@ import asyncio
 import hashlib
 import json
 import os
+import shutil
 import struct
 import sys
+import tempfile
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh
+from mcmpy import _config as config_mod
 from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_ADD_UPDATE_CONTACT,
@@ -70,7 +73,9 @@ def make_rt(name="mc-companion"):
 
 class ProtocolUnitTests(unittest.TestCase):
     def setUp(self):
-        self._radio_before = mesh.radio.status()
+        self._old_config_root = config_mod._CONFIG_ROOT
+        self.tmp = tempfile.mkdtemp(prefix="mcmpy-mc-unit-")
+        config_mod._CONFIG_ROOT = self.tmp
         self.rt = make_rt()
         self.rt.set_radio_params(869525, 62500, 8, 5)
         self.rt.set_tx_power(22)
@@ -80,12 +85,8 @@ class ProtocolUnitTests(unittest.TestCase):
         self.session = MeshCoreCompanionSession(self.rt, None, admin=True)
 
     def tearDown(self):
-        b = self._radio_before
-        mesh.radio.settings(
-            freq_khz=b["freq_khz"], bw_hz=b["bw_hz"], sf=b["sf"], cr=b["cr"],
-            tx_power=b["tx_power"],
-            preamble="auto" if b["preamble_auto"] else b["preamble"],
-        )
+        config_mod._CONFIG_ROOT = self._old_config_root
+        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def cmd(self, cmd, data=b""):
         return self.session.handle_payload(bytes((cmd,)) + data)
