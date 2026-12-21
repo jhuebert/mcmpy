@@ -1,6 +1,7 @@
 import asyncio
 import os
 import shutil
+import socket
 import ssl
 import struct
 import subprocess
@@ -212,6 +213,70 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
         finally:
             server.close()
             await server.wait_closed()
+
+    async def test_tcp_socket_options_and_close_drops_client(self):
+        rt = make_rt("tcp-sockopts")
+        server = await start_meshcore_tcp_server(rt, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        r1, w1 = await asyncio.open_connection("127.0.0.1", port)
+        try:
+            for _ in range(100):
+                if server.active_count() == 1:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(server.active_count(), 1)
+            sock = server.sessions[0].transport.writer.get_extra_info("socket")
+            self.assertEqual(sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY), 1)
+            # Closing the server drops the active client, freeing the slot.
+            server.close()
+            data = await asyncio.wait_for(r1.read(1), timeout=2)
+            self.assertEqual(data, b"")
+            await asyncio.wait_for(server.wait_closed(), timeout=2)
+            for _ in range(100):
+                if server.active_count() == 0:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(server.active_count(), 0)
+        finally:
+            w1.close()
+            try:
+                await w1.wait_closed()
+            except Exception:
+                pass
+            server.close()
+            await server.wait_closed()
+
+    async def test_writer_failure_ends_session(self):
+        # A transport write failure must close the transport so the
+        # reader blocked on the next frame wakes and the session ends.
+        class FailingWriterTransport:
+            def __init__(self, incoming):
+                self._buf = bytearray(incoming)
+                self.closed = False
+                self._wake = asyncio.Event()
+
+            async def read_exact(self, n):
+                while len(self._buf) < n:
+                    await self._wake.wait()
+                    if self.closed:
+                        return None
+                out = bytes(self._buf[:n])
+                self._buf = self._buf[n:]
+                return out
+
+            async def write(self, data):
+                raise OSError("boom")
+
+            def close(self):
+                self.closed = True
+                self._wake.set()
+
+        rt = make_rt("tcp-writer-fail")
+        transport = FailingWriterTransport(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
+        session = MeshCoreCompanionSession(rt, transport)
+        await asyncio.wait_for(session.run(), timeout=2)
+        self.assertTrue(transport.closed)
+        self.assertFalse(rt.has_companion())
 
     async def test_two_listeners_share_single_slot(self):
         # Multiple companion listeners on different ports may exist, but only

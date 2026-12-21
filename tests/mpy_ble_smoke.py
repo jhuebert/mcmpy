@@ -1,11 +1,9 @@
 # MicroPython unix-port smoke test for the BLE companion byte transport.
 import asyncio
-import struct
+import os
 import mcmpy as mesh
 from mcmpy._runtime import Runtime
 from mcmpy.ble_companion import BleByteTransport, BleCompanionService
-
-from _helpers import frame
 
 
 class FakeBLE:
@@ -25,6 +23,7 @@ class FakeBLE:
         self.conn = None
         self.active_state = False
         self.active_calls = []
+        self.buffer_calls = []
         self.rx_handle = 10
         self.tx_handle = 11
 
@@ -45,8 +44,10 @@ class FakeBLE:
     def gatts_read(self, handle):
         return self.pending.pop(handle, b"")
 
+    def gatts_set_buffer(self, handle, length, append):
+        self.buffer_calls.append((handle, length, append))
+
     def gatts_notify(self, conn, handle, data):
-        assert len(data) <= 20
         self.notifications.append(bytes(data))
 
     def gap_advertise(self, interval, adv_data=None, resp_data=None):
@@ -187,17 +188,35 @@ async def main():
     task = asyncio.create_task(service.run())
     await wait_for(lambda: len(ble.adv) >= 1)
     assert ble.active() and ble.active_calls == [True], ble.active_calls
+    assert ble.buffer_calls == [(ble.rx_handle, 176, False)], ble.buffer_calls
     assert transport._irq(30, (1, b"\x01" * 7, b"\x02" * 32)) is True
     assert transport._irq(29, (1, 0, b"\x01" * 7)) == b"\x02" * 32
+    # Bond-secret persistence roundtrip (simulated reboot).
+    pt = BleByteTransport(
+        ble=FakeBLE(), name="mpy-ble", uuid_cls=lambda s: s, secrets_path="ble_smoke_secrets.json"
+    )
+    pt._irq(30, (10, b"irk", b"\x07" * 16))
+    pt._irq(30, (1, b"\x01" * 7, b"\x02" * 88))
+    pt._save_secrets()
+    pt2 = BleByteTransport(
+        ble=FakeBLE(), name="mpy-ble", uuid_cls=lambda s: s, secrets_path="ble_smoke_secrets.json"
+    )
+    assert pt2._irq(29, (10, 0, b"irk")) == b"\x07" * 16
+    assert pt2._irq(29, (1, 0, b"\x01" * 7)) == b"\x02" * 88
+    try:
+        os.remove("ble_smoke_secrets.json")
+    except Exception:
+        pass
     ble.connect()
-    wire = frame(bytes((1, 3)) + b"\x00" * 6)
-    for b in wire:
-        ble.client_write(bytes((b,)))
-    await wait_for(lambda: len(ble.outbound()) >= 3 + 5)
+    # One raw payload per write, no stream header, like the Android app.
+    ble.client_write(b"\x16\x03")
+    await wait_for(lambda: len(ble.outbound()) >= 5)
     out = ble.outbound()
-    assert out[0] == 0x3E
-    n = struct.unpack("<H", out[1:3])[0]
-    f = out[3 : 3 + n]
+    assert out[0] == 13, out  # RESP_CODE_DEVICE_INFO, raw payload notify
+    ble.notifications.clear()
+    ble.client_write(bytes((1, 3)) + b"\x00" * 6)
+    await wait_for(lambda: len(ble.outbound()) >= 5)
+    f = ble.outbound()
     assert f[0] == 5 and f[4:36] == rt.pubkey, f
     ble.disconnect()
     await wait_for(lambda: len(ble.adv) >= 2)
@@ -217,16 +236,11 @@ async def main():
     periph = UPERIPHS[0]
     periph.connect(2)
     rx_char, tx_char = periph.services[0].chars
-    wire = frame(bytes((1, 3)) + b"\x00" * 6)
     # CCCD enable write must be ignored before RX data.
     periph.write_handle(tx_char.cccd_handle, b"\x01\x00")
-    for b in wire:
-        periph.write_handle(rx_char.handle, bytes((b,)))
-    await wait_for(lambda: len(b"".join(tx_char.writes)) >= 3 + 5)
-    out2 = b"".join(tx_char.writes)
-    assert out2[0] == 0x3E
-    n2 = struct.unpack("<H", out2[1:3])[0]
-    f2 = out2[3 : 3 + n2]
+    periph.write_handle(rx_char.handle, bytes((1, 3)) + b"\x00" * 6)
+    await wait_for(lambda: len(b"".join(tx_char.writes)) >= 5)
+    f2 = b"".join(tx_char.writes)
     assert f2[0] == 5 and f2[4:36] == rt2.pubkey, f2
     assert periph.adv_calls[-1][0] == "mcmpy"
     periph.disconnect_event()

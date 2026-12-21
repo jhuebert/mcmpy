@@ -30,6 +30,7 @@ _UNSET = object()
 CONFIG_FILENAME = "config.json"
 ACL_FILENAME = "acl.json"
 ADVERTS_FILENAME = "adverts.json"
+BLE_SECRETS_FILENAME = "ble_secrets.json"
 
 
 def config_file_path(path, filename=CONFIG_FILENAME):

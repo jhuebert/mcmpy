@@ -22,6 +22,11 @@ try:
 except ImportError:  # pragma: no cover
     asyncio = None
 
+try:
+    import socket
+except ImportError:  # pragma: no cover
+    socket = None
+
 import os
 import struct
 import time
@@ -40,6 +45,7 @@ except ImportError:  # pragma: no cover
 from ._config import (
     ACL_FILENAME,
     ADVERTS_FILENAME,
+    BLE_SECRETS_FILENAME,
     CONFIG_FILENAME,
     config_file_path,
 )
@@ -400,6 +406,12 @@ class MeshCoreCompanionSession:
                     await self.transport.write(frame)
                 except Exception:
                     self._closing = True
+                    # Close the transport so a reader blocked waiting for
+                    # the next frame wakes up and the session can end.
+                    try:
+                        self.transport.close()
+                    except Exception:
+                        pass
                     break
             else:
                 await _sleep_ms(2)
@@ -1514,6 +1526,7 @@ class MeshCoreCompanionSession:
                     CONFIG_FILENAME,
                     ACL_FILENAME,
                     ADVERTS_FILENAME,
+                    BLE_SECRETS_FILENAME,
                 ):
                     target = config_file_path(path, filename)
                     for suffix in ("", ".bak", ".tmp"):
@@ -1856,6 +1869,13 @@ class CompanionTcpServer:
 
     def close(self):
         self._closed = True
+        # Drop the active client too, like OpenHop's stop(): closing the
+        # listening socket alone leaves the session (and slot) occupied.
+        for session in list(self.sessions):
+            try:
+                session.transport.close()
+            except Exception:
+                pass
         return self._server.close()
 
     async def wait_closed(self):
@@ -1863,6 +1883,34 @@ class CompanionTcpServer:
 
     def __getattr__(self, name):
         return getattr(self._server, name)
+
+
+def _configure_tcp_socket(writer):
+    """Set low-latency and keepalive options where the port supports them.
+
+    Matches OpenHop's CompanionFrameServer: TCP_NODELAY keeps small
+    response frames from being delayed by Nagle coalescing, and
+    SO_KEEPALIVE lets the stack notice dead peers. Every step is guarded
+    because socket constants and setsockopt support vary by port.
+    """
+    if socket is None:
+        return
+    try:
+        sock = writer.get_extra_info("socket")
+    except Exception:
+        return
+    if sock is None:
+        return
+    if hasattr(socket, "IPPROTO_TCP") and hasattr(socket, "TCP_NODELAY"):
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
+    if hasattr(socket, "SOL_SOCKET") and hasattr(socket, "SO_KEEPALIVE"):
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        except Exception:
+            pass
 
 
 async def start_meshcore_tcp_server(
@@ -1897,6 +1945,7 @@ async def start_meshcore_tcp_server(
             except Exception:
                 pass
             return
+        _configure_tcp_socket(writer)
         transport = StreamByteTransport(reader, writer)
         session = MeshCoreCompanionSession(
             runtime,

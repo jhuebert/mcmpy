@@ -149,7 +149,11 @@ to `request` events to answer custom request types.
   `port=None` disables TCP) and an optional BLE service (`ble=True`). A bot or
   sensor with `port=None, ble=False` is headless.
 - Read loop feeds `MeshCoreCompanionSession`; writes are queued (bounded) and
-  drained so a slow client cannot stall the event loop or the C kernel.
+  drained after every frame so a slow client cannot stall the event loop or
+  the C kernel. Accepted sockets get `TCP_NODELAY` and `SO_KEEPALIVE` where
+  the port supports them. Closing the server also closes the active client
+  connection, and a failed write closes the transport so the session ends
+  instead of hanging on the next read.
 - Only **one companion connection exists at a time per companion node** across
   its transports: one TCP client *or* one BLE central, never both. The runtime
   owns the slot (`acquire_companion` / `release_companion` / `has_companion`);
@@ -189,9 +193,15 @@ legacy `ubluepy` API (T1000-E):
 - Service `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`; RX write
   `6E400002-B5A3-F393-E0A9-E50E24DCCA9E`; TX notify
   `6E400003-B5A3-F393-E0A9-E50E24DCCA9E`.
-- `BleByteTransport` reassembles client writes across arbitrary MTU chunks,
-  splits notifications into `MTU-3` (default 20-byte) payloads, caps the RX
-  buffer, and disconnects runaway clients.
+- Like upstream MeshCore BLE interfaces, each client write is one raw
+  payload frame and each notification carries one raw payload response,
+  with no `0x3C`/`0x3E` stream header (that framing is only for TCP/serial
+  stream transports; the BLE transport translates between the two). A
+  payload larger than the negotiated `MTU-3` is chunked across
+  notifications as a fallback. The negotiated MTU is tracked from MTU
+  exchange events, and the RX characteristic GATT buffer is sized to the
+  maximum payload so writes received at a large MTU are not truncated.
+  Oversize writes are dropped and the RX buffer is capped.
 - `BleCompanionService` runs `MeshCoreCompanionSession` per connection and
   re-advertises after disconnects.
 - BLE advertising mirrors MeshCore firmware: the 31-byte advertising packet
@@ -199,11 +209,15 @@ legacy `ubluepy` API (T1000-E):
   (`MeshCore-...` by default for companions); the complete GAP name is sent in
   the scan response. Optional fixed-passkey pairing (default 123456 unless a
   6-digit `ble_pin` is configured) is configured when the BLE stack supports
-  pairing/bonding. Starting the transport activates the BLE radio
-  automatically. RX/TX characteristics require an encrypted, authenticated
-  link, and bond secrets live in RAM for the current boot. Advertising does
-  not claim the single companion connection slot; the service takes it only
-  once a BLE client connects, so TCP stays usable while BLE is idle.
+  pairing/bonding. Starting the transport installs the IRQ handler,
+  activates the BLE radio automatically, and advertises. RX/TX
+  characteristics require an encrypted, authenticated link. Bond secrets
+  (including our IRK) persist to `ble_secrets.json` in the node config
+  directory through `storage.atomic_write`, and are loaded before the
+  radio activates so pairing survives reboot without re-entering the PIN;
+  factory reset erases the file. Advertising does not claim the single
+  companion connection slot; the service takes it only once a BLE client
+  connects, so TCP stays usable while BLE is idle.
 - On nRF52840 the `_UbluepyBle` adapter maps `Peripheral`/`Service`/
   `Characteristic` onto the same transport, advertises the 128-bit service
   UUID (with an 8-byte name limit to fit the 31-byte advertising packet) and

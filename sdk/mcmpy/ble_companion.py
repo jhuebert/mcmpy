@@ -10,9 +10,19 @@ endpoint:
     TX  (notify): 6E400003-B5A3-F393-E0A9-E50E24DCCA9E  (radio -> app)
 
 The transport is also testable on CPython/MicroPython by passing a fake BLE
-object and UUID factory. Writes are reassembled across arbitrary BLE MTU
-chunks; notifications are chunked to fit the default 20-byte ATT payload.
+object and UUID factory. Like upstream MeshCore BLE interfaces, each write
+carries one raw payload frame and each notification carries one raw payload
+response, with no stream header; the transport adds/removes the 0x3C/0x3E
+framing used by the session layer. Payloads larger than the negotiated
+MTU-3 are chunked across notifications as a fallback.
 """
+
+import binascii
+
+try:
+    import json
+except ImportError:  # pragma: no cover
+    import ujson as json
 
 from .util import _sleep_ms
 
@@ -27,6 +37,17 @@ _SERVICE_UUID_LE = bytes(
 
 DEFAULT_MTU = 23
 MAX_RX_BUFFER = 1024
+# Stream framing prefixes used between transports and the session layer
+# (see meshcore_companion.py). BLE itself carries raw payloads, one frame
+# per characteristic write/notification, as upstream MeshCore BLE does.
+_STREAM_IN_PREFIX = 0x3C
+_STREAM_OUT_PREFIX = 0x3E
+MAX_BLE_PAYLOAD = 176
+# Secret-store types used by the MicroPython NimBLE port (modbluetooth.h).
+# Type 10 is our own IRK, loaded by the host at sync time; it must never
+# be evicted, or peer identity resolution breaks across reboots.
+_SECRET_TYPE_OUR_IRK = 10
+MAX_SECRETS = 32
 
 
 def _adv_name(adv_data):
@@ -218,7 +239,7 @@ def _load_bt_module():
 class BleByteTransport:
     """Byte transport over a MeshCore/NUS-style BLE GATT service."""
 
-    def __init__(self, ble=None, name="mcmpy", uuid_cls=None, bt_module=None, passkey=0):
+    def __init__(self, ble=None, name="mcmpy", uuid_cls=None, bt_module=None, passkey=0, secrets_path=None):
         self._bt = bt_module
         if self._bt is None and (ble is None or uuid_cls is None):
             self._bt = _load_bt_module()
@@ -239,14 +260,19 @@ class BleByteTransport:
         self._irq_connect = getattr(self._bt, "_IRQ_CENTRAL_CONNECT", 1) if self._bt else 1
         self._irq_disconnect = getattr(self._bt, "_IRQ_CENTRAL_DISCONNECT", 2) if self._bt else 2
         self._irq_write = getattr(self._bt, "_IRQ_GATTS_WRITE", 3) if self._bt else 3
-        self._irq_mtu = getattr(self._bt, "_IRQ_MTU_EXCHANGED", None) if self._bt else None
+        # The bluetooth module does not export IRQ constants, so fall back
+        # to the numeric event ids from modbluetooth.h.
+        self._irq_mtu = getattr(self._bt, "_IRQ_MTU_EXCHANGED", 21) if self._bt else 21
         self._irq_passkey = getattr(self._bt, "_IRQ_PASSKEY_ACTION", 31) if self._bt else 31
         self._irq_encryption = getattr(self._bt, "_IRQ_ENCRYPTION_UPDATE", 28) if self._bt else 28
         self._irq_get_secret = getattr(self._bt, "_IRQ_GET_SECRET", 29) if self._bt else 29
         self._irq_set_secret = getattr(self._bt, "_IRQ_SET_SECRET", 30) if self._bt else 30
         self.passkey = int(passkey or 0)
         self._security_configured = False
+        self._secrets_path = secrets_path
         self._secrets = []
+        self._secrets_dirty = False
+        self._load_secrets()
         self._flag_read = getattr(self._bt, "FLAG_READ", 0x0002) if self._bt else 0x0002
         self._flag_write = getattr(self._bt, "FLAG_WRITE", 0x0008) if self._bt else 0x0008
         self._flag_write_nr = getattr(self._bt, "FLAG_WRITE_NO_RESPONSE", 0x0004) if self._bt else 0x0004
@@ -266,6 +292,7 @@ class BleByteTransport:
         self.mtu = DEFAULT_MTU
         self.max_rx_buffer = MAX_RX_BUFFER
         self.dropped_notifies = 0
+        self.dropped_writes = 0
         self.connect_count = 0
         self.disconnect_count = 0
         self.rx_bytes = 0
@@ -296,6 +323,14 @@ class BleByteTransport:
         self._rx_handle = handles[0]
         self._tx_handle = handles[1]
         self._registered = True
+        set_buffer = getattr(self.ble, "gatts_set_buffer", None)
+        if set_buffer is not None:
+            try:
+                # The default GATT value buffer is 20 bytes and would
+                # truncate writes received at a negotiated MTU above 23.
+                set_buffer(self._rx_handle, MAX_BLE_PAYLOAD, False)
+            except Exception:
+                pass
 
     def _short_name(self):
         # MeshCore advertises only the first 8 chars in adv data and puts the
@@ -324,7 +359,9 @@ class BleByteTransport:
         return bytes((len(name) + 1, 0x09)) + name
 
     def _configure_security(self):
-        if self._security_configured or self.passkey == 0:
+        # The characteristics require an encrypted, authenticated link,
+        # so security must be configured even when the passkey is 0.
+        if self._security_configured:
             return
         self._security_configured = True
         try:
@@ -340,6 +377,58 @@ class BleByteTransport:
             )
         except Exception:
             pass
+
+    def _load_secrets(self):
+        if not self._secrets_path:
+            return
+        try:
+            with open(self._secrets_path, "r") as f:
+                entries = json.load(f)
+            secrets = []
+            for sec_type, key_b64, value_b64 in entries:
+                secrets.append(
+                    (
+                        int(sec_type),
+                        binascii.a2b_base64(key_b64),
+                        binascii.a2b_base64(value_b64),
+                    )
+                )
+            self._secrets = secrets[-MAX_SECRETS:]
+        except Exception:
+            self._secrets = []
+
+    def _save_secrets(self, _arg=None):
+        self._secrets_dirty = False
+        if not self._secrets_path:
+            return
+        try:
+            from .storage import atomic_write
+
+            entries = [
+                [
+                    sec_type,
+                    binascii.b2a_base64(key).decode("ascii"),
+                    binascii.b2a_base64(value).decode("ascii"),
+                ]
+                for sec_type, key, value in list(self._secrets)
+            ]
+            atomic_write(self._secrets_path, json.dumps(entries).encode("utf-8"))
+        except Exception:
+            pass
+
+    def _schedule_save_secrets(self):
+        if not self._secrets_path or self._secrets_dirty:
+            return
+        self._secrets_dirty = True
+        try:
+            from micropython import schedule
+
+            schedule(self._save_secrets, None)
+        except ImportError:
+            self._save_secrets()
+        except Exception:
+            # Scheduler queue full: let the next change retry.
+            self._secrets_dirty = False
 
     def _get_secret(self, sec_type, index, key):
         key = None if key is None else bytes(key)
@@ -357,7 +446,10 @@ class BleByteTransport:
 
     def _set_secret(self, sec_type, key, value):
         key = bytes(key)
-        new_value = None if value is None else bytes(value)
+        if value is None:
+            new_value = None
+        else:
+            new_value = bytes(value) or None
         for i in range(len(self._secrets)):
             entry_type, entry_key, _old = self._secrets[i]
             if entry_type == sec_type and entry_key == key:
@@ -365,24 +457,35 @@ class BleByteTransport:
                     self._secrets.pop(i)
                 else:
                     self._secrets[i] = (entry_type, entry_key, new_value)
+                self._schedule_save_secrets()
                 return True
         if new_value is None:
             return False
-        if len(self._secrets) >= 8:
-            self._secrets.pop(0)
+        if len(self._secrets) >= MAX_SECRETS:
+            # Evict the oldest bond entry, but never our own IRK.
+            for i in range(len(self._secrets)):
+                if self._secrets[i][0] != _SECRET_TYPE_OUR_IRK:
+                    self._secrets.pop(i)
+                    break
+            else:
+                self._secrets.pop(0)
         self._secrets.append((sec_type, key, new_value))
+        self._schedule_save_secrets()
         return True
 
     def start(self):
         """Register the GATT service, install the IRQ handler and advertise."""
         self._closing = False
         self._stopped = False
+        # Install the IRQ handler before activating the stack: NimBLE
+        # loads our IRK and restores peer bonds through the secret store
+        # in its sync callback as soon as the controller syncs.
+        self.ble.irq(self._irq)
         active = getattr(self.ble, "active", None)
         if active is not None and not active():
             active(True)
         self._register()
         self._configure_security()
-        self.ble.irq(self._irq)
         self._advertise()
         return self
 
@@ -459,12 +562,21 @@ class BleByteTransport:
                 return
             if not chunk:
                 return
-            if len(self._rx) + len(chunk) > self.max_rx_buffer:
+            chunk = bytes(chunk)
+            if len(chunk) > MAX_BLE_PAYLOAD:
+                # One write is one frame; drop oversize writes like
+                # upstream BLE interfaces drop frames over the max.
+                self.dropped_writes += 1
+                return
+            # BLE writes carry a raw payload with no stream header.
+            # Synthesize the framed stream the session layer reads.
+            framed = bytes((_STREAM_IN_PREFIX, len(chunk) & 0xFF, len(chunk) >> 8)) + chunk
+            if len(self._rx) + len(framed) > self.max_rx_buffer:
                 # Malformed/runaway client: drop the connection.
                 self._rx = bytearray()
                 self._disconnect(conn_handle)
                 return
-            self._rx.extend(chunk)
+            self._rx.extend(framed)
             self.rx_bytes += len(chunk)
             if self.on_write is not None:
                 try:
@@ -481,11 +593,11 @@ class BleByteTransport:
         if event == self._irq_passkey:
             try:
                 conn_handle, action = data[0], data[1]
-                if action == 3 and self.passkey:  # display
+                if action == 3:  # display
                     self.ble.gap_passkey(conn_handle, action, self.passkey)
                 elif action == 4:  # numeric comparison
                     self.ble.gap_passkey(conn_handle, action, 1)
-                elif action == 2 and self.passkey:  # input
+                elif action == 2:  # input
                     self.ble.gap_passkey(conn_handle, action, self.passkey)
             except Exception:
                 pass
@@ -533,17 +645,34 @@ class BleByteTransport:
         if self._conn_handle is None:
             self.dropped_notifies += 1
             raise OSError("BLE not connected")
+        # The session layer hands us framed stream bytes (0x3E + u16 LE
+        # length + payload); BLE notifications carry the raw payload only,
+        # one frame per notification when it fits the negotiated MTU.
+        payload = data
+        if len(data) >= 3 and data[0] == _STREAM_OUT_PREFIX:
+            if (data[1] | (data[2] << 8)) == len(data) - 3:
+                payload = data[3:]
         chunk_size = self.mtu - 3
         if chunk_size < 1:
             chunk_size = 20
-        for i in range(0, len(data), chunk_size):
-            chunk = data[i : i + chunk_size]
-            try:
-                self.ble.gatts_notify(self._conn_handle, self._tx_handle, chunk)
-            except Exception:
-                self.dropped_notifies += 1
-                self._closing = True
-                raise
+        for i in range(0, len(payload), chunk_size):
+            chunk = payload[i : i + chunk_size]
+            # A write can be delivered by the host while SMP key
+            # distribution is still finishing, before the encryption
+            # change event; retry briefly instead of dropping the
+            # session for a notify attempted in that window.
+            attempts = 0
+            while True:
+                try:
+                    self.ble.gatts_notify(self._conn_handle, self._tx_handle, chunk)
+                    break
+                except Exception:
+                    attempts += 1
+                    if attempts > 100 or self._conn_handle is None or self._closing:
+                        self.dropped_notifies += 1
+                        self._closing = True
+                        raise
+                    await _sleep_ms(20)
             self.tx_bytes += len(chunk)
 
     def close(self):

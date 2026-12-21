@@ -1,7 +1,7 @@
 import asyncio
 import os
-import struct
 import sys
+import tempfile
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -30,8 +30,6 @@ from mcmpy.meshcore_companion import (  # noqa: E402
     MemoryByteTransport,
     MeshCoreCompanionSession,
 )
-
-from _helpers import frame
 
 LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
 
@@ -62,6 +60,8 @@ class FakeBLE:
         self.active_calls = []
         self.config_calls = []
         self.passkeys = []
+        self.buffer_calls = []
+        self.notify_failures = 0
         self._next_handle = 10
         self.rx_handle = None
         self.tx_handle = None
@@ -99,7 +99,13 @@ class FakeBLE:
         data = self.pending_reads.pop(handle, b"")
         return data
 
+    def gatts_set_buffer(self, handle, length, append):
+        self.buffer_calls.append((handle, length, append))
+
     def gatts_notify(self, conn_handle, value_handle, data):
+        if self.notify_failures > 0:
+            self.notify_failures -= 1
+            raise OSError("insufficient encryption")
         self.notifications.append((conn_handle, value_handle, bytes(data)))
 
     def gap_advertise(self, interval_us, adv_data=None, resp_data=None):
@@ -127,10 +133,6 @@ class FakeBLE:
             conn_handle = self.conn_handle
         self.pending_reads[self.rx_handle] = bytes(data)
         self.irq_fn(self._IRQ_GATTS_WRITE, (conn_handle, self.rx_handle))
-
-    def outbound_bytes(self):
-        return b"".join(data for _conn, _h, data in self.notifications)
-
 
 class FakeUbluepy:
     """Minimal model of the nRF port's ubluepy module."""
@@ -238,17 +240,9 @@ class FakeUbluepy:
             char.cccd_handle = self._alloc_handle()
 
 
-def parse_frames(data):
-    frames = []
-    i = 0
-    while i + 3 <= len(data):
-        assert data[i] == 0x3E, data[i : i + 1]
-        n = struct.unpack_from("<H", data, i + 1)[0]
-        if i + 3 + n > len(data):
-            break
-        frames.append(data[i + 3 : i + 3 + n])
-        i += 3 + n
-    return frames, data[i:]
+def notify_payloads(ble):
+    # One notification per payload frame, with no stream header.
+    return [data for _conn, _handle, data in ble.notifications]
 
 
 async def wait_for(predicate, timeout=2.0):
@@ -283,13 +277,27 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b"mcmpy-test", rsp)
         self.assertEqual(transport._rx_handle, ble.rx_handle)
         self.assertEqual(transport._tx_handle, ble.tx_handle)
+        # RX GATT buffer is sized to the max payload so writes received
+        # at a negotiated MTU are not truncated to the 20-byte default.
+        self.assertEqual(ble.buffer_calls, [(ble.rx_handle, 176, False)])
 
         ble.connect(7)
-        # Feed chunks; read_exact reassembles across writes.
-        ble.client_write(b"\x3c\x00")
-        ble.client_write(b"\x05abc")
-        self.assertEqual(await asyncio.wait_for(transport.read_exact(6), timeout=1), b"\x3c\x00\x05abc")
-        # Write splits notifications into <=20 byte ATT payload chunks.
+        # Each write is one raw payload frame (no stream header), even
+        # for the tiny DEVICE_QUERY the Android app sends first.
+        ble.client_write(b"hello")
+        self.assertEqual(
+            await asyncio.wait_for(transport.read_exact(8), timeout=1), b"<\x05\x00hello"
+        )
+        ble.client_write(b"\x16\x03")
+        self.assertEqual(
+            await asyncio.wait_for(transport.read_exact(5), timeout=1), b"<\x02\x00\x16\x03"
+        )
+        self.assertEqual(transport.rx_bytes, 7)
+        # Framed session bytes are notified as raw payload only.
+        await transport.write(b">\x05\x00world")
+        self.assertEqual(ble.notifications, [(7, ble.tx_handle, b"world")])
+        # Payloads over the default MTU-3 chunk as a fallback.
+        ble.notifications.clear()
         await transport.write(bytes(range(50)))
         self.assertEqual(len(ble.notifications), 3)
         for conn, handle, data in ble.notifications:
@@ -297,12 +305,31 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(handle, ble.tx_handle)
             self.assertLessEqual(len(data), 20)
         self.assertEqual(b"".join(d for _, _, d in ble.notifications), bytes(range(50)))
-        self.assertEqual(transport.rx_bytes, 6)
-        self.assertEqual(transport.tx_bytes, 50)
+        self.assertEqual(transport.tx_bytes, 55)
 
         # Disconnect wakes read_exact with None.
         ble.disconnect()
         self.assertIsNone(await asyncio.wait_for(transport.read_exact(4), timeout=1))
+
+    async def test_write_uses_negotiated_mtu_and_retries_notify(self):
+        ble = FakeBLE()
+        transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
+        self.assertEqual(transport._irq_mtu, 21)
+        transport.start()
+        ble.connect(3)
+        # Android negotiates MTU 256; a 50-byte payload then fits one notify.
+        transport._irq(21, (3, 256))
+        self.assertEqual(transport.mtu, 256)
+        payload = bytes(range(50))
+        await transport.write(b">\x32\x00" + payload)
+        self.assertEqual(notify_payloads(ble), [payload])
+        # A notify attempted before encryption completes is retried
+        # instead of dropping the session.
+        ble.notifications.clear()
+        ble.notify_failures = 3
+        await transport.write(b">\x05\x00world")
+        self.assertEqual(notify_payloads(ble), [b"world"])
+        self.assertFalse(transport._closing)
 
     async def test_start_activates_ble_radio(self):
         ble = FakeBLE()
@@ -336,6 +363,45 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(transport._irq(FakeBLE._IRQ_SET_SECRET, (1, key, None)))
         self.assertIsNone(transport._irq(FakeBLE._IRQ_GET_SECRET, (1, 0, key)))
 
+    async def test_bond_secrets_persist_across_reboot(self):
+        # Bonds persist to flash so pairing (and the PIN prompt) does not
+        # repeat after every reboot, matching upstream firmware.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "ble_secrets.json")
+            ble1 = FakeBLE()
+            t1 = BleByteTransport(ble=ble1, uuid_cls=lambda s: s, secrets_path=path)
+            t1.start()
+            # Security is configured even with the default passkey of 0,
+            # because the characteristics require an authenticated link.
+            self.assertIn(
+                {"io": 0, "mitm": True, "le_secure": True, "bond": True},
+                ble1.config_calls,
+            )
+            t1._irq(FakeBLE._IRQ_PASSKEY_ACTION, (5, 3, 999999))
+            self.assertEqual(ble1.passkeys, [(5, 3, 0)])
+            irk = b"\x07" * 16
+            peer = b"\x01" * 7
+            self.assertTrue(t1._irq(FakeBLE._IRQ_SET_SECRET, (10, b"irk", irk)))
+            self.assertTrue(t1._irq(FakeBLE._IRQ_SET_SECRET, (1, peer, b"\x02" * 88)))
+            self.assertTrue(t1._irq(FakeBLE._IRQ_SET_SECRET, (2, peer, b"\x03" * 88)))
+            # Fill past the cap: the oldest bond entries go, our IRK stays.
+            for i in range(40):
+                t1._irq(FakeBLE._IRQ_SET_SECRET, (1, bytes((i,)) * 7, b"\x04" * 88))
+            self.assertLessEqual(len(t1._secrets), 32)
+            self.assertEqual(t1._irq(FakeBLE._IRQ_GET_SECRET, (10, 0, b"irk")), irk)
+
+            # A new transport on the same path (simulated reboot) sees
+            # the persisted secrets before it even starts.
+            ble2 = FakeBLE()
+            t2 = BleByteTransport(ble=ble2, uuid_cls=lambda s: s, secrets_path=path)
+            self.assertEqual(t2._irq(FakeBLE._IRQ_GET_SECRET, (10, 0, b"irk")), irk)
+            self.assertIsNotNone(t2._irq(FakeBLE._IRQ_GET_SECRET, (1, 0, bytes((39,)) * 7)))
+            # Deletes persist too.
+            last_peer = bytes((39,)) * 7
+            self.assertTrue(t2._irq(FakeBLE._IRQ_SET_SECRET, (1, last_peer, None)))
+            t3 = BleByteTransport(ble=FakeBLE(), uuid_cls=lambda s: s, secrets_path=path)
+            self.assertIsNone(t3._irq(FakeBLE._IRQ_GET_SECRET, (1, 0, last_peer)))
+
     async def test_overflow_disconnects(self):
         ble = FakeBLE()
         transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
@@ -347,7 +413,7 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(1, ble.disconnects)
         self.assertEqual(transport.disconnect_count, 1)
 
-    async def test_session_over_ble_with_chunking(self):
+    async def test_session_over_ble_raw_payloads(self):
         rt = Runtime(name="ble-node", lib_path=LIB)
         rt.set_radio_params(869525, 62500, 8, 5)
         rt.add_channel("home", psk=b"secret")
@@ -360,32 +426,47 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         try:
             await wait_for(lambda: len(ble.adv_calls) >= 1)
             ble.connect()
-            # Split one APP_START frame across 1-byte writes.
-            wire = frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6)
-            for b in wire:
-                ble.client_write(bytes((b,)))
-            await wait_for(lambda: len(parse_frames(ble.outbound_bytes())[0]) >= 1)
-            frames, rest = parse_frames(ble.outbound_bytes())
-            self.assertEqual(rest, b"")
+            # The Android app negotiates a large MTU, so each response
+            # payload fits in a single notification.
+            transport._irq(21, (ble.conn_handle, 256))
+            sent = 0
+
+            # One raw payload per write, starting with DEVICE_QUERY as
+            # the official Android app sends it (no stream header).
+            ble.client_write(b"\x16\x03")
+            sent += 2
+            await wait_for(lambda: len(ble.notifications) >= 1)
+            frames = notify_payloads(ble)
+            self.assertEqual(len(frames), 1)
+            self.assertEqual(frames[0][0], RESP_CODE_DEVICE_INFO)
+
+            ble.notifications.clear()
+            app_start = bytes((CMD_APP_START, 3)) + b"\x00" * 6
+            ble.client_write(app_start)
+            sent += len(app_start)
+            await wait_for(lambda: len(ble.notifications) >= 1)
+            frames = notify_payloads(ble)
+            self.assertEqual(len(frames), 1)
             self.assertEqual(frames[0][0], RESP_CODE_SELF_INFO)
             self.assertEqual(frames[0][4:36], rt.pubkey)
-            # Every notification chunk respects the default ATT payload limit.
-            for _conn, _h, data in ble.notifications:
-                self.assertLessEqual(len(data), 20)
-            self.assertEqual(transport.rx_bytes, len(wire))
-
-            # Concatenated frames in one write + multi-frame contact response.
-            ble.notifications.clear()
-            ble.client_write(frame(bytes((CMD_DEVICE_QUERY, 3))) + frame(bytes((CMD_GET_CHANNEL, 0))))
-            await wait_for(lambda: len(parse_frames(ble.outbound_bytes())[0]) >= 2)
-            frames, _ = parse_frames(ble.outbound_bytes())
-            self.assertEqual(frames[0][0], RESP_CODE_DEVICE_INFO)
-            self.assertEqual(frames[1][0], RESP_CODE_CHANNEL_INFO)
+            self.assertEqual(transport.rx_bytes, sent)
 
             ble.notifications.clear()
-            ble.client_write(frame(bytes((CMD_GET_CONTACTS,)) + b"\x00\x00\x00\x00"))
-            await wait_for(lambda: len(parse_frames(ble.outbound_bytes())[0]) >= 3)
-            frames, _ = parse_frames(ble.outbound_bytes())
+            get_channel = bytes((CMD_GET_CHANNEL, 0))
+            ble.client_write(get_channel)
+            sent += len(get_channel)
+            await wait_for(lambda: len(ble.notifications) >= 1)
+            frames = notify_payloads(ble)
+            self.assertEqual(len(frames), 1)
+            self.assertEqual(frames[0][0], RESP_CODE_CHANNEL_INFO)
+
+            ble.notifications.clear()
+            get_contacts = bytes((CMD_GET_CONTACTS,)) + b"\x00\x00\x00\x00"
+            ble.client_write(get_contacts)
+            sent += len(get_contacts)
+            await wait_for(lambda: len(ble.notifications) >= 3)
+            frames = notify_payloads(ble)
+            self.assertEqual(len(frames), 3)
             self.assertEqual(
                 [f[0] for f in frames],
                 [RESP_CODE_CONTACTS_START, 3, RESP_CODE_END_OF_CONTACTS],
@@ -394,11 +475,15 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
 
             # CLI command extension over BLE.
             ble.notifications.clear()
-            ble.client_write(frame(bytes((CMD_RUN_CLI_COMMAND,)) + b"stats"))
-            await wait_for(lambda: len(parse_frames(ble.outbound_bytes())[0]) >= 1)
-            f = parse_frames(ble.outbound_bytes())[0][0]
-            self.assertEqual(f[0], 29)
-            self.assertIn(b"rx_total=", f[1:])
+            cli = bytes((CMD_RUN_CLI_COMMAND,)) + b"stats"
+            ble.client_write(cli)
+            sent += len(cli)
+            await wait_for(lambda: len(ble.notifications) >= 1)
+            frames = notify_payloads(ble)
+            self.assertEqual(len(frames), 1)
+            self.assertEqual(frames[0][0], 29)
+            self.assertIn(b"rx_total=", frames[0][1:])
+            self.assertEqual(transport.rx_bytes, sent)
 
             # Client disconnect -> session ends, service re-advertises.
             adv_before = len(ble.adv_calls)
@@ -435,11 +520,10 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             cli_t.close()  # TCP-side companion disconnects, freeing the slot
             await wait_for(lambda: len(ble.adv_calls) >= 1)
             ble.connect()
-            ble.client_write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
-            await wait_for(lambda: len(parse_frames(ble.outbound_bytes())[0]) >= 1)
-            frames, rest = parse_frames(ble.outbound_bytes())
-            self.assertEqual(rest, b"")
-            self.assertEqual(frames[0][0], RESP_CODE_SELF_INFO)
+            ble.client_write(bytes((CMD_APP_START, 3)) + b"\x00" * 6)
+            await wait_for(lambda: len(ble.notifications) >= 1)
+            payload = b"".join(notify_payloads(ble))
+            self.assertEqual(payload[0], RESP_CODE_SELF_INFO)
         finally:
             service.stop()
             cli_t.close()
@@ -500,17 +584,22 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         periph.connect(7)
         # CCCD enable write to the TX characteristic must be ignored.
         periph.write_handle(tx_char.cccd_handle, b"\x01\x00")
-        periph.write_handle(rx_char.handle, b"\x3c\x00")
-        periph.write_handle(rx_char.handle, b"\x05abc")
+        # Each write is one raw payload frame.
+        periph.write_handle(rx_char.handle, b"hello")
         self.assertEqual(
-            await asyncio.wait_for(ble.read_exact(6), timeout=1),
-            b"\x3c\x00\x05abc",
+            await asyncio.wait_for(ble.read_exact(8), timeout=1),
+            b"<\x05\x00hello",
+        )
+        periph.write_handle(rx_char.handle, b"\x16\x03")
+        self.assertEqual(
+            await asyncio.wait_for(ble.read_exact(5), timeout=1),
+            b"<\x02\x00\x16\x03",
         )
         await ble.write(bytes(range(50)))
         self.assertEqual(len(tx_char.writes), 3)
         self.assertTrue(all(len(chunk) <= 20 for chunk in tx_char.writes))
         self.assertEqual(b"".join(tx_char.writes), bytes(range(50)))
-        self.assertEqual(ble.rx_bytes, 6)
+        self.assertEqual(ble.rx_bytes, 7)
         self.assertEqual(ble.tx_bytes, 50)
         periph.disconnect_event()
         self.assertIsNone(await asyncio.wait_for(ble.read_exact(4), timeout=1))
@@ -527,14 +616,11 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             periph = upy.peripherals[0]
             periph.connect(2)
             rx_char, tx_char = periph.services[0].chars
-            wire = frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6)
-            for b in wire:
-                periph.write_handle(rx_char.handle, bytes((b,)))
-            await wait_for(lambda: len(parse_frames(b"".join(tx_char.writes))[0]) >= 1)
-            frames, rest = parse_frames(b"".join(tx_char.writes))
-            self.assertEqual(rest, b"")
-            self.assertEqual(frames[0][0], RESP_CODE_SELF_INFO)
-            self.assertEqual(frames[0][4:36], rt.pubkey)
+            periph.write_handle(rx_char.handle, bytes((CMD_APP_START, 3)) + b"\x00" * 6)
+            await wait_for(lambda: len(tx_char.writes) >= 1)
+            payload = b"".join(tx_char.writes)
+            self.assertEqual(payload[0], RESP_CODE_SELF_INFO)
+            self.assertEqual(payload[4:36], rt.pubkey)
 
             adv_before = len(periph.advertise_calls)
             periph.disconnect_event()

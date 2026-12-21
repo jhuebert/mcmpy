@@ -1037,11 +1037,16 @@ class Companion(BaseNode):
                 role=self.role,
             )
         if self.ble:
+            from ._config import BLE_SECRETS_FILENAME, config_file_path
             from .ble_companion import BleByteTransport, BleCompanionService
 
+            config_path = getattr(self.runtime, "config_path", None)
             transport = BleByteTransport(
                 name=self.ble_name,
                 passkey=int(getattr(self.runtime, "ble_pin", 0) or 0) or 123456,
+                secrets_path=config_file_path(config_path, BLE_SECRETS_FILENAME)
+                if config_path
+                else None,
             )
             self._ble_service = BleCompanionService(
                 self.runtime,
