@@ -468,11 +468,53 @@ class CompanionMessagingTests(unittest.IsolatedAsyncioTestCase):
             # Existing contact advert -> LOG_RX_DATA then 0x80 pubkey push.
             a.send_advert(timestamp=123)
             sim.run_for(1000, step_ms=10)
-            p1 = await read_frame(client_t)
-            self.assertEqual(p1[0], 0x88)
-            p2 = await read_frame(client_t)
-            self.assertEqual(p2[0], 0x80)
+            codes = []
+            for _ in range(10):
+                f = await read_frame(client_t)
+                codes.append(f[0])
+                if f[0] == 0x80:
+                    p2 = f
+                    break
+            self.assertIn(0x88, codes)
             self.assertEqual(p2[1:33], a.pubkey)
+        finally:
+            client_t.close()
+            try:
+                await asyncio.wait_for(task, timeout=1)
+            except Exception:
+                task.cancel()
+
+    async def test_duplicate_rx_logs_without_reprocessing(self):
+        rt = Runtime(name="dup-rx", lib_path=LIB)
+        seen = []
+
+        @rt.on("rx", types=mesh.RAW_CUSTOM)
+        def on_raw(pkt):
+            seen.append(pkt.raw)
+
+        rt.start(0)
+        server_t, client_t = MemoryByteTransport.pair()
+        session = MeshCoreCompanionSession(rt, server_t, admin=True)
+        task = asyncio.create_task(session.run())
+        try:
+            await client_t.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
+            self.assertEqual((await read_frame(client_t))[0], 5)
+            raw = mesh.build_packet(
+                mesh.FLOOD, mesh.RAW_CUSTOM, b"repeat-me",
+                path=b"\x11", path_hash_size=1,
+            )
+            self.assertEqual(rt.backend.inject_rx(raw, -20, -50, 10), mesh.RX_OK)
+            self.assertEqual(rt.backend.inject_rx(raw, -30, -60, 20), mesh.RX_DUPLICATE)
+            rt.step(10)
+            rt.step(20)
+            push1 = await read_frame(client_t)
+            push2 = await read_frame(client_t)
+            self.assertEqual(push1[0], 0x88)
+            self.assertEqual(push2[0], 0x88)
+            self.assertEqual(push1[3:], raw)
+            self.assertEqual(push2[3:], raw)
+            # Node handlers only see the non-duplicate frame.
+            self.assertEqual(len(seen), 1)
         finally:
             client_t.close()
             try:

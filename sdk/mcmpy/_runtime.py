@@ -38,6 +38,7 @@ from ._constants import (
     ROUTE_DIRECT,
     ROUTE_FLOOD,
     ROUTE_TRANSPORT_FLOOD,
+    RX_FLAG_DUPLICATE,
     STAT_NAMES,
 )
 from ._model import Channel, Contact, Packet
@@ -641,6 +642,7 @@ class Runtime:
                 # Gate-dropped packets are not delivered to app handlers.
                 return
             kind = "rx" if etype == EVENT_RX else "tx"
+            duplicate = etype == EVENT_RX and bool(flags & RX_FLAG_DUPLICATE)
             if etype == EVENT_TX and self._tx_hook is not None:
                 self._on_tx(pkt.raw, pkt.detail)
             if self._listeners:
@@ -649,6 +651,9 @@ class Runtime:
                         listener(kind, pkt)
                     except Exception as exc:
                         self._log_error("listener", exc)
+            if duplicate:
+                # Duplicate frames are visible to observers/RX logging only.
+                return
             if etype == EVENT_RX:
                 try:
                     self.messaging.on_rx_packet(pkt)

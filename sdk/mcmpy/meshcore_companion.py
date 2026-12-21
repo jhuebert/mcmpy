@@ -43,7 +43,7 @@ from ._config import (
     CONFIG_FILENAME,
     config_file_path,
 )
-from ._constants import VERSION
+from ._constants import RX_FLAG_DUPLICATE, VERSION
 from ._model import Packet, build_packet, parse_packet
 from .util import _sleep_ms, _spawn
 from . import radio as _radio
@@ -417,6 +417,8 @@ class MeshCoreCompanionSession:
                     bytes((PUSH_CODE_LOG_RX_DATA, snr_b, rssi_b)) + raw,
                     drop_oldest=True,
                 )
+            if pkt.flags & RX_FLAG_DUPLICATE:
+                return
             # Raw custom payload push: 0x84 + snr/rssi/0xFF + payload.
             # MeshCore only delivers direct-route RAW_CUSTOM packets to the host.
             if pkt.payload_type == 0x0F and pkt.is_direct:

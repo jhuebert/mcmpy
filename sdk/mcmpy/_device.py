@@ -12,6 +12,7 @@ from . import radio as _radio
 from ._backend import ed25519_verify
 from ._constants import (
     PAYLOAD_ADVERT,
+    RX_FLAG_DUPLICATE,
 )
 from ._model import Packet
 from .messaging import Messenger
@@ -105,7 +106,7 @@ class Device:
             return
         self._last_global_rx = key
         self._dispatch("rx", pkt)
-        if pkt.payload_type == PAYLOAD_ADVERT:
+        if pkt.payload_type == PAYLOAD_ADVERT and not (pkt.flags & RX_FLAG_DUPLICATE):
             adv = self._verify_advert(pkt)
             if adv is not None:
                 self._dispatch("advert", adv)

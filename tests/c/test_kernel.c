@@ -195,9 +195,12 @@ static void test_kernel_forwarding(void) {
     CHECK(ev.type == MCMPY_EVENT_TX);
     CHECK(ev.detail == cap.last_airtime);
 
-    /* duplicate is dropped silently */
+    /* duplicate is reported to RX logging/observers, but not forwarded */
     status = mcmpy_kernel_rx_frame(k, 2000, raw, len, -40, -50);
     CHECK(status == MCMPY_RX_DUPLICATE);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    CHECK(ev.type == MCMPY_EVENT_RX && ev.flags == MCMPY_RX_FLAG_DUPLICATE);
+    CHECK(ev.raw_len == len);
     mcmpy_kernel_tick(k, 40000);
     CHECK(cap.count == 1);
 

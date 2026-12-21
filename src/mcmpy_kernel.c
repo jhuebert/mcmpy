@@ -655,6 +655,11 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
     mcmpy_packet_hash(&pkt, hash);
     if (dedup_seen(k, hash)) {
         k->stats.rx_dup++;
+        /* Duplicates never forward or reach node handlers, but observers and
+         * companion RX logging still see every received frame (MeshCore
+         * logRxRaw runs before duplicate filtering). */
+        emit_packet_event(k, MCMPY_EVENT_RX, MCMPY_RX_FLAG_DUPLICATE, &pkt, frame, len, snr_q4, rssi,
+                          now_ms, 0);
         return MCMPY_RX_DUPLICATE;
     }
     dedup_mark(k, hash);
