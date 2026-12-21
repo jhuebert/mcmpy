@@ -43,7 +43,9 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
         old = sys.modules.get("network")
         sys.modules["network"] = fake
         try:
-            ip = await net.connect_wifi("test-ssid", "pw", hostname="mcmpy-test", timeout_ms=1000)
+            ip = await net.connect_wifi(
+                "test-ssid", "pw", hostname="mcmpy-test", timeout_ms=1000, sync_ntp=False
+            )
             self.assertEqual(ip, "192.0.2.10")
             self.assertEqual(hostnames, ["mcmpy-test"])
         finally:
@@ -115,7 +117,7 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
             ip = net.start_ap("mcmpy-ap", "secretpass", channel=6)
             self.assertEqual(net._ap_iface.configs[-1]["authmode"], 4)
             self.assertEqual(net._ap_iface.configs[-1]["channel"], 6)
-            sta_ip = await net.start_sta("home-ssid", "homepass", hostname="mcmpy")
+            sta_ip = await net.start_sta("home-ssid", "homepass", hostname="mcmpy", sync_ntp=False)
             self.assertEqual(sta_ip, "192.0.2.10")
             st = net.wifi_status()
             self.assertEqual(st["mode"], "sta+ap")
@@ -142,6 +144,7 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
                 sta_hostname="mcmpy",
                 ap_ssid="mcmpy-ap",
                 ap_password="secretpass",
+                ntp=False,
             )
             await net.apply_configured()
             st = net.wifi_status()
@@ -161,6 +164,7 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
                 sta_password="pw",
                 ap_ssid="auto-ap",
                 ap_password="ap-secret",
+                ntp=False,
             )
             dev = mesh.get_device()
             task = asyncio.create_task(dev._main_forever(5))
@@ -180,6 +184,7 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
             net._ap_iface = None
             net._configured = None
             net._auto_registered = False
+            net._ntp_task = None
             if old is None:
                 sys.modules.pop("network", None)
             else:
@@ -223,6 +228,79 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
         finally:
             stop.set()
             t.join(2)
+
+
+    async def test_ntp_auto_sync_on_sta_connect(self):
+        class FakeWLAN:
+            def __init__(self, iface):
+                self._active = False
+                self._connected = False
+
+            def active(self, value=None):
+                if value is None:
+                    return self._active
+                self._active = bool(value)
+                return True
+
+            def connect(self, *args):
+                self._connected = True
+
+            def isconnected(self):
+                return self._connected
+
+            def ifconfig(self):
+                return ("192.0.2.10", "255.255.255.0", "192.0.2.1", "192.0.2.1")
+
+        fake = types.SimpleNamespace()
+        fake.STA_IF = 0
+        fake.WLAN = FakeWLAN
+        old = sys.modules.get("network")
+        sys.modules["network"] = fake
+        net._sta_iface = None
+        net._ntp_task = None
+        calls = []
+        real_sync = net.sync_time
+        old_offset = clock._offset_s
+
+        async def fake_sync(*args, **kwargs):
+            calls.append(1)
+            return clock.set_unix(1800000000)
+
+        net.sync_time = fake_sync
+        try:
+            await net.start_sta("ssid", "pw", timeout_ms=1000)
+            for _ in range(40):
+                if calls:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertTrue(calls)
+            self.assertGreaterEqual(clock.now_seconds(), 1800000000)
+            # Opt-out: a later STA connect with sync_ntp=False must not
+            # spawn another sync (cancel the loop first to observe it).
+            task = net._ntp_task
+            self.assertIsNotNone(task)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            net._ntp_task = None
+            seen = len(calls)
+            await net.start_sta("ssid", "pw", timeout_ms=1000, sync_ntp=False)
+            await asyncio.sleep(0.1)
+            self.assertEqual(len(calls), seen)
+            self.assertIsNone(net._ntp_task)
+        finally:
+            net.sync_time = real_sync
+            if net._ntp_task is not None:
+                net._ntp_task.cancel()
+                net._ntp_task = None
+            clock._offset_s = old_offset
+            net._sta_iface = None
+            if old is None:
+                sys.modules.pop("network", None)
+            else:
+                sys.modules["network"] = old
 
 
 class FakeBroker:

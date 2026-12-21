@@ -27,12 +27,13 @@ route and works on CPython too.
 """
 
 from . import clock as _clock
-from .util import _elapsed, _mono_ms, _sleep_ms
+from .util import _elapsed, _mono_ms, _sleep_ms, _spawn
 
 _sta_iface = None
 _ap_iface = None
 _configured = None
 _auto_registered = False
+_ntp_task = None
 
 
 def _import_network():
@@ -74,7 +75,7 @@ def hostname(name):
     return fn(name)
 
 
-async def start_sta(ssid, password=None, hostname=None, timeout_ms=15000):
+async def start_sta(ssid, password=None, hostname=None, timeout_ms=15000, sync_ntp=True):
     """Connect the station interface and wait until it is associated.
 
     Returns the assigned IPv4 address string.  Raises RuntimeError on ports
@@ -101,17 +102,19 @@ async def start_sta(ssid, password=None, hostname=None, timeout_ms=15000):
                 raise OSError("WiFi connection timed out")
             await _sleep_ms(100)
     cfg = iface.ifconfig()
+    if sync_ntp:
+        _start_ntp_sync()
     return cfg[0] if cfg else ""
 
 
-async def connect_wifi(ssid, password=None, hostname=None, timeout_ms=15000, iface=None):
+async def connect_wifi(ssid, password=None, hostname=None, timeout_ms=15000, iface=None, sync_ntp=True):
     """Connect WiFi STA (backward-compatible alias for ``start_sta``)."""
     if iface is None:
-        return await start_sta(ssid, password, hostname, timeout_ms)
+        return await start_sta(ssid, password, hostname, timeout_ms, sync_ntp=sync_ntp)
     network = _import_network()
     global _sta_iface
     _sta_iface = iface
-    return await start_sta(ssid, password, hostname, timeout_ms)
+    return await start_sta(ssid, password, hostname, timeout_ms, sync_ntp=sync_ntp)
 
 
 def _configure_ap_iface(ap, network, ssid, password, channel):
@@ -265,6 +268,7 @@ def configure(
     ap_password=None,
     ap_channel=None,
     timeout_ms=15000,
+    ntp=True,
 ):
     """Register WiFi settings to bring up automatically when ``mesh.run()`` starts.
 
@@ -273,6 +277,8 @@ def configure(
     ``timeout_ms``; AP is started first so it is available while STA connects.
     Calling ``configure()`` again replaces the configuration.  Explicit
     ``start_sta``/``start_ap`` calls remain available for manual control.
+    Once STA connects, NTP sync runs automatically in the background
+    (``ntp=False`` disables it) so the shared clock tracks UTC.
     """
     global _configured, _auto_registered
     _configured = {
@@ -283,6 +289,7 @@ def configure(
         "ap_password": ap_password or None,
         "ap_channel": ap_channel,
         "timeout_ms": timeout_ms,
+        "ntp": bool(ntp),
     }
     if not _auto_registered:
         from . import _device
@@ -305,6 +312,7 @@ async def apply_configured():
             cfg["sta_password"],
             cfg["sta_hostname"],
             cfg["timeout_ms"],
+            sync_ntp=cfg.get("ntp", True),
         )
     return wifi_status()
 
@@ -359,3 +367,30 @@ async def sync_time(host="pool.ntp.org", port=123, timeout_s=3.0, retries=2):
             except Exception:
                 pass
     raise OSError("NTP sync failed: %r" % (last_exc,))
+
+
+_NTP_INTERVAL_S = 3600
+_NTP_BACKOFF_S = (5, 15, 60, 300)
+
+
+async def _ntp_sync_loop():
+    # Keep the shared clock on UTC while a STA connection provides an IP
+    # route. Failures (offline, DNS down) only back off and retry; they
+    # must never disturb WiFi or node operation.
+    backoff = 0
+    while True:
+        try:
+            await sync_time()
+            backoff = 0
+            delay = _NTP_INTERVAL_S
+        except Exception:
+            delay = _NTP_BACKOFF_S[min(backoff, len(_NTP_BACKOFF_S) - 1)]
+            backoff += 1
+        await _sleep_ms(delay * 1000)
+
+
+def _start_ntp_sync():
+    global _ntp_task
+    if _ntp_task is None:
+        _ntp_task = _spawn(_ntp_sync_loop())
+    return _ntp_task

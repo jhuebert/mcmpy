@@ -66,7 +66,10 @@ filters, handles and (for a repeater) forwards independently.
     `net.stop_wifi()` stops both.
   - `await net.sync_time(host=..., port=123)` (SNTP -> shared clock);
     `net.hostname(name)`. Raises RuntimeError for WiFi on ports without
-    `network`.
+    `network`. NTP sync starts automatically in the background when STA
+    connects (and re-syncs hourly with retry backoff while offline), so
+    companion/repeater clocks track UTC; opt out with
+    `net.configure(..., ntp=False)` or `start_sta(..., sync_ntp=False)`.
 - **`mqtt`** — optional async MQTT 3.1.1 client (`mqtt.Client(url,
   client_id=..., username=..., password=..., keepalive=60, ssl=None)`):
   `await connect()`, `await subscribe(topic)`, `await next_message(timeout_ms)`
