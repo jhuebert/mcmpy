@@ -117,6 +117,30 @@ should not need to explore beyond them before making a change.
 - `micropython/README.md`: how `USER_C_MODULES`, `FROZEN_MANIFEST` and
   `MCMPY_SDK_DIR` integrate the C module and frozen SDK.
 
+### Reference repos in the workspace
+
+Sibling clones under `/home/jason/dev/meshcore/` are available as readable
+reference material when present. They are not dependencies of mcmpy, and the
+mcmpy docs/code remain authoritative for mcmpy behavior. Do not edit them as
+part of an mcmpy task.
+
+- `../MeshCore/`: upstream `meshcore-dev/MeshCore` C++ implementation (my fork
+  is the local clone). Reference for MeshCore's wire format and protocol docs:
+  `docs/packet_format.md`, `docs/payloads.md`, `docs/companion_protocol.md`,
+  `docs/companion_cli.md`, `docs/number_allocations.md`,
+  `docs/radio_presets.md`, plus `examples/simple_repeater/` and
+  `examples/companion_radio/` for firmware-side behavior. First stop when
+  matching on-air framing, payload layouts or companion behavior.
+- `../openhop_repeater/`: Python MeshCore repeater daemon built on
+  `openhop_core`. Readable Python reference for repeater server behavior,
+  login/ACL/room/discovery and request handling
+  (`repeater/handler_helpers/`), policy/storage/MQTT integrations, and
+  deployment shapes.
+- `../openhop_core/`: Python reimplementation of MeshCore core. Reference for
+  packet parsing/building, crypto, identity, transport keys, companion
+  protocol and node/dispatcher behavior (`src/`). Useful when checking
+  cross-node protocol details in Python.
+
 ### C kernel (`include/`, `src/`)
 
 - `include/mcmpy.h` and `src/mcmpy_kernel.c`: portable C kernel. Owns identity
@@ -292,9 +316,11 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   format, header layout, path hash encoding, packet hash (SHA-256 truncated to
   8 bytes), LoRa airtime and SNR-based forwarding delay math, adverts, and
   companion protocol framing/codes/behavior must match current MeshCore and
-  OpenHop behavior so real clients and nodes interoperate. Full MeshCore feature
-  parity is explicitly not a goal (`docs/roadmap.md`); forwarding and companion
-  interop are.
+  OpenHop behavior so real clients and nodes interoperate. When expected wire
+  or companion behavior is unclear, check `../MeshCore/docs/` and the openhop
+  reference repos named in *Reference repos in the workspace*. Full MeshCore
+  feature parity is explicitly not a goal (`docs/roadmap.md`); forwarding and
+  companion interop are.
 - **Do not resurrect removed surfaces.** Supervisor, app bundle/distribution,
   legacy public `Node`/`Bot`/`Runtime`, `mcmpy.sim`, JSON-lines companion
   session, signed app bundle/OTA distribution and similar legacy layers were
