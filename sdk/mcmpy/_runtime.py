@@ -195,6 +195,7 @@ class Runtime:
                 )
         self.backend = backend
         self.pubkey = bytes(backend.get_pubkey())
+        self._apply_kernel_limits()
         self.now_ms = 0
         self.started = False
         self._handlers = []  # (event, fn, types, channel)
@@ -1202,6 +1203,7 @@ class Runtime:
             lon,
             last_advert,
             sync_since,
+            lastmod,
         ) = t
         if out_path_len == 0xFF:
             out_path = b""
@@ -1211,7 +1213,7 @@ class Runtime:
             out_path = bytes(raw_path[: hash_size * count])
         return Contact(
             pubkey, name, ctype, flags, last_seen, out_path, out_path_len, lat, lon, last_advert,
-            sync_since,
+            sync_since, lastmod,
         )
 
     def contacts(self):
@@ -1234,6 +1236,7 @@ class Runtime:
         longitude=None,
         last_advert=None,
         sync_since=None,
+        lastmod=None,
     ):
         rc = self.backend.contact_add(
             pubkey, name, type, flags,
@@ -1253,7 +1256,11 @@ class Runtime:
                     longitude=longitude,
                     last_advert=last_advert,
                     sync_since=sync_since,
+                    lastmod=lastmod,
                 )
+            elif lastmod is not None:
+                if self.backend.contact_set_lastmod(pubkey, int(lastmod) & 0xFFFFFFFF):
+                    self.mark_dirty()
         return rc
 
     def set_contact_meta(
@@ -1265,6 +1272,7 @@ class Runtime:
         longitude=None,
         last_advert=None,
         sync_since=None,
+        lastmod=None,
     ):
         current = self.backend.contact_find(pubkey)
         if current is None:
@@ -1288,6 +1296,8 @@ class Runtime:
         )
         if ok and sync_since is not None:
             ok = self.backend.contact_set_sync_since(pubkey, sync_since)
+        if ok and lastmod is not None:
+            ok = self.backend.contact_set_lastmod(pubkey, int(lastmod) & 0xFFFFFFFF)
         if ok:
             self.mark_dirty()
         return ok
@@ -1392,6 +1402,28 @@ class Runtime:
 
     def export_private_key(self):
         return self.backend.export_private_key()
+
+    def _apply_kernel_limits(self):
+        """Push duty-cycle, flood hop-limit, and loop-detect settings
+        into the kernel (created before node config is loaded, so this
+        is re-applied after settings load and on every change)."""
+        backend = self.backend
+        try:
+            backend.set_airtime_factor(float(getattr(self, "airtime_factor", 0.0) or 0.0))
+        except Exception:
+            pass
+        try:
+            backend.set_flood_limits(
+                int(getattr(self, "flood_max", 64) or 64),
+                int(getattr(self, "flood_max_unscoped", 64) or 64),
+                int(getattr(self, "flood_max_advert", 8) or 8),
+            )
+        except Exception:
+            pass
+        try:
+            backend.set_loop_detect(int(getattr(self, "loop_detect", 1)))
+        except Exception:
+            pass
 
     def persist_settings(self):
         cb = getattr(self, "_save_node_config", None)
@@ -1801,6 +1833,7 @@ class Runtime:
             rt.airtime_factor = af
             rt.tuning_af_ms = int(round(af * 1000))
             rt.persist_settings()
+            rt._apply_kernel_limits()
             return "OK"
         if key == "dutycycle":
             dc = _fw_parse_float(value, 0.0)
@@ -1810,6 +1843,7 @@ class Runtime:
             rt.airtime_factor = af
             rt.tuning_af_ms = int(round(af * 1000))
             rt.persist_settings()
+            rt._apply_kernel_limits()
             return "OK - %.1f%%" % (100.0 / (af + 1.0))
         if key == "repeat":
             on = _fw_parse_bool(value)
@@ -1898,6 +1932,7 @@ class Runtime:
                 return "Error, max 64"
             setattr(rt, key.replace(".", "_"), m)
             rt.persist_settings()
+            rt._apply_kernel_limits()
             return "OK"
         if key == "path.hash.mode":
             mode = _fw_parse_int(value, 9)
@@ -1927,6 +1962,7 @@ class Runtime:
                 return "Error, must be: off, minimal, moderate, or strict"
             rt.loop_detect = names[value.lower()]
             rt.persist_settings()
+            rt._apply_kernel_limits()
             return "OK"
         if key == "advert.loc":
             names = {"none": 0, "share": 1, "prefs": 2}

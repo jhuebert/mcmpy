@@ -116,7 +116,9 @@ static int cb_handle_from_ctx(void *ctx) {
     return (int)((uintptr_t)ctx) - 1;
 }
 
-static void mpy_tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms) {
+static void mpy_tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms,
+                      uint8_t priority) {
+    (void)priority;
     int handle = cb_handle_from_ctx(ctx);
     mp_obj_t cb = cb_table_get(handle, CB_KIND_TX);
     if (cb == MP_OBJ_NULL) {
@@ -307,6 +309,29 @@ static mp_obj_t mpy_set_forwarding(mp_obj_t enabled_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_forwarding_obj, mpy_set_forwarding);
 
+static mp_obj_t mpy_set_airtime_factor(mp_obj_t af_obj) {
+    require_kernel();
+    mcmpy_kernel_set_airtime_factor(g_kernel, (float)mp_obj_get_float(af_obj));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_airtime_factor_obj, mpy_set_airtime_factor);
+
+static mp_obj_t mpy_set_flood_limits(mp_obj_t flood_max_obj, mp_obj_t unscoped_obj, mp_obj_t advert_obj) {
+    require_kernel();
+    mcmpy_kernel_set_flood_limits(g_kernel, (uint8_t)mp_obj_get_int(flood_max_obj),
+                                  (uint8_t)mp_obj_get_int(unscoped_obj),
+                                  (uint8_t)mp_obj_get_int(advert_obj));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_3(mpy_set_flood_limits_obj, mpy_set_flood_limits);
+
+static mp_obj_t mpy_set_loop_detect(mp_obj_t mode_obj) {
+    require_kernel();
+    mcmpy_kernel_set_loop_detect(g_kernel, (uint8_t)mp_obj_get_int(mode_obj));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_loop_detect_obj, mpy_set_loop_detect);
+
 static mp_obj_t mpy_set_identity_seed(mp_obj_t seed_obj, mp_obj_t name_obj) {
     require_kernel();
     const uint8_t *seed = NULL;
@@ -448,7 +473,7 @@ static mp_obj_t mpy_timer_cancel(mp_obj_t id_obj) {
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_timer_cancel_obj, mpy_timer_cancel);
 
 static mp_obj_t contact_to_tuple(const mcmpy_contact_t *c) {
-    mp_obj_t items[11];
+    mp_obj_t items[12];
     items[0] = mp_obj_new_bytes(c->pubkey, MCMPY_PUBKEY_SIZE);
     items[1] = mp_obj_new_str(c->name, strlen(c->name));
     items[2] = mp_obj_new_int(c->type);
@@ -460,7 +485,8 @@ static mp_obj_t contact_to_tuple(const mcmpy_contact_t *c) {
     items[8] = mp_obj_new_int(c->lon);
     items[9] = mp_obj_new_int_from_uint(c->last_advert);
     items[10] = mp_obj_new_int_from_uint(c->sync_since);
-    return mp_obj_new_tuple(11, items);
+    items[11] = mp_obj_new_int_from_uint(c->lastmod);
+    return mp_obj_new_tuple(12, items);
 }
 
 static mp_obj_t mpy_contact_add(size_t n_args, const mp_obj_t *args) {
@@ -547,6 +573,18 @@ static mp_obj_t mpy_contact_set_sync_since(mp_obj_t pub_obj, mp_obj_t sync_obj) 
     return mp_obj_new_bool(rc == 0);
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(mpy_contact_set_sync_since_obj, mpy_contact_set_sync_since);
+
+static mp_obj_t mpy_contact_set_lastmod(mp_obj_t pub_obj, mp_obj_t lastmod_obj) {
+    require_kernel();
+    const uint8_t *pub = NULL;
+    size_t pub_len = 0;
+    if (get_bytes(pub_obj, &pub, &pub_len) != 0 || pub_len != MCMPY_PUBKEY_SIZE) {
+        mp_raise_ValueError(MP_ERROR_TEXT("pubkey must be 32 bytes"));
+    }
+    int rc = mcmpy_kernel_contact_set_lastmod(g_kernel, pub, (uint32_t)mp_obj_get_int(lastmod_obj));
+    return mp_obj_new_bool(rc == 0);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mpy_contact_set_lastmod_obj, mpy_contact_set_lastmod);
 
 static mp_obj_t mpy_channel_add(mp_obj_t name_obj, mp_obj_t hash_obj, mp_obj_t psk_obj) {
     require_kernel();
@@ -639,7 +677,7 @@ static mp_obj_t mpy_stats(void) {
     require_kernel();
     mcmpy_stats_t st;
     mcmpy_kernel_stats(g_kernel, &st);
-    mp_obj_t items[15] = {
+    mp_obj_t items[21] = {
         mp_obj_new_int_from_uint(st.rx_total),
         mp_obj_new_int_from_uint(st.rx_valid),
         mp_obj_new_int_from_uint(st.rx_dup),
@@ -655,8 +693,14 @@ static mp_obj_t mpy_stats(void) {
         mp_obj_new_int_from_uint(st.gate_calls),
         mp_obj_new_int_from_uint(st.gate_drops),
         mp_obj_new_int_from_uint(st.tx_queue_drops),
+        mp_obj_new_int_from_uint(st.tx_flood),
+        mp_obj_new_int_from_uint(st.tx_direct),
+        mp_obj_new_int_from_uint(st.rx_flood),
+        mp_obj_new_int_from_uint(st.rx_airtime_ms),
+        mp_obj_new_int_from_uint(st.rx_errors),
+        mp_obj_new_int_from_uint(st.tx_queue_len),
     };
-    return mp_obj_new_tuple(15, items);
+    return mp_obj_new_tuple(21, items);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_stats_obj, mpy_stats);
 
@@ -1434,6 +1478,9 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_set_gate), MP_ROM_PTR(&mpy_set_gate_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_forward_gate), MP_ROM_PTR(&mpy_set_forward_gate_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_forwarding), MP_ROM_PTR(&mpy_set_forwarding_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_airtime_factor), MP_ROM_PTR(&mpy_set_airtime_factor_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_flood_limits), MP_ROM_PTR(&mpy_set_flood_limits_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_loop_detect), MP_ROM_PTR(&mpy_set_loop_detect_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_identity_seed), MP_ROM_PTR(&mpy_set_identity_seed_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_identity_private), MP_ROM_PTR(&mpy_set_identity_private_obj) },
     { MP_ROM_QSTR(MP_QSTR_export_private_key), MP_ROM_PTR(&mpy_export_private_key_obj) },
@@ -1451,6 +1498,7 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_contact_remove), MP_ROM_PTR(&mpy_contact_remove_obj) },
     { MP_ROM_QSTR(MP_QSTR_contact_set_meta), MP_ROM_PTR(&mpy_contact_set_meta_obj) },
     { MP_ROM_QSTR(MP_QSTR_contact_set_sync_since), MP_ROM_PTR(&mpy_contact_set_sync_since_obj) },
+    { MP_ROM_QSTR(MP_QSTR_contact_set_lastmod), MP_ROM_PTR(&mpy_contact_set_lastmod_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel_add), MP_ROM_PTR(&mpy_channel_add_obj) },
     { MP_ROM_QSTR(MP_QSTR_channels), MP_ROM_PTR(&mpy_channels_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel_find), MP_ROM_PTR(&mpy_channel_find_obj) },

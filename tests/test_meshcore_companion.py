@@ -168,6 +168,16 @@ class ProtocolUnitTests(unittest.TestCase):
         c = self.cmd(CMD_GET_CONTACT_BY_KEY, pub)[0]
         self.assertEqual(c[0], RESP_CODE_CONTACT)
         self.assertEqual(c[100:132].rstrip(b"\x00"), b"bob")
+        # Contact lastmod round-trips separately from last_seen: a since
+        # filter at 554 returns bob (lastmod 555) but not alice (100).
+        self.assertEqual(struct.unpack_from("<I", c, 144)[0], 555)
+        frames = self.cmd(CMD_GET_CONTACTS, struct.pack("<I", 554))
+        self.assertEqual(len(frames), 3)
+        self.assertEqual(frames[0][0], RESP_CODE_CONTACTS_START)
+        self.assertEqual(struct.unpack("<I", frames[0][1:5])[0], 2)
+        self.assertEqual(frames[1][100:132].rstrip(b"\x00"), b"bob")
+        self.assertEqual(frames[2][0], RESP_CODE_END_OF_CONTACTS)
+        self.assertEqual(struct.unpack("<I", frames[2][1:5])[0], 555)
         self.assertEqual(self.cmd(CMD_REMOVE_CONTACT, pub)[0], b"\x00")
         self.assertEqual(self.cmd(CMD_GET_CONTACT_BY_KEY, pub)[0][0], RESP_CODE_ERR)
         self.assertEqual(self.cmd(CMD_GET_CONTACT_BY_KEY, pub)[0][1], ERR_CODE_NOT_FOUND)
@@ -215,11 +225,11 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(self.cmd(CMD_SET_RADIO_TX_POWER, bytes((40,)))[0][0], RESP_CODE_ERR)
 
         self.rt.battery_mv = 4100
-        self.rt.storage_used_kb = 12
-        self.rt.storage_total_kb = 100
         f = self.cmd(CMD_GET_BATT_AND_STORAGE)[0]
         self.assertEqual(f[0], RESP_CODE_BATT_AND_STORAGE)
-        self.assertEqual(struct.unpack("<HII", f[1:11]), (4100, 12, 100))
+        # Storage figures are refreshed live from the filesystem.
+        self.assertEqual(struct.unpack_from("<H", f, 1)[0], 4100)
+        self.assertEqual(len(f), 11)
 
         for st_type, expected_len in ((0, 11), (1, 14), (2, 30)):
             f = self.cmd(CMD_GET_STATS, bytes((st_type,)))[0]

@@ -149,6 +149,7 @@ class BaseNode:
                 pass
         # Restore persisted config fields (radio + node settings).
         self._load_node_settings(restored)
+        self.runtime._apply_kernel_limits()
         self.runtime.set_forwarding(bool(self.runtime.repeat_en))
         if "latitude" in config._fields:
             self.runtime.latitude = int(round(config.latitude.get() * 1000000))

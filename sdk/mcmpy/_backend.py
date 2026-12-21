@@ -37,7 +37,7 @@ class CtypesBackend:
         self.lib = ctypes.CDLL(lib_path or _default_lib_path())
 
         c = ctypes
-        self.TX_CB = c.CFUNCTYPE(None, c.c_void_p, c.POINTER(c.c_uint8), c.c_size_t, c.c_uint32)
+        self.TX_CB = c.CFUNCTYPE(None, c.c_void_p, c.POINTER(c.c_uint8), c.c_size_t, c.c_uint32, c.c_uint8)
         self.GATE_CB = c.CFUNCTYPE(
             c.c_int,
             c.c_void_p,
@@ -77,6 +77,7 @@ class CtypesBackend:
                 ("lon", c.c_int32),
                 ("last_advert", c.c_uint32),
                 ("sync_since", c.c_uint32),
+                ("lastmod", c.c_uint32),
             ]
 
         class Channel(c.Structure):
@@ -112,6 +113,12 @@ class CtypesBackend:
                 ("gate_calls", c.c_uint32),
                 ("gate_drops", c.c_uint32),
                 ("tx_queue_drops", c.c_uint32),
+                ("tx_flood", c.c_uint32),
+                ("tx_direct", c.c_uint32),
+                ("rx_flood", c.c_uint32),
+                ("rx_airtime_ms", c.c_uint32),
+                ("rx_errors", c.c_uint32),
+                ("tx_queue_len", c.c_uint32),
             ]
 
         self.Event = Event
@@ -162,6 +169,12 @@ class CtypesBackend:
         lib.mcmpy_kernel_set_forward_gate_cb.restype = None
         lib.mcmpy_kernel_set_forwarding.argtypes = [c.c_void_p, c.c_uint8]
         lib.mcmpy_kernel_set_forwarding.restype = None
+        lib.mcmpy_kernel_set_airtime_factor.argtypes = [c.c_void_p, c.c_float]
+        lib.mcmpy_kernel_set_airtime_factor.restype = None
+        lib.mcmpy_kernel_set_flood_limits.argtypes = [c.c_void_p, c.c_uint8, c.c_uint8, c.c_uint8]
+        lib.mcmpy_kernel_set_flood_limits.restype = None
+        lib.mcmpy_kernel_set_loop_detect.argtypes = [c.c_void_p, c.c_uint8]
+        lib.mcmpy_kernel_set_loop_detect.restype = None
         lib.mcmpy_kernel_set_event_mask.argtypes = [c.c_void_p, c.c_uint32, c.c_uint8]
         lib.mcmpy_kernel_set_event_mask.restype = None
         lib.mcmpy_kernel_policy_add.argtypes = [c.c_void_p, P(PolicySpec)]
@@ -204,6 +217,8 @@ class CtypesBackend:
         lib.mcmpy_kernel_contact_set_meta.restype = c.c_int
         lib.mcmpy_kernel_contact_set_sync_since.argtypes = [c.c_void_p, u8p, c.c_uint32]
         lib.mcmpy_kernel_contact_set_sync_since.restype = c.c_int
+        lib.mcmpy_kernel_contact_set_lastmod.argtypes = [c.c_void_p, u8p, c.c_uint32]
+        lib.mcmpy_kernel_contact_set_lastmod.restype = c.c_int
         lib.mcmpy_kernel_channel_add.argtypes = [c.c_void_p, c.c_char_p, c.c_uint8, u8p, c.c_size_t]
         lib.mcmpy_kernel_channel_add.restype = c.c_int
         lib.mcmpy_kernel_channel_count.argtypes = [c.c_void_p]
@@ -282,7 +297,7 @@ class CtypesBackend:
             return
         ctypes = self._ctypes
 
-        def _trampoline(ctx, frame, length, airtime):
+        def _trampoline(ctx, frame, length, airtime, priority):
             try:
                 cb(bytes(ctypes.string_at(frame, length)), airtime)
             except Exception:
@@ -320,6 +335,17 @@ class CtypesBackend:
 
     def set_forwarding(self, enabled):
         self.lib.mcmpy_kernel_set_forwarding(self.k, 1 if enabled else 0)
+
+    def set_airtime_factor(self, af):
+        self.lib.mcmpy_kernel_set_airtime_factor(self.k, float(af))
+
+    def set_flood_limits(self, flood_max, flood_max_unscoped, flood_max_advert):
+        self.lib.mcmpy_kernel_set_flood_limits(
+            self.k, int(flood_max) & 0xFF, int(flood_max_unscoped) & 0xFF, int(flood_max_advert) & 0xFF
+        )
+
+    def set_loop_detect(self, mode):
+        self.lib.mcmpy_kernel_set_loop_detect(self.k, int(mode) & 0xFF)
 
     def set_identity_seed(self, seed, name):
         seed = bytes(seed)
@@ -439,6 +465,7 @@ class CtypesBackend:
             c.lon,
             c.last_advert,
             c.sync_since,
+            c.lastmod,
         )
 
     def contact_add(self, pubkey, name, type, flags, now_ms):
@@ -487,6 +514,14 @@ class CtypesBackend:
             return False
         return self.lib.mcmpy_kernel_contact_set_sync_since(
             self.k, pub, int(sync_since) & 0xFFFFFFFF
+        ) == 0
+
+    def contact_set_lastmod(self, pubkey, lastmod):
+        pub = self._arr(pubkey)
+        if pub is None:
+            return False
+        return self.lib.mcmpy_kernel_contact_set_lastmod(
+            self.k, pub, int(lastmod) & 0xFFFFFFFF
         ) == 0
 
     def _channel_tuple(self, ch):
@@ -713,6 +748,12 @@ class CtypesBackend:
             st.gate_calls,
             st.gate_drops,
             st.tx_queue_drops,
+            st.tx_flood,
+            st.tx_direct,
+            st.rx_flood,
+            st.rx_airtime_ms,
+            st.rx_errors,
+            st.tx_queue_len,
         )
 
     def reset_stats(self):
@@ -739,6 +780,7 @@ class CtypesBackend:
 _KERNEL_BOUND = frozenset(
     (
         "set_tx_callback", "set_gate", "set_forward_gate", "set_forwarding",
+        "set_airtime_factor", "set_flood_limits", "set_loop_detect", "contact_set_lastmod",
         "set_identity_seed", "set_identity_private", "export_private_key", "set_event_mask", "policy_add", "policy_clear",
         "policy_count", "set_battery_mv", "set_time_of_day", "inject_rx", "tick",
         "pop_event", "send_raw", "send_packet", "timer_add", "timer_cancel",
@@ -811,6 +853,17 @@ class MicroPythonBackend:
 
     def set_forwarding(self, enabled):
         self._m.set_forwarding(1 if enabled else 0)
+
+    def set_airtime_factor(self, af):
+        self._m.set_airtime_factor(float(af))
+
+    def set_flood_limits(self, flood_max, flood_max_unscoped, flood_max_advert):
+        self._m.set_flood_limits(
+            int(flood_max) & 0xFF, int(flood_max_unscoped) & 0xFF, int(flood_max_advert) & 0xFF
+        )
+
+    def set_loop_detect(self, mode):
+        self._m.set_loop_detect(int(mode) & 0xFF)
 
     def set_identity_seed(self, seed, name):
         seed = bytes(seed)
@@ -901,6 +954,9 @@ class MicroPythonBackend:
 
     def contact_set_sync_since(self, pubkey, sync_since):
         return self._m.contact_set_sync_since(pubkey, sync_since)
+
+    def contact_set_lastmod(self, pubkey, lastmod):
+        return self._m.contact_set_lastmod(pubkey, lastmod)
 
     def get_pubkey(self):
         return self._m.pubkey()

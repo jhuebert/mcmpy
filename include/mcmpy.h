@@ -143,6 +143,7 @@ typedef struct {
     int32_t lon;          /* microdegrees */
     uint32_t last_advert;
     uint32_t sync_since;  /* room-server post sync timestamp */
+    uint32_t lastmod;     /* local modification time (epoch s), for contact sync */
 } mcmpy_contact_t;
 
 typedef struct {
@@ -166,11 +167,18 @@ typedef struct {
     uint32_t gate_calls;
     uint32_t gate_drops;
     uint32_t tx_queue_drops;
+    uint32_t tx_flood;
+    uint32_t tx_direct;
+    uint32_t rx_flood;
+    uint32_t rx_airtime_ms;
+    uint32_t rx_errors;
+    uint32_t tx_queue_len;
 } mcmpy_stats_t;
 
 typedef struct mcmpy_kernel mcmpy_kernel_t;
 
-typedef void (*mcmpy_tx_fn)(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms);
+typedef void (*mcmpy_tx_fn)(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms,
+                            uint8_t priority);
 typedef int (*mcmpy_gate_fn)(void *ctx, const uint8_t *frame, size_t len,
                              int16_t snr_q4, int16_t rssi,
                              uint8_t route, uint8_t payload_type, uint32_t timestamp_ms);
@@ -205,6 +213,14 @@ void mcmpy_kernel_set_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx);
 void mcmpy_kernel_set_forward_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx);
 /* Enable/disable relaying for this kernel (e.g. companion nodes do not relay). */
 void mcmpy_kernel_set_forwarding(mcmpy_kernel_t *k, uint8_t enabled);
+/* Duty-cycle airtime budget: duty = 1/(1+af) over a 1-hour window, like
+ * upstream Dispatcher. af=0 means effectively unlimited. */
+void mcmpy_kernel_set_airtime_factor(mcmpy_kernel_t *k, float af);
+/* Flood forwarding hop limits (upstream isFloodHopLimitExceeded). */
+void mcmpy_kernel_set_flood_limits(mcmpy_kernel_t *k, uint8_t flood_max, uint8_t flood_max_unscoped,
+                                   uint8_t flood_max_advert);
+/* Flood loop detection mode: 0 off, 1 minimal, 2 moderate, 3 strict. */
+void mcmpy_kernel_set_loop_detect(mcmpy_kernel_t *k, uint8_t mode);
 /* C-side event subscription: bit n of rx_type_mask enables RX events for
  * payload type n; tx_enabled controls TX events. Forwarding is unaffected. */
 void mcmpy_kernel_set_event_mask(mcmpy_kernel_t *k, uint32_t rx_type_mask, uint8_t tx_enabled);
@@ -245,6 +261,8 @@ int mcmpy_kernel_contact_set_meta(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_
                                   uint32_t last_advert);
 int mcmpy_kernel_contact_set_sync_since(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],
                                         uint32_t sync_since);
+int mcmpy_kernel_contact_set_lastmod(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],
+                                     uint32_t lastmod);
 
 int mcmpy_kernel_channel_add(mcmpy_kernel_t *k, const char *name, uint8_t hash, const uint8_t *psk, size_t psk_len);
 int mcmpy_kernel_channel_count(mcmpy_kernel_t *k);

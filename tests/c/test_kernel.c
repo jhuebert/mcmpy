@@ -22,7 +22,8 @@ typedef struct {
     uint32_t last_airtime;
 } tx_capture_t;
 
-static void tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms) {
+static void tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms, uint8_t priority) {
+    (void)priority;
     tx_capture_t *cap = (tx_capture_t *)ctx;
     cap->count++;
     cap->last_len = len;
@@ -224,6 +225,88 @@ static void test_kernel_forwarding(void) {
     CHECK(ev.type == MCMPY_EVENT_RX && ev.flags == MCMPY_RX_FLAG_DROPPED_GATE);
     mcmpy_kernel_tick(k, 60000);
     CHECK(cap.count == 1);
+
+    mcmpy_kernel_destroy(k);
+}
+
+static void test_kernel_duty_hops_loop(void) {
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    CHECK(k != NULL);
+    uint8_t pub[32];
+    memset(pub, 0xAA, sizeof(pub));
+    mcmpy_kernel_set_identity(k, pub, "node-a");
+    mcmpy_kernel_set_radio(k, 869618, 62500, 8, 5);
+    tx_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    mcmpy_kernel_set_tx_cb(k, tx_cb, &cap);
+
+    uint8_t raw[MCMPY_MAX_FRAME];
+    uint8_t payload[3] = {1, 2, 3};
+    mcmpy_event_t ev;
+
+    /* Flood hop limit: hops >= flood_max (2) is not forwarded. */
+    mcmpy_kernel_set_flood_limits(k, 2, 64, 8);
+    uint8_t path2[2] = {0x11, 0x22};
+    size_t len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, path2, 2, 1, payload, 3);
+    CHECK(mcmpy_kernel_rx_frame(k, 1000, raw, len, -40, -50) == MCMPY_RX_LOCAL);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.type == MCMPY_EVENT_RX);
+    /* hops=1 still forwards. */
+    uint8_t path1[1] = {0x11};
+    payload[0] = 2;
+    len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, path1, 1, 1, payload, 3);
+    CHECK(mcmpy_kernel_rx_frame(k, 1100, raw, len, -40, -50) == MCMPY_RX_OK);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    mcmpy_kernel_tick(k, 1100 + ev.detail);
+    CHECK(cap.count == 1);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.type == MCMPY_EVENT_TX);
+
+    /* Advert hop limit: advert packets stop at flood_max_advert (1). */
+    mcmpy_kernel_set_flood_limits(k, 64, 64, 1);
+    len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_ADVERT, path1, 1, 1, payload, 3);
+    CHECK(mcmpy_kernel_rx_frame(k, 1200, raw, len, -40, -50) == MCMPY_RX_LOCAL);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    mcmpy_kernel_tick(k, 60000);
+    CHECK(cap.count == 1);
+
+    /* Loop detection (strict): own hash already in path -> not forwarded. */
+    mcmpy_kernel_set_flood_limits(k, 64, 64, 8);
+    mcmpy_kernel_set_loop_detect(k, 3);
+    uint8_t ownpath[1] = {0xAA};
+    payload[0] = 4;
+    len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, ownpath, 1, 1, payload, 3);
+    CHECK(mcmpy_kernel_rx_frame(k, 1300, raw, len, -40, -50) == MCMPY_RX_LOCAL);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    /* Off: same shape forwards again (different payload avoids dedup). */
+    mcmpy_kernel_set_loop_detect(k, 0);
+    payload[0] = 9;
+    len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, ownpath, 1, 1, payload, 3);
+    CHECK(mcmpy_kernel_rx_frame(k, 1400, raw, len, -40, -50) == MCMPY_RX_OK);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
+    mcmpy_kernel_tick(k, 1400 + ev.detail);
+    CHECK(cap.count == 2);
+
+    /* Duty-cycle budget: af=3599 gives a 1000 ms budget per hour window.
+     * Packets emit until the budget drops below half their airtime, then
+     * hold queued until the window refills. */
+    mcmpy_kernel_set_airtime_factor(k, 3599.0f);
+    int emitted = 0;
+    int held = 0;
+    for (int i = 0; i < 30; i++) {
+        uint8_t p = (uint8_t)(0xC0 + i);
+        CHECK(mcmpy_kernel_send_packet(k, 100000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, &p, 1, NULL, 0, 1, 0) == 0);
+        int before = cap.count;
+        mcmpy_kernel_tick(k, 100000);
+        if (cap.count == before) {
+            held = 1;
+            break;
+        }
+        emitted++;
+    }
+    CHECK(held && emitted > 0 && emitted < 30);
+    int held_count = cap.count;
+    mcmpy_kernel_tick(k, 100000 + 3600000u);
+    CHECK(cap.count == held_count + 1);
+    mcmpy_kernel_set_airtime_factor(k, 0.0f);
 
     mcmpy_kernel_destroy(k);
 }
@@ -683,6 +766,7 @@ int main(void) {
     test_path_ops();
     test_airtime();
     test_kernel_forwarding();
+    test_kernel_duty_hops_loop();
     test_kernel_direct_and_limits();
     test_timers_and_state();
     test_event_mask();

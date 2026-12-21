@@ -674,7 +674,7 @@ class MeshCoreCompanionSession:
         frame.append(opl_byte)
         frame.extend(_pad(out_path, 64))
         frame.extend(_pad(name, 32))
-        lastmod = int(c.last_seen) & 0xFFFFFFFF
+        lastmod = int(getattr(c, "lastmod", 0) or c.last_seen) & 0xFFFFFFFF
         last_advert = int(getattr(c, "last_advert", 0) or 0) & 0xFFFFFFFF
         lat = int(getattr(c, "latitude", 0) or 0)
         lon = int(getattr(c, "longitude", 0) or 0)
@@ -807,7 +807,8 @@ class MeshCoreCompanionSession:
         all_contacts = self.runtime.contacts()
         contacts = []
         for c in all_contacts:
-            if since and c.last_seen <= since:
+            eff_lastmod = int(getattr(c, "lastmod", 0) or c.last_seen)
+            if since and eff_lastmod <= since:
                 continue
             contacts.append(c)
         frames = [
@@ -817,8 +818,9 @@ class MeshCoreCompanionSession:
         most_recent = 0
         for c in contacts:
             frames.append(self._contact_frame(c))
-            if c.last_seen > most_recent:
-                most_recent = c.last_seen
+            eff_lastmod = int(getattr(c, "lastmod", 0) or c.last_seen)
+            if eff_lastmod > most_recent:
+                most_recent = eff_lastmod
         frames.append(
             bytes((RESP_CODE_END_OF_CONTACTS,))
             + struct.pack("<I", most_recent & 0xFFFFFFFF)
@@ -908,9 +910,14 @@ class MeshCoreCompanionSession:
             lastmod = struct.unpack_from("<I", data, name_start + 44)[0]
         existing = self.runtime.contact_find(pubkey)
         meta_kwargs = {
-            "last_seen": self._device_time() if lastmod is None else lastmod,
+            "last_seen": last_advert
+            if has_extra
+            else (existing.last_seen if existing is not None else 0),
             "out_path": out_path,
             "out_path_len": opl,
+            "lastmod": lastmod
+            if lastmod is not None
+            else (existing.lastmod if existing is not None else self._device_time()),
         }
         if has_extra:
             meta_kwargs["last_advert"] = last_advert
@@ -1056,7 +1063,9 @@ class MeshCoreCompanionSession:
         contact = self.runtime.contact_find(pubkey)
         if contact is None:
             return [self._err(ERR_CODE_NOT_FOUND)]
-        ok = self.runtime.set_contact_meta(pubkey, out_path=b"", out_path_len=OUT_PATH_UNKNOWN)
+        ok = self.runtime.set_contact_meta(
+            pubkey, out_path=b"", out_path_len=OUT_PATH_UNKNOWN, lastmod=self._device_time()
+        )
         if ok:
             self._persist()
         return [self._ok() if ok else self._err(ERR_CODE_NOT_FOUND)]
@@ -1185,6 +1194,10 @@ class MeshCoreCompanionSession:
                 self.runtime.battery_mv = int(mv)
         except Exception:
             pass
+        try:
+            self.runtime.refresh_storage()
+        except Exception:
+            pass
         frame = bytes((RESP_CODE_BATT_AND_STORAGE,)) + struct.pack(
             "<HII",
             int(self.runtime.battery_mv) & 0xFFFF,
@@ -1203,6 +1216,7 @@ class MeshCoreCompanionSession:
         self.runtime.tuning_af_ms = af_ms
         self.runtime.rx_delay_base = rx_ms / 1000.0
         self.runtime.airtime_factor = af_ms / 1000.0
+        self.runtime._apply_kernel_limits()
         self._persist()
         return [self._ok()]
 

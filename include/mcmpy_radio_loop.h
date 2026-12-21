@@ -26,8 +26,7 @@ typedef struct {
     uint8_t kernel_count;
     uint8_t tx_frames[MCMPY_RADIO_LOOP_TX_QUEUE][MCMPY_MAX_FRAME];
     uint16_t tx_lens[MCMPY_RADIO_LOOP_TX_QUEUE];
-    uint8_t tx_head;
-    uint8_t tx_tail;
+    uint8_t tx_prios[MCMPY_RADIO_LOOP_TX_QUEUE];
     uint8_t tx_count;
     uint8_t tx_in_flight;
     uint32_t tx_dropped;

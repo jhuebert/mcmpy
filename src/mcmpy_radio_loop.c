@@ -2,21 +2,34 @@
 
 #include <string.h>
 
-static void radio_loop_tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms) {
+static void radio_loop_tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms,
+                             uint8_t priority) {
     (void)airtime_ms;
     mcmpy_radio_loop_t *loop = (mcmpy_radio_loop_t *)ctx;
     if (!loop || !frame || len == 0 || len > MCMPY_MAX_FRAME) {
         return;
     }
+    uint8_t idx;
     if (loop->tx_count >= MCMPY_RADIO_LOOP_TX_QUEUE) {
+        /* Full: evict the lowest-priority queued frame (newest on ties)
+         * only when the newcomer outranks it, else drop the newcomer. */
+        idx = 0;
+        for (uint8_t i = 1; i < loop->tx_count; i++) {
+            if (loop->tx_prios[i] >= loop->tx_prios[idx]) {
+                idx = i;
+            }
+        }
+        if (priority >= loop->tx_prios[idx]) {
+            loop->tx_dropped++;
+            return;
+        }
         loop->tx_dropped++;
-        return;
+    } else {
+        idx = loop->tx_count++;
     }
-    uint8_t idx = loop->tx_tail;
     memcpy(loop->tx_frames[idx], frame, len);
     loop->tx_lens[idx] = (uint16_t)len;
-    loop->tx_tail = (uint8_t)((idx + 1) % MCMPY_RADIO_LOOP_TX_QUEUE);
-    loop->tx_count++;
+    loop->tx_prios[idx] = priority;
 }
 
 static int radio_ready(const mcmpy_radio_loop_t *loop) {
@@ -143,10 +156,20 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
     radio_loop_sample_noise_floor(loop, now_ms, irq);
 
     if (!loop->tx_in_flight && loop->tx_count > 0) {
-        uint8_t idx = loop->tx_head;
+        /* Highest priority first (lowest numeric priority wins), FIFO on ties. */
+        uint8_t idx = 0;
+        for (uint8_t i = 1; i < loop->tx_count; i++) {
+            if (loop->tx_prios[i] < loop->tx_prios[idx]) {
+                idx = i;
+            }
+        }
         uint16_t len = loop->tx_lens[idx];
         int rc = ops->start_tx(radio, loop->tx_frames[idx], len);
-        loop->tx_head = (uint8_t)((idx + 1) % MCMPY_RADIO_LOOP_TX_QUEUE);
+        for (uint8_t i = idx; i + 1 < loop->tx_count; i++) {
+            memcpy(loop->tx_frames[i], loop->tx_frames[i + 1], sizeof(loop->tx_frames[i]));
+            loop->tx_lens[i] = loop->tx_lens[i + 1];
+            loop->tx_prios[i] = loop->tx_prios[i + 1];
+        }
         loop->tx_count--;
         if (rc == MCMPY_RADIO_OK) {
             loop->tx_in_flight = 1;

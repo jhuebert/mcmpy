@@ -355,6 +355,7 @@ class Messenger:
             contact.type,
             contact.flags,
             last_seen=self._timestamp(),
+            lastmod=self._timestamp(),
         )
 
     def _emit(self, kind, obj):
@@ -717,6 +718,7 @@ class Messenger:
                     latitude=adv["lat"] if adv["has_location"] else (existing.latitude if existing else 0),
                     longitude=adv["lon"] if adv["has_location"] else (existing.longitude if existing else 0),
                     last_advert=adv["timestamp"],
+                    lastmod=now,
                 )
                 added = rc >= 0
             if added:
@@ -1274,29 +1276,42 @@ class Messenger:
         snr_q4 = max(-32768, min(32767, int(round(self.last_snr * 4))))
         rssi = max(-32768, min(32767, int(self.last_rssi)))
         err_events = min(len(rt.errors()), 0xFFFF)
+        try:
+            from . import radio as _radio
+
+            noise_floor = int(_radio.status().get("noise_floor_dbm", 0) or 0)
+        except Exception:
+            noise_floor = 0
+        noise_floor = max(-32768, min(32767, noise_floor))
+        recv_flood = int(st.get("rx_flood", 0) or 0)
+        recv_direct = max(0, int(st.get("rx_valid", 0) or 0) - recv_flood)
         # ServerStats ends with posted/push counts (16-bit) instead of
         # rx_airtime/recv_errors; the trailing zero fields are identical.
         fmt = "<HHhhIIIIIIIIHhHHHH" if is_room else "<HHhhIIIIIIIIHhHHII"
+        tail = (
+            (0, 0)
+            if is_room
+            else ((st.get("rx_airtime_ms", 0) or 0) // 1000, st.get("rx_errors", 0) or 0)
+        )
         return struct.pack(
             fmt,
             int(rt.battery_mv) & 0xFFFF,
-            0,
-            0,
+            int(st.get("tx_queue_len", 0) or 0) & 0xFFFF,
+            noise_floor,
             rssi,
             st["rx_total"] & 0xFFFFFFFF,
             st["tx_total"] & 0xFFFFFFFF,
             (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,
             uptime,
-            st["tx_total"] & 0xFFFFFFFF,
-            0,
-            st["rx_valid"] & 0xFFFFFFFF,
-            st["rx_direct_forwarded"] & 0xFFFFFFFF,
+            int(st.get("tx_flood", 0) or 0) & 0xFFFFFFFF,
+            int(st.get("tx_direct", 0) or 0) & 0xFFFFFFFF,
+            recv_flood & 0xFFFFFFFF,
+            recv_direct & 0xFFFFFFFF,
             err_events,
             snr_q4,
             st["rx_dup"] & 0xFFFF,
             0,
-            0,
-            0,
+            *tail,
         )
 
     def _telemetry_payload(self, rt, include_extra=True):

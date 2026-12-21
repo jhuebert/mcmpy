@@ -79,6 +79,14 @@ struct mcmpy_kernel {
     uint8_t forwarding_enabled;
     uint32_t rx_event_mask;
     uint8_t tx_events_enabled;
+    float airtime_factor;
+    uint32_t tx_budget_ms;
+    uint32_t budget_last_ms;
+    uint8_t budget_init;
+    uint8_t flood_max;
+    uint8_t flood_max_unscoped;
+    uint8_t flood_max_advert;
+    uint8_t loop_detect;
 
     mcmpy_stats_t stats;
 
@@ -148,6 +156,11 @@ mcmpy_kernel_t *mcmpy_kernel_init(void *mem, size_t size) {
     k->forwarding_enabled = 1;
     k->rx_event_mask = 0xFFFF;
     k->tx_events_enabled = 1;
+    k->airtime_factor = 0.0f;
+    k->flood_max = 64;
+    k->flood_max_unscoped = 64;
+    k->flood_max_advert = 8;
+    k->loop_detect = 1;
     return k;
 }
 
@@ -344,6 +357,62 @@ void mcmpy_kernel_set_forwarding(mcmpy_kernel_t *k, uint8_t enabled) {
         return;
     }
     k->forwarding_enabled = enabled ? 1 : 0;
+}
+
+void mcmpy_kernel_set_airtime_factor(mcmpy_kernel_t *k, float af) {
+    if (!kernel_valid(k)) {
+        return;
+    }
+    if (!(af >= 0.0f)) {
+        af = 0.0f;
+    }
+    if (af > 1000.0f) {
+        af = 1000.0f;
+    }
+    k->airtime_factor = af;
+}
+
+void mcmpy_kernel_set_flood_limits(mcmpy_kernel_t *k, uint8_t flood_max, uint8_t flood_max_unscoped,
+                                   uint8_t flood_max_advert) {
+    if (!kernel_valid(k)) {
+        return;
+    }
+    k->flood_max = flood_max;
+    k->flood_max_unscoped = flood_max_unscoped;
+    k->flood_max_advert = flood_max_advert;
+}
+
+void mcmpy_kernel_set_loop_detect(mcmpy_kernel_t *k, uint8_t mode) {
+    if (!kernel_valid(k)) {
+        return;
+    }
+    k->loop_detect = mode > 3 ? 3 : mode;
+}
+
+/* Duty-cycle budget refill, mirroring upstream Dispatcher: window of
+ * 3600000 ms scaled by duty = 1/(1+airtime_factor). */
+#define MCMPY_DUTY_WINDOW_MS 3600000u
+
+static double duty_cycle_of(const mcmpy_kernel_t *k) {
+    return 1.0 / (1.0 + (double)k->airtime_factor);
+}
+
+static void duty_refill(mcmpy_kernel_t *k, uint32_t now_ms) {
+    double duty = duty_cycle_of(k);
+    uint32_t max_budget = (uint32_t)((double)MCMPY_DUTY_WINDOW_MS * duty);
+    if (!k->budget_init) {
+        k->budget_init = 1;
+        k->budget_last_ms = now_ms;
+        k->tx_budget_ms = max_budget;
+        return;
+    }
+    uint32_t elapsed = now_ms - k->budget_last_ms;
+    if (elapsed == 0) {
+        return;
+    }
+    k->budget_last_ms = now_ms;
+    double nb = (double)k->tx_budget_ms + (double)elapsed * duty;
+    k->tx_budget_ms = nb >= (double)max_budget ? max_budget : (uint32_t)nb;
 }
 
 int mcmpy_kernel_policy_add(mcmpy_kernel_t *k, const mcmpy_policy_spec_t *spec) {
@@ -648,6 +717,7 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
 
     mcmpy_packet_t pkt;
     if (mcmpy_packet_parse(frame, len, &pkt) != 0) {
+        k->stats.rx_errors++;
         return MCMPY_RX_INVALID;
     }
 
@@ -667,6 +737,10 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
 
     uint8_t route = mcmpy_packet_route(&pkt);
     uint8_t payload_type = mcmpy_packet_payload_type(&pkt);
+    if (route == MCMPY_ROUTE_FLOOD || route == MCMPY_ROUTE_TRANSPORT_FLOOD) {
+        k->stats.rx_flood++;
+    }
+    k->stats.rx_airtime_ms += mcmpy_lora_airtime_ms(k->bw_hz, k->sf, k->cr, k->preamble_len, len);
 
     if (policy_check(k, &pkt, now_ms)) {
         k->stats.gate_drops++;
@@ -701,7 +775,37 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
     if (allow_forward && (route == MCMPY_ROUTE_FLOOD || route == MCMPY_ROUTE_TRANSPORT_FLOOD)) {
         uint8_t hash_size = mcmpy_packet_path_hash_size(&pkt);
         uint8_t count = mcmpy_packet_path_hash_count(&pkt);
-        if (pkt.header != 0xFF && (count + 1) * hash_size <= MCMPY_MAX_PATH) {
+        /* Hop limits and loop detection, mirroring upstream RoutingPolicy
+         * isFloodHopLimitExceeded and repeater isLooped maximums. */
+        int over_limit = count >= k->flood_max;
+        if (!over_limit && route == MCMPY_ROUTE_FLOOD && count >= k->flood_max_unscoped) {
+            over_limit = 1;
+        }
+        if (!over_limit && route == MCMPY_ROUTE_TRANSPORT_FLOOD && pkt.transport_codes[0] == 0 &&
+            count >= k->flood_max_unscoped) {
+            over_limit = 1;
+        }
+        if (!over_limit && payload_type == MCMPY_PAYLOAD_ADVERT && count >= k->flood_max_advert) {
+            over_limit = 1;
+        }
+        if (!over_limit && k->loop_detect != 0 && pkt.header != 0xFF) {
+            static const uint8_t max_minimal[4] = {0, 4, 2, 1};
+            static const uint8_t max_moderate[4] = {0, 2, 1, 1};
+            static const uint8_t max_strict[4] = {0, 1, 1, 1};
+            const uint8_t *maximums = k->loop_detect == 1   ? max_minimal
+                                      : k->loop_detect == 2 ? max_moderate
+                                                            : max_strict;
+            uint8_t own = 0;
+            for (uint8_t i = 0; i < count; i++) {
+                if (memcmp(&pkt.path[(size_t)i * hash_size], k->pubkey, hash_size) == 0) {
+                    own++;
+                }
+            }
+            if (hash_size >= 1 && hash_size <= 3 && own >= maximums[hash_size]) {
+                over_limit = 1;
+            }
+        }
+        if (!over_limit && pkt.header != 0xFF && (count + 1) * hash_size <= MCMPY_MAX_PATH) {
             if (mcmpy_packet_append_path_hash(&pkt, k->pubkey, hash_size)) {
                 uint8_t out_raw[MCMPY_MAX_FRAME];
                 int out_len = mcmpy_packet_write(&pkt, out_raw, sizeof(out_raw));
@@ -789,6 +893,7 @@ static void tick_timers(mcmpy_kernel_t *k, uint32_t now_ms) {
 }
 
 static void tick_outbound(mcmpy_kernel_t *k, uint32_t now_ms) {
+    duty_refill(k, now_ms);
     for (;;) {
         int best = -1;
         for (int i = 0; i < MCMPY_MAX_OUTBOUND; i++) {
@@ -811,20 +916,32 @@ static void tick_outbound(mcmpy_kernel_t *k, uint32_t now_ms) {
             break;
         }
         outbound_t o = k->outbound[best];
-        k->outbound[best].used = 0;
 
         uint32_t airtime = mcmpy_lora_airtime_ms(k->bw_hz, k->sf, k->cr, k->preamble_len, o.len);
+        /* Duty-cycle budget: hold the packet queued until the budget
+         * covers at least half its estimated airtime (upstream rule). */
+        if (k->tx_budget_ms < airtime / 2) {
+            break;
+        }
+        k->outbound[best].used = 0;
+        k->tx_budget_ms = k->tx_budget_ms >= airtime ? k->tx_budget_ms - airtime : 0;
         k->stats.tx_total++;
         k->stats.tx_bytes += o.len;
         k->stats.tx_airtime_ms += airtime;
 
-        if (k->tx_cb) {
-            k->tx_cb(k->tx_ctx, o.frame, o.len, airtime);
-        }
-
         mcmpy_packet_t pkt;
         if (mcmpy_packet_parse(o.frame, o.len, &pkt) == 0) {
+            uint8_t route = mcmpy_packet_route(&pkt);
+            if (route == MCMPY_ROUTE_FLOOD || route == MCMPY_ROUTE_TRANSPORT_FLOOD) {
+                k->stats.tx_flood++;
+            } else {
+                k->stats.tx_direct++;
+            }
             emit_packet_event(k, MCMPY_EVENT_TX, 0, &pkt, o.frame, o.len, 0, 0, now_ms, airtime);
+        }
+
+        if (k->tx_cb) {
+            k->tx_cb(k->tx_ctx, o.frame, o.len, airtime, o.priority);
         }
     }
 }
@@ -976,6 +1093,20 @@ int mcmpy_kernel_contact_set_sync_since(mcmpy_kernel_t *k, const uint8_t pubkey[
     for (int i = 0; i < k->contact_count; i++) {
         if (memcmp(k->contacts[i].pubkey, pubkey, MCMPY_PUBKEY_SIZE) == 0) {
             k->contacts[i].sync_since = sync_since;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int mcmpy_kernel_contact_set_lastmod(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],
+                                     uint32_t lastmod) {
+    if (!kernel_valid(k) || !pubkey) {
+        return -1;
+    }
+    for (int i = 0; i < k->contact_count; i++) {
+        if (memcmp(k->contacts[i].pubkey, pubkey, MCMPY_PUBKEY_SIZE) == 0) {
+            k->contacts[i].lastmod = lastmod;
             return 0;
         }
     }
@@ -1228,6 +1359,13 @@ void mcmpy_kernel_stats(mcmpy_kernel_t *k, mcmpy_stats_t *out) {
         return;
     }
     *out = k->stats;
+    uint32_t queued = 0;
+    for (int i = 0; i < MCMPY_MAX_OUTBOUND; i++) {
+        if (k->outbound[i].used) {
+            queued++;
+        }
+    }
+    out->tx_queue_len = queued;
 }
 
 void mcmpy_kernel_reset_stats(mcmpy_kernel_t *k) {
@@ -1238,7 +1376,7 @@ void mcmpy_kernel_reset_stats(mcmpy_kernel_t *k) {
 
 /* State snapshot ----------------------------------------------------------- */
 
-#define MCMPY_SNAP_VERSION 4
+#define MCMPY_SNAP_VERSION 5
 #define MCMPY_SNAP_MAGIC "MCMP"
 
 typedef struct {
@@ -1360,7 +1498,8 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
                 snap_u8(c, ct->flags) != 0 || snap_u32(c, ct->last_seen) != 0 ||
                 snap_put(c, ct->out_path, MCMPY_MAX_PATH) != 0 || snap_u8(c, ct->out_path_len) != 0 ||
                 snap_i32(c, ct->lat) != 0 || snap_i32(c, ct->lon) != 0 ||
-                snap_u32(c, ct->last_advert) != 0 || snap_u32(c, ct->sync_since) != 0) {
+                snap_u32(c, ct->last_advert) != 0 || snap_u32(c, ct->sync_since) != 0 ||
+                snap_u32(c, ct->lastmod) != 0) {
                 return -1;
             }
         }
@@ -1385,7 +1524,7 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
     uint8_t got_magic[4], version;
     uint8_t seed[32], has_priv, pubkey[MCMPY_PUBKEY_SIZE], ed_priv[MCMPY_CRYPTO_PRIV_SIZE];
     uint8_t name[MCMPY_NAME_SIZE];
-    uint32_t freq = 0, bw = 0, last_seen = 0, last_advert = 0, sync_since = 0;
+    uint32_t freq = 0, bw = 0, last_seen = 0, last_advert = 0, sync_since = 0, lastmod = 0;
     int32_t lat = 0, lon = 0;
     uint8_t sf = 0, cr = 0, cc = 0, hc = 0, kc = 0;
     uint16_t preamble = 0;
@@ -1418,7 +1557,8 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
             snap_get_u8(c, &f) != 0 || snap_get_u32(c, &last_seen) != 0 ||
             snap_get(c, tmp, MCMPY_MAX_PATH) != 0 || snap_get_u8(c, &out_len) != 0 ||
             !valid_out_path_len(out_len) || snap_get_i32(c, &lat) != 0 || snap_get_i32(c, &lon) != 0 ||
-            snap_get_u32(c, &last_advert) != 0 || snap_get_u32(c, &sync_since) != 0) {
+            snap_get_u32(c, &last_advert) != 0 || snap_get_u32(c, &sync_since) != 0 ||
+            snap_get_u32(c, &lastmod) != 0) {
             return -1;
         }
     }
@@ -1472,7 +1612,8 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
             snap_get_u8(c, &ct->flags) != 0 || snap_get_u32(c, &ct->last_seen) != 0 ||
             snap_get(c, ct->out_path, MCMPY_MAX_PATH) != 0 || snap_get_u8(c, &ct->out_path_len) != 0 ||
             snap_get_i32(c, &ct->lat) != 0 || snap_get_i32(c, &ct->lon) != 0 ||
-            snap_get_u32(c, &ct->last_advert) != 0 || snap_get_u32(c, &ct->sync_since) != 0) {
+            snap_get_u32(c, &ct->last_advert) != 0 || snap_get_u32(c, &ct->sync_since) != 0 ||
+            snap_get_u32(c, &ct->lastmod) != 0) {
             return -1;
         }
         ct->name[MCMPY_NAME_SIZE - 1] = 0;

@@ -98,6 +98,12 @@ STAT_NAMES = (
     "gate_calls",
     "gate_drops",
     "tx_queue_drops",
+    "tx_flood",
+    "tx_direct",
+    "rx_flood",
+    "rx_airtime_ms",
+    "rx_errors",
+    "tx_queue_len",
 )
 
 

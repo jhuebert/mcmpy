@@ -132,6 +132,14 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   `admin` defaults to true; pass `admin=False` or configure
   `tls_cert`/`tls_key` and the ACL/read-only/allow-secrets options for
   untrusted networks.
+- Repeater forwarding enforces the upstream limits in the C kernel: a
+  duty-cycle airtime budget (1-hour window, duty = 1/(1+airtime factor),
+  held packets emit once budget refills), flood hop limits
+  (`flood.max`, `flood.max.unscoped`, `flood.max.advert`), and flood loop
+  detection (`loop.detect` off/minimal/moderate/strict). These are set via
+  the repeater CLI (`set af`, `set dutycycle`, `set flood.max*`,
+  `set loop.detect`) and `CMD_SET_TUNING_PARAMS`, and persist in node
+  config.
 - Direct-message ACKs follow MeshCore: matched ACKs push
   `PUSH_CODE_SEND_CONFIRMED`. With `node.multi_acks(True)` (SELF_INFO
   `multi_acks` / `CMD_SET_OTHER_PARAMS`), direct-path DM ACKs send a multipart
