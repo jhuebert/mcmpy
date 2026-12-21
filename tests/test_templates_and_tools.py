@@ -1,9 +1,11 @@
 import glob
 import importlib.util
 import os
+import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -73,6 +75,41 @@ class ToolTests(unittest.TestCase):
         with open(os.path.join(ROOT, "tools", "build_image.sh"), "r") as f:
             build = f.read()
         self.assertIn('export MCMPY_PORT="$port"', build)
+
+    def test_bump_version_updates_constants_and_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "tools"))
+            os.makedirs(os.path.join(tmp, "include"))
+            os.makedirs(os.path.join(tmp, "sdk", "mcmpy"))
+            script = os.path.join(tmp, "tools", "bump_version.sh")
+            shutil.copy2(os.path.join(ROOT, "tools", "bump_version.sh"), script)
+            constants = os.path.join(tmp, "sdk", "mcmpy", "_constants.py")
+            header = os.path.join(tmp, "include", "mcmpy.h")
+            with open(constants, "w") as f:
+                f.write('VERSION = "0.3.0"\nAPI_VERSION = 1\n')
+            with open(header, "w") as f:
+                f.write('#define MCMPY_VERSION "0.3.0"\n#define MCMPY_API_VERSION 1\n')
+
+            res = subprocess.run([script, "1.2.3"], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            with open(constants, "r") as f:
+                self.assertEqual(f.read(), 'VERSION = "1.2.3"\nAPI_VERSION = 1\n')
+            with open(header, "r") as f:
+                self.assertEqual(
+                    f.read(),
+                    '#define MCMPY_VERSION "1.2.3"\n#define MCMPY_API_VERSION 1\n',
+                )
+
+            for args in (["v1.2.3"], []):
+                res = subprocess.run([script] + args, capture_output=True, text=True)
+                self.assertEqual(res.returncode, 2)
+
+            with open(header, "w") as f:
+                f.write("#define MCMPY_API_VERSION 1\n")
+            res = subprocess.run([script, "1.2.4"], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            with open(constants, "r") as f:
+                self.assertIn('VERSION = "1.2.3"', f.read())
 
     def test_companion_ping_parsers(self):
         path = os.path.join(ROOT, "tools", "companion_ping.py")

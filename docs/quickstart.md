@@ -6,8 +6,8 @@ companion node with a client connected.
 ## 1. Get firmware (prebuilt or build once)
 
 Prebuilt images are attached to GitHub releases by
-`.github/workflows/firmware.yml` on `v*` tags (the workflow can also be run
-manually from Actions):
+`.github/workflows/release.yml`, run manually from Actions with a version (use
+`dry_run` to build without tagging or publishing):
 
 | Board | Image | Artifact |
 |---|---|---|

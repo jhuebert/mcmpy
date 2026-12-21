@@ -1,0 +1,229 @@
+name: Release
+
+# Manual release from main: validate the version and tag, run the full test
+# suite, build every board image with the new version, then push the version
+# bump to main, tag vX.Y.Z and publish the board images on a GitHub Release.
+# Set REPO_AUTOMATION_TOKEN if main is protected; otherwise the workflow token
+# is used. dry_run builds and uploads a workflow artifact without tagging or
+# publishing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version without the v prefix (for example 0.4.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark the GitHub Release as a pre-release'
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Run tests and builds without tagging or publishing'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      base_sha: ${{ steps.base.outputs.base_sha }}
+    steps:
+      - name: Check workflow ref
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Run the release workflow from main."
+            exit 1
+          fi
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Validate version and tag
+        id: base
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be X.Y.Z"
+            exit 1
+          fi
+          if git rev-parse --verify --quiet "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::tag v$VERSION already exists"
+            exit 1
+          fi
+          echo "base_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.base_sha }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Apply version bump
+        run: tools/bump_version.sh "${{ inputs.version }}"
+      - name: Run full test suite
+        run: make test
+
+  rp2040:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.base_sha }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Apply version bump
+        run: tools/bump_version.sh "${{ inputs.version }}"
+      - name: Install Arm toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi
+      - name: Build RP2040 kernel image
+        run: tools/build_image.sh waveshare_rp2040_lora
+      - name: Upload board image
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcmpy-waveshare_rp2040_lora-kernel
+          path: dist/mcmpy-waveshare_rp2040_lora-kernel.uf2
+          if-no-files-found: error
+
+  nrf52840:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.base_sha }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Apply version bump
+        run: tools/bump_version.sh "${{ inputs.version }}"
+      - name: Install Arm toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi unzip
+      - name: Build T1000-E connected image
+        run: tools/build_image.sh t1000e --image connected
+      - name: Upload board image
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcmpy-t1000e-connected
+          path: dist/mcmpy-t1000e-connected.uf2
+          if-no-files-found: error
+
+  esp32:
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.4.2
+    strategy:
+      fail-fast: false
+      matrix:
+        board:
+          - heltec_v3
+          - heltec_v4
+          - heltec_v42
+          - heltec_v43
+          - heltec_v4_r8
+          - xiao_s3_wio
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.base_sha }}
+      - name: Mark workspace safe for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Apply version bump
+        run: tools/bump_version.sh "${{ inputs.version }}"
+      - name: Build ESP32-S3 connected image
+        run: |
+          . "$IDF_PATH/export.sh"
+          tools/build_image.sh "${{ matrix.board }}" --image connected
+      - name: Upload board image
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcmpy-${{ matrix.board }}-connected
+          path: dist/mcmpy-${{ matrix.board }}-connected.bin
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, test, rp2040, nrf52840, esp32]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out main
+        if: ${{ !inputs.dry_run }}
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.REPO_AUTOMATION_TOKEN || github.token }}
+      - name: Download board images
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mcmpy-*
+          merge-multiple: true
+          path: dist
+      - name: Upload dry-run images
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-v${{ inputs.version }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Bump version, push main and tag
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ inputs.version }}
+          BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          if [[ "$(git rev-parse origin/main)" != "$BASE_SHA" ]]; then
+            echo "::error::main moved during the release; rerun the workflow"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          tools/bump_version.sh "$VERSION"
+          git add include/mcmpy.h sdk/mcmpy/_constants.py
+          git commit -m "Release v$VERSION"
+          git push origin main
+          git tag -a "v$VERSION" -m "mcmpy $VERSION"
+          git push origin "v$VERSION"
+      - name: Create GitHub Release
+        if: ${{ !inputs.dry_run }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version }}
+          name: mcmpy ${{ inputs.version }}
+          body: ""
+          prerelease: ${{ inputs.prerelease }}
+          files: dist/mcmpy-*

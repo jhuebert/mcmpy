@@ -234,9 +234,9 @@ Kernel images freeze the core SDK without companion transports; connected ESP32
 images freeze the full SDK plus `bundle-networking`, `umqtt.simple`,
 `umqtt.robust`, `ntptime` and `webrepl`/`requests`; connected nRF52840 images
 are BLE-only (`MCMPY_NETWORK_MODULES=0`, no socket/network modules).
-`.github/workflows/firmware.yml` builds RP2040, T1000-E and the ESP32-S3
-matrix (Heltec V3/V4/V4.2/V4.3/V4-R8 + XIAO S3 WIO) on `v*` tags/actions and
-attaches artifacts to GitHub releases.
+`.github/workflows/release.yml` builds RP2040, T1000-E and the ESP32-S3
+matrix (Heltec V3/V4/V4.2/V4.3/V4-R8 + XIAO S3 WIO) on manual release
+dispatch, bumps the version and attaches the board images to a GitHub release.
 
 ## Measured connected-image footprints
 

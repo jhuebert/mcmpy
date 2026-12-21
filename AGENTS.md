@@ -9,7 +9,7 @@ The C kernel owns protocol state and hot paths; the SDK exposes device services
 (`radio`, `clock`, `battery`), typed persistent `Config` documents, and logical
 nodes (`Repeater`, `Companion`) sharing one radio. Firmware images are built by
 `tools/build_image.sh` and attached to GitHub releases by
-`.github/workflows/firmware.yml` on `v*` tags.
+`.github/workflows/release.yml`.
 
 There is no fork/PR workflow: commit directly on `main` when asked. `build/`,
 `dist/`, `__pycache__/` and `*.mpy` are generated and gitignored.
@@ -26,7 +26,7 @@ These rules apply to every change, including documentation-only changes.
 - **Commit only when asked.** Commit when Jason asks or clearly wants one. Never
   bundle unrelated cleanup with an implementation commit.
 - **Ask before publishing.** Do not push, tag, create a release, or trigger
-  `Firmware images` (`firmware.yml`) or other workflow dispatch without Jason's
+  `Release` (`release.yml`) or other workflow dispatch without Jason's
   explicit request.
 - **No em dashes anywhere.** In this guide, new or touched docs, code comments,
   commit messages, CLI help and replies, and any other user-facing text. Use a
@@ -278,9 +278,9 @@ Internal engine (not public SDK):
 - `templates/`: starter `main_*.py` personalities. `examples/`: runnable
   `room_server.py`, `bbs.py`, `python_cli.py`.
 - `.github/workflows/ci.yml`: C tests, Python SDK/simulator tests, and
-  MicroPython unix-port smoke tests. `.github/workflows/firmware.yml`: builds
-  board images on `v*` tags or manual dispatch and attaches artifacts to the
-  release.
+  MicroPython unix-port smoke tests. `.github/workflows/release.yml`: manual
+  release workflow that runs tests, builds all board images, bumps the version
+  and publishes the board images on a GitHub release.
 
 ## Current state & next milestone
 
@@ -508,9 +508,9 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   reset so erased config is not re-saved on reboot", "Add @node.dm/send_dm,
   multi-ack config, DM BBS, and drop legacy config format". For fixes, describe
   what was broken and what changed; keep the commit focused.
-- Firmware releases use `.github/workflows/firmware.yml` (tag `v*` or manual
-  dispatch) to build all board images and attach artifacts to the GitHub
-  release. Never tag, release, push or dispatch a workflow without explicit
-  approval.
+- Firmware releases use `.github/workflows/release.yml` (manual dispatch from
+  main) to run tests, build all board images, bump the version files, tag and
+  publish the board images to the GitHub release. Never tag, release, push or
+  dispatch a workflow without explicit approval.
 - Keep this guide durable: if you add a rule, propose the wording and a
   one-line rationale first; do not record volatile state, counts or dates.

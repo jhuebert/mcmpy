@@ -12,7 +12,7 @@ mkdir -p "$BUILD_DIR"
 # shellcheck disable=SC1091
 source "$ROOT/tools/_micropython.sh"
 ensure_micropython "$ROOT" "$MPY_DIR"
-ensure_mpy_submodules "$MPY_DIR" lib/mbedtls lib/berkeley-db-1.xx lib/libffi lib/axtls
+ensure_mpy_submodules "$MPY_DIR" lib/mbedtls lib/micropython-lib lib/berkeley-db-1.xx lib/libffi lib/axtls
 
 if [ -n "${MCMPY_BOARD_PROFILE:-}" ]; then
     PROFILE_PATH="$MCMPY_BOARD_PROFILE"
