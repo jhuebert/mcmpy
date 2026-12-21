@@ -68,6 +68,8 @@ class ToolTests(unittest.TestCase):
         self.assertIn('os.getenv("MCMPY_PORT")', manifest)
         self.assertIn('freeze("$(PORT_DIR)/modules")', manifest)
         self.assertIn('module("_boot.py", base_path="$(PORT_DIR)/modules/scripts"', manifest)
+        self.assertIn('"_backend_ctypes.py"', manifest)
+        self.assertNotIn('freeze(SDK_DIR, "mcmpy")', manifest)
         with open(os.path.join(ROOT, "tools", "build_image.sh"), "r") as f:
             build = f.read()
         self.assertIn('export MCMPY_PORT="$port"', build)

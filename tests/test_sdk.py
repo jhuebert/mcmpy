@@ -1,5 +1,6 @@
 import asyncio
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -9,7 +10,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
-from mcmpy._backend import CtypesBackend  # noqa: E402
+from mcmpy._backend_ctypes import CtypesBackend  # noqa: E402
 from mcmpy._model import build_packet, parse_packet  # noqa: E402
 from mcmpy._runtime import Runtime  # noqa: E402
 from tests.virtual_mesh import VirtualMesh  # noqa: E402
@@ -63,6 +64,27 @@ class BackendTests(unittest.TestCase):
         self.assertTrue(rt.kv_del("a"))
         self.assertIsNone(rt.kv_get("a"))
         self.assertEqual(rt.stats()["tx_total"], 0)
+
+    def test_ctypes_backend_imported_lazily(self):
+        # _backend must not pull in the CPython-only ctypes backend at import
+        # time: firmware images freeze _backend without _backend_ctypes.
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.path.join(ROOT, "sdk")
+        res = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; import mcmpy._backend as b;"
+                " print('mcmpy._backend_ctypes' in sys.modules, hasattr(b, 'CtypesBackend'))",
+            ],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.split(), ["False", "False"])
 
 
     def test_snapshot_roundtrip(self):

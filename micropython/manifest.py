@@ -27,22 +27,24 @@ elif _PORT == "nrf":
 
 # Optional advanced/development modules are omitted from small kernel images;
 # user apps can copy them to LittleFS if needed. Connected/full images freeze
-# the entire SDK.
+# the SDK otherwise. The CPython-only ctypes backend is never frozen: device
+# firmware always has the compiled _mcmpy module.
 _KERNEL_OPTIONAL = frozenset(
     (
         "ble_companion.py",
         "meshcore_companion.py",
     )
 )
+_DEVICE_EXCLUDED = frozenset(("_backend_ctypes.py",))
+_excluded = set(_DEVICE_EXCLUDED)
 if IMAGE == "kernel":
-    _pkg_dir = os.path.join(SDK_DIR, "mcmpy")
-    _files = []
-    for _name in sorted(os.listdir(_pkg_dir)):
-        if _name.endswith(".py") and _name not in _KERNEL_OPTIONAL:
-            _files.append("mcmpy/" + _name)
-    freeze(SDK_DIR, _files)
-else:
-    freeze(SDK_DIR, "mcmpy")
+    _excluded.update(_KERNEL_OPTIONAL)
+_pkg_dir = os.path.join(SDK_DIR, "mcmpy")
+_files = []
+for _name in sorted(os.listdir(_pkg_dir)):
+    if _name.endswith(".py") and _name not in _excluded:
+        _files.append("mcmpy/" + _name)
+freeze(SDK_DIR, _files)
 
 # Connected images get the standard micropython-lib networking modules frozen
 # (umqtt, ntptime, webrepl, requests/urequests, mip, ssl helpers) when the port
