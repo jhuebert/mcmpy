@@ -211,6 +211,11 @@ class MicroPythonBackend:
     def mac_then_decrypt(self, secret, data):
         return self._m.crypto_mac_then_decrypt(bytes(secret), bytes(data))
 
+    def lora_airtime_ms(self, bw_hz, sf, cr, preamble_len, payload_len):
+        return self._m.lora_airtime_ms(
+            int(bw_hz), int(sf), int(cr), int(preamble_len), int(payload_len)
+        )
+
     def hmac_sha256(self, key, data):
         return self._m.crypto_hmac_sha256(bytes(key), bytes(data))
 

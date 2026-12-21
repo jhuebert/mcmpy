@@ -1019,6 +1019,11 @@ class Runtime:
     def policy_count(self):
         return self.backend.policy_count()
 
+    def airtime_ms(self, payload_len):
+        return self.backend.lora_airtime_ms(
+            self.bw_hz, self.sf, self.cr, self.preamble, int(payload_len)
+        )
+
     def now_seconds(self):
         # Shared clock service first (NTP/app-synced), plus any manual
         # per-runtime offset from SET_DEVICE_TIME / CLI clock commands.

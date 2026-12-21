@@ -1378,6 +1378,15 @@ static mp_obj_t mpy_crypto_mac_then_decrypt(mp_obj_t secret_obj, mp_obj_t data_o
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_mac_then_decrypt_obj, mpy_crypto_mac_then_decrypt);
 
+static mp_obj_t mpy_lora_airtime_ms(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    return mp_obj_new_int_from_uint(mcmpy_lora_airtime_ms(
+        (uint32_t)mp_obj_get_int(args[0]), (uint8_t)mp_obj_get_int(args[1]),
+        (uint8_t)mp_obj_get_int(args[2]), (uint16_t)mp_obj_get_int(args[3]),
+        (size_t)mp_obj_get_int(args[4])));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mpy_lora_airtime_ms_obj, 5, 5, mpy_lora_airtime_ms);
+
 static mp_obj_t mpy_crypto_hmac_sha256(mp_obj_t key_obj, mp_obj_t data_obj) {
     const uint8_t *key = NULL, *data = NULL;
     size_t key_len = 0, len = 0;
@@ -1545,6 +1554,7 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_can_sign), MP_ROM_PTR(&mpy_can_sign_obj) },
     { MP_ROM_QSTR(MP_QSTR_sign), MP_ROM_PTR(&mpy_sign_obj) },
     { MP_ROM_QSTR(MP_QSTR_shared_secret), MP_ROM_PTR(&mpy_shared_secret_obj) },
+    { MP_ROM_QSTR(MP_QSTR_lora_airtime_ms), MP_ROM_PTR(&mpy_lora_airtime_ms_obj) },
     { MP_ROM_QSTR(MP_QSTR_crypto_encrypt_then_mac), MP_ROM_PTR(&mpy_crypto_encrypt_then_mac_obj) },
     { MP_ROM_QSTR(MP_QSTR_crypto_mac_then_decrypt), MP_ROM_PTR(&mpy_crypto_mac_then_decrypt_obj) },
     { MP_ROM_QSTR(MP_QSTR_crypto_hmac_sha256), MP_ROM_PTR(&mpy_crypto_hmac_sha256_obj) },

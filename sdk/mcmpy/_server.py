@@ -894,6 +894,12 @@ class RepeaterServer:
             self.node.reset_stats()
             return "(OK - stats reset)"
         if command.startswith("clock"):
+            if command == "clock mesh" or command.startswith("clock mesh "):
+                # Mesh-clock sync is an app-level feature (see
+                # examples/repeater_fork.py); route it to user commands.
+                out = self.node.run_command(command, admin=True, role="admin")
+                if out and not out.startswith("error: unknown command"):
+                    return out
             if command == "clock sync":
                 if sender_timestamp > int(_clock.now_seconds()):
                     self._set_clock(sender_timestamp + 1)

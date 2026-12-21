@@ -794,6 +794,53 @@ The JSON API (`GET /`, `GET /api/state`, `POST /api/repeater`,
 request dispatch on `WebUIManager`, covered by `tests/test_webui.py` and
 `tests/mpy_webui_smoke.py`.
 
+## 19. Full-featured fork repeater (packet filter, fleet, ham, mesh clock)
+
+`examples/repeater_fork.py` is a self-contained application that ports the
+jhuebert/MeshCore fork `simple_repeater` feature set (`repeater-filter`
+branch) onto the public SDK. It boots one `Repeater` and adds, as app code
+only (nothing is wired into the firmware defaults):
+
+- **Packet filter**: the fork `filter` CLI (`add`/`insert`/`replace`/`list`/
+  `get`/`enable`/`disable`/`move`/`del`/`clear`/`stats`, `chan add|del|list`,
+  advert `ratelimit`), with type/route/hops/len/snr/rssi/src/path/hsize/
+  chan/chanhash/region/sender/text/prob/throttle conditions and drop/forward
+  actions. Sender/text patterns use the built-in `re` engine behind a thin
+  TinyRegex translator (no groups, `|` alternation, byte-counting `.`).
+- **SpamGuard-lite and dead-pair backoff**: `filter spam ...` and
+  `filter deadpair ...`, each on its own switch like the fork.
+- **Battery gate**: `battery [off|<suspend-mV> [resume-mV]]` with hysteresis
+  and 3-reading debounce, plus fleet battery alerts.
+- **Chat bot**: `bot on|off`, `bot name`, `bot chan` with the fork
+  test/ping/help triggers on one keyed channel.
+- **Fleet manager**: `fleet chan set|clear`, tags, reply window and seen
+  table CLI. Keyed-channel scripts (`!id`, `!tags`, `!ack`, `!at`, `!delay`)
+  run deferred with full CLI privilege, dedup per boot, and
+  repeat-confirmed ack replies.
+- **Mesh clock sync**: `clock mesh on|off|slots|tolerance|mode|timeout|
+  trusted|stats`. Median-of-adverts consensus with optional trusted
+  signers and automatic failover. The build floor is 2025-01-01 UTC.
+- **Ham mode**: `ham on|off|callsign|tx|channel|stats`, callsign-in-name
+  gating, public/encrypted traffic classification and the 10 minute
+  station-ID advert timer.
+
+State persists as JSON in `features.json` next to the node config through
+`storage.atomic_write`; counters, learned tables, queues and seen keys are
+RAM-only, as in the fork. CLI replies and wire behaviour match the fork;
+config files do not interchange with fork firmware (different storage).
+
+```bash
+tools/deploy.sh xiao_s3_wio --main examples/repeater_fork.py --port /dev/ttyACM0
+```
+
+Not included yet: Radio2 second preset and RXPS levels (deferred in mcmpy
+core), base-firmware OTA (mcmpy images and apps update through
+`tools/deploy.sh` instead), and ham per-packet TX power switching, which
+needs kernel per-packet power support for queued forwards. Ham traffic
+currently transmits at the normal `set tx` power; classification, CLI,
+stats and the ID timer already run. Covered by
+`tests/test_repeater_filter.py` and `tests/mpy_repeater_fork_smoke.py`.
+
 ## MicroPython networking notes
 
 - **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use

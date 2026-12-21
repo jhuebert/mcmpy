@@ -88,15 +88,22 @@ Remaining validation and follow-ups:
 - Companion extensions still open: optional USB serial transport and hardware
   validation of BLE pairing/PIN.
 - Low-power deep-sleep wake-on-radio (RX duty cycle is done).
-- Base-firmware A/B OTA/rollback (previously app bundles are no longer part of
-  the public API).
+- Fork repeater example (`examples/repeater_fork.py`): packet filter, spam
+  scorer, dead-pair backoff, battery gate, chat bot, fleet scripts, mesh
+  clock sync and ham mode state/CLI/classification run as application code
+  on the public SDK, with fork CLI strings and JSON persistence. Still
+  pending: ham per-packet TX power switching (needs kernel support),
+  Radio2 and RXPS levels (planned later).
 - Browser/wasm simulator and broader virtual-mesh scenarios; RP2040 build
   footprint report alongside the ESP32/nRF measurements.
 
 ## Deliberately out of v1
 
-- **Radio2 / time-sliced retuning.** It complicates every radio operation and
-  app-visible timing. Revisit only if it can be completely hidden from apps.
+- **Radio2 / time-sliced retuning.** Planned as later core support for the
+  fork repeater example. It complicates every radio operation and
+  app-visible timing, so it lands only once it can be hidden from apps.
+- **Base-firmware OTA.** Images update through `tools/deploy.sh` flashing
+  and apps as files on LittleFS. No A/B OTA protocol in the runtime.
 - **REPL over LoRa.** Use a line-oriented remote shell if remote commands are
   wanted; code/app upload belongs to development flashing/tooling.
 - **Full MeshCore parity for its own sake.** Keep wire forwarding compatible;

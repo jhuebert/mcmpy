@@ -267,6 +267,8 @@ class CtypesBackend:
         lib.mcmpy_crypto_ed25519_sign.restype = None
         lib.mcmpy_crypto_ed25519_shared_secret.argtypes = [u8p, u8p, u8p]
         lib.mcmpy_crypto_ed25519_shared_secret.restype = None
+        lib.mcmpy_lora_airtime_ms.argtypes = [c.c_uint32, c.c_uint8, c.c_uint8, c.c_uint16, c.c_size_t]
+        lib.mcmpy_lora_airtime_ms.restype = c.c_uint32
 
         self.k = lib.mcmpy_kernel_create()
         if not self.k:
@@ -614,6 +616,11 @@ class CtypesBackend:
         out = (self._ctypes.c_uint8 * cap)()
         rc = self.lib.mcmpy_crypto_mac_then_decrypt(self._arr(secret), self._arr(data), len(data), out, cap)
         return bytes(out[:rc]) if rc >= 0 else None
+
+    def lora_airtime_ms(self, bw_hz, sf, cr, preamble_len, payload_len):
+        return self.lib.mcmpy_lora_airtime_ms(
+            int(bw_hz), int(sf), int(cr), int(preamble_len), int(payload_len)
+        )
 
     def hmac_sha256(self, key, data):
         key = bytes(key)
