@@ -2,6 +2,6 @@
 # flood every 47 hours). Default admin password is "password"; change it.
 import mcmpy as mesh
 
-rpt = mesh.Repeater("repeater")
+r = mesh.Repeater("repeater1")
 
 mesh.run()

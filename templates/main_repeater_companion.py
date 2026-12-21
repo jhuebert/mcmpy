@@ -1,8 +1,9 @@
 # Repeater + companion sharing one radio. Copy to /main.py.
 import mcmpy as mesh
 
-rpt = mesh.Repeater("repeater")
+r = mesh.Repeater("repeater")
 
-comp = mesh.Companion("companion", ble=True)
+c1 = mesh.Companion("companion1", ble=True)
+c2 = mesh.Companion("companion2")
 
 mesh.run()

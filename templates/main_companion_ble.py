@@ -1,6 +1,6 @@
 # Copy to /main.py.
 import mcmpy as mesh
 
-comp = mesh.Companion("companion", ble=True)
+c = mesh.Companion("companion1", ble=True)
 
 mesh.run()

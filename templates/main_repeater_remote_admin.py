@@ -1,29 +1,26 @@
 # Repeater remote commands: send the admin password followed by a command
-# (for example "change-me status") as an encrypted direct message.
 import mcmpy as mesh
 from mcmpy import battery
 
-rpt = mesh.Repeater("repeater")
-rpt.admin_password("change-me")
+r = mesh.Repeater("repeater")
 
-
-@rpt.on("message", kind="contact")
+@r.on("message", kind="contact")
 def direct_admin(msg):
     text = (msg.text or "").strip()
     if " " not in text:
         return
     password, command = text.split(None, 1)
-    if not rpt.check_admin_password(password):
+    if not r.check_admin_password(password):
         return
     command = command.strip().lower()
     if command == "ping":
         msg.reply("pong")
     elif command == "status" or command == "stats":
-        st = rpt.stats()
+        st = r.stats()
         msg.reply(
             "name=%s bat=%s mV rx=%d tx=%d fwd=%d"
             % (
-                rpt.name(),
+                r.name(),
                 battery.voltage_mv(),
                 st["rx_total"],
                 st["tx_total"],
@@ -31,7 +28,7 @@ def direct_admin(msg):
             )
         )
     elif command == "advert":
-        rpt.send_advert()
+        r.send_advert()
         msg.reply("advert sent")
     else:
         msg.reply("unknown command")

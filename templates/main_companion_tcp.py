@@ -8,7 +8,6 @@ AP_SSID = ""              # empty disables the AP
 AP_PASSWORD = ""          # empty = open AP; WPA needs >= 8 characters
 
 COMPANION_PORT = 5000     # None disables TCP
-COMPANION_ADMIN = False   # True enables the companion CLI extension
 
 net.configure(
     sta_ssid=WIFI_SSID,
@@ -18,6 +17,6 @@ net.configure(
     ap_password=AP_PASSWORD,
 )
 
-comp = mesh.Companion("companion", port=COMPANION_PORT, admin=COMPANION_ADMIN)
+c = mesh.Companion("companion1", port=COMPANION_PORT)
 
 mesh.run()
