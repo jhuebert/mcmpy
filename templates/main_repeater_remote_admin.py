@@ -1,12 +1,10 @@
-# Repeater with simple remote commands over RF direct messages.
-# A MeshCore client connected to a (different) companion adds this repeater as
-# a contact, then sends encrypted direct text: "<password> status", etc.
+# Repeater remote commands: send the admin password followed by a command
+# (for example "change-me status") as an encrypted direct message.
 import mcmpy as mesh
 from mcmpy import battery
 
 rpt = mesh.Repeater("repeater")
 rpt.admin_password("change-me")
-# rpt.add_region("#your-region")
 
 
 @rpt.on("message", kind="contact")
@@ -16,7 +14,7 @@ def direct_admin(msg):
         return
     password, command = text.split(None, 1)
     if not rpt.check_admin_password(password):
-        return  # ignore unauthorized direct messages
+        return
     command = command.strip().lower()
     if command == "ping":
         msg.reply("pong")
@@ -38,8 +36,5 @@ def direct_admin(msg):
     else:
         msg.reply("unknown command")
 
-
-# The Repeater core runs periodic adverts automatically; the "advert" command
-# above sends one explicitly when an operator requests it.
 
 mesh.run()
