@@ -323,6 +323,9 @@ static int start_rx_common(mcmpy_lr1110_t *dev, uint32_t timeout_ms) {
     lr11xx_system_clear_irq_status(dev, LR11XX_SYSTEM_IRQ_ALL_MASK);
     dev->rx_active = 1;
     dev->tx_busy = 0;
+    dev->cad_active = 0;
+    dev->rx_activity_at = 0;
+    dev->rx_header_seen = 0;
     return MCMPY_RADIO_OK;
 }
 
@@ -330,7 +333,8 @@ static int set_irq_params(mcmpy_lr1110_t *dev) {
     const uint32_t mask = LR11XX_SYSTEM_IRQ_TX_DONE | LR11XX_SYSTEM_IRQ_RX_DONE |
                           LR11XX_SYSTEM_IRQ_HEADER_ERROR | LR11XX_SYSTEM_IRQ_CRC_ERROR |
                           LR11XX_SYSTEM_IRQ_TIMEOUT | LR11XX_SYSTEM_IRQ_PREAMBLE_DETECTED |
-                          LR11XX_SYSTEM_IRQ_SYNC_WORD_HEADER_VALID;
+                          LR11XX_SYSTEM_IRQ_SYNC_WORD_HEADER_VALID | LR11XX_SYSTEM_IRQ_CAD_DONE |
+                          LR11XX_SYSTEM_IRQ_CAD_DETECTED;
     return lr1110_ok(lr11xx_system_set_dio_irq_params(dev, mask, 0));
 }
 
@@ -545,7 +549,103 @@ int mcmpy_lr1110_start_tx(mcmpy_lr1110_t *dev, const uint8_t *data, size_t len) 
     if (rc != MCMPY_RADIO_OK) return rc;
     dev->tx_busy = 1;
     dev->rx_active = 0;
+    dev->cad_active = 0;
+    dev->rx_activity_at = 0;
+    dev->rx_header_seen = 0;
     return MCMPY_RADIO_OK;
+}
+
+/* RadioLib LR11x0 CAD detPeak defaults by SF (index SF-5); the LR11xx
+ * peak scale differs from SX1262, hence its own table. */
+static uint8_t cad_det_peak(uint8_t sf) {
+    static const uint8_t peaks[8] = {48, 48, 50, 55, 55, 59, 61, 65};
+    if (sf < 5) sf = 5;
+    if (sf > 12) sf = 12;
+    return peaks[sf - 5];
+}
+
+int mcmpy_lr1110_start_cad(mcmpy_lr1110_t *dev) {
+    if (!dev || !dev->initialized) return MCMPY_RADIO_ERR_ARG;
+    if (enter_standby(dev) != MCMPY_RADIO_OK) return MCMPY_RADIO_ERR_IO;
+    if (dev->hal.antenna) {
+        dev->hal.antenna(dev->hal.ctx, 0);
+    }
+    int rc = set_irq_params(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    lr11xx_system_clear_irq_status(dev, LR11XX_SYSTEM_IRQ_ALL_MASK);
+    lr11xx_radio_cad_params_t cad = {
+        .cad_symb_nb = 2,
+        .cad_detect_peak = cad_det_peak(dev->cfg.sf),
+        .cad_detect_min = 10,
+        .cad_exit_mode = LR11XX_RADIO_CAD_EXIT_MODE_STANDBYRC,
+        .cad_timeout = 0,
+    };
+    rc = lr1110_ok(lr11xx_radio_set_cad_params(dev, &cad));
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = lr1110_ok(lr11xx_radio_set_cad(dev));
+    if (rc != MCMPY_RADIO_OK) return rc;
+    dev->cad_active = 1;
+    dev->rx_active = 0;
+    dev->tx_busy = 0;
+    dev->rx_activity_at = 0;
+    dev->rx_header_seen = 0;
+    return MCMPY_RADIO_OK;
+}
+
+int mcmpy_lr1110_is_receiving(mcmpy_lr1110_t *dev) {
+    if (!dev || !dev->initialized || dev->tx_busy || dev->cad_active) return 0;
+    lr11xx_system_irq_mask_t irq = 0;
+    if (lr11xx_system_get_irq_status(dev, &irq) != LR11XX_STATUS_OK) return 0;
+    /* Mirrors upstream CustomLR1110::isReceiving. */
+    const uint32_t pre_bit = LR11XX_SYSTEM_IRQ_PREAMBLE_DETECTED;
+    const uint32_t hdr_bit = LR11XX_SYSTEM_IRQ_SYNC_WORD_HEADER_VALID;
+    const uint32_t err_bit = LR11XX_SYSTEM_IRQ_HEADER_ERROR;
+    uint32_t now = dev->hal.millis ? dev->hal.millis(dev->hal.ctx) : 0;
+    int header = (irq & hdr_bit) != 0;
+    int preamble = (irq & pre_bit) != 0;
+    if ((irq & err_bit) != 0) {
+        lr11xx_system_clear_irq_status(dev, pre_bit | hdr_bit | err_bit);
+        dev->rx_activity_at = 0;
+        dev->rx_header_seen = 0;
+        return 0;
+    }
+    if (!header && dev->rx_header_seen) {
+        dev->rx_activity_at = 0;
+        dev->rx_header_seen = 0;
+        return 0;
+    }
+    uint32_t pre_bound = 0, payload_bound = 0;
+    if (header || preamble) {
+        mcmpy_radio_rx_activity_bounds(dev->cfg.bw_hz, dev->cfg.sf, dev->cfg.cr, dev->cfg.preamble_len,
+                                       &pre_bound, &payload_bound);
+    }
+    if (header) {
+        if (!dev->rx_header_seen) {
+            dev->rx_header_seen = 1;
+            dev->rx_activity_at = now;
+        }
+        if ((uint32_t)(now - dev->rx_activity_at) > payload_bound) {
+            lr11xx_system_clear_irq_status(dev, pre_bit | hdr_bit);
+            dev->rx_activity_at = 0;
+            dev->rx_header_seen = 0;
+            return 0;
+        }
+        return 1;
+    }
+    if (preamble) {
+        if (dev->rx_activity_at == 0) {
+            dev->rx_activity_at = now;
+        }
+        if ((uint32_t)(now - dev->rx_activity_at) > pre_bound) {
+            lr11xx_system_clear_irq_status(dev, pre_bit);
+            dev->rx_activity_at = 0;
+            return 0;
+        }
+        return 1;
+    }
+    dev->rx_activity_at = 0;
+    dev->rx_header_seen = 0;
+    return 0;
 }
 
 uint16_t mcmpy_lr1110_poll_irq(mcmpy_lr1110_t *dev) {
@@ -554,14 +654,30 @@ uint16_t mcmpy_lr1110_poll_irq(mcmpy_lr1110_t *dev) {
     if (lr11xx_system_get_irq_status(dev, &irq) != LR11XX_STATUS_OK || irq == 0) {
         return 0;
     }
-    lr11xx_system_clear_irq_status(dev, LR11XX_SYSTEM_IRQ_ALL_MASK);
+    /* Preamble/header-valid bits stay latched for is_receiving(); all
+     * other bits clear on read. Terminal RX bits clear everything. */
+    const uint32_t latched = LR11XX_SYSTEM_IRQ_PREAMBLE_DETECTED | LR11XX_SYSTEM_IRQ_SYNC_WORD_HEADER_VALID;
+    const uint32_t terminal = LR11XX_SYSTEM_IRQ_RX_DONE | LR11XX_SYSTEM_IRQ_TIMEOUT |
+                              LR11XX_SYSTEM_IRQ_CRC_ERROR | LR11XX_SYSTEM_IRQ_HEADER_ERROR;
+    uint32_t clear_mask = irq & ~latched;
+    if (irq & terminal) {
+        clear_mask = irq;
+    }
+    if (clear_mask) {
+        lr11xx_system_clear_irq_status(dev, clear_mask);
+    }
     uint16_t mapped = LR1110_MAP_IRQ(irq);
     dev->last_irq = mapped;
+    if (mapped & MCMPY_IRQ_CAD_DONE) {
+        dev->cad_active = 0;
+    }
     if (mapped & MCMPY_IRQ_TX_DONE) {
         dev->tx_busy = 0;
     }
     if (mapped & (MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR | MCMPY_IRQ_HEADER_ERR)) {
         dev->rx_active = 0;
+        dev->rx_activity_at = 0;
+        dev->rx_header_seen = 0;
     }
     return mapped;
 }
@@ -710,6 +826,12 @@ static int op_clear_error(void *ctx) {
 static int op_get_rssi_inst(void *ctx, int16_t *dbm) {
     return mcmpy_lr1110_get_rssi_inst((mcmpy_lr1110_t *)ctx, dbm);
 }
+static int op_start_cad(void *ctx) {
+    return mcmpy_lr1110_start_cad((mcmpy_lr1110_t *)ctx);
+}
+static int op_is_receiving(void *ctx) {
+    return mcmpy_lr1110_is_receiving((mcmpy_lr1110_t *)ctx);
+}
 
 const mcmpy_radio_ops_t mcmpy_lr1110_radio_ops = {
     .set_frequency = op_set_frequency,
@@ -730,4 +852,6 @@ const mcmpy_radio_ops_t mcmpy_lr1110_radio_ops = {
     .get_error = op_get_error,
     .clear_error = op_clear_error,
     .get_rssi_inst = op_get_rssi_inst,
+    .start_cad = op_start_cad,
+    .is_receiving = op_is_receiving,
 };

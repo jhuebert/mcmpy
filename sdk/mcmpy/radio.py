@@ -132,14 +132,18 @@ def status():
     out["board"] = _board_id
     out["initialized"] = _initialized
     noise_floor = 0
+    cad_busy = 0
     if _mod is not None and hasattr(_mod, "radio_status"):
         try:
             st = _mod.radio_status()
             if len(st) > 6:
                 noise_floor = int(st[6])
+            if len(st) > 7:
+                cad_busy = int(st[7])
         except Exception:
             pass
     out["noise_floor_dbm"] = noise_floor
+    out["cad_busy_count"] = cad_busy
     return out
 
 

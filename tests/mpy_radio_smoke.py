@@ -32,6 +32,8 @@ class Bus:
         self.freq_reg = 0
         self.mod_params = None
         self.pkt_params = None
+        self.cad_count = 0
+        self.cad_params = None
 
     def start_txn(self):
         self.have_cmd = 0
@@ -83,6 +85,12 @@ class Bus:
                 self.mod_params = bytes(args[:4])
             elif op == 0x8C:
                 self.pkt_params = bytes(args[:6])
+            elif op == 0x88:  # SetCadParams
+                self.cad_params = bytes(args[:7])
+            elif op == 0xC5:  # SetCad: scan completes clear on next poll
+                self.cad_count += 1
+                self.rx_active = 0
+                self.irq |= 0x0080  # CAD_DONE
             elif op == 0x12:  # GetIrqStatus
                 self.resp = bytearray((self.status, (self.irq >> 8) & 0xFF, self.irq & 0xFF))
             elif op == 0x13:  # GetRxBufferStatus
@@ -199,7 +207,7 @@ _mcmpy.radio_init(
     rx_boost=1,
 )
 st = _mcmpy.radio_status()
-assert st[0] == 1 and st[1] == 1 and st[2] == 0, st
+assert len(st) == 8 and st[0] == 1 and st[1] == 1 and st[2] == 0 and st[7] == 0, st
 assert bus.set_rx_count >= 1 and bus.antenna_calls[-1] == 0
 assert bus.reset_calls[:2] == [0, 1]
 assert bus.mod_params == bytes((8, 3, 1, 0)), bus.mod_params
@@ -215,7 +223,9 @@ payload, snr, rssi, delay = seen[0]
 assert payload == b"hello" and snr == -5.0 and rssi == -40 and delay > 0, seen[0]
 assert bus.rx_active == 1
 
-rt.step(1000 + delay)
+rt.step(1000 + delay)  # CAD scan starts (default on, OpenHop style)
+assert bus.cad_count == 1 and bus.cad_params == bytes((1, 22, 10, 0, 0, 0, 0)), bus.cad_params
+rt.step(1000 + delay)  # fake CAD_DONE arrives: clear -> TX starts
 st = _mcmpy.radio_status()
 assert st[2] == 1 and st[1] == 0, st  # TX in flight
 assert bus.set_tx_count == 1 and bus.tx_count == 1
@@ -238,7 +248,8 @@ bus.tx_len = 0
 bus.tx_count = 0
 rt.step(2000)
 assert rt.send(b"ping", payload_type=mesh.RAW_CUSTOM) == 0
-rt.step(2000)
+rt.step(2000)  # starts CAD scan
+rt.step(2000)  # CAD clear -> TX
 st = _mcmpy.radio_status()
 assert st[2] == 1, st
 out = mesh.Packet(bus.tx_buf[: bus.tx_len])

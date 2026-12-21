@@ -20,6 +20,8 @@ static int failures = 0;
 #define LR_IRQ_HEADER (1u << 6)
 #define LR_IRQ_CRC (1u << 7)
 #define LR_IRQ_TIMEOUT (1u << 10)
+#define LR_IRQ_CAD_DONE (1u << 8)
+#define LR_IRQ_CAD_DETECTED (1u << 9)
 
 typedef struct {
     uint16_t op;
@@ -558,11 +560,58 @@ static void test_duty_cycle_and_validation(void) {
     CHECK(mcmpy_lr1110_get_status(&dev, NULL) == MCMPY_RADIO_ERR_ARG);
 }
 
+static void test_cad_and_receiving(void) {
+    fake_t f;
+    mcmpy_lr1110_t dev;
+    mcmpy_radio_hal_t hal;
+    mcmpy_lr1110_config_t cfg;
+    setup(&f, &dev, &hal, &cfg);
+    CHECK(mcmpy_lr1110_init(&dev, &hal, &cfg) == MCMPY_RADIO_OK);
+
+    /* CAD: RadioLib LR11xx defaults for SF8 (2 symbols, peak 55,
+     * min 10, exit standby RC, no timeout), then SetCad. */
+    f.log_count = 0;
+    f.irq = 0;
+    CHECK(mcmpy_lr1110_start_cad(&dev) == MCMPY_RADIO_OK);
+    CHECK(dev.cad_active == 1 && dev.rx_active == 0 && f.antenna_last == 0);
+    uint8_t cad_params[7] = {2, 55, 10, 0x00, 0, 0, 0};
+    CHECK(cmd_matches(&f, 0x020D, cad_params, 7));
+    CHECK(find_cmd(&f, 0x0218, 0) >= 0);
+
+    f.irq = LR_IRQ_CAD_DONE | LR_IRQ_CAD_DETECTED;
+    CHECK(mcmpy_lr1110_poll_irq(&dev) == (MCMPY_IRQ_CAD_DONE | MCMPY_IRQ_CAD_DETECTED));
+    CHECK(dev.cad_active == 0);
+    CHECK(f.irq == 0);
+
+    /* Reception in progress via latched preamble, with stale expiry. */
+    CHECK(mcmpy_lr1110_start_rx(&dev, 0) == MCMPY_RADIO_OK);
+    f.millis = 5000;
+    f.irq = LR_IRQ_PREAMBLE;
+    CHECK(mcmpy_lr1110_is_receiving(&dev) == 1);
+    f.millis += 10000;
+    CHECK(mcmpy_lr1110_is_receiving(&dev) == 0);
+    CHECK((f.irq & LR_IRQ_PREAMBLE) == 0);
+
+    f.irq = LR_IRQ_SYNC;
+    CHECK(mcmpy_lr1110_is_receiving(&dev) == 1);
+    f.millis += 10000;
+    CHECK(mcmpy_lr1110_is_receiving(&dev) == 0);
+
+    /* poll_irq keeps preamble latched; terminal bits clear everything. */
+    f.irq = LR_IRQ_PREAMBLE;
+    CHECK(mcmpy_lr1110_poll_irq(&dev) == MCMPY_IRQ_PREAMBLE_DETECTED);
+    CHECK(f.irq == LR_IRQ_PREAMBLE);
+    f.irq |= LR_IRQ_RX_DONE;
+    CHECK(mcmpy_lr1110_poll_irq(&dev) == (MCMPY_IRQ_RX_DONE | MCMPY_IRQ_PREAMBLE_DETECTED));
+    CHECK(f.irq == 0 && dev.rx_active == 0);
+}
+
 int main(void) {
     test_init_sequence();
     test_config_and_status();
     test_tx_rx_and_irq();
     test_duty_cycle_and_validation();
+    test_cad_and_receiving();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

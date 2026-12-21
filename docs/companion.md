@@ -176,20 +176,26 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   its transports: one TCP client *or* one BLE central, never both. The runtime
   owns the slot (`acquire_companion` / `release_companion` / `has_companion`);
   `MeshCoreCompanionSession.run()` claims it on connect and releases it on
-  disconnect, and the BLE service stays dormant while another transport holds
-  it. A new connection on a TCP listener evicts that listener's previous
-  client (OpenHop-style), so a reconnecting client can reclaim the slot from
-  a stale session; connection attempts while another listener or transport
-  holds the slot are closed immediately and counted as rejected.
+  disconnect. The newest client wins (OpenHop-style eviction across
+  transports): a new TCP connection or a connecting BLE central evicts the
+  active session whatever transport holds the slot, so a reconnecting client
+  can reclaim it from a stale session; the BLE service keeps advertising
+  while another transport holds the slot so its central can connect and
+  evict. A connection that still cannot claim the slot is closed immediately
+  and counted as rejected.
 - Multiple `Companion` nodes on one device may each expose their own port/BLE
   identity (at most one BLE-enabled companion per device) and share the radio.
 - Session roles: companion sessions carry a role (`admin` for admin sessions,
   `client` otherwise); `@node.command(..., role=...)` checks it. `SessionACL`
   additionally controls read-only/secret masking/fine-grained writes.
-- `start_meshcore_tcp_server(..., idle_timeout=None, acl=None, ssl=None, role=None)`
+- `start_meshcore_tcp_server(..., idle_timeout=None, acl=None, ssl=None, role=None, heartbeat_interval_s=15)`
   returns a `CompanionTcpServer` with `sessions`, `active_count()` and
   `rejected` counters; idle clients are disconnected after `idle_timeout`
-  seconds of no bytes.
+  seconds of no bytes. TCP sessions also send an unsolicited
+  `RESP_CODE_CURR_TIME` heartbeat frame after `heartbeat_interval_s`
+  idle seconds (OpenHop; 0/None disables). `Companion(...)` defaults are
+  `idle_timeout_s=28800` (8 h, OpenHop) and `heartbeat_s=15`; pass 0 to
+  disable either.
 - `SessionACL(admin, read_only, allow_secrets, allow_writes, ...)` controls
   per-session access: read-only denies all mutations/sends/CLI, secret masking
   returns zeroed 16-byte placeholders from `GET_CHANNEL`, and fine-grained

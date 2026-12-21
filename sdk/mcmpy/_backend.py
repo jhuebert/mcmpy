@@ -12,7 +12,7 @@ is never frozen into firmware images.
 _KERNEL_BOUND = frozenset(
     (
         "set_tx_callback", "set_gate", "set_forward_gate", "set_forwarding",
-        "set_airtime_factor", "set_flood_limits", "set_loop_detect", "contact_set_lastmod",
+        "set_airtime_factor", "set_flood_limits", "set_loop_detect", "set_cad_enabled", "contact_set_lastmod",
         "set_identity_seed", "set_identity_private", "export_private_key", "set_event_mask", "policy_add", "policy_clear",
         "policy_count", "set_battery_mv", "set_time_of_day", "inject_rx", "tick",
         "pop_event", "send_raw", "send_packet", "timer_add", "timer_cancel",
@@ -96,6 +96,9 @@ class MicroPythonBackend:
 
     def set_loop_detect(self, mode):
         self._m.set_loop_detect(int(mode) & 0xFF)
+
+    def set_cad_enabled(self, enabled):
+        self._m.set_cad_enabled(1 if enabled else 0)
 
     def set_identity_seed(self, seed, name):
         seed = bytes(seed)

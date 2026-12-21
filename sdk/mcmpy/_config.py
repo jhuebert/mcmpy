@@ -575,7 +575,7 @@ _NODE_FIELDS = {
     "direct_tx_delay_factor": Float(0.2, min=0.0, max=2.0, help="direct tx delay factor"),
     "int_thresh": Int(0, min=0, max=255, help="interference threshold"),
     "agc_reset_interval": Int(0, min=0, max=1020, help="AGC reset interval seconds"),
-    "cad_enabled": Bool(False, help="hardware CAD before TX"),
+    "cad_enabled": Bool(True, help="hardware CAD/LBT before TX (OpenHop default on)"),
     "state": Bytes(b"", secret=True, help="opaque core node state snapshot"),
 }
 

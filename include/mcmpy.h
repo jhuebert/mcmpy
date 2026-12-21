@@ -221,6 +221,11 @@ void mcmpy_kernel_set_flood_limits(mcmpy_kernel_t *k, uint8_t flood_max, uint8_t
                                    uint8_t flood_max_advert);
 /* Flood loop detection mode: 0 off, 1 minimal, 2 moderate, 3 strict. */
 void mcmpy_kernel_set_loop_detect(mcmpy_kernel_t *k, uint8_t mode);
+/* Hardware CAD (channel activity detection) before radio TX for frames
+ * originating from this kernel; the shared radio loop reads this back
+ * when queueing. Mirrors upstream Mesh `getCADEnabled()` preference. */
+void mcmpy_kernel_set_cad_enabled(mcmpy_kernel_t *k, uint8_t enabled);
+uint8_t mcmpy_kernel_cad_enabled(const mcmpy_kernel_t *k);
 /* C-side event subscription: bit n of rx_type_mask enables RX events for
  * payload type n; tx_enabled controls TX events. Forwarding is unaffected. */
 void mcmpy_kernel_set_event_mask(mcmpy_kernel_t *k, uint32_t rx_type_mask, uint8_t tx_enabled);

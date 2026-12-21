@@ -203,6 +203,42 @@ From MicroPython: `radio.set_rx_duty_cycle(rx_ms, sleep_ms)` (or the internal
 and `tests/mpy_radio_smoke.py`; wake-on-radio / GPIO interrupt wake from deep
 sleep remains future work.
 
+## CAD/LBT (listen before talk)
+
+Hardware channel activity detection runs before radio TX when the
+originating node's `cad_enabled` preference is on (default on, OpenHop
+style; `set cad on|off` CLI and the fixed node config field control it,
+`get cad` replies `> on; channel busy: N` with the detected-scan count,
+also in `radio.status()["cad_busy_count"]`). The check is per queued
+frame in the non-blocking radio loop, mirroring upstream Dispatcher
+`checkSend()`:
+
+- A passive reception guard runs first for every TX: while preamble or
+  header-valid IRQ flags show a frame arriving, TX defers untouched in
+  RX (standby for CAD/TX would abort that frame). Stale latched flags
+  expire on preamble/payload stage bounds (upstream
+  `CustomSX1262::isReceiving` / `CustomLR1110::isReceiving`).
+- With CAD enabled, the driver scans from standby: SX1262 uses
+  `SetCadParams` (2 symbols, OpenHop SF detPeak table 22/22/24/25/26/30
+  for SF7-12, detMin 10, exit to standby) then `SetCad`; LR1110 uses
+  `lr11xx_radio_set_cad_params` (2 symbols, RadioLib LR11xx SF detPeak
+  table, detMin 10, standby-RC exit) then `set_cad`. Completion arrives
+  as `CAD_DONE`/`CAD_DETECTED` IRQ bits through the normal poll.
+- Busy verdicts defer TX 200 ms with the radio back in RX between
+  probes; after 4 s continuous busy the frame transmits anyway
+  (upstream `getCADFailMaxDuration`). A scan with no completion within
+  500 ms counts as clear, and CAD errors transmit anyway (OpenHop host
+  behavior), so a CAD fault delays TX by at most one scan timeout per
+  retry instead of wedging it. Locally suppressed loopback frames never
+  touch the radio and skip CAD.
+
+Tested against simulated SPI in `tests/c/test_sx1262.c`,
+`tests/c/test_lr1110.c` (scan sequences, latched-flag handling) and
+`tests/c/test_radio_loop.c` (clear/busy deferral and retry, 4 s force,
+scan timeout, reception guard), plus the MicroPython radio smoke test.
+SX1262 CAD is bench-validated on XIAO S3 WIO hardware; LR1110 CAD is
+simulated-SPI tested only (T1000-E hardware validation pending).
+
 ## Building images
 
 Board profiles map to MicroPython board directories under
@@ -260,7 +296,7 @@ Clean build with pinned MicroPython `v1.29.0` (ESP-IDF `v5.4.2`, Arm GCC
 
 | Board | Flash app used / free | Static RAM used / free |
 |---|---|---|
-| `xiao_s3_wio` | 1,975,008 / 1,170,720 B of 3 MiB (full image 2,040,544 B) | DIRAM 148,635 / 193,125 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 1,958,336 / 1,187,392 B of 3 MiB (full image 2,023,872 B) | DIRAM 148,635 / 193,125 B of 341,760 B; IRAM 16,383 / 1 B |
 | `heltec_v42` | 1,948,032 / 2,246,272 B of 4 MiB (full image 2,013,568 B) | DIRAM 145,367 / 196,393 B of 341,760 B; IRAM 16,383 / 1 B |
 | `t1000e` | 498,716 / 209,892 B of 708,608 B (0xAD000 app slot; UF2 997,888 B) | data+bss 6,276 B used of 204,800 B app RAM (198,524 B free; 8 KiB stack + 190,332 B GC heap) |
 
@@ -284,6 +320,6 @@ the layout is SoftDevice/MBR `0x0-0x27000`, app `0x27000-0xD4000`, LittleFS
   your `main.py` imports.
 - On-air validation on real ESP32-S3/nRF52840/RP2040 boards (radio IRQ/TX/RX,
   TCP companion, BLE companion, WiFi STA/AP, TLS)
-- CAD/LBT and region/duty-cycle enforcement in the kernel
+- Region enforcement in the kernel (duty-cycle budget is implemented)
 - Deep-sleep wake-on-radio (RX duty cycle is implemented)
 - Direct-register GPIO fast path (SPI is already native C on machine.SPI ports)

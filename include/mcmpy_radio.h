@@ -70,10 +70,42 @@ typedef struct {
     uint8_t tx_busy;
     uint8_t rx_active;
     uint8_t initialized;
-    uint8_t reserved;
+    uint8_t cad_active;
     uint32_t rx_duty_rx_ms;    /* 0 = continuous RX */
     uint32_t rx_duty_sleep_ms;
+    /* Reception-in-progress tracking for is_receiving() (upstream
+     * CustomSX1262::isReceiving state). */
+    uint32_t rx_activity_at;
+    uint8_t rx_header_seen;
 } mcmpy_sx1262_t;
+
+/* Staleness bounds for latched preamble/header IRQ flags, mirroring
+ * upstream calcMaxPacketMillis usage: a lone preamble must turn into a
+ * valid header within about the preamble airtime, and a valid header
+ * into a frame within a generous worst-case payload bound. These only
+ * retire stuck flags; they are not airtime estimates. */
+static inline void mcmpy_radio_rx_activity_bounds(uint32_t bw_hz, uint8_t sf, uint8_t cr,
+                                                  uint16_t preamble_len, uint32_t *preamble_ms,
+                                                  uint32_t *payload_ms) {
+    uint64_t sym_us = bw_hz ? (((uint64_t)1u << sf) * 1000000ULL) / bw_hz : 0;
+    uint64_t pre_us = (uint64_t)(preamble_len + 12) * sym_us;
+    uint32_t pre = (uint32_t)(pre_us / 1000u);
+    /* Upper bound: 255 payload bytes at the SF/BW bit rate, padded x2
+     * for coding rate and header overhead. */
+    uint64_t payload_bound = pre;
+    if (bw_hz && sf) {
+        payload_bound += (((uint64_t)255u * 8u * ((uint64_t)1u << sf) * 1000ULL) /
+                          ((uint64_t)bw_hz * sf)) *
+                         2u;
+    }
+    (void)cr;
+    if (preamble_ms) {
+        *preamble_ms = pre * 3u / 2u + 100u;
+    }
+    if (payload_ms) {
+        *payload_ms = (uint32_t)payload_bound * 3u / 2u + 100u;
+    }
+}
 
 /* Generic radio operations shared by SX1262 and LR1110 drivers. */
 typedef struct {
@@ -97,6 +129,13 @@ typedef struct {
     int (*clear_error)(void *ctx);
     /* Instantaneous RSSI in dBm (whole dB), valid in RX. Optional. */
     int (*get_rssi_inst)(void *ctx, int16_t *dbm);
+    /* Start a hardware CAD scan (exit to standby when done); completion
+     * arrives as MCMPY_IRQ_CAD_DONE, activity as MCMPY_IRQ_CAD_DETECTED.
+     * Optional: NULL means CAD unsupported, TX proceeds without it. */
+    int (*start_cad)(void *ctx);
+    /* True while a frame reception is in progress (preamble/header
+     * latched IRQ flags, bounded against stale flags). Optional. */
+    int (*is_receiving)(void *ctx);
 } mcmpy_radio_ops_t;
 
 extern const mcmpy_radio_ops_t mcmpy_sx1262_radio_ops;
@@ -130,6 +169,12 @@ int mcmpy_sx1262_read_rx(mcmpy_sx1262_t *dev, uint8_t *buf, size_t cap, size_t *
 
 int mcmpy_sx1262_sleep(mcmpy_sx1262_t *dev, int warm_start);
 int mcmpy_sx1262_standby(mcmpy_sx1262_t *dev);
+/* Start a hardware CAD scan: standby, clear IRQs, SetCadParams with
+ * OpenHop thresholds (2 symbols, SF-table detPeak, detMin 10, exit to
+ * standby), then SetCad. Completion via poll_irq CAD_DONE/DETECTED. */
+int mcmpy_sx1262_start_cad(mcmpy_sx1262_t *dev);
+/* 1 while a reception is in progress per latched preamble/header IRQs. */
+int mcmpy_sx1262_is_receiving(mcmpy_sx1262_t *dev);
 int mcmpy_sx1262_get_rssi_inst(mcmpy_sx1262_t *dev, int16_t *dbm);
 int mcmpy_sx1262_get_status(mcmpy_sx1262_t *dev, uint8_t *status);
 int mcmpy_sx1262_get_error(mcmpy_sx1262_t *dev, uint16_t *error);

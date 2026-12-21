@@ -148,7 +148,7 @@ class Runtime:
         self.direct_tx_delay_factor = 0.2
         self.int_thresh = 0
         self.agc_reset_interval = 0
-        self.cad_enabled = 0
+        self.cad_enabled = 1
         self.discovery_mod_timestamp = 0
         self.flood_scope_key = b"\x00" * 16
         self.send_unscoped = False
@@ -1457,6 +1457,10 @@ class Runtime:
             backend.set_loop_detect(int(getattr(self, "loop_detect", 1)))
         except Exception:
             pass
+        try:
+            backend.set_cad_enabled(bool(getattr(self, "cad_enabled", 0)))
+        except Exception:
+            pass
 
     def persist_settings(self):
         cb = getattr(self, "_save_node_config", None)
@@ -1744,7 +1748,8 @@ class Runtime:
         if key == "agc.reset.interval":
             return "> %d" % int(getattr(rt, "agc_reset_interval", 0))
         if key == "cad":
-            return "> %s; channel busy: 0" % ("on" if getattr(rt, "cad_enabled", 0) else "off")
+            busy = int(_radio.status().get("cad_busy_count", 0) or 0)
+            return "> %s; channel busy: %d" % ("on" if getattr(rt, "cad_enabled", 0) else "off", busy)
         if key.startswith("wifi."):
             return self._fw_get_wifi(key)
         # custom vars: get <name> falls back to custom.<name>
@@ -2056,6 +2061,7 @@ class Runtime:
         if key == "cad":
             rt.cad_enabled = 1 if _fw_parse_bool(value) else 0
             rt.persist_settings()
+            rt._apply_kernel_limits()
             return "OK"
         if key == "prv.key":
             if not allow_secrets:

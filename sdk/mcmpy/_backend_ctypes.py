@@ -175,6 +175,8 @@ class CtypesBackend:
         lib.mcmpy_kernel_set_flood_limits.restype = None
         lib.mcmpy_kernel_set_loop_detect.argtypes = [c.c_void_p, c.c_uint8]
         lib.mcmpy_kernel_set_loop_detect.restype = None
+        lib.mcmpy_kernel_set_cad_enabled.argtypes = [c.c_void_p, c.c_uint8]
+        lib.mcmpy_kernel_set_cad_enabled.restype = None
         lib.mcmpy_kernel_set_event_mask.argtypes = [c.c_void_p, c.c_uint32, c.c_uint8]
         lib.mcmpy_kernel_set_event_mask.restype = None
         lib.mcmpy_kernel_policy_add.argtypes = [c.c_void_p, P(PolicySpec)]
@@ -346,6 +348,9 @@ class CtypesBackend:
 
     def set_loop_detect(self, mode):
         self.lib.mcmpy_kernel_set_loop_detect(self.k, int(mode) & 0xFF)
+
+    def set_cad_enabled(self, enabled):
+        self.lib.mcmpy_kernel_set_cad_enabled(self.k, 1 if enabled else 0)
 
     def set_identity_seed(self, seed, name):
         seed = bytes(seed)

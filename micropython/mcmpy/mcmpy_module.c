@@ -332,6 +332,13 @@ static mp_obj_t mpy_set_loop_detect(mp_obj_t mode_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_loop_detect_obj, mpy_set_loop_detect);
 
+static mp_obj_t mpy_set_cad_enabled(mp_obj_t enabled_obj) {
+    require_kernel();
+    mcmpy_kernel_set_cad_enabled(g_kernel, mp_obj_is_true(enabled_obj) ? 1 : 0);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_cad_enabled_obj, mpy_set_cad_enabled);
+
 static mp_obj_t mpy_set_identity_seed(mp_obj_t seed_obj, mp_obj_t name_obj) {
     require_kernel();
     const uint8_t *seed = NULL;
@@ -1097,12 +1104,12 @@ static MP_DEFINE_CONST_FUN_OBJ_0(mpy_radio_deinit_obj, mpy_radio_deinit);
 
 static mp_obj_t mpy_radio_status(void) {
     if (!g_radio_ready || !g_radio_ops || !g_radio_ctx) {
-        mp_obj_t items[7] = {mp_obj_new_int(0), mp_obj_new_int(0), mp_obj_new_int(0),
+        mp_obj_t items[8] = {mp_obj_new_int(0), mp_obj_new_int(0), mp_obj_new_int(0),
                              mp_obj_new_int_from_uint(0), mp_obj_new_int_from_uint(0), mp_obj_new_int(0),
-                             mp_obj_new_int(0)};
-        return mp_obj_new_tuple(7, items);
+                             mp_obj_new_int(0), mp_obj_new_int_from_uint(0)};
+        return mp_obj_new_tuple(8, items);
     }
-    mp_obj_t items[7] = {
+    mp_obj_t items[8] = {
         mp_obj_new_int(1),
         mp_obj_new_int(g_radio_ops->rx_active(g_radio_ctx)),
         mp_obj_new_int(g_radio_ops->tx_busy(g_radio_ctx)),
@@ -1110,8 +1117,9 @@ static mp_obj_t mpy_radio_status(void) {
         mp_obj_new_int_from_uint(g_radio_loop.tx_dropped),
         mp_obj_new_int(g_radio_ops->last_irq(g_radio_ctx)),
         mp_obj_new_int(mcmpy_radio_loop_noise_floor(&g_radio_loop)),
+        mp_obj_new_int_from_uint(mcmpy_radio_loop_cad_busy_count(&g_radio_loop)),
     };
-    return mp_obj_new_tuple(7, items);
+    return mp_obj_new_tuple(8, items);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_radio_status_obj, mpy_radio_status);
 
@@ -1481,6 +1489,7 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_set_airtime_factor), MP_ROM_PTR(&mpy_set_airtime_factor_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_flood_limits), MP_ROM_PTR(&mpy_set_flood_limits_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_loop_detect), MP_ROM_PTR(&mpy_set_loop_detect_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_cad_enabled), MP_ROM_PTR(&mpy_set_cad_enabled_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_identity_seed), MP_ROM_PTR(&mpy_set_identity_seed_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_identity_private), MP_ROM_PTR(&mpy_set_identity_private_obj) },
     { MP_ROM_QSTR(MP_QSTR_export_private_key), MP_ROM_PTR(&mpy_export_private_key_obj) },

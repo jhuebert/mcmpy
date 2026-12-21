@@ -164,7 +164,7 @@ rpt = mesh.Repeater("rpt_config")       # one Repeater per device
 
 c1 = mesh.Companion("c_config", port=5000, ble=False,
                     admin=True, read_only=False, allow_secrets=True,
-                    idle_timeout_s=0, tls_cert="", tls_key="",
+                    idle_timeout_s=28800, heartbeat_s=15, tls_cert="", tls_key="",
                     role=None, adv_type=None)  # TCP binds 0.0.0.0 only; no host arg
 bot = mesh.Companion("bot_config")      # headless defaults
 cfg = bot.config()                      # fixed-schema config object

@@ -35,6 +35,8 @@ typedef struct {
     int set_rx_count;
     int set_tx_count;
     int duty_count;
+    int cad_count;
+    uint8_t cad_params[7];
     uint32_t millis;
 } fake_t;
 
@@ -74,6 +76,13 @@ static void xfer(void *ctx, const uint8_t *tx, uint8_t *rx, size_t len) {
             case 0x94: /* SetRxDutyCycle */
                 f->rx_active = 1;
                 f->duty_count++;
+                break;
+            case 0x88: /* SetCadParams */
+                if (len >= 8) memcpy(f->cad_params, tx + 1, 7);
+                break;
+            case 0xC5: /* SetCad */
+                f->cad_count++;
+                f->rx_active = 0;
                 break;
             case 0x83: /* SetTx */
                 f->rx_active = 0;
@@ -408,6 +417,104 @@ int main(void) {
     CHECK(mcmpy_kernel_pop_event(k2, &ev) == 1 && ev.type == MCMPY_EVENT_RX);
     f.irq = MCMPY_IRQ_TX_DONE;
     mcmpy_radio_loop_poll(&loop, 33010);
+    f.irq = 0;
+
+    /* CAD/LBT: with cad_enabled on the kernel, TX waits for a clear scan
+     * (OpenHop params for SF8), defers 200 ms on busy with the radio back
+     * in RX between probes, transmits anyway after 4 s busy, and treats
+     * a scan timeout (no CAD_DONE) as clear. */
+    mcmpy_kernel_set_cad_enabled(k, 1);
+    f.tx_len = 0;
+    f.tx_count = 0;
+    f.set_tx_count = 0;
+    f.cad_count = 0;
+    f.irq = 0;
+    CHECK(mcmpy_kernel_send_packet(k, 40000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload2, 3, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 40000);
+    mcmpy_radio_loop_poll(&loop, 40000);
+    CHECK(f.set_tx_count == 0 && loop.cad_in_flight == 1 && f.cad_count == 1);
+    CHECK(f.cad_params[0] == 0x01 && f.cad_params[1] == 22 && f.cad_params[2] == 10 && f.cad_params[3] == 0x00);
+    f.irq = MCMPY_IRQ_CAD_DONE; /* clear */
+    mcmpy_radio_loop_poll(&loop, 40010);
+    CHECK(f.set_tx_count == 1 && loop.tx_in_flight == 1);
+    CHECK(mcmpy_radio_loop_cad_busy_count(&loop) == 0);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 40020);
+    f.irq = 0;
+
+    /* Busy verdict: defer, count, back in RX, retry after 200 ms. */
+    f.set_tx_count = 0;
+    CHECK(mcmpy_kernel_send_packet(k, 41000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload2, 3, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 41000);
+    mcmpy_radio_loop_poll(&loop, 41000);
+    CHECK(f.set_tx_count == 0 && loop.cad_in_flight == 1 && f.cad_count == 2);
+    f.irq = MCMPY_IRQ_CAD_DONE | MCMPY_IRQ_CAD_DETECTED;
+    mcmpy_radio_loop_poll(&loop, 41010);
+    CHECK(mcmpy_radio_loop_cad_busy_count(&loop) == 1);
+    CHECK(loop.cad_in_flight == 0 && f.set_tx_count == 0 && f.rx_active == 1);
+    mcmpy_radio_loop_poll(&loop, 41100); /* inside retry delay: no new scan */
+    CHECK(f.cad_count == 2 && f.set_tx_count == 0);
+    mcmpy_radio_loop_poll(&loop, 41210); /* retry due: scan again */
+    CHECK(f.cad_count == 3 && loop.cad_in_flight == 1 && f.set_tx_count == 0);
+    f.irq = MCMPY_IRQ_CAD_DONE; /* clear on retry */
+    mcmpy_radio_loop_poll(&loop, 41220);
+    CHECK(f.set_tx_count == 1 && loop.tx_in_flight == 1);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 41230);
+    f.irq = 0;
+
+    /* Continuous busy beyond 4 s: transmit anyway without a new scan. */
+    f.set_tx_count = 0;
+    CHECK(mcmpy_kernel_send_packet(k, 44000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload2, 3, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 44000);
+    mcmpy_radio_loop_poll(&loop, 44000);
+    CHECK(f.cad_count == 4 && loop.cad_in_flight == 1);
+    f.irq = MCMPY_IRQ_CAD_DONE | MCMPY_IRQ_CAD_DETECTED;
+    mcmpy_radio_loop_poll(&loop, 44010);
+    f.irq = 0;
+    mcmpy_radio_loop_poll(&loop, 44210); /* retry scan */
+    CHECK(f.cad_count == 5 && loop.cad_in_flight == 1);
+    f.irq = MCMPY_IRQ_CAD_DONE | MCMPY_IRQ_CAD_DETECTED;
+    mcmpy_radio_loop_poll(&loop, 44220);
+    f.irq = 0;
+    CHECK(mcmpy_radio_loop_cad_busy_count(&loop) == 3 && f.set_tx_count == 0);
+    mcmpy_radio_loop_poll(&loop, 48100); /* 4090 ms busy: force TX, no scan */
+    CHECK(f.cad_count == 5 && f.set_tx_count == 1 && loop.tx_in_flight == 1);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 48110);
+    f.irq = 0;
+
+    /* Scan timeout (CAD_DONE never arrives): treated as clear. */
+    f.set_tx_count = 0;
+    CHECK(mcmpy_kernel_send_packet(k, 49000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload2, 3, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 49000);
+    mcmpy_radio_loop_poll(&loop, 49000);
+    CHECK(f.cad_count == 6 && loop.cad_in_flight == 1 && f.set_tx_count == 0);
+    mcmpy_radio_loop_poll(&loop, 49300); /* still waiting */
+    CHECK(loop.cad_in_flight == 1 && f.set_tx_count == 0);
+    mcmpy_radio_loop_poll(&loop, 49600); /* 600 ms: timeout -> TX */
+    CHECK(loop.cad_in_flight == 0 && f.set_tx_count == 1 && loop.tx_in_flight == 1);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 49610);
+    f.irq = 0;
+
+    /* Reception-in-progress guard (CAD off): TX defers while a preamble
+     * is latched, radio untouched in RX, then proceeds on expiry. */
+    mcmpy_kernel_set_cad_enabled(k, 0);
+    f.set_tx_count = 0;
+    f.millis = 1000; /* nonzero so the driver's activity timestamp latches */
+    f.irq = MCMPY_IRQ_PREAMBLE_DETECTED;
+    CHECK(mcmpy_kernel_send_packet(k, 50000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload2, 3, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 50000);
+    mcmpy_radio_loop_poll(&loop, 50000);
+    CHECK(f.set_tx_count == 0 && f.rx_active == 1 && f.cad_count == 6);
+    mcmpy_radio_loop_poll(&loop, 50100);
+    CHECK(f.set_tx_count == 0);
+    f.millis += 10000; /* driver-side preamble bound expires */
+    mcmpy_radio_loop_poll(&loop, 50300);
+    CHECK(f.set_tx_count == 1 && loop.tx_in_flight == 1);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 50310);
     f.irq = 0;
 
     mcmpy_kernel_set_tx_cb(k2, NULL, NULL);

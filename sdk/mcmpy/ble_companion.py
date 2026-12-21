@@ -706,9 +706,21 @@ class BleCompanionService:
         self._stopped = False
         while not self._stopped:
             if self.runtime.has_companion() or not self.transport.is_connected():
-                # Advertise while the single companion slot is free, and only
-                # claim that slot once a BLE client actually connects.
-                if not self.runtime.has_companion() and not self.transport.is_advertising():
+                # Always advertise while no BLE client is connected (even
+                # when another transport holds the slot, so a connecting
+                # central can evict it); claim the slot only once a BLE
+                # client actually connects.
+                if self.runtime.has_companion() and self.transport.is_connected():
+                    # Newest client wins across transports (OpenHop-style
+                    # eviction): a connected BLE central evicts the active
+                    # session held by another transport.
+                    active = self.runtime.active_companion()
+                    if active is not None:
+                        try:
+                            active.transport.close()
+                        except Exception:
+                            pass
+                if not self.transport.is_connected() and not self.transport.is_advertising():
                     self.transport.reset()
                 await _sleep_ms(20)
                 continue

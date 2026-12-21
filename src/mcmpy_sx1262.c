@@ -8,6 +8,8 @@
 #define SX1262_CMD_SET_TX 0x83
 #define SX1262_CMD_SET_RX 0x82
 #define SX1262_CMD_SET_RX_DUTY_CYCLE 0x94
+#define SX1262_CMD_SET_CAD_PARAMS 0x88
+#define SX1262_CMD_SET_CAD 0xC5
 #define SX1262_CMD_SET_PACKET_TYPE 0x8A
 #define SX1262_CMD_SET_RF_FREQUENCY 0x86
 #define SX1262_CMD_SET_PA_CONFIG 0x95
@@ -35,7 +37,12 @@
 #define REG_SYNC_WORD_L 0x0741
 #define REG_RX_GAIN 0x08AC
 
-#define IRQ_MASK_ALL (MCMPY_IRQ_TX_DONE | MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR | MCMPY_IRQ_HEADER_ERR)
+/* IRQMask latches: terminal bits plus preamble/header-valid (read by
+ * is_receiving()) and CAD done/detected (read by the radio loop). DIO1
+ * stays terminal-only; this driver polls the IRQ register. */
+#define IRQ_MASK_ALL                                                                                                   \
+    (MCMPY_IRQ_TX_DONE | MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR | MCMPY_IRQ_HEADER_ERR |            \
+     MCMPY_IRQ_PREAMBLE_DETECTED | MCMPY_IRQ_HEADER_VALID | MCMPY_IRQ_CAD_DONE | MCMPY_IRQ_CAD_DETECTED)
 #define IRQ_MASK_DIO1 (MCMPY_IRQ_TX_DONE | MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR)
 
 #define SX1262_BUSY_TIMEOUT_MS 5000
@@ -427,6 +434,9 @@ int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
     if (rc != MCMPY_RADIO_OK) return rc;
     dev->rx_active = 1;
     dev->tx_busy = 0;
+    dev->cad_active = 0;
+    dev->rx_activity_at = 0;
+    dev->rx_header_seen = 0;
     dev->rx_duty_rx_ms = 0;
     dev->rx_duty_sleep_ms = 0;
     set_antenna(dev, 0);
@@ -452,6 +462,9 @@ static int start_rx_duty_cycle_raw(mcmpy_sx1262_t *dev, uint32_t rx_ms, uint32_t
     if (rc != MCMPY_RADIO_OK) return rc;
     dev->rx_active = 1;
     dev->tx_busy = 0;
+    dev->cad_active = 0;
+    dev->rx_activity_at = 0;
+    dev->rx_header_seen = 0;
     dev->rx_duty_rx_ms = rx_ms;
     dev->rx_duty_sleep_ms = sleep_ms;
     set_antenna(dev, 0);
@@ -508,7 +521,126 @@ int mcmpy_sx1262_start_tx(mcmpy_sx1262_t *dev, const uint8_t *data, size_t len) 
     if (rc != MCMPY_RADIO_OK) return rc;
     dev->tx_busy = 1;
     dev->rx_active = 0;
+    dev->cad_active = 0;
+    dev->rx_activity_at = 0;
+    dev->rx_header_seen = 0;
     return MCMPY_RADIO_OK;
+}
+
+/* OpenHop SX1262 CAD thresholds: 2 detection symbols, detMin 10,
+ * detPeak by SF (SF7/8: 22, SF9: 24, SF10: 25, SF11: 26, SF12: 30). */
+static uint8_t cad_det_peak(uint8_t sf) {
+    switch (sf) {
+        case 9: return 24;
+        case 10: return 25;
+        case 11: return 26;
+        case 12: return 30;
+        default: return 22;
+    }
+}
+
+int mcmpy_sx1262_start_cad(mcmpy_sx1262_t *dev) {
+    if (!dev || !dev->initialized) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    int rc = set_standby_mode(dev, 1);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    set_antenna(dev, 0);
+    /* Re-assert IRQ masks (now including CAD bits) and clear flags. */
+    rc = set_irq_config(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    uint8_t args[7] = {
+        0x01, /* CAD_ON_2_SYMB */
+        cad_det_peak(dev->cfg.sf),
+        10, /* detMin (Semtech AN1200.48 recommendation) */
+        0x00, /* exit mode: goto standby RC */
+        0, 0, 0, /* no CAD timeout */
+    };
+    rc = cmd_write(dev, SX1262_CMD_SET_CAD_PARAMS, args, sizeof(args));
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = cmd_write(dev, SX1262_CMD_SET_CAD, NULL, 0);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    dev->cad_active = 1;
+    dev->rx_active = 0;
+    dev->tx_busy = 0;
+    dev->rx_activity_at = 0;
+    dev->rx_header_seen = 0;
+    return MCMPY_RADIO_OK;
+}
+
+static int read_irq_status(mcmpy_sx1262_t *dev, uint16_t *irq_out) {
+    uint8_t hdr[1] = {SX1262_CMD_GET_IRQ_STATUS};
+    uint8_t res[3] = {0, 0, 0};
+    int rc = spi_cmd(dev, hdr, 1, res, 3);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    *irq_out = (uint16_t)((res[1] << 8) | res[2]);
+    return MCMPY_RADIO_OK;
+}
+
+static void clear_irq_bits(mcmpy_sx1262_t *dev, uint16_t mask) {
+    uint8_t clear[2] = {(uint8_t)(mask >> 8), (uint8_t)(mask & 0xFF)};
+    cmd_write(dev, SX1262_CMD_CLR_IRQ_STATUS, clear, 2);
+}
+
+int mcmpy_sx1262_is_receiving(mcmpy_sx1262_t *dev) {
+    if (!dev || !dev->initialized || dev->tx_busy || dev->cad_active) {
+        return 0;
+    }
+    uint16_t irq = 0;
+    if (read_irq_status(dev, &irq) != MCMPY_RADIO_OK) {
+        return 0;
+    }
+    /* Mirrors upstream CustomSX1262::isReceiving: latched preamble or
+     * header-valid flags mean a frame is arriving; stale flags expire
+     * on their stage bounds. */
+    uint32_t now = dev->hal.millis ? dev->hal.millis(dev->hal.ctx) : 0;
+    int header = (irq & MCMPY_IRQ_HEADER_VALID) != 0;
+    int preamble = (irq & MCMPY_IRQ_PREAMBLE_DETECTED) != 0;
+    if ((irq & MCMPY_IRQ_HEADER_ERR) != 0) {
+        clear_irq_bits(dev, (uint16_t)(MCMPY_IRQ_PREAMBLE_DETECTED | MCMPY_IRQ_HEADER_VALID |
+                                       MCMPY_IRQ_HEADER_ERR | MCMPY_IRQ_SYNC_DETECTED));
+        dev->rx_activity_at = 0;
+        dev->rx_header_seen = 0;
+        return 0;
+    }
+    if (!header && dev->rx_header_seen) {
+        dev->rx_activity_at = 0;
+        dev->rx_header_seen = 0;
+        return 0;
+    }
+    uint32_t pre_bound = 0, payload_bound = 0;
+    if (header || preamble) {
+        mcmpy_radio_rx_activity_bounds(dev->cfg.bw_hz, dev->cfg.sf, dev->cfg.cr, dev->cfg.preamble_len,
+                                       &pre_bound, &payload_bound);
+    }
+    if (header) {
+        if (!dev->rx_header_seen) {
+            dev->rx_header_seen = 1;
+            dev->rx_activity_at = now;
+        }
+        if ((uint32_t)(now - dev->rx_activity_at) > payload_bound) {
+            clear_irq_bits(dev, (uint16_t)(MCMPY_IRQ_PREAMBLE_DETECTED | MCMPY_IRQ_HEADER_VALID |
+                                           MCMPY_IRQ_SYNC_DETECTED));
+            dev->rx_activity_at = 0;
+            dev->rx_header_seen = 0;
+            return 0;
+        }
+        return 1;
+    }
+    if (preamble) {
+        if (dev->rx_activity_at == 0) {
+            dev->rx_activity_at = now;
+        }
+        if ((uint32_t)(now - dev->rx_activity_at) > pre_bound) {
+            clear_irq_bits(dev, (uint16_t)MCMPY_IRQ_PREAMBLE_DETECTED);
+            dev->rx_activity_at = 0;
+            return 0;
+        }
+        return 1;
+    }
+    dev->rx_activity_at = 0;
+    dev->rx_header_seen = 0;
+    return 0;
 }
 
 uint16_t mcmpy_sx1262_poll_irq(mcmpy_sx1262_t *dev) {
@@ -524,14 +656,29 @@ uint16_t mcmpy_sx1262_poll_irq(mcmpy_sx1262_t *dev) {
     if (irq == 0) {
         return 0;
     }
-    uint8_t clear[2] = {(uint8_t)(irq >> 8), (uint8_t)(irq & 0xFF)};
-    cmd_write(dev, SX1262_CMD_CLR_IRQ_STATUS, clear, 2);
+    /* Preamble/header-valid bits stay latched for is_receiving(); all
+     * other bits clear on read. Terminal RX bits clear everything. */
+    uint16_t terminal = (uint16_t)(MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR |
+                                   MCMPY_IRQ_HEADER_ERR);
+    uint16_t clear_mask = irq & (uint16_t)~(MCMPY_IRQ_PREAMBLE_DETECTED | MCMPY_IRQ_HEADER_VALID);
+    if (irq & terminal) {
+        clear_mask = irq;
+    }
+    if (clear_mask) {
+        uint8_t clear[2] = {(uint8_t)(clear_mask >> 8), (uint8_t)(clear_mask & 0xFF)};
+        cmd_write(dev, SX1262_CMD_CLR_IRQ_STATUS, clear, 2);
+    }
     dev->last_irq = irq;
+    if (irq & MCMPY_IRQ_CAD_DONE) {
+        dev->cad_active = 0;
+    }
     if (irq & MCMPY_IRQ_TX_DONE) {
         dev->tx_busy = 0;
     }
-    if (irq & (MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR | MCMPY_IRQ_HEADER_ERR)) {
+    if (irq & terminal) {
         dev->rx_active = 0;
+        dev->rx_activity_at = 0;
+        dev->rx_header_seen = 0;
     }
     return irq;
 }
@@ -713,6 +860,12 @@ static int sx_op_clear_error(void *ctx) {
 static int sx_op_get_rssi_inst(void *ctx, int16_t *dbm) {
     return mcmpy_sx1262_get_rssi_inst((mcmpy_sx1262_t *)ctx, dbm);
 }
+static int sx_op_start_cad(void *ctx) {
+    return mcmpy_sx1262_start_cad((mcmpy_sx1262_t *)ctx);
+}
+static int sx_op_is_receiving(void *ctx) {
+    return mcmpy_sx1262_is_receiving((mcmpy_sx1262_t *)ctx);
+}
 
 const mcmpy_radio_ops_t mcmpy_sx1262_radio_ops = {
     .set_frequency = sx_op_set_frequency,
@@ -733,4 +886,6 @@ const mcmpy_radio_ops_t mcmpy_sx1262_radio_ops = {
     .get_error = sx_op_get_error,
     .clear_error = sx_op_clear_error,
     .get_rssi_inst = sx_op_get_rssi_inst,
+    .start_cad = sx_op_start_cad,
+    .is_receiving = sx_op_is_receiving,
 };

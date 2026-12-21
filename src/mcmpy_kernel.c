@@ -87,6 +87,7 @@ struct mcmpy_kernel {
     uint8_t flood_max_unscoped;
     uint8_t flood_max_advert;
     uint8_t loop_detect;
+    uint8_t cad_enabled;
 
     mcmpy_stats_t stats;
 
@@ -387,6 +388,17 @@ void mcmpy_kernel_set_loop_detect(mcmpy_kernel_t *k, uint8_t mode) {
         return;
     }
     k->loop_detect = mode > 3 ? 3 : mode;
+}
+
+void mcmpy_kernel_set_cad_enabled(mcmpy_kernel_t *k, uint8_t enabled) {
+    if (!kernel_valid(k)) {
+        return;
+    }
+    k->cad_enabled = enabled ? 1 : 0;
+}
+
+uint8_t mcmpy_kernel_cad_enabled(const mcmpy_kernel_t *k) {
+    return kernel_valid(k) ? k->cad_enabled : 0;
 }
 
 /* Duty-cycle budget refill, mirroring upstream Dispatcher: window of

@@ -295,7 +295,7 @@ static void test_init_sequence(void) {
     CHECK(cmd_matches(&f, 0x97, tcxo, 4));
     uint8_t pkttype[1] = {1};
     CHECK(cmd_matches(&f, 0x8A, pkttype, 1));
-    uint8_t irq[8] = {0x02, 0x63, 0x02, 0x43, 0, 0, 0, 0};
+    uint8_t irq[8] = {0x03, 0xF7, 0x02, 0x43, 0, 0, 0, 0}; /* mask incl. preamble/header/CAD */
     CHECK(cmd_matches(&f, 0x08, irq, 8));
     uint8_t clr[2] = {0xFF, 0xFF};
     CHECK(cmd_matches(&f, 0x02, clr, 2));
@@ -547,11 +547,75 @@ static void test_rx_duty_cycle(void) {
     CHECK(mcmpy_sx1262_set_rx_duty_cycle(NULL, 1, 1) == MCMPY_RADIO_ERR_ARG);
 }
 
+static void test_cad_and_receiving(void) {
+    fake_t f;
+    mcmpy_sx1262_t dev;
+    mcmpy_radio_hal_t hal;
+    mcmpy_sx1262_config_t cfg;
+    setup(&f, &dev, &hal, &cfg, 1);
+    CHECK(mcmpy_sx1262_init(&dev, &hal, &cfg) == MCMPY_RADIO_OK);
+
+    /* CAD: standby, OpenHop params for SF8 (2 sym, peak 22, min 10,
+     * exit standby, no timeout), then SetCad. */
+    f.log_count = 0;
+    f.irq = 0;
+    CHECK(mcmpy_sx1262_start_cad(&dev) == MCMPY_RADIO_OK);
+    CHECK(dev.cad_active == 1 && dev.rx_active == 0 && f.antenna_last == 0);
+    CHECK(find_cmd(&f, 0x80, 0) >= 0);
+    uint8_t cad_params[7] = {0x01, 22, 10, 0x00, 0, 0, 0};
+    CHECK(cmd_matches(&f, 0x88, cad_params, 7));
+    CHECK(find_cmd(&f, 0xC5, 0) >= 0);
+
+    /* SF12 peak is 30 in the OpenHop table. */
+    CHECK(mcmpy_sx1262_set_modem(&dev, 62500, 12, 5) == MCMPY_RADIO_OK);
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_start_cad(&dev) == MCMPY_RADIO_OK);
+    uint8_t cad12[2] = {0x01, 30};
+    int ci = find_cmd(&f, 0x88, 0);
+    CHECK(ci >= 0 && f.log[ci].arglen == 7 && memcmp(f.log[ci].args, cad12, 2) == 0);
+    CHECK(mcmpy_sx1262_set_modem(&dev, 62500, 8, 5) == MCMPY_RADIO_OK);
+
+    /* CAD completion IRQ clears cad_active and the CAD bits. */
+    f.irq = MCMPY_IRQ_CAD_DONE | MCMPY_IRQ_CAD_DETECTED;
+    CHECK(mcmpy_sx1262_poll_irq(&dev) == (MCMPY_IRQ_CAD_DONE | MCMPY_IRQ_CAD_DETECTED));
+    CHECK(dev.cad_active == 0);
+    CHECK(f.irq == 0);
+
+    /* Reception in progress: latched preamble, then stale-flag expiry. */
+    CHECK(mcmpy_sx1262_start_rx(&dev, 0) == MCMPY_RADIO_OK);
+    f.millis = 1000;
+    f.irq = MCMPY_IRQ_PREAMBLE_DETECTED;
+    CHECK(mcmpy_sx1262_is_receiving(&dev) == 1);
+    f.millis += 10000; /* beyond the preamble-stage bound */
+    CHECK(mcmpy_sx1262_is_receiving(&dev) == 0);
+    CHECK((f.irq & MCMPY_IRQ_PREAMBLE_DETECTED) == 0);
+
+    /* Header-valid stage: busy until the payload bound expires. */
+    f.irq = MCMPY_IRQ_HEADER_VALID;
+    CHECK(mcmpy_sx1262_is_receiving(&dev) == 1);
+    f.millis += 10000; /* beyond the payload-stage bound */
+    CHECK(mcmpy_sx1262_is_receiving(&dev) == 0);
+
+    /* Header error clears the activity stage immediately. */
+    f.irq = MCMPY_IRQ_PREAMBLE_DETECTED | MCMPY_IRQ_HEADER_ERR;
+    CHECK(mcmpy_sx1262_is_receiving(&dev) == 0);
+    CHECK(f.irq == 0);
+
+    /* poll_irq keeps preamble/header latched, terminal bits clear all. */
+    f.irq = MCMPY_IRQ_PREAMBLE_DETECTED;
+    CHECK(mcmpy_sx1262_poll_irq(&dev) == MCMPY_IRQ_PREAMBLE_DETECTED);
+    CHECK(f.irq == MCMPY_IRQ_PREAMBLE_DETECTED);
+    f.irq = MCMPY_IRQ_RX_DONE | MCMPY_IRQ_PREAMBLE_DETECTED;
+    CHECK(mcmpy_sx1262_poll_irq(&dev) == (MCMPY_IRQ_RX_DONE | MCMPY_IRQ_PREAMBLE_DETECTED));
+    CHECK(f.irq == 0 && dev.rx_active == 0);
+}
+
 int main(void) {
     test_init_sequence();
     test_tx_rx();
     test_config_and_errors();
     test_rx_duty_cycle();
+    test_cad_and_receiving();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

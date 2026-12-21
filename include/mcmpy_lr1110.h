@@ -59,8 +59,13 @@ typedef struct {
     uint8_t rx_active;
     uint8_t initialized;
     uint8_t sleeping;
+    uint8_t cad_active;
     uint32_t rx_duty_rx_ms;
     uint32_t rx_duty_sleep_ms;
+    /* Reception-in-progress tracking for is_receiving() (upstream
+     * CustomLR1110::isReceiving state). */
+    uint32_t rx_activity_at;
+    uint8_t rx_header_seen;
 } mcmpy_lr1110_t;
 
 void mcmpy_lr1110_default_config(mcmpy_lr1110_config_t *cfg);
@@ -81,6 +86,12 @@ int mcmpy_lr1110_read_rx(mcmpy_lr1110_t *dev, uint8_t *buf, size_t cap, size_t *
                          int16_t *snr_q4, int16_t *rssi);
 int mcmpy_lr1110_sleep(mcmpy_lr1110_t *dev, int warm_start);
 int mcmpy_lr1110_standby(mcmpy_lr1110_t *dev);
+/* Start a hardware CAD scan: standby, clear IRQs, SetCadParams with
+ * RadioLib LR11xx defaults (2 symbols, SF-table detPeak, detMin 10,
+ * exit to standby RC), then SetCad. Completion via CAD_DONE IRQ. */
+int mcmpy_lr1110_start_cad(mcmpy_lr1110_t *dev);
+/* 1 while a reception is in progress per latched preamble/header IRQs. */
+int mcmpy_lr1110_is_receiving(mcmpy_lr1110_t *dev);
 int mcmpy_lr1110_get_rssi_inst(mcmpy_lr1110_t *dev, int16_t *dbm);
 int mcmpy_lr1110_get_status(mcmpy_lr1110_t *dev, uint8_t *status);
 int mcmpy_lr1110_get_error(mcmpy_lr1110_t *dev, uint16_t *error);

@@ -51,7 +51,7 @@ from ._config import (
 )
 from ._constants import RX_FLAG_DUPLICATE, VERSION
 from ._model import Packet, build_packet, parse_packet
-from .util import _sleep_ms, _spawn
+from .util import _elapsed, _mono_ms, _sleep_ms, _spawn
 from . import radio as _radio
 
 FRAME_INBOUND_PREFIX = 0x3C
@@ -369,20 +369,36 @@ class MemoryByteTransport:
         await self._q_out.put(bytes(data))
 
     def close(self):
-        try:
-            self._q_out.put_nowait(None)
-        except Exception:
-            pass
+        # Wake the peer reader (EOF) and any local reader blocked in
+        # read_exact, so server-side eviction ends the local session too.
+        for q in (self._q_out, self._q_in):
+            try:
+                q.put_nowait(None)
+            except Exception:
+                pass
 
 
 class MeshCoreCompanionSession:
-    def __init__(self, runtime, transport, admin=False, max_queue=64, acl=None, idle_timeout=None, role=None):
+    def __init__(
+        self,
+        runtime,
+        transport,
+        admin=False,
+        max_queue=64,
+        acl=None,
+        idle_timeout=None,
+        role=None,
+        heartbeat_interval_s=None,
+    ):
         self.runtime = runtime
         self.transport = transport
         self.acl = acl if acl is not None else SessionACL(admin=admin)
         self.admin = self.acl.admin
         self.role = role or ("admin" if self.admin else "client")
         self.idle_timeout = idle_timeout
+        # OpenHop TCP heartbeat: CURR_TIME frame after this many idle
+        # seconds (None/0 disables). BLE sessions leave it off.
+        self.heartbeat_interval_s = heartbeat_interval_s or 0
         self.timed_out = False
         self.max_queue = max_queue
         self._outbox = []
@@ -411,14 +427,25 @@ class MeshCoreCompanionSession:
         return True
 
     async def _writer_loop(self):
+        last_write_ms = _mono_ms()
         while not self._closing:
+            payload = None
             if self._outbox:
                 payload = self._outbox.pop(0)
+            elif self.heartbeat_interval_s:
+                # OpenHop heartbeat: CURR_TIME frame when the outbound
+                # queue has been idle for the heartbeat interval.
+                if _elapsed(last_write_ms, _mono_ms()) >= int(self.heartbeat_interval_s * 1000):
+                    payload = bytes((RESP_CODE_CURR_TIME,)) + struct.pack(
+                        "<I", self._device_time()
+                    )
+            if payload is not None:
                 if len(payload) > MAX_PAYLOAD_SIZE:
                     payload = payload[:MAX_PAYLOAD_SIZE]
                 frame = struct.pack("<BH", FRAME_OUTBOUND_PREFIX, len(payload)) + payload
                 try:
                     await self.transport.write(frame)
+                    last_write_ms = _mono_ms()
                 except Exception:
                     self._closing = True
                     # Close the transport so a reader blocked waiting for
@@ -1927,11 +1954,11 @@ class CompanionTcpServer:
     """Wrapper around an asyncio server with session accounting.
 
     At most one companion session runs per runtime (see
-    ``Runtime.acquire_companion``). A new connection on this listener
-    evicts the previous client of this listener (OpenHop-style), so a
-    reconnecting client can reclaim the slot from a stale session;
-    connections arriving while another listener or transport holds the
-    slot are closed and counted in ``rejected``.
+    ``Runtime.acquire_companion``). A new connection evicts the active
+    session whatever transport holds the slot (OpenHop-style newest
+    client wins), so a reconnecting client can reclaim the slot from a
+    stale session; a connection that still cannot claim the slot is
+    closed and counted in ``rejected``.
     """
 
     def __init__(self, server):
@@ -2005,28 +2032,32 @@ async def start_meshcore_tcp_server(
     acl=None,
     ssl=None,
     role=None,
+    heartbeat_interval_s=15,
 ):
     """Start a MeshCore companion frame-protocol TCP endpoint.
 
     Only one companion connection exists at a time per runtime, across all
-    listeners and the BLE service. A new connection on this listener
-    evicts the previous client of this listener (OpenHop-style), so a
-    reconnecting client can reclaim the slot from a stale session;
-    connections arriving while another listener or transport holds the
-    slot are closed immediately and counted in ``server.rejected``.
+    listeners and the BLE service. A new connection evicts the active
+    session whatever transport holds the slot (OpenHop-style newest
+    client wins), so a reconnecting client can reclaim the slot from a
+    stale session; a connection that still cannot claim the slot is
+    closed immediately and counted in ``server.rejected``.
     Multiple listeners on different ports may still be started (e.g. one
     per ACL), but they take turns owning the connection. ``acl`` sets the
     default SessionACL (derived from ``admin`` if omitted); ``ssl`` is an
-    optional TLS server context passed to ``asyncio.start_server``.
+    optional TLS server context passed to ``asyncio.start_server``;
+    ``heartbeat_interval_s`` (default 15, OpenHop) sends an unsolicited
+    CURR_TIME frame after that many idle seconds (0/None disables).
     """
     wrapper = None
 
     async def _client(reader, writer):
         if runtime.has_companion():
             active = runtime.active_companion()
-            if active is not None and wrapper is not None and active in wrapper.sessions:
-                # Evict our own previous client, like OpenHop's
-                # CompanionFrameServer, then wait for the slot to free.
+            if active is not None:
+                # Evict the active session whatever transport holds the
+                # slot (newest client wins, OpenHop-style), then wait
+                # for the slot to free.
                 try:
                     active.transport.close()
                 except Exception:
@@ -2051,6 +2082,7 @@ async def start_meshcore_tcp_server(
             acl=acl,
             idle_timeout=idle_timeout,
             role=role,
+            heartbeat_interval_s=heartbeat_interval_s,
         )
         wrapper.sessions.append(session)
         if on_session is not None:

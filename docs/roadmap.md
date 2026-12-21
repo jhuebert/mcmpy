@@ -62,6 +62,14 @@ Done:
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
   primitives, and runnable `examples/room_server.py`, `examples/bbs.py` and
   `examples/python_cli.py` (admin-only MicroPython eval/exec over CLI).
+- Hardware CAD/LBT before TX (default on, OpenHop style): per-node
+  `cad_enabled` in kernel and radio loop with SX1262 and LR1110 driver
+  scans, passive reception guard, 200 ms busy retry and 4 s force-TX
+  (upstream Dispatcher), plus companion cross-transport eviction,
+  15 s CURR_TIME TCP heartbeat and 8 h idle timeout defaults. SX1262
+  clear-scan TX validated on XIAO S3 WIO hardware; busy-channel
+  deferral validated against simulated SPI (no second transmitter on
+  the bench); LR1110 CAD simulated-SPI only, T1000-E pending.
 
 Remaining validation and follow-ups:
 

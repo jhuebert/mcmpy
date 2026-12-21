@@ -343,6 +343,15 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set radio 869.525,62.5,8,5")[0][1:], b"OK")
         self.assertIn(b"869.525", self.cmd(CMD_RUN_CLI_COMMAND, b"get radio")[0][1:])
 
+        # CAD/LBT defaults on (OpenHop); set/get roundtrip with busy count.
+        self.assertEqual(self.rt.cad_enabled, 1)
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get cad")[0][1:], b"> on; channel busy: 0")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set cad off")[0][1:], b"OK")
+        self.assertEqual(self.rt.cad_enabled, 0)
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get cad")[0][1:], b"> off; channel busy: 0")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set cad on")[0][1:], b"OK")
+        self.assertEqual(self.rt.cad_enabled, 1)
+
         self.assertEqual(self.cmd(CMD_SET_CUSTOM_VAR, b"foo:bar")[0], b"\x00")
         f = self.cmd(CMD_GET_CUSTOM_VARS)[0]
         self.assertEqual(f[0], RESP_CODE_CUSTOM_VARS)

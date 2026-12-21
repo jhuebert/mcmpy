@@ -962,7 +962,10 @@ class Companion(BaseNode):
     Defaults to ``port=None, ble=False`` (headless companion/bot/sensor).
     ``port=5000`` enables TCP on that port; ``ble=True`` enables BLE (at most
     one BLE companion per device). TCP/BLE servers start and stop automatically
-    with the node.
+    with the node. Sessions idle for ``idle_timeout_s`` (default 8 h,
+    OpenHop) are dropped to free the single companion slot, and TCP
+    sessions send a CURR_TIME heartbeat after ``heartbeat_s`` idle
+    seconds (default 15, OpenHop; 0 disables either).
     """
 
     _config_type = CompanionConfig
@@ -977,7 +980,8 @@ class Companion(BaseNode):
         admin=True,
         read_only=False,
         allow_secrets=True,
-        idle_timeout_s=0,
+        idle_timeout_s=28800,
+        heartbeat_s=15,
         tls_cert="",
         tls_key="",
         role=None,
@@ -993,6 +997,7 @@ class Companion(BaseNode):
         self.read_only = bool(read_only)
         self.allow_secrets = bool(allow_secrets)
         self.idle_timeout_s = idle_timeout_s
+        self.heartbeat_s = heartbeat_s
         self.tls_cert = tls_cert
         self.tls_key = tls_key
         self.role = role or ("admin" if admin else "client")
@@ -1036,6 +1041,7 @@ class Companion(BaseNode):
                 acl=acl,
                 ssl=ssl_ctx,
                 role=self.role,
+                heartbeat_interval_s=self.heartbeat_s or None,
             )
         if self.ble:
             from ._config import BLE_SECRETS_FILENAME, config_file_path

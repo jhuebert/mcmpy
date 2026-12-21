@@ -113,6 +113,9 @@ static void radio_loop_tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32
     memcpy(loop->tx_frames[idx], frame, len);
     loop->tx_lens[idx] = (uint16_t)len;
     loop->tx_prios[idx] = priority;
+    loop->tx_cad[idx] = (tctx->index < loop->kernel_count && loop->kernels[tctx->index])
+                             ? mcmpy_kernel_cad_enabled(loop->kernels[tctx->index])
+                             : 0;
     radio_loop_tx_targets(loop, tctx->index, frame, len, &loop->tx_targets[idx],
                           &loop->tx_suppress[idx]);
 }
@@ -216,6 +219,23 @@ int16_t mcmpy_radio_loop_noise_floor(const mcmpy_radio_loop_t *loop) {
     return loop ? loop->noise_floor_dbm : 0;
 }
 
+uint32_t mcmpy_radio_loop_cad_busy_count(const mcmpy_radio_loop_t *loop) {
+    return loop ? loop->cad_busy_count : 0;
+}
+
+/* CAD/LBT timing mirrors upstream Dispatcher: defer 200 ms after a busy
+ * verdict, transmit anyway once the channel has been busy over 4 s. A
+ * scan that never completes within 500 ms is treated as clear (OpenHop
+ * host behavior); start_tx re-standbys the radio either way. */
+#define CAD_FAIL_RETRY_DELAY_MS 200u
+#define CAD_FAIL_MAX_DURATION_MS 4000u
+#define CAD_TIMEOUT_MS 500u
+
+static int cad_busy_expired(const mcmpy_radio_loop_t *loop, uint32_t now_ms) {
+    return loop->cad_busy_since_ms != 0 &&
+           (int32_t)(now_ms - loop->cad_busy_since_ms) > (int32_t)CAD_FAIL_MAX_DURATION_MS;
+}
+
 void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
     if (!radio_ready(loop)) {
         return;
@@ -247,6 +267,32 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
         }
     }
 
+    /* CAD scan completion: a busy verdict goes back to RX at once (the
+     * modem must not sit deaf in standby between LBT probes) and defers
+     * TX by the retry delay; a clear verdict falls through to TX below.
+     * A scan with no completion inside the timeout counts as clear. */
+    int cad_cleared = 0;
+    if (loop->cad_in_flight) {
+        if (irq & MCMPY_IRQ_CAD_DONE) {
+            loop->cad_in_flight = 0;
+            if (irq & MCMPY_IRQ_CAD_DETECTED) {
+                loop->cad_busy_count++;
+                if (loop->cad_busy_since_ms == 0) {
+                    loop->cad_busy_since_ms = now_ms;
+                }
+                if (!cad_busy_expired(loop, now_ms)) {
+                    loop->cad_next_ms = now_ms + CAD_FAIL_RETRY_DELAY_MS;
+                    ops->resume_rx(radio);
+                }
+            } else {
+                cad_cleared = 1;
+            }
+        } else if ((int32_t)(now_ms - loop->cad_started_ms) >= (int32_t)CAD_TIMEOUT_MS) {
+            loop->cad_in_flight = 0;
+            cad_cleared = 1;
+        }
+    }
+
     radio_loop_sample_noise_floor(loop, now_ms, irq);
 
     while (!loop->tx_in_flight && loop->tx_count > 0) {
@@ -260,6 +306,36 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
         uint16_t len = loop->tx_lens[idx];
         uint8_t targets = loop->tx_targets[idx];
         uint8_t suppress = loop->tx_suppress[idx];
+        if (!suppress && !cad_cleared) {
+            int expired = cad_busy_expired(loop, now_ms);
+            if (loop->cad_in_flight) {
+                break; /* scan outstanding; verdict handled at top next poll */
+            }
+            if (!expired && (int32_t)(now_ms - loop->cad_next_ms) < 0) {
+                break; /* retry delay running; radio stays in RX */
+            }
+            /* Passive guard first (OpenHop modem, upstream isReceiving):
+             * a reception in progress is busy without touching the radio,
+             * since standby for CAD/TX would abort the frame. */
+            if (!expired && ops->is_receiving && ops->is_receiving(radio)) {
+                if (loop->cad_busy_since_ms == 0) {
+                    loop->cad_busy_since_ms = now_ms;
+                }
+                if (!cad_busy_expired(loop, now_ms)) {
+                    loop->cad_next_ms = now_ms + CAD_FAIL_RETRY_DELAY_MS;
+                    break;
+                }
+                expired = 1;
+            }
+            if (!expired && loop->tx_cad[idx] && ops->start_cad) {
+                if (ops->start_cad(radio) == MCMPY_RADIO_OK) {
+                    loop->cad_in_flight = 1;
+                    loop->cad_started_ms = now_ms;
+                    break; /* verdict arrives via IRQ in a later poll */
+                }
+                /* CAD failure: transmit anyway (OpenHop host behavior). */
+            }
+        }
         uint8_t frame_copy[MCMPY_MAX_FRAME];
         memcpy(frame_copy, loop->tx_frames[idx], len);
         for (uint8_t i = idx; i + 1 < loop->tx_count; i++) {
@@ -268,6 +344,7 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
             loop->tx_prios[i] = loop->tx_prios[i + 1];
             loop->tx_targets[i] = loop->tx_targets[i + 1];
             loop->tx_suppress[i] = loop->tx_suppress[i + 1];
+            loop->tx_cad[i] = loop->tx_cad[i + 1];
         }
         loop->tx_count--;
         /* Local loopback: co-located kernels cannot hear this radio's own
@@ -283,6 +360,8 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
              * next queued frame in this same poll. */
             continue;
         }
+        loop->cad_busy_since_ms = 0;
+        loop->cad_next_ms = 0;
         int rc = ops->start_tx(radio, frame_copy, len);
         if (rc == MCMPY_RADIO_OK) {
             loop->tx_in_flight = 1;
@@ -291,7 +370,11 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
         }
         break;
     }
-    if (!loop->tx_in_flight && !ops->rx_active(radio)) {
+    if (loop->tx_count == 0) {
+        loop->cad_busy_since_ms = 0;
+        loop->cad_next_ms = 0;
+    }
+    if (!loop->tx_in_flight && !loop->cad_in_flight && !ops->rx_active(radio)) {
         ops->resume_rx(radio);
     }
 }

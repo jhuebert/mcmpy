@@ -44,8 +44,21 @@ struct mcmpy_radio_loop_s {
      * hop, or zero-hop direct datagram destination) skip LoRa TX entirely. */
     uint8_t tx_targets[MCMPY_RADIO_LOOP_TX_QUEUE];
     uint8_t tx_suppress[MCMPY_RADIO_LOOP_TX_QUEUE];
+    /* Per-frame CAD requirement, latched at queue time from the source
+     * kernel's cad_enabled preference (upstream getCADEnabled). */
+    uint8_t tx_cad[MCMPY_RADIO_LOOP_TX_QUEUE];
     uint8_t tx_count;
     uint8_t tx_in_flight;
+    /* Non-blocking CAD/LBT state (upstream Dispatcher checkSend):
+     * a busy verdict defers TX for CAD_FAIL_RETRY_DELAY_MS, and after
+     * CAD_FAIL_MAX_DURATION_MS of continuous busy the frame transmits
+     * anyway. cad_in_flight marks an outstanding hardware CAD scan;
+     * the radio stays untouched (in RX) between retry probes. */
+    uint8_t cad_in_flight;
+    uint32_t cad_started_ms;
+    uint32_t cad_busy_since_ms; /* 0 = channel not busy */
+    uint32_t cad_next_ms;       /* earliest next TX attempt */
+    uint32_t cad_busy_count;    /* detected scans, upstream diagnostics */
     uint32_t tx_dropped;
     uint32_t rx_frames;
     int16_t last_rx_snr_q4;
@@ -71,6 +84,10 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms);
 
 /* Latest published noise floor estimate in dBm (0 if none published yet). */
 int16_t mcmpy_radio_loop_noise_floor(const mcmpy_radio_loop_t *loop);
+
+/* Number of CAD scans that detected channel activity (upstream
+ * getCADBusyCount, surfaced by the `get cad` CLI reply). */
+uint32_t mcmpy_radio_loop_cad_busy_count(const mcmpy_radio_loop_t *loop);
 
 #ifdef __cplusplus
 }

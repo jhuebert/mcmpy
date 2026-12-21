@@ -511,9 +511,10 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
 
     async def test_ble_dormant_while_tcp_companion_active(self):
-        # One companion connection total: while a TCP-side session holds the
-        # runtime slot, the BLE service must not advertise; once it frees the
-        # slot, BLE advertising starts and sessions work normally.
+        # One companion connection total: while a TCP-side session holds
+        # the runtime slot, BLE still advertises (so a connecting central
+        # can evict it, covered separately) but claims no session until a
+        # client connects; once the slot frees, sessions work normally.
         rt = Runtime(name="ble-dormant", lib_path=LIB)
         rt.start(0)
         srv_t, cli_t = MemoryByteTransport.pair()
@@ -525,16 +526,47 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(service.run())
         try:
             await wait_for(lambda: rt.has_companion() and rt.active_companion() is holder)
-            await asyncio.sleep(0.3)
-            self.assertEqual(ble.adv_calls, [])  # dormant: not advertising
+            await wait_for(lambda: len(ble.adv_calls) >= 1)
+            await asyncio.sleep(0.2)
+            self.assertEqual(service.sessions, 0)  # advertising, no session yet
 
             cli_t.close()  # TCP-side companion disconnects, freeing the slot
-            await wait_for(lambda: len(ble.adv_calls) >= 1)
+            await wait_for(lambda: not rt.has_companion())
             ble.connect()
             ble.client_write(bytes((CMD_APP_START, 3)) + b"\x00" * 6)
             await wait_for(lambda: len(ble.notifications) >= 1)
             payload = b"".join(notify_payloads(ble))
             self.assertEqual(payload[0], RESP_CODE_SELF_INFO)
+        finally:
+            service.stop()
+            cli_t.close()
+            for t in (task, holder_task):
+                try:
+                    await asyncio.wait_for(t, timeout=2)
+                except Exception:
+                    t.cancel()
+
+    async def test_ble_connected_evicts_other_transport(self):
+        # Newest client wins across transports: a BLE central connecting
+        # while a memory/TCP-side session holds the slot evicts it.
+        rt = Runtime(name="ble-evict", lib_path=LIB)
+        rt.start(0)
+        srv_t, cli_t = MemoryByteTransport.pair()
+        holder = MeshCoreCompanionSession(rt, srv_t)
+        holder_task = asyncio.create_task(holder.run())
+        ble = FakeBLE()
+        transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
+        service = BleCompanionService(rt, transport)
+        task = asyncio.create_task(service.run())
+        try:
+            await wait_for(lambda: rt.active_companion() is holder)
+            ble.connect()
+            await wait_for(lambda: service.sessions >= 1)
+            ble.client_write(bytes((CMD_APP_START, 3)) + b"\x00" * 6)
+            await wait_for(lambda: len(ble.notifications) >= 1)
+            payload = b"".join(notify_payloads(ble))
+            self.assertEqual(payload[0], RESP_CODE_SELF_INFO)
+            await asyncio.wait_for(holder_task, timeout=2)
         finally:
             service.stop()
             cli_t.close()
