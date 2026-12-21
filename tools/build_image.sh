@@ -100,16 +100,7 @@ BUILD_ROOT="$(cd "$BUILD_ROOT" && pwd)"
 
 # Freeze the selected board profile into the image as the _mcmpy_board module.
 BOARD_MODULE="$BUILD_ROOT/_mcmpy_board.py"
-python3 - "$PROFILE" "$BOARD_MODULE" <<'PY'
-import json
-import sys
-
-with open(sys.argv[1], "r") as f:
-    profile = json.load(f)
-with open(sys.argv[2], "w") as f:
-    f.write("# Auto-generated from boards/%s.json; do not edit.\n" % profile["id"])
-    f.write("PROFILE = %r\n" % (profile,))
-PY
+write_board_module "$PROFILE" "$BOARD_MODULE"
 export MCMPY_BOARD_PROFILE_MODULE="$BOARD_MODULE"
 export MCMPY_IMAGE="$IMAGE"
 # BLE-only nRF52840 connected images do not freeze socket/network modules.

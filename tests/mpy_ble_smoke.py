@@ -5,6 +5,8 @@ import mcmpy as mesh
 from mcmpy._runtime import Runtime
 from mcmpy.ble_companion import BleByteTransport, BleCompanionService
 
+from _helpers import frame
+
 
 class FakeBLE:
     FLAG_WRITE = 0x0008
@@ -62,10 +64,6 @@ class FakeBLE:
 
     def outbound(self):
         return b"".join(self.notifications)
-
-
-def frame(payload):
-    return b"<" + struct.pack("<H", len(payload)) + payload
 
 
 async def wait_for(pred):

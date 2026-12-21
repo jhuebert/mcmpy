@@ -17,13 +17,11 @@ from mcmpy import battery, clock, util  # noqa: E402
 from mcmpy._model import build_packet  # noqa: E402
 from mcmpy.meshcore_companion import RESP_CODE_SELF_INFO  # noqa: E402
 
+from _helpers import frame
+
 LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
 SEED = bytes(range(32))
 SEED2 = bytes(range(32, 64))
-
-
-def frame(payload):
-    return b"<" + struct.pack("<H", len(payload)) + payload
 
 
 class ConfigTests(unittest.TestCase):

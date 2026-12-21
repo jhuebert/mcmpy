@@ -1,6 +1,5 @@
 """Device-wide loop, shared radio fan-out and device-level events/timers."""
 
-import sys
 import time
 
 try:
@@ -12,48 +11,15 @@ from . import clock as _clock
 from . import radio as _radio
 from ._backend import ed25519_verify
 from ._constants import (
-    ADVERT,
-    EVENT_RX,
-    EVENT_TIMER,
-    EVENT_TX,
     PAYLOAD_ADVERT,
-    ROUTE_DIRECT,
-    ROUTE_TRANSPORT_DIRECT,
 )
 from ._model import Packet
 from .messaging import Messenger
+from .util import _mono_ms, _normalize_types, _record_error
+from .util import _run_background, _run_until_complete
+from .util import _sleep_ms, _spawn
 
 _NOARG = object()
-
-
-def _mono_ms():
-    try:
-        from ._runtime import _now_ms
-
-        return _now_ms()
-    except Exception:
-        return int(time.monotonic() * 1000)
-
-
-async def _sleep_ms(ms):
-    if asyncio is None:
-        return
-    if hasattr(asyncio, "sleep_ms"):
-        await asyncio.sleep_ms(ms)
-    else:
-        await asyncio.sleep(ms / 1000.0)
-
-
-def _spawn(coro):
-    if asyncio is None:
-        return None
-    try:
-        return asyncio.create_task(coro)
-    except AttributeError:
-        try:
-            return asyncio.ensure_future(coro)
-        except Exception:
-            return None
 
 
 class Device:
@@ -147,39 +113,16 @@ class Device:
     def _apply_radio_settings(self):
         st = _radio.status()
         for node in self.nodes:
-            rt = node.runtime
-            try:
-                rt.freq_khz = st["freq_khz"]
-                rt.bw_hz = st["bw_hz"]
-                rt.sf = st["sf"]
-                rt.cr = st["cr"]
-                rt.preamble = st["preamble"]
-                rt.preamble_auto = st.get("preamble_auto", True)
-                rt.tx_power = st["tx_power"]
-                rt.backend.set_radio_params(
-                    st["freq_khz"], st["bw_hz"], st["sf"], st["cr"]
-                )
-                rt.backend.set_preamble(st["preamble"])
-                rt.backend.set_tx_power(st["tx_power"])
-            except Exception:
-                pass
+            node.runtime.apply_radio_settings(st)
 
     # -- registration decorators -----------------------------------------
-
-    @staticmethod
-    def _types(types):
-        if types is None:
-            return None
-        if isinstance(types, int):
-            return (types,)
-        return tuple(types)
 
     def on(self, event, fn=None, types=None, channel=None, verified=None):
         if fn is None:
             return lambda f: self.on(event, f, types, channel, verified)
         if event not in ("rx", "tx", "advert", "boot", "shutdown"):
             raise ValueError("unknown device event %r" % (event,))
-        entry = (event, fn, self._types(types), channel, verified)
+        entry = (event, fn, _normalize_types(types), channel, verified)
         self._handlers.append(entry)
         if event in ("rx", "advert"):
             self._enable_global_rx()
@@ -224,16 +167,7 @@ class Device:
         return tid
 
     def _log_error(self, where, exc):
-        self._errors.append((where, repr(exc)))
-        if len(self._errors) > 32:
-            self._errors.pop(0)
-        try:
-            sys.print_exception(exc)
-        except Exception:
-            try:
-                print("mcmpy device error in %s: %r" % (where, exc))
-            except Exception:
-                pass
+        _record_error(self._errors, where, exc, 32, "mcmpy device error")
 
     def errors(self):
         return list(self._errors)
@@ -468,32 +402,10 @@ class Device:
                 except AttributeError:
                     time.sleep(step_ms / 1000.0)
         else:
-            try:
-                asyncio.run(self._main_forever(step_ms))
-            except AttributeError:
-                loop = asyncio.get_event_loop()
-                loop.run_until_complete(self._main_forever(step_ms))
+            _run_until_complete(self._main_forever(step_ms))
 
     def run_background(self, step_ms=5):
-        import _thread
-
-        dev = self
-        self._running = True
-
-        def _worker():
-            try:
-                dev.run(step_ms)
-            except Exception as exc:
-                dev._log_error("background", exc)
-            finally:
-                dev._running = False
-
-        try:
-            handle = _thread.start_new_thread(_worker, ())
-        except Exception:
-            self._running = False
-            raise
-        return handle
+        return _run_background(self, step_ms)
 
     def run_with_repl(self, step_ms=5):
         try:

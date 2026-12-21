@@ -59,23 +59,13 @@ from mcmpy.meshcore_companion import (  # noqa: E402
 )
 from mcmpy._model import build_packet  # noqa: E402
 
+from _helpers import frame, read_frame
+
 LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
 
 
 def make_rt(name="mc-companion"):
     return Runtime(name=name, lib_path=LIB)
-
-
-def frame(payload):
-    return b"<" + struct.pack("<H", len(payload)) + payload
-
-
-async def read_frame(transport):
-    prefix = await asyncio.wait_for(transport.read_exact(1), timeout=2)
-    assert prefix == b">", prefix
-    lb = await asyncio.wait_for(transport.read_exact(2), timeout=2)
-    n = struct.unpack("<H", lb)[0]
-    return await asyncio.wait_for(transport.read_exact(n), timeout=2)
 
 
 class ProtocolUnitTests(unittest.TestCase):

@@ -5,13 +5,14 @@ os.path dependency); init_radio() builds machine.SPI/Pin objects and calls
 _mcmpy.radio_init() with the profile's wiring and radio defaults.
 """
 
-import os
 import time
 
 try:
     import json
 except ImportError:  # older MicroPython builds
     import ujson as json
+
+from . import storage as _storage
 
 
 def _join(a, b):
@@ -20,14 +21,6 @@ def _join(a, b):
     if a.endswith("/"):
         return a + b
     return a + "/" + b
-
-
-def _exists(path):
-    try:
-        os.stat(path)
-        return True
-    except OSError:
-        return False
 
 
 def preamble_for_sf(sf):
@@ -218,7 +211,7 @@ def embedded_profile():
 
 def find_profile(profile_id, boards_dir="boards"):
     path = _join(boards_dir, profile_id + ".json")
-    if _exists(path):
+    if _storage._exists(path):
         return load_profile(path)
     profile = embedded_profile()
     if profile is not None and profile.get("id") == profile_id:

@@ -26,10 +26,7 @@ try:
 except ImportError:  # pragma: no cover
     asyncio = None
 
-try:
-    import time
-except ImportError:  # pragma: no cover
-    time = None
+from .util import _elapsed, _mono_ms as _now_ms
 
 _X = 0
 
@@ -40,14 +37,6 @@ def _next_id():
     if _X == 0:
         _X = 1
     return _X
-
-
-def _now_ms():
-    if time is None:
-        return 0
-    if hasattr(time, "ticks_ms"):
-        return time.ticks_ms()
-    return int(time.monotonic() * 1000)
 
 
 class Message:
@@ -151,7 +140,6 @@ class Client:
         self.connected = False
         self._messages = []
         self._last_tx = 0
-        self._pending_subacks = {}
 
     # -- wire helpers ------------------------------------------------------
 
@@ -340,9 +328,7 @@ class Client:
             return self._messages.pop(0)
         while True:
             if self.keepalive and self._last_tx:
-                idle = _now_ms() - self._last_tx
-                if hasattr(time, "ticks_diff"):
-                    idle = time.ticks_diff(_now_ms(), self._last_tx)
+                idle = _elapsed(self._last_tx, _now_ms())
                 if idle > (self.keepalive * 500):
                     self._writer.write(b"\xc0\x00")
                     self._last_tx = _now_ms()

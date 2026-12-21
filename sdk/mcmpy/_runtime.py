@@ -3,7 +3,6 @@
 import hashlib
 import os
 import struct
-import sys
 import time
 
 try:
@@ -19,9 +18,9 @@ except ImportError:  # MicroPython: single active runtime is enough
     _active_var = None
 
 from ._backend import make_backend
+from . import radio as _radio
 from ._constants import (
     ACTION_DROP,
-    ACTION_FORWARD,
     ACTION_PASS,
     DROP,
     FORWARD,
@@ -29,7 +28,6 @@ from ._constants import (
     EVENT_TIMER,
     EVENT_TX,
     FLOOD,
-    PASS,
     POLICY_BATTERY_GATE,
     POLICY_DROP_CHANNEL,
     POLICY_DROP_PREFIX,
@@ -39,13 +37,18 @@ from ._constants import (
     RAW_CUSTOM,
     ROUTE_DIRECT,
     ROUTE_FLOOD,
-    ROUTE_TRANSPORT_DIRECT,
     ROUTE_TRANSPORT_FLOOD,
     STAT_NAMES,
 )
 from ._model import Channel, Contact, Packet
 from .messaging import Messenger, TXT_TYPE_PLAIN, _channel_secret32
 from . import storage as _storage
+from .util import _elapsed as _elapsed_ms
+from .util import _mono_ms as _now_ms
+from .util import _normalize_types
+from .util import _record_error
+from .util import _run_background, _run_until_complete
+from .util import _sleep_ms, _spawn, _yield
 
 _NOARG = object()
 
@@ -53,48 +56,6 @@ _NOARG = object()
 # ACK, ADVERT, GRP_TXT, GRP_DATA, ANON_REQ, PATH, TRACE, MULTIPART, CONTROL.
 _MESSAGING_RX_MASK = 0x0FFF
 _ALL_RX_MASK = 0xFFFF
-
-
-def _now_ms():
-    if hasattr(time, "ticks_ms"):
-        return time.ticks_ms()
-    return int(time.monotonic() * 1000)
-
-
-def _elapsed_ms(start, end):
-    if hasattr(time, "ticks_diff"):
-        return time.ticks_diff(end, start)
-    return end - start
-
-
-async def _sleep_ms(ms):
-    if asyncio is None:
-        return
-    if hasattr(asyncio, "sleep_ms"):
-        await asyncio.sleep_ms(ms)
-    else:
-        await asyncio.sleep(ms / 1000.0)
-
-
-async def _yield():
-    if asyncio is None:
-        return
-    if hasattr(asyncio, "sleep_ms"):
-        await asyncio.sleep_ms(0)
-    else:
-        await asyncio.sleep(0)
-
-
-def _spawn(coro):
-    if asyncio is None:
-        return None
-    try:
-        return asyncio.create_task(coro)
-    except AttributeError:
-        try:
-            return asyncio.ensure_future(coro)
-        except Exception:
-            return None
 
 
 class Runtime:
@@ -118,7 +79,7 @@ class Runtime:
         self.bw_hz = bw_hz
         self.sf = sf
         self.cr = cr
-        self.preamble = 32 if int(sf) <= 8 else 16
+        self.preamble = _radio.preamble_for_sf(sf)
         self.preamble_auto = True
         self.tx_power = 22
         self.latitude = 0
@@ -317,14 +278,6 @@ class Runtime:
             self._sync_event_mask()
         return removed
 
-    @staticmethod
-    def _types(types):
-        if types is None:
-            return None
-        if isinstance(types, int):
-            return (types,)
-        return tuple(types)
-
     def on(self, event, fn=None, types=None, channel=None):
         if fn is None:
             return lambda f: self.on(event, f, types, channel)
@@ -333,7 +286,7 @@ class Runtime:
             "request", "response", "control", "trace",
         ):
             raise ValueError("unknown event %r" % (event,))
-        entry = (event, fn, self._types(types), channel)
+        entry = (event, fn, _normalize_types(types), channel)
         self._handlers.append(entry)
         self._track("handler", entry)
         if event in ("rx", "tx"):
@@ -365,7 +318,7 @@ class Runtime:
             return lambda f: self.gate(event, f, types, channel, budget_ms)
         if event not in ("rx", "forward"):
             raise ValueError("gates only support the 'rx' and 'forward' events")
-        entry = [fn, self._types(types), channel, budget_ms, True, 0]
+        entry = [fn, _normalize_types(types), channel, budget_ms, True, 0]
         if event == "rx":
             self._gates.append(entry)
         else:
@@ -620,16 +573,7 @@ class Runtime:
         return True
 
     def _log_error(self, where, exc):
-        self._errors.append((where, repr(exc)))
-        if len(self._errors) > 16:
-            self._errors.pop(0)
-        try:
-            sys.print_exception(exc)
-        except Exception:
-            try:
-                print("mcmpy error in %s: %r" % (where, exc))
-            except Exception:
-                pass
+        _record_error(self._errors, where, exc)
 
     def _invoke(self, fn, arg=_NOARG):
         try:
@@ -773,11 +717,7 @@ class Runtime:
                 else:
                     time.sleep(step_ms / 1000.0)
         else:
-            try:
-                asyncio.run(self._main_forever(step_ms))
-            except AttributeError:
-                loop = asyncio.get_event_loop()
-                loop.run_until_complete(self._main_forever(step_ms))
+            _run_until_complete(self._main_forever(step_ms))
 
     def run_background(self, step_ms=5):
         """Run the runtime loop in a _thread background thread.
@@ -785,25 +725,7 @@ class Runtime:
         Raises ImportError when the port has no _thread module; callers can
         fall back to a foreground run() / maintenance REPL.
         """
-        import _thread
-
-        rt = self
-        self._running = True
-
-        def _worker():
-            try:
-                rt.run(step_ms)
-            except Exception as exc:
-                rt._log_error("background", exc)
-            finally:
-                rt._running = False
-
-        try:
-            handle = _thread.start_new_thread(_worker, ())
-        except Exception:
-            self._running = False
-            raise
-        return handle
+        return _run_background(self, step_ms)
 
     # -- packet views / forwarding gates ---------------------------------
 
@@ -1405,13 +1327,7 @@ class Runtime:
         self._seed = seed
         self._priv = None
         self.name = name
-        self.pubkey = bytes(self.backend.get_pubkey())
-        self.mark_dirty()
-        if self._identity_changed is not None:
-            try:
-                self._identity_changed()
-            except Exception:
-                pass
+        self._finish_identity_change()
         return True
 
     def set_identity_private_key(self, priv, name=None):
@@ -1425,6 +1341,10 @@ class Runtime:
         self._seed = None
         self._priv = priv
         self.name = name
+        self._finish_identity_change()
+        return True
+
+    def _finish_identity_change(self):
         self.pubkey = bytes(self.backend.get_pubkey())
         self.mark_dirty()
         if self._identity_changed is not None:
@@ -1432,16 +1352,13 @@ class Runtime:
                 self._identity_changed()
             except Exception:
                 pass
-        return True
 
     def export_private_key(self):
         return self.backend.export_private_key()
 
     def sync_radio_module(self):
         try:
-            from . import radio as _radio_mod
-
-            _radio_mod.settings(
+            _radio.settings(
                 freq_khz=int(self.freq_khz),
                 bw_hz=int(self.bw_hz),
                 sf=int(self.sf),
@@ -1522,7 +1439,7 @@ class Runtime:
         self.mark_dirty()
 
     def set_radio_params(self, freq_khz, bw_hz, sf, cr):
-        if not (100000 <= freq_khz <= 2500000 and 7000 <= bw_hz <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
+        if not _radio._valid_params(freq_khz, bw_hz, sf, cr):
             return False
         if not self.backend.set_radio_params(freq_khz, bw_hz, sf, cr):
             return False
@@ -1531,17 +1448,34 @@ class Runtime:
         self.sf = sf
         self.cr = cr
         if self.preamble_auto:
-            self.preamble = 32 if sf <= 8 else 16
+            self.preamble = _radio.preamble_for_sf(sf)
         if not self.backend.set_preamble(self.preamble):
             return False
         self.mark_dirty()
         return True
 
+    def apply_radio_settings(self, st):
+        self.freq_khz = st["freq_khz"]
+        self.bw_hz = st["bw_hz"]
+        self.sf = st["sf"]
+        self.cr = st["cr"]
+        self.preamble = st["preamble"]
+        self.preamble_auto = st.get("preamble_auto", True)
+        self.tx_power = st["tx_power"]
+        try:
+            self.backend.set_radio_params(
+                self.freq_khz, self.bw_hz, self.sf, self.cr
+            )
+            self.backend.set_preamble(self.preamble)
+            self.backend.set_tx_power(self.tx_power)
+        except Exception:
+            pass
+
     def set_preamble(self, preamble_len):
         auto = False
         if isinstance(preamble_len, str) and preamble_len == "auto":
             auto = True
-            preamble_len = 32 if self.sf <= 8 else 16
+            preamble_len = _radio.preamble_for_sf(self.sf)
         elif isinstance(preamble_len, bool) or not isinstance(preamble_len, int):
             return False
         if not (1 <= preamble_len <= 65535):

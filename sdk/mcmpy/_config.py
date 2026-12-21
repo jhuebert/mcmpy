@@ -20,16 +20,13 @@ API: the schema is known up front, which keeps validation and migration exact.
 by the core: only the config name/path can be selected by user code.
 """
 
-import os
-import sys
-
 try:
     import json
 except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
 from . import storage as _storage
-from ._constants import PASS, DROP  # re-exported convenience
+from .util import _add_listener, _remove_listener
 
 _UNSET = object()
 
@@ -116,27 +113,17 @@ class Field:
         return out
 
 
-class Str(Field):
-    kind = "str"
-
+class _SizedField(Field):
     def __init__(self, default="", min_len=None, max_len=None, help="", secret=False):
         self.min_len = min_len
         self.max_len = max_len
         Field.__init__(self, default, help=help, secret=secret)
 
-    def _check(self, value):
-        if not isinstance(value, str):
-            raise TypeError("expected str")
+    def _check_len(self, value, label):
         if self.min_len is not None and len(value) < self.min_len:
-            raise ValueError("string shorter than minimum %d" % self.min_len)
+            raise ValueError("%s shorter than minimum %d" % (label, self.min_len))
         if self.max_len is not None and len(value) > self.max_len:
-            raise ValueError("string longer than maximum %d" % self.max_len)
-        return value
-
-    def parse(self, raw):
-        if isinstance(raw, str):
-            return self.validate(raw)
-        raise ValueError("expected string")
+            raise ValueError("%s longer than maximum %d" % (label, self.max_len))
 
     def schema(self, name):
         out = Field.schema(self, name)
@@ -145,13 +132,39 @@ class Str(Field):
         return out
 
 
-class Int(Field):
-    kind = "int"
+class Str(_SizedField):
+    kind = "str"
 
-    def __init__(self, default=0, min=None, max=None, help="", secret=False):
+    def _check(self, value):
+        if not isinstance(value, str):
+            raise TypeError("expected str")
+        self._check_len(value, "string")
+        return value
+
+    def parse(self, raw):
+        if isinstance(raw, str):
+            return self.validate(raw)
+        raise ValueError("expected string")
+
+
+class _RangeField(Field):
+    def __init__(self, default, min=None, max=None, help="", secret=False):
         self.min = min
         self.max = max
         Field.__init__(self, default, help=help, secret=secret)
+
+    def schema(self, name):
+        out = Field.schema(self, name)
+        out["min"] = self.min
+        out["max"] = self.max
+        return out
+
+
+class Int(_RangeField):
+    kind = "int"
+
+    def __init__(self, default=0, min=None, max=None, help="", secret=False):
+        _RangeField.__init__(self, default, min, max, help, secret)
 
     def _check(self, value):
         if isinstance(value, bool) or not isinstance(value, int):
@@ -174,20 +187,12 @@ class Int(Field):
             value = int(text)
         return self.validate(value)
 
-    def schema(self, name):
-        out = Field.schema(self, name)
-        out["min"] = self.min
-        out["max"] = self.max
-        return out
 
-
-class Float(Field):
+class Float(_RangeField):
     kind = "float"
 
     def __init__(self, default=0.0, min=None, max=None, help="", secret=False):
-        self.min = min
-        self.max = max
-        Field.__init__(self, default, help=help, secret=secret)
+        _RangeField.__init__(self, default, min, max, help, secret)
 
     def _check(self, value):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -208,12 +213,6 @@ class Float(Field):
 
     def to_json(self, value):
         return float(value)
-
-    def schema(self, name):
-        out = Field.schema(self, name)
-        out["min"] = self.min
-        out["max"] = self.max
-        return out
 
 
 class Bool(Field):
@@ -238,7 +237,7 @@ class Bool(Field):
         raise ValueError("expected bool (true/false/on/off)")
 
 
-class Bytes(Field):
+class Bytes(_SizedField):
     kind = "bytes"
 
     def __init__(
@@ -246,18 +245,13 @@ class Bytes(Field):
     ):
         if isinstance(default, (bytearray, memoryview)):
             default = bytes(default)
-        self.min_len = min_len
-        self.max_len = max_len
-        Field.__init__(self, default, help=help, secret=secret)
+        _SizedField.__init__(self, default, min_len, max_len, help, secret)
 
     def _check(self, value):
         if not isinstance(value, (bytes, bytearray, memoryview)):
             raise TypeError("expected bytes")
         value = bytes(value)
-        if self.min_len is not None and len(value) < self.min_len:
-            raise ValueError("bytes shorter than minimum %d" % self.min_len)
-        if self.max_len is not None and len(value) > self.max_len:
-            raise ValueError("bytes longer than maximum %d" % self.max_len)
+        self._check_len(value, "bytes")
         return value
 
     def parse(self, raw):
@@ -287,9 +281,7 @@ class Bytes(Field):
         return self.validate(raw)
 
     def schema(self, name):
-        out = Field.schema(self, name)
-        out["min_len"] = self.min_len
-        out["max_len"] = self.max_len
+        out = _SizedField.schema(self, name)
         # Keep schema JSON-safe / non-leaking by default.
         out["default"] = self.format(self.default)
         return out
@@ -314,9 +306,6 @@ class BoundField:
 
     def set(self, value):
         definition = self.definition
-        if definition.kind == "str" and not isinstance(value, str):
-            # programmatic API is typed; reject implicit stringification
-            definition.validate(value)
         value = definition.validate(value)
         self.config._field_set(self.name, value, autosave=True)
         return value
@@ -558,15 +547,10 @@ class Config:
         return self._fields[name]._set_internal(value)
 
     def add_listener(self, fn):
-        if fn not in self._listeners:
-            self._listeners.append(fn)
-        return fn
+        return _add_listener(self._listeners, fn)
 
     def remove_listener(self, fn):
-        try:
-            self._listeners.remove(fn)
-        except ValueError:
-            pass
+        _remove_listener(self._listeners, fn)
 
     def _set_loaded_value(self, name, value):
         if name in self._fields:

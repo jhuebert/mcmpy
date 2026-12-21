@@ -26,39 +26,13 @@ On ports without WiFi these raise RuntimeError; NTP sync only needs an IP
 route and works on CPython too.
 """
 
-import time
-
-try:
-    import asyncio
-except ImportError:  # pragma: no cover
-    asyncio = None
-
 from . import clock as _clock
+from .util import _elapsed, _mono_ms, _sleep_ms
 
 _sta_iface = None
 _ap_iface = None
 _configured = None
 _auto_registered = False
-
-
-def _sleep_ms(ms):
-    if asyncio is None:
-        return None
-    if hasattr(asyncio, "sleep_ms"):
-        return asyncio.sleep_ms(ms)
-    return asyncio.sleep(ms / 1000.0)
-
-
-def _elapsed_ms(start, end):
-    if hasattr(time, "ticks_ms") and hasattr(time, "ticks_diff"):
-        return time.ticks_diff(end, start)
-    return int((end - start) * 1000)
-
-
-def _now_ms():
-    if hasattr(time, "ticks_ms"):
-        return time.ticks_ms()
-    return time.monotonic()
 
 
 def _import_network():
@@ -121,9 +95,9 @@ async def start_sta(ssid, password=None, hostname=None, timeout_ms=15000):
             iface.connect(ssid, password)
         else:
             iface.connect(ssid)
-        start = _now_ms()
+        start = _mono_ms()
         while not iface.isconnected():
-            if _elapsed_ms(start, _now_ms()) >= timeout_ms:
+            if _elapsed(start, _mono_ms()) >= timeout_ms:
                 raise OSError("WiFi connection timed out")
             await _sleep_ms(100)
     cfg = iface.ifconfig()
@@ -145,28 +119,16 @@ def _configure_ap_iface(ap, network, ssid, password, channel):
     auth_wpa = getattr(network, "AUTH_WPA_WPA2_PSK", None)
     if auth_wpa is None:
         auth_wpa = getattr(network, "AUTH_WPA2_PSK", None)
+    kwargs = {"essid": ssid}
     if password:
+        kwargs["password"] = password
         if auth_wpa is not None:
-            if channel is not None:
-                ap.config(essid=ssid, password=password, authmode=auth_wpa, channel=int(channel))
-            else:
-                ap.config(essid=ssid, password=password, authmode=auth_wpa)
-        else:
-            if channel is not None:
-                ap.config(essid=ssid, password=password, channel=int(channel))
-            else:
-                ap.config(essid=ssid, password=password)
-    else:
-        if auth_open is not None:
-            if channel is not None:
-                ap.config(essid=ssid, authmode=auth_open, channel=int(channel))
-            else:
-                ap.config(essid=ssid, authmode=auth_open)
-        else:
-            if channel is not None:
-                ap.config(essid=ssid, channel=int(channel))
-            else:
-                ap.config(essid=ssid)
+            kwargs["authmode"] = auth_wpa
+    elif auth_open is not None:
+        kwargs["authmode"] = auth_open
+    if channel is not None:
+        kwargs["channel"] = int(channel)
+    ap.config(**kwargs)
 
 
 def start_ap(ssid, password=None, channel=None):

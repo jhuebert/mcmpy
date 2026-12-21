@@ -14,12 +14,7 @@ object and UUID factory. Writes are reassembled across arbitrary BLE MTU
 chunks; notifications are chunked to fit the default 20-byte ATT payload.
 """
 
-import struct
-
-try:
-    import asyncio
-except ImportError:  # pragma: no cover
-    asyncio = None
+from .util import _sleep_ms
 
 SERVICE_UUID_STR = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 RX_CHAR_UUID_STR = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -32,15 +27,6 @@ _SERVICE_UUID_LE = bytes(
 
 DEFAULT_MTU = 23
 MAX_RX_BUFFER = 1024
-
-
-async def _sleep_ms(ms):
-    if asyncio is None:
-        return
-    if hasattr(asyncio, "sleep_ms"):
-        await asyncio.sleep_ms(ms)
-    else:
-        await asyncio.sleep(ms / 1000.0)
 
 
 def _adv_name(adv_data):
@@ -361,15 +347,9 @@ class BleByteTransport:
 
     def reset(self):
         """Prepare for a new connection after the previous session ended."""
-        self._closing = False
-        self._stopped = False
         self._conn_handle = None
         self._rx = bytearray()
-        self._register()
-        self._configure_security()
-        self.ble.irq(self._irq)
-        self._advertise()
-        return self
+        return self.start()
 
     def _advertise(self):
         adv_data = self._adv_payload()
@@ -536,8 +516,6 @@ class BleCompanionService:
         self.role = role
         self.idle_timeout = idle_timeout
         self._stopped = False
-        self._task = None
-        self._current_session = None
         self.sessions = 0
 
     async def run(self):
@@ -560,7 +538,6 @@ class BleCompanionService:
                 role=self.role,
                 idle_timeout=self.idle_timeout,
             )
-            self._current_session = session
             self.sessions += 1
             if self.on_session is not None:
                 try:
@@ -577,7 +554,6 @@ class BleCompanionService:
             if self._stopped:
                 break
             await _sleep_ms(20)
-        self._current_session = None
 
     def stop(self):
         self._stopped = True

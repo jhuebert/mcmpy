@@ -41,3 +41,19 @@ ensure_mpy_submodules() {
         (cd "$dir" && git submodule update --init --depth 1 "$@")
     fi
 }
+
+# write_board_module <profile.json> <output.py>: freeze profile as _mcmpy_board.
+write_board_module() {
+    local profile="$1" out="$2"
+    mkdir -p "$(dirname "$out")"
+    python3 - "$profile" "$out" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "r") as f:
+    profile = json.load(f)
+with open(sys.argv[2], "w") as f:
+    f.write("# Auto-generated from boards/%s.json; do not edit.\n" % profile["id"])
+    f.write("PROFILE = %r\n" % (profile,))
+PY
+}

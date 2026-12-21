@@ -14,11 +14,6 @@ import hashlib
 import struct
 import time
 
-try:
-    import asyncio
-except ImportError:  # pragma: no cover
-    asyncio = None
-
 from ._constants import (
     ACK,
     ADVERT,
@@ -44,6 +39,8 @@ from ._constants import (
     TXT,
 )
 from ._model import Advert, Packet, build_packet, format_path, split_channel_text
+from .util import _add_listener, _mono_ms as _now_ms
+from .util import _remove_listener, _sleep_ms
 
 TXT_TYPE_PLAIN = 0
 TXT_TYPE_CLI_DATA = 1
@@ -79,21 +76,6 @@ DEFAULT_FLOOD_TIMEOUT_MS = 8000
 DEFAULT_DIRECT_TIMEOUT_MS = 3000
 ACK_DELAY_MS = 200
 RESPONSE_DELAY_MS = 300
-
-
-async def _sleep_ms(ms):
-    if asyncio is None:
-        return
-    if hasattr(asyncio, "sleep_ms"):
-        await asyncio.sleep_ms(ms)
-    else:
-        await asyncio.sleep(ms / 1000.0)
-
-
-def _now_ms():
-    if hasattr(time, "ticks_ms"):
-        return time.ticks_ms()
-    return int(time.monotonic() * 1000)
 
 
 def _channel_secret32(psk):
@@ -347,15 +329,33 @@ class Messenger:
     # -- listeners / events ----------------------------------------------
 
     def add_listener(self, fn):
-        if fn not in self._listeners:
-            self._listeners.append(fn)
-        return fn
+        return _add_listener(self._listeners, fn)
 
     def remove_listener(self, fn):
-        try:
-            self._listeners.remove(fn)
-        except ValueError:
-            pass
+        _remove_listener(self._listeners, fn)
+
+    def _packet_message(self, kind, pkt, is_flood, path_len, **fields):
+        fields.update(
+            path_len=path_len,
+            path=pkt.path,
+            path_hash_size=pkt.path_hash_size,
+            snr=pkt.snr,
+            rssi=pkt.rssi,
+            timestamp_ms=pkt.timestamp_ms,
+            raw=pkt.raw,
+            is_flood=is_flood,
+            runtime=self.runtime,
+        )
+        return Message(kind, **fields)
+
+    def _bump_contact(self, contact):
+        self.runtime.add_contact(
+            contact.pubkey,
+            contact.name,
+            contact.type,
+            contact.flags,
+            last_seen=self._timestamp(),
+        )
 
     def _emit(self, kind, obj):
         handled = False
@@ -934,6 +934,40 @@ class Messenger:
             path_hash_size=hash_size,
         )
 
+    def _send_channel_payload(
+        self, channel_info, payload_type, plaintext, path, path_hash_size, delay_ms
+    ):
+        rt = self.runtime
+        idx, name, chash, psk = channel_info
+        secret = _channel_secret32(psk)
+        enc = rt.backend.encrypt_then_mac(secret, plaintext)
+        if enc is None:
+            return SendResult(False)
+        payload = bytes((chash,)) + enc
+        is_flood = path is None
+        if is_flood:
+            rc = rt.send(payload, route=FLOOD, payload_type=payload_type, delay_ms=delay_ms)
+            path = b""
+            hash_size = 1
+        else:
+            hash_size = path_hash_size
+            rc = rt.send(
+                payload,
+                route=2,
+                payload_type=payload_type,
+                path=bytes(path),
+                path_hash_size=hash_size,
+                delay_ms=delay_ms,
+            )
+        return SendResult(
+            rc == 0,
+            is_flood=is_flood,
+            timeout_ms=0,
+            payload=payload,
+            path=bytes(path),
+            path_hash_size=hash_size,
+        )
+
     def send_channel_text(
         self,
         channel,
@@ -948,7 +982,6 @@ class Messenger:
         info = self._find_channel(channel)
         if info is None:
             return SendResult(False)
-        idx, name, chash, psk = info
         ts = self._timestamp(timestamp)
         if sender_name is None:
             sender_name = rt.name
@@ -961,33 +994,8 @@ class Messenger:
             room = 0
         content = prefix + text[:room]
         plaintext = struct.pack("<IB", ts, 0) + content
-        secret = _channel_secret32(psk)
-        enc = rt.backend.encrypt_then_mac(secret, plaintext)
-        if enc is None:
-            return SendResult(False)
-        payload = bytes((chash,)) + enc
-        is_flood = path is None
-        if is_flood:
-            rc = rt.send(payload, route=FLOOD, payload_type=GRP_TXT, delay_ms=delay_ms)
-            path = b""
-            hash_size = 1
-        else:
-            hash_size = path_hash_size
-            rc = rt.send(
-                payload,
-                route=2,
-                payload_type=GRP_TXT,
-                path=bytes(path),
-                path_hash_size=hash_size,
-                delay_ms=delay_ms,
-            )
-        return SendResult(
-            rc == 0,
-            is_flood=is_flood,
-            timeout_ms=0,
-            payload=payload,
-            path=bytes(path),
-            path_hash_size=hash_size,
+        return self._send_channel_payload(
+            info, GRP_TXT, plaintext, path, path_hash_size, delay_ms
         )
 
     def send_channel_data(
@@ -999,42 +1007,15 @@ class Messenger:
         path_hash_size=1,
         delay_ms=0,
     ):
-        rt = self.runtime
         info = self._find_channel(channel)
         if info is None:
             return SendResult(False)
-        idx, name, chash, psk = info
         data = bytes(data or b"")
         if data_type == 0 or data_type > 0xFFFF or len(data) > MAX_GROUP_DATA_LENGTH:
             return SendResult(False)
         plaintext = struct.pack("<HB", data_type, len(data)) + data
-        secret = _channel_secret32(psk)
-        enc = rt.backend.encrypt_then_mac(secret, plaintext)
-        if enc is None:
-            return SendResult(False)
-        payload = bytes((chash,)) + enc
-        is_flood = path is None
-        if is_flood:
-            rc = rt.send(payload, route=FLOOD, payload_type=GRP_DATA, delay_ms=delay_ms)
-            path = b""
-            hash_size = 1
-        else:
-            hash_size = path_hash_size
-            rc = rt.send(
-                payload,
-                route=2,
-                payload_type=GRP_DATA,
-                path=bytes(path),
-                path_hash_size=hash_size,
-                delay_ms=delay_ms,
-            )
-        return SendResult(
-            rc == 0,
-            is_flood=is_flood,
-            timeout_ms=0,
-            payload=payload,
-            path=bytes(path),
-            path_hash_size=hash_size,
+        return self._send_channel_payload(
+            info, GRP_DATA, plaintext, path, path_hash_size, delay_ms
         )
 
     # -- requests / responses --------------------------------------------
@@ -1145,39 +1126,34 @@ class Messenger:
             path_hash_size=hash_size,
         )
 
-    def send_anon_request(
-        self,
-        peer,
-        data=b"",
-        timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS,
-        delay_ms=0,
-        force_flood=False,
-        kind="binary",
-        zero_hop=False,
-    ):
-        """Send an anonymous encrypted request (ANON_REQ) to a pubkey.
-
-        Works for peers not in the contact table; responses are matched via
-        the pending anonymous shared secret.
-        """
+    def _resolve_peer_key(self, peer):
+        """Return ``(pubkey, contact)`` for a contact, pubkey or contact name."""
         rt = self.runtime
-        contact = None
         if hasattr(peer, "pubkey"):
             pubkey = bytes(peer.pubkey)
-            contact = rt.contact_find(pubkey)
-        elif isinstance(peer, (bytes, bytearray, memoryview)) and len(peer) == 32:
+            return pubkey, rt.contact_find(pubkey)
+        if isinstance(peer, (bytes, bytearray, memoryview)) and len(peer) == 32:
             pubkey = bytes(peer)
-            contact = rt.contact_find(pubkey)
-        else:
-            contact = self._resolve_contact(peer)
-            if contact is None:
-                return None
-            pubkey = bytes(contact.pubkey)
-        secret = rt.backend.shared_secret(pubkey)
-        if secret is None:
-            return None
-        tag = self._next_tag()
-        plaintext = struct.pack("<I", tag) + bytes(data or b"")
+            return pubkey, rt.contact_find(pubkey)
+        contact = self._resolve_contact(peer)
+        if contact is None:
+            return None, None
+        return bytes(contact.pubkey), contact
+
+    def _send_anon_payload(
+        self,
+        contact,
+        pubkey,
+        secret,
+        tag,
+        plaintext,
+        kind,
+        timeout_ms,
+        delay_ms,
+        force_flood,
+        zero_hop=False,
+    ):
+        rt = self.runtime
         enc = rt.backend.encrypt_then_mac(secret, plaintext)
         if enc is None:
             return None
@@ -1219,6 +1195,35 @@ class Messenger:
             path_hash_size=hash_size,
         )
 
+    def send_anon_request(
+        self,
+        peer,
+        data=b"",
+        timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS,
+        delay_ms=0,
+        force_flood=False,
+        kind="binary",
+        zero_hop=False,
+    ):
+        """Send an anonymous encrypted request (ANON_REQ) to a pubkey.
+
+        Works for peers not in the contact table; responses are matched via
+        the pending anonymous shared secret.
+        """
+        rt = self.runtime
+        pubkey, contact = self._resolve_peer_key(peer)
+        if pubkey is None:
+            return None
+        secret = rt.backend.shared_secret(pubkey)
+        if secret is None:
+            return None
+        tag = self._next_tag()
+        plaintext = struct.pack("<I", tag) + bytes(data or b"")
+        return self._send_anon_payload(
+            contact, pubkey, secret, tag, plaintext, kind,
+            timeout_ms, delay_ms, force_flood, zero_hop=zero_hop,
+        )
+
     def send_login(
         self,
         peer,
@@ -1236,18 +1241,9 @@ class Messenger:
         request timestamp.
         """
         rt = self.runtime
-        contact = None
-        if hasattr(peer, "pubkey"):
-            pubkey = bytes(peer.pubkey)
-            contact = rt.contact_find(pubkey)
-        elif isinstance(peer, (bytes, bytearray, memoryview)) and len(peer) == 32:
-            pubkey = bytes(peer)
-            contact = rt.contact_find(pubkey)
-        else:
-            contact = self._resolve_contact(peer)
-            if contact is None:
-                return None
-            pubkey = bytes(contact.pubkey)
+        pubkey, contact = self._resolve_peer_key(peer)
+        if pubkey is None:
+            return None
         secret = rt.backend.shared_secret(pubkey)
         if secret is None:
             return None
@@ -1263,43 +1259,14 @@ class Messenger:
             plaintext = struct.pack("<II", tag, int(sync_since) & 0xFFFFFFFF) + password
         else:
             plaintext = struct.pack("<I", tag) + password
-        enc = rt.backend.encrypt_then_mac(secret, plaintext)
-        if enc is None:
-            return None
-        payload = bytes((pubkey[0],)) + bytes(rt.pubkey) + enc
-        is_flood = True
-        path = b""
-        hash_size = 1
-        if contact is not None and not force_flood and contact.out_path_len != OUT_PATH_UNKNOWN:
-            is_flood = False
-            path = contact.out_path
-            hash_size = (contact.out_path_len >> 6) + 1
-        route = FLOOD if is_flood else 2
-        rc = rt.send(
-            payload,
-            route=route,
-            payload_type=0x07,  # ANON_REQ
-            path=path,
-            path_hash_size=None if is_flood else hash_size,
-            delay_ms=delay_ms,
+        res = self._send_anon_payload(
+            contact, pubkey, secret, tag, plaintext, "login",
+            timeout_ms, delay_ms, force_flood,
         )
-        if rc != 0:
+        if res is None:
             return None
-        fut = self._register_request(tag, "login")
-        self._pending_anon[tag] = {"pubkey": pubkey, "secret": secret, "fut": fut}
-        self._pending_logins[pubkey] = {"tag": tag, "fut": fut}
-        path_enc = contact.out_path_len if contact is not None else 0
-        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + _path_byte_len(path_enc) * 250)
-        return SendResult(
-            True,
-            is_flood=is_flood,
-            ack=tag,
-            timeout_ms=timeout,
-            tag=tag,
-            payload=payload,
-            path=path,
-            path_hash_size=hash_size,
-        )
+        self._pending_logins[pubkey] = {"tag": tag, "fut": self._pending_anon[tag]["fut"]}
+        return res
 
     def _generic_status_payload(self, rt, is_room=False):
         st = rt.stats()
@@ -1307,32 +1274,11 @@ class Messenger:
         snr_q4 = max(-32768, min(32767, int(round(self.last_snr * 4))))
         rssi = max(-32768, min(32767, int(self.last_rssi)))
         err_events = min(len(rt.errors()), 0xFFFF)
-        if is_room:
-            # ServerStats: same as RepeaterStats but ends with posted/push counts
-            # (16-bit) instead of rx_airtime/recv_errors.
-            return struct.pack(
-                "<HHhhIIIIIIIIHhHHHH",
-                int(rt.battery_mv) & 0xFFFF,
-                0,
-                0,
-                rssi,
-                st["rx_total"] & 0xFFFFFFFF,
-                st["tx_total"] & 0xFFFFFFFF,
-                (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,
-                uptime,
-                st["tx_total"] & 0xFFFFFFFF,
-                0,
-                st["rx_valid"] & 0xFFFFFFFF,
-                st["rx_direct_forwarded"] & 0xFFFFFFFF,
-                err_events,
-                snr_q4,
-                st["rx_dup"] & 0xFFFF,
-                0,
-                0,
-                0,
-            )
+        # ServerStats ends with posted/push counts (16-bit) instead of
+        # rx_airtime/recv_errors; the trailing zero fields are identical.
+        fmt = "<HHhhIIIIIIIIHhHHHH" if is_room else "<HHhhIIIIIIIIHhHHII"
         return struct.pack(
-            "<HHhhIIIIIIIIHhHHII",
+            fmt,
             int(rt.battery_mv) & 0xFFFF,
             0,
             0,
@@ -1353,13 +1299,13 @@ class Messenger:
             0,
         )
 
-    def _telemetry_payload(self, rt, req_data=None):
+    def _telemetry_payload(self, rt, include_extra=True):
         mv = int(rt.battery_mv)
         if mv < 0:
             mv = 0
         elif mv > 655350:
             mv = 655350
-        extra = getattr(rt, "telemetry_lpp", b"") or b""
+        extra = (getattr(rt, "telemetry_lpp", b"") or b"") if include_extra else b""
         return bytes((1, 0x74)) + struct.pack(">H", mv // 10) + bytes(extra)
 
     def _builtin_request_reply(self, req_data, contact=None, pkt=None, req=None, anon=False, tag=0):
@@ -1396,7 +1342,7 @@ class Messenger:
                 rt, is_room=is_room
             )
         if req_type == REQ_TYPE_GET_TELEMETRY_DATA:
-            return struct.pack("<I", tag & 0xFFFFFFFF) + self._telemetry_payload(rt, req_data)
+            return struct.pack("<I", tag & 0xFFFFFFFF) + self._telemetry_payload(rt)
         if req_type == REQ_TYPE_KEEP_ALIVE:
             return struct.pack("<I", tag & 0xFFFFFFFF)
         return None
@@ -1623,13 +1569,7 @@ class Messenger:
             extra_type = dec[1 + nbytes] & 0x0F if len(dec) > 1 + nbytes else 0
             extra = dec[2 + nbytes :] if len(dec) > 2 + nbytes else b""
             try:
-                self.runtime.add_contact(
-                    contact.pubkey,
-                    contact.name,
-                    contact.type,
-                    contact.flags,
-                    last_seen=self._timestamp(),
-                )
+                self._bump_contact(contact)
             except Exception:
                 pass
             self.runtime.set_contact_meta(
@@ -1676,8 +1616,8 @@ class Messenger:
                 raw_text = raw_text[:nul]
             text = raw_text.decode("utf-8", "replace")
             self.decrypted_messages += 1
-            msg = Message(
-                "contact",
+            msg = self._packet_message(
+                "contact", pkt, is_flood, path_len,
                 pubkey=contact.pubkey,
                 contact_name=contact.name,
                 sender=contact.name,
@@ -1686,41 +1626,20 @@ class Messenger:
                 timestamp=ts,
                 attempt=attempt,
                 text=text,
-                path_len=path_len,
-                path=pkt.path,
-                path_hash_size=pkt.path_hash_size,
-                snr=pkt.snr,
-                rssi=pkt.rssi,
-                timestamp_ms=pkt.timestamp_ms,
-                raw=pkt.raw,
-                is_flood=is_flood,
-                runtime=self.runtime,
             )
             if signed_prefix is not None:
                 msg.data = bytes(signed_prefix)
                 if txt_type == TXT_TYPE_SIGNED_PLAIN:
                     try:
                         prev_sync = int(getattr(contact, "sync_since", 0) or 0)
-                        self.runtime.add_contact(
-                            contact.pubkey,
-                            contact.name,
-                            contact.type,
-                            contact.flags,
-                            last_seen=self._timestamp(),
-                        )
+                        self._bump_contact(contact)
                         if ts > prev_sync:
                             self.runtime.set_contact_meta(contact.pubkey, sync_since=ts)
                     except Exception:
                         pass
             elif txt_type == TXT_TYPE_PLAIN:
                 try:
-                    self.runtime.add_contact(
-                        contact.pubkey,
-                        contact.name,
-                        contact.type,
-                        contact.flags,
-                        last_seen=self._timestamp(),
-                    )
+                    self._bump_contact(contact)
                 except Exception:
                     pass
             handled_text = False
@@ -1936,22 +1855,13 @@ class Messenger:
                 raw_text = raw_text[:nul]
             self.decrypted_messages += 1
             self._queue_message(
-                Message(
-                    "channel",
+                self._packet_message(
+                    "channel", pkt, is_flood, path_len,
                     channel_idx=idx,
                     channel_name=name,
                     txt_type=txt_type,
                     timestamp=ts,
                     text=raw_text.decode("utf-8", "replace"),
-                    path_len=path_len,
-                    path=pkt.path,
-                    path_hash_size=pkt.path_hash_size,
-                    snr=pkt.snr,
-                    rssi=pkt.rssi,
-                    timestamp_ms=pkt.timestamp_ms,
-                    raw=pkt.raw,
-                    is_flood=is_flood,
-                    runtime=self.runtime,
                 )
             )
             return
@@ -1963,21 +1873,12 @@ class Messenger:
                 return
             self.decrypted_messages += 1
             self._queue_message(
-                Message(
-                    "channel_data",
+                self._packet_message(
+                    "channel_data", pkt, is_flood, path_len,
                     channel_idx=idx,
                     channel_name=name,
                     data_type=data_type,
                     data=dec[3 : 3 + dlen],
-                    path_len=path_len,
-                    path=pkt.path,
-                    path_hash_size=pkt.path_hash_size,
-                    snr=pkt.snr,
-                    rssi=pkt.rssi,
-                    timestamp_ms=pkt.timestamp_ms,
-                    raw=pkt.raw,
-                    is_flood=is_flood,
-                    runtime=self.runtime,
                 )
             )
 

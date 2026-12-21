@@ -45,6 +45,8 @@ from ._config import (
 )
 from ._constants import VERSION
 from ._model import Packet, build_packet, parse_packet
+from .util import _sleep_ms, _spawn
+from . import radio as _radio
 
 FRAME_INBOUND_PREFIX = 0x3C
 FRAME_OUTBOUND_PREFIX = 0x3E
@@ -217,22 +219,6 @@ def _rand4():
         return struct.pack("<I", int(time.time()) & 0xFFFFFFFF)
 
 
-async def _sleep_ms(ms):
-    if asyncio is None:
-        return
-    if hasattr(asyncio, "sleep_ms"):
-        await asyncio.sleep_ms(ms)
-    else:
-        await asyncio.sleep(ms / 1000.0)
-
-
-def _create_task(coro):
-    try:
-        return asyncio.create_task(coro)
-    except AttributeError:  # pragma: no cover
-        return asyncio.ensure_future(coro)
-
-
 class SessionACL:
     """Per-session access control for the companion protocol.
 
@@ -272,11 +258,15 @@ class SessionACL:
         self.allow_secrets = bool(allow_secrets)
         writes = bool(allow_writes) and not self.read_only
         self.allow_writes = writes
-        self.allow_contacts_write = writes if allow_contacts_write is None else (bool(allow_contacts_write) and writes)
-        self.allow_channels_write = writes if allow_channels_write is None else (bool(allow_channels_write) and writes)
-        self.allow_radio_write = writes if allow_radio_write is None else (bool(allow_radio_write) and writes)
-        self.allow_send = writes if allow_send is None else (bool(allow_send) and writes)
-        self.allow_config = writes if allow_config is None else (bool(allow_config) and writes)
+
+        def _gate(value):
+            return writes if value is None else (bool(value) and writes)
+
+        self.allow_contacts_write = _gate(allow_contacts_write)
+        self.allow_channels_write = _gate(allow_channels_write)
+        self.allow_radio_write = _gate(allow_radio_write)
+        self.allow_send = _gate(allow_send)
+        self.allow_config = _gate(allow_config)
         cli = self.admin and not self.read_only
         self.allow_cli = cli if allow_cli is None else (bool(allow_cli) and cli)
 
@@ -698,6 +688,12 @@ class MeshCoreCompanionSession:
             except Exception:
                 pass
 
+    @staticmethod
+    def _sent_frame(ack, flooded, timeout_ms):
+        return bytes((RESP_CODE_SENT, 1 if flooded else 0)) + struct.pack(
+            "<II", ack & 0xFFFFFFFF, timeout_ms & 0xFFFFFFFF
+        )
+
     # -- command dispatch -------------------------------------------------
 
     def handle_payload(self, payload):
@@ -756,14 +752,7 @@ class MeshCoreCompanionSession:
             expected_ack = result.ack
         if not result.success:
             return [self._err(ERR_CODE_TABLE_FULL)]
-        return [
-            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
-            + struct.pack(
-                "<II",
-                expected_ack & 0xFFFFFFFF,
-                result.timeout_ms & 0xFFFFFFFF,
-            )
-        ]
+        return [self._sent_frame(expected_ack, result.is_flood, result.timeout_ms)]
 
     def _cmd_3(self, data):  # SEND_CHANNEL_TXT_MSG
         if not self.acl.allow_send:
@@ -987,7 +976,7 @@ class MeshCoreCompanionSession:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         freq_khz, bw, sf, cr = struct.unpack("<IIBB", data[:10])
         repeat = data[10] if len(data) >= 11 else 0
-        if not (150000 <= freq_khz <= 2500000 and 7000 <= bw <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
+        if not _radio._valid_params(freq_khz, bw, sf, cr, 150000):
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         if repeat:
             allowed = False
@@ -1276,10 +1265,7 @@ class MeshCoreCompanionSession:
         if result is None:
             return [self._err(ERR_CODE_TABLE_FULL)]
         tag = struct.unpack("<I", pubkey[:4])[0]
-        return [
-            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
-            + struct.pack("<II", tag, result.timeout_ms & 0xFFFFFFFF)
-        ]
+        return [self._sent_frame(tag, result.is_flood, result.timeout_ms)]
 
     def _cmd_27(self, data):  # SEND_STATUS_REQ
         if not self.acl.allow_send:
@@ -1293,10 +1279,7 @@ class MeshCoreCompanionSession:
         result = self.runtime.messaging.send_request(contact, req, kind="status")
         if result is None:
             return [self._err(ERR_CODE_TABLE_FULL)]
-        return [
-            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
-            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
-        ]
+        return [self._sent_frame(result.tag, result.is_flood, result.timeout_ms)]
 
     def _cmd_28(self, data):  # HAS_CONNECTION
         if len(data) < 32:
@@ -1401,9 +1384,7 @@ class MeshCoreCompanionSession:
         if rc != 0:
             return [self._err(ERR_CODE_TABLE_FULL)]
         timeout_ms = 5000 + len(path_bytes) * 200
-        return [
-            bytes((RESP_CODE_SENT, 0)) + struct.pack("<II", tag & 0xFFFFFFFF, timeout_ms)
-        ]
+        return [self._sent_frame(tag, False, timeout_ms)]
 
     def _cmd_37(self, data):  # SET_DEVICE_PIN
         if not self.acl.allow_config:
@@ -1455,10 +1436,7 @@ class MeshCoreCompanionSession:
         result = self.runtime.messaging.send_request(contact, req, kind="telemetry")
         if result is None:
             return [self._err(ERR_CODE_TABLE_FULL)]
-        return [
-            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
-            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
-        ]
+        return [self._sent_frame(result.tag, result.is_flood, result.timeout_ms)]
 
     def _cmd_40(self, data):  # GET_CUSTOM_VARS
         parts = []
@@ -1519,10 +1497,7 @@ class MeshCoreCompanionSession:
         result = self.runtime.messaging.send_request(contact, req_data)
         if result is None:
             return [self._err(ERR_CODE_TABLE_FULL)]
-        return [
-            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
-            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
-        ]
+        return [self._sent_frame(result.tag, result.is_flood, result.timeout_ms)]
 
     def _cmd_51(self, data):  # FACTORY_RESET
         if not self.acl.allow_config:
@@ -1579,10 +1554,7 @@ class MeshCoreCompanionSession:
         )
         if result is None:
             return [self._err(ERR_CODE_TABLE_FULL)]
-        return [
-            bytes((RESP_CODE_SENT, 1))
-            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
-        ]
+        return [self._sent_frame(result.tag, True, result.timeout_ms)]
 
     def _cmd_54(self, data):  # SET_FLOOD_SCOPE
         if not self.acl.allow_config:
@@ -1673,10 +1645,7 @@ class MeshCoreCompanionSession:
         )
         if result is None:
             return [self._err(ERR_CODE_TABLE_FULL)]
-        return [
-            bytes((RESP_CODE_SENT, 1 if result.is_flood else 0))
-            + struct.pack("<II", result.tag & 0xFFFFFFFF, result.timeout_ms & 0xFFFFFFFF)
-        ]
+        return [self._sent_frame(result.tag, result.is_flood, result.timeout_ms)]
 
     def _cmd_58(self, data):  # SET_AUTOADD_CONFIG
         if not self.acl.allow_config:
@@ -1826,7 +1795,7 @@ class MeshCoreCompanionSession:
             return
         self.runtime.add_event_listener(self._on_runtime_event)
         self.runtime.add_message_listener(self._on_message_event)
-        self._writer_task = _create_task(self._writer_loop())
+        self._writer_task = _spawn(self._writer_loop())
         try:
             while True:
                 prefix = await self._read_exact(1)

@@ -135,10 +135,10 @@ static void mpy_tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32_t airt
     }
 }
 
-static int mpy_gate_cb(void *ctx, const uint8_t *frame, size_t len, int16_t snr_q4, int16_t rssi,
-                       uint8_t route, uint8_t payload_type, uint32_t timestamp_ms) {
+static int mpy_gate_cb_common(void *ctx, const uint8_t *frame, size_t len, int16_t snr_q4, int16_t rssi,
+                              uint8_t route, uint8_t payload_type, uint32_t timestamp_ms, int kind) {
     int handle = cb_handle_from_ctx(ctx);
-    mp_obj_t cb = cb_table_get(handle, CB_KIND_GATE);
+    mp_obj_t cb = cb_table_get(handle, kind);
     if (cb == MP_OBJ_NULL) {
         return MCMPY_ACTION_PASS;
     }
@@ -162,31 +162,16 @@ static int mpy_gate_cb(void *ctx, const uint8_t *frame, size_t len, int16_t snr_
     return action == MCMPY_ACTION_DROP ? MCMPY_ACTION_DROP : MCMPY_ACTION_PASS;
 }
 
+static int mpy_gate_cb(void *ctx, const uint8_t *frame, size_t len, int16_t snr_q4, int16_t rssi,
+                       uint8_t route, uint8_t payload_type, uint32_t timestamp_ms) {
+    return mpy_gate_cb_common(ctx, frame, len, snr_q4, rssi, route, payload_type, timestamp_ms,
+                              CB_KIND_GATE);
+}
+
 static int mpy_forward_gate_cb(void *ctx, const uint8_t *frame, size_t len, int16_t snr_q4, int16_t rssi,
                                uint8_t route, uint8_t payload_type, uint32_t timestamp_ms) {
-    int handle = cb_handle_from_ctx(ctx);
-    mp_obj_t cb = cb_table_get(handle, CB_KIND_FORWARD);
-    if (cb == MP_OBJ_NULL) {
-        return MCMPY_ACTION_PASS;
-    }
-    int action = MCMPY_ACTION_PASS;
-    nlr_buf_t nlr;
-    if (nlr_push(&nlr) == 0) {
-        mp_obj_t args[6] = {
-            mp_obj_new_bytes(frame, len),
-            mp_obj_new_int(snr_q4),
-            mp_obj_new_int(rssi),
-            mp_obj_new_int(route),
-            mp_obj_new_int(payload_type),
-            mp_obj_new_int_from_uint(timestamp_ms),
-        };
-        mp_obj_t res = mp_call_function_n_kw(cb, 6, 0, args);
-        if (mp_obj_is_int(res)) {
-            action = mp_obj_get_int(res);
-        }
-        nlr_pop();
-    }
-    return action == MCMPY_ACTION_DROP ? MCMPY_ACTION_DROP : MCMPY_ACTION_PASS;
+    return mpy_gate_cb_common(ctx, frame, len, snr_q4, rssi, route, payload_type, timestamp_ms,
+                              CB_KIND_FORWARD);
 }
 
 static int kernel_alloc_slot(void) {
@@ -1311,7 +1296,8 @@ static mp_obj_t mpy_shared_secret(mp_obj_t peer_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_shared_secret_obj, mpy_shared_secret);
 
-static mp_obj_t mpy_crypto_encrypt_then_mac(mp_obj_t secret_obj, mp_obj_t data_obj) {
+static mp_obj_t mpy_crypto_codec(mp_obj_t secret_obj, mp_obj_t data_obj,
+                                 int (*fn)(const uint8_t *, const uint8_t *, size_t, uint8_t *, size_t)) {
     const uint8_t *secret = NULL, *data = NULL;
     size_t secret_len = 0, len = 0;
     if (get_bytes(secret_obj, &secret, &secret_len) != 0 || secret_len != 32) {
@@ -1321,29 +1307,20 @@ static mp_obj_t mpy_crypto_encrypt_then_mac(mp_obj_t secret_obj, mp_obj_t data_o
         mp_raise_TypeError(MP_ERROR_TEXT("data must be bytes-like"));
     }
     uint8_t out[512];
-    int rc = mcmpy_crypto_encrypt_then_mac(secret, data, len, out, sizeof(out));
+    int rc = fn(secret, data, len, out, sizeof(out));
     if (rc < 0) {
         return mp_const_none;
     }
     return mp_obj_new_bytes(out, (size_t)rc);
 }
+
+static mp_obj_t mpy_crypto_encrypt_then_mac(mp_obj_t secret_obj, mp_obj_t data_obj) {
+    return mpy_crypto_codec(secret_obj, data_obj, mcmpy_crypto_encrypt_then_mac);
+}
 static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_encrypt_then_mac_obj, mpy_crypto_encrypt_then_mac);
 
 static mp_obj_t mpy_crypto_mac_then_decrypt(mp_obj_t secret_obj, mp_obj_t data_obj) {
-    const uint8_t *secret = NULL, *data = NULL;
-    size_t secret_len = 0, len = 0;
-    if (get_bytes(secret_obj, &secret, &secret_len) != 0 || secret_len != 32) {
-        mp_raise_ValueError(MP_ERROR_TEXT("secret must be 32 bytes"));
-    }
-    if (get_bytes(data_obj, &data, &len) != 0) {
-        mp_raise_TypeError(MP_ERROR_TEXT("data must be bytes-like"));
-    }
-    uint8_t out[512];
-    int rc = mcmpy_crypto_mac_then_decrypt(secret, data, len, out, sizeof(out));
-    if (rc < 0) {
-        return mp_const_none;
-    }
-    return mp_obj_new_bytes(out, (size_t)rc);
+    return mpy_crypto_codec(secret_obj, data_obj, mcmpy_crypto_mac_then_decrypt);
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_mac_then_decrypt_obj, mpy_crypto_mac_then_decrypt);
 

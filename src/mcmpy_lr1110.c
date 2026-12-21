@@ -65,16 +65,34 @@ static int check_ready(mcmpy_lr1110_t *dev) {
     return wait_busy(dev);
 }
 
+static int lr1110_ready(mcmpy_lr1110_t *dev) {
+    if (!dev || !dev->hal.spi_xfer || !dev->hal.cs) {
+        return 0;
+    }
+    return check_ready(dev) == MCMPY_RADIO_OK;
+}
+
+static void lr1110_read_chunks(mcmpy_lr1110_t *dev, uint8_t *data, uint16_t data_length) {
+    uint8_t zeros[32];
+    uint16_t off = 0;
+    while (off < data_length) {
+        uint16_t chunk = data_length - off;
+        if (chunk > sizeof(zeros)) {
+            chunk = sizeof(zeros);
+        }
+        memset(zeros, 0, chunk);
+        dev->hal.spi_xfer(dev->hal.ctx, zeros, data + off, chunk);
+        off += chunk;
+    }
+}
+
 /* --- Semtech LR11xx HAL implementation over mcmpy_radio_hal_t --- */
 
 lr11xx_hal_status_t lr11xx_hal_write(const void *context, const uint8_t *command,
                                      const uint16_t command_length, const uint8_t *data,
                                      const uint16_t data_length) {
     mcmpy_lr1110_t *dev = (mcmpy_lr1110_t *)context;
-    if (!dev || !dev->hal.spi_xfer || !dev->hal.cs) {
-        return LR11XX_HAL_STATUS_ERROR;
-    }
-    if (check_ready(dev) != MCMPY_RADIO_OK) {
+    if (!lr1110_ready(dev)) {
         return LR11XX_HAL_STATUS_ERROR;
     }
     dev->hal.cs(dev->hal.ctx, 0);
@@ -97,19 +115,10 @@ lr11xx_hal_status_t lr11xx_hal_write(const void *context, const uint8_t *command
 static lr11xx_hal_status_t lr1110_read_once(mcmpy_lr1110_t *dev, uint8_t *data,
                                              uint16_t data_length, uint8_t *stat1_out) {
     uint8_t stat1 = 0;
-    uint8_t zeros[32];
+    uint8_t zero = 0;
     dev->hal.cs(dev->hal.ctx, 0);
-    dev->hal.spi_xfer(dev->hal.ctx, zeros, &stat1, 1);
-    uint16_t off = 0;
-    while (off < data_length) {
-        uint16_t chunk = data_length - off;
-        if (chunk > sizeof(zeros)) {
-            chunk = sizeof(zeros);
-        }
-        memset(zeros, 0, chunk);
-        dev->hal.spi_xfer(dev->hal.ctx, zeros, data + off, chunk);
-        off += chunk;
-    }
+    dev->hal.spi_xfer(dev->hal.ctx, &zero, &stat1, 1);
+    lr1110_read_chunks(dev, data, data_length);
     dev->hal.cs(dev->hal.ctx, 1);
     if (stat1_out) {
         *stat1_out = stat1;
@@ -121,10 +130,7 @@ lr11xx_hal_status_t lr11xx_hal_read(const void *context, const uint8_t *command,
                                     const uint16_t command_length, uint8_t *data,
                                     const uint16_t data_length) {
     mcmpy_lr1110_t *dev = (mcmpy_lr1110_t *)context;
-    if (!dev || !dev->hal.spi_xfer || !dev->hal.cs) {
-        return LR11XX_HAL_STATUS_ERROR;
-    }
-    if (check_ready(dev) != MCMPY_RADIO_OK) {
+    if (!lr1110_ready(dev)) {
         return LR11XX_HAL_STATUS_ERROR;
     }
     for (int attempt = 0; attempt < LR1110_READ_ATTEMPTS; attempt++) {
@@ -156,24 +162,11 @@ lr11xx_hal_status_t lr11xx_hal_read(const void *context, const uint8_t *command,
 lr11xx_hal_status_t lr11xx_hal_direct_read(const void *context, uint8_t *data,
                                            const uint16_t data_length) {
     mcmpy_lr1110_t *dev = (mcmpy_lr1110_t *)context;
-    if (!dev || !dev->hal.spi_xfer || !dev->hal.cs) {
+    if (!lr1110_ready(dev)) {
         return LR11XX_HAL_STATUS_ERROR;
     }
-    if (check_ready(dev) != MCMPY_RADIO_OK) {
-        return LR11XX_HAL_STATUS_ERROR;
-    }
-    uint8_t zeros[32];
-    uint16_t off = 0;
     dev->hal.cs(dev->hal.ctx, 0);
-    while (off < data_length) {
-        uint16_t chunk = data_length - off;
-        if (chunk > sizeof(zeros)) {
-            chunk = sizeof(zeros);
-        }
-        memset(zeros, 0, chunk);
-        dev->hal.spi_xfer(dev->hal.ctx, zeros, data + off, chunk);
-        off += chunk;
-    }
+    lr1110_read_chunks(dev, data, data_length);
     dev->hal.cs(dev->hal.ctx, 1);
     return LR11XX_HAL_STATUS_OK;
 }

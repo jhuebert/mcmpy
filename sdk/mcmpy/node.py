@@ -38,7 +38,7 @@ from ._config import (
     config_file_path,
 )
 from ._device import get_device
-from ._model import Channel, Contact
+from ._model import Contact
 from ._runtime import Runtime
 
 _UNSET = object()
@@ -47,12 +47,7 @@ DEFAULT_BOARDS_DIR = "/boards"
 
 def region_key(name):
     """Return the 16-byte transport/secret key for a hashtag region name."""
-    if not isinstance(name, str) or not name:
-        raise ValueError("region name must be a non-empty string")
-    if not name.startswith("#"):
-        name = "#" + name
-    if len(name) < 2 or len(name) > 31:
-        raise ValueError("region name must be 2..31 characters including '#'")
+    name = _canonical_region(name)
     return hashlib.sha256(name.encode()).digest()[:16]
 
 
@@ -67,14 +62,16 @@ def _canonical_region(name):
 
 
 def _coerce_key(value):
-    if isinstance(value, str):
-        raise TypeError("private_key expects bytes")
     if not isinstance(value, (bytes, bytearray, memoryview)):
         raise TypeError("private_key expects bytes")
     value = bytes(value)
     if len(value) not in (32, 64):
         raise ValueError("private_key must be a 32-byte seed or 64-byte MeshCore private key")
     return value
+
+
+def _flag(value):
+    return 1 if value else 0
 
 
 class BaseNode:
@@ -193,23 +190,7 @@ class BaseNode:
         self._runtime_dirty = True
 
     def _apply_radio_settings(self):
-        rs = _radio.status()
-        rt = self.runtime
-        rt.freq_khz = rs["freq_khz"]
-        rt.bw_hz = rs["bw_hz"]
-        rt.sf = rs["sf"]
-        rt.cr = rs["cr"]
-        rt.preamble = rs["preamble"]
-        rt.preamble_auto = rs.get("preamble_auto", True)
-        rt.tx_power = rs["tx_power"]
-        try:
-            rt.backend.set_radio_params(
-                rs["freq_khz"], rs["bw_hz"], rs["sf"], rs["cr"]
-            )
-            rt.backend.set_preamble(rs["preamble"])
-            rt.backend.set_tx_power(rs["tx_power"])
-        except Exception:
-            pass
+        self.runtime.apply_radio_settings(_radio.status())
 
     def _advert_blob_path(self):
         path = getattr(self.config, "path", None)
@@ -263,7 +244,7 @@ class BaseNode:
         if not radio_loaded:
             self._apply_radio_settings()
         # Non-radio settings stored as typed node config fields.
-        simple = (
+        for key, attr, conv in (
             ("repeat", "repeat_en", int),
             ("path_hash_mode", "path_hash_mode", int),
             ("autoadd_config", "autoadd_config", int),
@@ -280,49 +261,31 @@ class BaseNode:
             ("loop_detect", "loop_detect", int),
             ("int_thresh", "int_thresh", int),
             ("agc_reset_interval", "agc_reset_interval", int),
-        )
-        for key, attr, typ in simple:
-            if key in cfg._fields and key in loaded:
-                try:
-                    setattr(rt, attr, typ(cfg._fields[key].get()))
-                except Exception:
-                    pass
-        if "allow_read_only" in cfg._fields and "allow_read_only" in loaded:
-            rt.allow_read_only = 1 if cfg.allow_read_only.get() else 0
-        if "cad_enabled" in cfg._fields and "cad_enabled" in loaded:
-            rt.cad_enabled = 1 if cfg.cad_enabled.get() else 0
-        for key, attr in (
-            ("guest_password", "guest_password"),
-            ("read_only_password", "read_only_password"),
-            ("owner_info", "owner_info"),
-            ("default_scope_name", "default_scope_name"),
+            ("allow_read_only", "allow_read_only", _flag),
+            ("cad_enabled", "cad_enabled", _flag),
+            ("guest_password", "guest_password", str),
+            ("read_only_password", "read_only_password", str),
+            ("owner_info", "owner_info", str),
+            ("default_scope_name", "default_scope_name", str),
+            ("airtime_factor", "airtime_factor", float),
+            ("rx_delay_base", "rx_delay_base", float),
+            ("tx_delay_factor", "tx_delay_factor", float),
+            ("direct_tx_delay_factor", "direct_tx_delay_factor", float),
+            ("multi_acks", "multi_acks", _flag),
         ):
             if key in cfg._fields and key in loaded:
                 try:
-                    setattr(rt, attr, cfg._fields[key].get())
+                    setattr(rt, attr, conv(cfg._fields[key].get()))
                 except Exception:
                     pass
         if "default_scope_key" in cfg._fields and "default_scope_key" in loaded:
             val = cfg.default_scope_key.get()
             if len(val) == 16:
                 rt.default_scope_key = bytes(val)
-        for key, attr in (
-            ("airtime_factor", "airtime_factor"),
-            ("rx_delay_base", "rx_delay_base"),
-            ("tx_delay_factor", "tx_delay_factor"),
-            ("direct_tx_delay_factor", "direct_tx_delay_factor"),
-        ):
-            if key in cfg._fields and key in loaded:
-                try:
-                    setattr(rt, attr, float(cfg._fields[key].get()))
-                except Exception:
-                    pass
         if "tuning_rx_ms" in cfg._fields and "tuning_rx_ms" in loaded:
             rt.rx_delay_base = rt.tuning_rx_ms / 1000.0
         if "tuning_af_ms" in cfg._fields and "tuning_af_ms" in loaded:
             rt.airtime_factor = rt.tuning_af_ms / 1000.0
-        if "multi_acks" in cfg._fields and "multi_acks" in loaded:
-            rt.multi_acks = 1 if cfg.multi_acks.get() else 0
 
     def _radio_kv_int(self, key, default):
         raw = self.runtime.kv_get(key)
@@ -348,27 +311,25 @@ class BaseNode:
             auto = True if auto_raw is None else bool(int(bytes(auto_raw)))
         except Exception:
             return False
-        if not (100000 <= freq <= 2500000 and 7000 <= bw <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
+        if not _radio._valid_params(freq, bw, sf, cr):
             return False
         if not (-9 <= txp <= 29):
             txp = int(rt.tx_power)
         if auto:
-            preamble = 32 if sf <= 8 else 16
+            preamble = _radio.preamble_for_sf(sf)
         if not (1 <= preamble <= 65535):
-            preamble = 32 if sf <= 8 else 16
-        rt.freq_khz = freq
-        rt.bw_hz = bw
-        rt.sf = sf
-        rt.cr = cr
-        rt.preamble = preamble
-        rt.preamble_auto = auto
-        rt.tx_power = txp
-        try:
-            rt.backend.set_radio_params(freq, bw, sf, cr)
-            rt.backend.set_preamble(preamble)
-            rt.backend.set_tx_power(txp)
-        except Exception:
-            pass
+            preamble = _radio.preamble_for_sf(sf)
+        rt.apply_radio_settings(
+            {
+                "freq_khz": freq,
+                "bw_hz": bw,
+                "sf": sf,
+                "cr": cr,
+                "preamble": preamble,
+                "preamble_auto": auto,
+                "tx_power": txp,
+            }
+        )
         # Make the persisted radio parameters the device-global settings too
         # (overrides template radio.settings defaults).
         rt.sync_radio_module()
@@ -1126,7 +1087,8 @@ class Companion(BaseNode):
             self.ble_name = "MeshCore-" + self.runtime.name
 
     async def _start_companion(self):
-        from .meshcore_companion import SessionACL, _create_task, create_tls_context
+        from .meshcore_companion import SessionACL, create_tls_context
+        from .util import _spawn
 
         acl = SessionACL(
             admin=self.admin,
@@ -1166,7 +1128,7 @@ class Companion(BaseNode):
                 role=self.role,
                 idle_timeout=self.idle_timeout_s or None,
             )
-            self._ble_task = _create_task(self._ble_service.run())
+            self._ble_task = _spawn(self._ble_service.run())
 
     def stop(self):
         if self._ble_service is not None:

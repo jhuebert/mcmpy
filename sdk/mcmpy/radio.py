@@ -39,14 +39,17 @@ _mod = None
 _initialized = False
 
 
-def _valid(freq_khz, bw_hz, sf, cr, preamble=32):
+def _valid_params(freq_khz, bw_hz, sf, cr, min_freq_khz=100000):
     return (
-        100000 <= freq_khz <= 2500000
+        min_freq_khz <= freq_khz <= 2500000
         and 7000 <= bw_hz <= 500000
         and 5 <= sf <= 12
         and 5 <= cr <= 8
-        and 1 <= preamble <= 65535
     )
+
+
+def _valid(freq_khz, bw_hz, sf, cr, preamble=32):
+    return _valid_params(freq_khz, bw_hz, sf, cr) and 1 <= preamble <= 65535
 
 
 def _auto_profile(boards_dir):

@@ -144,18 +144,20 @@ def make_room(config_path=None):
         room.send_response(peer, server_ts, body, request=req)
         return True
 
+    def _accept_message(client, msg):
+        ts = int(msg.timestamp) & 0xFFFFFFFF
+        if ts <= client.get("last_msg_ts", 0):
+            return False
+        client["last_msg_ts"] = ts
+        return True
+
     @room.dm
     def on_message(msg):
         client = state["clients"].get(msg.pubkey)
         if msg.txt_type in (mesh.TXT_TYPE_CLI_COMMAND, mesh.TXT_TYPE_CLI_DATA):
             if client is None or client["permissions"] != PERM_ADMIN:
                 return
-            ts = int(msg.timestamp) & 0xFFFFFFFF
-            if ts < client.get("last_msg_ts", 0):
-                return
-            is_retry = ts == client.get("last_msg_ts", 0)
-            client["last_msg_ts"] = ts
-            if is_retry:
+            if not _accept_message(client, msg):
                 return
             out = room.run_command(msg.text, admin=True, role="admin")
             if isinstance(out, bytes):
@@ -170,12 +172,7 @@ def make_room(config_path=None):
             return
         if client is None or (client["permissions"] & 3) < PERM_READ_WRITE:
             return
-        ts = int(msg.timestamp) & 0xFFFFFFFF
-        if ts < client.get("last_msg_ts", 0):
-            return
-        is_retry = ts == client.get("last_msg_ts", 0)
-        client["last_msg_ts"] = ts
-        if is_retry:
+        if not _accept_message(client, msg):
             return
         store_post(msg.pubkey, msg.text)
 

@@ -21,16 +21,7 @@ if [ -n "${MCMPY_BOARD_PROFILE:-}" ]; then
         *) PROFILE_PATH="$ROOT/$PROFILE_PATH" ;;
     esac
     BOARD_MODULE="$BUILD_DIR/_mcmpy_board.py"
-    python3 - "$PROFILE_PATH" "$BOARD_MODULE" <<'PY'
-import json
-import sys
-
-with open(sys.argv[1], "r") as f:
-    profile = json.load(f)
-with open(sys.argv[2], "w") as f:
-    f.write("# Auto-generated from boards/%s.json; do not edit.\n" % profile["id"])
-    f.write("PROFILE = %r\n" % (profile,))
-PY
+    write_board_module "$PROFILE_PATH" "$BOARD_MODULE"
     export MCMPY_BOARD_PROFILE_MODULE="$BOARD_MODULE"
 fi
 

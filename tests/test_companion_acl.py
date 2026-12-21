@@ -53,6 +53,8 @@ from mcmpy.meshcore_companion import (  # noqa: E402
 )
 from mcmpy._model import build_packet  # noqa: E402
 
+from _helpers import frame
+
 LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
 
 
@@ -62,10 +64,6 @@ def make_rt(name="acl-node"):
     rt.add_contact(b"\x11" * 32, "alice", 1, 0, last_seen=100)
     rt.start(0)
     return rt
-
-
-def frame(payload):
-    return b"<" + struct.pack("<H", len(payload)) + payload
 
 
 async def read_frame(reader):

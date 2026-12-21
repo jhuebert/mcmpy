@@ -53,18 +53,9 @@ from mcmpy.meshcore_companion import (  # noqa: E402
     MemoryByteTransport,
 )
 
+from _helpers import frame, read_frame
+
 LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
-
-
-def frame(payload):
-    return b"<" + struct.pack("<H", len(payload)) + payload
-
-
-async def read_frame(transport):
-    prefix = await asyncio.wait_for(transport.read_exact(1), timeout=2)
-    assert prefix == b">", prefix
-    n = struct.unpack("<H", await asyncio.wait_for(transport.read_exact(2), timeout=2))[0]
-    return await asyncio.wait_for(transport.read_exact(n), timeout=2)
 
 
 async def read_non_log_frame(transport):

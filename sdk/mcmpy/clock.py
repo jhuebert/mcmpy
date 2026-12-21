@@ -1,6 +1,5 @@
 """Device-wide UTC clock service (shared by all nodes)."""
 
-import sys
 import time
 
 try:

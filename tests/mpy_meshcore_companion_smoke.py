@@ -25,16 +25,14 @@ from mcmpy.meshcore_companion import (
     start_meshcore_tcp_server,
 )
 
+from _helpers import frame
+
 rt = Runtime(name="mpy-mc")
 assert rt.set_radio_params(869525, 62500, 8, 5)
 assert rt.set_tx_power(22)
 rt.add_channel("home", psk=b"secret")
 rt.add_contact(b"\x11" * 32, "alice", 1, 0, last_seen=100)
 rt.start(0)
-
-
-def frame(payload):
-    return b"<" + struct.pack("<H", len(payload)) + payload
 
 
 async def read_frame(transport):

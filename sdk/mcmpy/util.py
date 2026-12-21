@@ -5,12 +5,24 @@ bounded queues, median and jitter helpers are broadly useful in user apps.
 All mutable state is RAM-only and dynamically allocated.
 """
 
+import sys
 import time
+
+try:
+    import asyncio
+except ImportError:  # pragma: no cover
+    asyncio = None
 
 try:
     import random
 except ImportError:  # pragma: no cover
     random = None
+
+
+def _mono_ms():
+    if hasattr(time, "ticks_ms"):
+        return time.ticks_ms()
+    return int(time.monotonic() * 1000)
 
 
 def _now_ms():
@@ -20,9 +32,7 @@ def _now_ms():
 
         return clock.now_ms()
     except Exception:
-        if hasattr(time, "ticks_ms"):
-            return time.ticks_ms()
-        return int(time.monotonic() * 1000)
+        return _mono_ms()
 
 
 def _elapsed(start, end):
@@ -32,6 +42,99 @@ def _elapsed(start, end):
         except Exception:
             pass
     return end - start
+
+
+async def _sleep_ms(ms):
+    if asyncio is None:
+        return
+    if hasattr(asyncio, "sleep_ms"):
+        await asyncio.sleep_ms(ms)
+    else:
+        await asyncio.sleep(ms / 1000.0)
+
+
+async def _yield():
+    if asyncio is None:
+        return
+    if hasattr(asyncio, "sleep_ms"):
+        await asyncio.sleep_ms(0)
+    else:
+        await asyncio.sleep(0)
+
+
+def _spawn(coro):
+    if asyncio is None:
+        return None
+    try:
+        return asyncio.create_task(coro)
+    except AttributeError:
+        try:
+            return asyncio.ensure_future(coro)
+        except Exception:
+            return None
+
+
+def _normalize_types(types):
+    if types is None:
+        return None
+    if isinstance(types, int):
+        return (types,)
+    return tuple(types)
+
+
+def _add_listener(listeners, fn):
+    if fn not in listeners:
+        listeners.append(fn)
+    return fn
+
+
+def _remove_listener(listeners, fn):
+    try:
+        listeners.remove(fn)
+        return True
+    except ValueError:
+        return False
+
+
+def _run_until_complete(coro):
+    try:
+        asyncio.run(coro)
+    except AttributeError:
+        asyncio.get_event_loop().run_until_complete(coro)
+
+
+def _run_background(target, step_ms):
+    import _thread
+
+    target._running = True
+
+    def _worker():
+        try:
+            target.run(step_ms)
+        except Exception as exc:
+            target._log_error("background", exc)
+        finally:
+            target._running = False
+
+    try:
+        handle = _thread.start_new_thread(_worker, ())
+    except Exception:
+        target._running = False
+        raise
+    return handle
+
+
+def _record_error(errors, where, exc, limit=16, prefix="mcmpy error"):
+    errors.append((where, repr(exc)))
+    if len(errors) > limit:
+        errors.pop(0)
+    try:
+        sys.print_exception(exc)
+    except Exception:
+        try:
+            print("%s in %s: %r" % (prefix, where, exc))
+        except Exception:
+            pass
 
 
 class RateLimiter:

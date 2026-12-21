@@ -31,11 +31,9 @@ from mcmpy.meshcore_companion import (  # noqa: E402
     MeshCoreCompanionSession,
 )
 
+from _helpers import frame
+
 LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
-
-
-def frame(payload):
-    return b"<" + struct.pack("<H", len(payload)) + payload
 
 
 class FakeBLE:

@@ -291,11 +291,7 @@ class CtypesBackend:
         self._tx_ref = self.TX_CB(_trampoline)
         self.lib.mcmpy_kernel_set_tx_cb(self.k, self._tx_ref, None)
 
-    def set_gate_callback(self, cb):
-        if cb is None:
-            self._gate_ref = None
-            self.lib.mcmpy_kernel_set_gate_cb(self.k, self._ctypes.cast(None, self.GATE_CB), None)
-            return
+    def _gate_ref_for(self, cb):
         ctypes = self._ctypes
 
         def _trampoline(ctx, frame, length, snr_q4, rssi, route, payload_type, timestamp_ms):
@@ -304,7 +300,14 @@ class CtypesBackend:
             except Exception:
                 return 1
 
-        self._gate_ref = self.GATE_CB(_trampoline)
+        return self.GATE_CB(_trampoline)
+
+    def set_gate_callback(self, cb):
+        if cb is None:
+            self._gate_ref = None
+            self.lib.mcmpy_kernel_set_gate_cb(self.k, self._ctypes.cast(None, self.GATE_CB), None)
+            return
+        self._gate_ref = self._gate_ref_for(cb)
         self.lib.mcmpy_kernel_set_gate_cb(self.k, self._gate_ref, None)
 
     def set_forward_gate_callback(self, cb):
@@ -312,15 +315,7 @@ class CtypesBackend:
             self._forward_gate_ref = None
             self.lib.mcmpy_kernel_set_forward_gate_cb(self.k, self._ctypes.cast(None, self.GATE_CB), None)
             return
-        ctypes = self._ctypes
-
-        def _trampoline(ctx, frame, length, snr_q4, rssi, route, payload_type, timestamp_ms):
-            try:
-                return int(cb(bytes(ctypes.string_at(frame, length)), snr_q4, rssi, route, payload_type, timestamp_ms))
-            except Exception:
-                return 1
-
-        self._forward_gate_ref = self.GATE_CB(_trampoline)
+        self._forward_gate_ref = self._gate_ref_for(cb)
         self.lib.mcmpy_kernel_set_forward_gate_cb(self.k, self._forward_gate_ref, None)
 
     def set_forwarding(self, enabled):

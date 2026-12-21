@@ -393,49 +393,17 @@ class RepeaterServer:
     # -- authenticated REQ handling ---------------------------------------
 
     def _status_bytes(self):
-        rt = self.runtime
-        st = rt.stats()
-        uptime = (rt.now_ms // 1000) & 0xFFFFFFFF
-        snr_q4 = max(-32768, min(32767, int(round(rt.messaging.last_snr * 4))))
-        rssi = max(-32768, min(32767, int(rt.messaging.last_rssi)))
-        return struct.pack(
-            "<HHhhIIIIIIIIHhHHII",
-            int(rt.battery_mv) & 0xFFFF,
-            0,
-            0,
-            rssi,
-            st["rx_total"] & 0xFFFFFFFF,
-            st["tx_total"] & 0xFFFFFFFF,
-            (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,
-            uptime,
-            st["tx_total"] & 0xFFFFFFFF,
-            0,
-            st["rx_valid"] & 0xFFFFFFFF,
-            st["rx_direct_forwarded"] & 0xFFFFFFFF,
-            min(len(rt.errors()), 0xFFFF),
-            snr_q4,
-            st["rx_dup"] & 0xFFFF,
-            0,
-            0,
-            0,
-        )
+        return self.runtime.messaging._generic_status_payload(self.runtime)
 
     def _telemetry_bytes(self, req_args, perms):
-        rt = self.runtime
         inverse = req_args[0] if req_args else 0
         perm_mask = (~inverse) & 0xFF
         if (perms & PERM_ROLE_MASK) == PERM_GUEST:
             perm_mask = 0
-        mv = int(rt.battery_mv)
-        if mv < 0:
-            mv = 0
-        elif mv > 655350:
-            mv = 655350
-        out = bytearray(bytes((1, 0x74)) + struct.pack(">H", mv // 10))
-        if perm_mask & TELEM_PERM_ENVIRONMENT:
-            extra = getattr(rt, "telemetry_lpp", b"") or b""
-            out.extend(bytes(extra))
-        return bytes(out)
+        include_extra = bool(perm_mask & TELEM_PERM_ENVIRONMENT)
+        return self.runtime.messaging._telemetry_payload(
+            self.runtime, include_extra=include_extra
+        )
 
     def _handle_request(self, req):
         if not req:
@@ -714,6 +682,10 @@ class RepeaterServer:
         except Exception:
             return default
 
+    @staticmethod
+    def _parse_bool(text):
+        return str(text).strip().lower() in ("on", "1", "true", "yes")
+
     def _get_radio_text(self):
         rt = self.runtime
         return "> %s,%s,%d,%d" % (
@@ -734,7 +706,7 @@ class RepeaterServer:
             cr = int(parts[3])
         except Exception:
             return "Error, invalid radio params"
-        if not (150000 <= freq_khz <= 2500000 and 7000 <= bw_hz <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
+        if not _radio._valid_params(freq_khz, bw_hz, sf, cr, 150000):
             return "Error, invalid radio params"
         if not self.runtime.set_radio_params(freq_khz, bw_hz, sf, cr):
             return "Error, invalid radio params"
@@ -806,8 +778,6 @@ class RepeaterServer:
             return "> %d" % int(getattr(rt, "agc_reset_interval", 0))
         if key == "cad":
             return "> %s; channel busy: 0" % ("on" if getattr(rt, "cad_enabled", 0) else "off")
-        if key == "repeat":
-            return "> %s" % ("on" if getattr(rt, "repeat_en", 0) else "off")
         # custom vars: get <name> falls back to custom.<name>
         val = rt.kv_get("custom." + key)
         if val is not None:
@@ -833,7 +803,7 @@ class RepeaterServer:
                 freq_khz = int(round(float(value) * 1000))
             except Exception:
                 return "Error, invalid frequency"
-            if not (150000 <= freq_khz <= 2500000):
+            if not _radio._valid_params(freq_khz, rt.bw_hz, rt.sf, rt.cr, 150000):
                 return "Error, invalid frequency"
             if not rt.set_radio_params(freq_khz, rt.bw_hz, rt.sf, rt.cr):
                 return "Error, invalid frequency"
@@ -870,7 +840,7 @@ class RepeaterServer:
             rt.persist_settings()
             return "OK - %.1f%%" % (100.0 / (af + 1.0))
         if key == "repeat":
-            on = value.lower() in ("on", "1", "true", "yes")
+            on = self._parse_bool(value)
             rt.repeat_en = 1 if on else 0
             rt.set_forwarding(on)
             rt.persist_settings()
@@ -913,7 +883,7 @@ class RepeaterServer:
             rt.persist_settings()
             return "OK"
         if key == "allow.read.only":
-            rt.allow_read_only = 1 if value.lower() in ("on", "1", "true", "yes") else 0
+            rt.allow_read_only = 1 if self._parse_bool(value) else 0
             rt.persist_settings()
             return "OK"
         if key == "advert.interval":
@@ -928,25 +898,11 @@ class RepeaterServer:
                 return "Error: interval range is 3-168 hours"
             self.node.flood_advert_interval(hours * 3600)
             return "OK"
-        if key == "flood.max":
+        if key in ("flood.max", "flood.max.unscoped", "flood.max.advert"):
             m = self._parse_int(value, 255)
             if m < 0 or m > 64:
                 return "Error, max 64"
-            rt.flood_max = m
-            rt.persist_settings()
-            return "OK"
-        if key == "flood.max.unscoped":
-            m = self._parse_int(value, 255)
-            if m < 0 or m > 64:
-                return "Error, max 64"
-            rt.flood_max_unscoped = m
-            rt.persist_settings()
-            return "OK"
-        if key == "flood.max.advert":
-            m = self._parse_int(value, 255)
-            if m < 0 or m > 64:
-                return "Error, max 64"
-            rt.flood_max_advert = m
+            setattr(rt, key.replace(".", "_"), m)
             rt.persist_settings()
             return "OK"
         if key == "path.hash.mode":
@@ -1008,7 +964,7 @@ class RepeaterServer:
             rt.persist_settings()
             return "OK - interval rounded to %d" % secs
         if key == "cad":
-            rt.cad_enabled = 1 if value.lower() in ("on", "1", "true", "yes") else 0
+            rt.cad_enabled = 1 if self._parse_bool(value) else 0
             rt.persist_settings()
             return "OK"
         # custom vars
