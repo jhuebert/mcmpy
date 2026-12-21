@@ -23,8 +23,17 @@ class FakeBLE:
         self.adv = []
         self.disconnects = []
         self.conn = None
+        self.active_state = False
+        self.active_calls = []
         self.rx_handle = 10
         self.tx_handle = 11
+
+    def active(self, enabled=None):
+        if enabled is None:
+            return self.active_state
+        self.active_state = bool(enabled)
+        self.active_calls.append(self.active_state)
+        return self.active_state
 
     def irq(self, fn):
         self.irq_fn = fn
@@ -177,6 +186,9 @@ async def main():
     service = BleCompanionService(rt, transport, admin=True)
     task = asyncio.create_task(service.run())
     await wait_for(lambda: len(ble.adv) >= 1)
+    assert ble.active() and ble.active_calls == [True], ble.active_calls
+    assert transport._irq(30, (1, b"\x01" * 7, b"\x02" * 32)) is True
+    assert transport._irq(29, (1, 0, b"\x01" * 7)) == b"\x02" * 32
     ble.connect()
     wire = frame(bytes((1, 3)) + b"\x00" * 6)
     for b in wire:
@@ -188,7 +200,9 @@ async def main():
     f = out[3 : 3 + n]
     assert f[0] == 5 and f[4:36] == rt.pubkey, f
     ble.disconnect()
-    await wait_for(lambda: service.sessions >= 2 and len(ble.adv) >= 2)
+    await wait_for(lambda: len(ble.adv) >= 2)
+    ble.connect()
+    await wait_for(lambda: service.sessions >= 2)
     service.stop()
     await task
 
@@ -216,7 +230,9 @@ async def main():
     assert f2[0] == 5 and f2[4:36] == rt2.pubkey, f2
     assert periph.adv_calls[-1][0] == "mcmpy"
     periph.disconnect_event()
-    await wait_for(lambda: service2.sessions >= 2 and len(periph.adv_calls) >= 2)
+    await wait_for(lambda: len(periph.adv_calls) >= 2)
+    periph.connect(3)
+    await wait_for(lambda: service2.sessions >= 2)
     service2.stop()
     await task2
     print("MicroPython BLE smoke test: OK")

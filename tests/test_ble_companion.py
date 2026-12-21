@@ -37,6 +37,7 @@ LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
 
 
 class FakeBLE:
+    FLAG_READ = 0x0002
     FLAG_WRITE = 0x0008
     FLAG_WRITE_NO_RESPONSE = 0x0004
     FLAG_NOTIFY = 0x0010
@@ -44,6 +45,10 @@ class FakeBLE:
     _IRQ_CENTRAL_DISCONNECT = 2
     _IRQ_GATTS_WRITE = 3
     _IRQ_MTU_EXCHANGED = 21
+    _IRQ_ENCRYPTION_UPDATE = 28
+    _IRQ_GET_SECRET = 29
+    _IRQ_SET_SECRET = 30
+    _IRQ_PASSKEY_ACTION = 31
 
     def __init__(self):
         self.irq_fn = None
@@ -53,10 +58,27 @@ class FakeBLE:
         self.pending_reads = {}
         self.disconnects = []
         self.conn_handle = None
+        self.active_state = False
+        self.active_calls = []
+        self.config_calls = []
+        self.passkeys = []
         self._next_handle = 10
         self.rx_handle = None
         self.tx_handle = None
         self.auto_disconnect = True
+
+    def active(self, enabled=None):
+        if enabled is None:
+            return self.active_state
+        self.active_state = bool(enabled)
+        self.active_calls.append(self.active_state)
+        return self.active_state
+
+    def config(self, **kwargs):
+        self.config_calls.append(kwargs)
+
+    def gap_passkey(self, conn_handle, action, passkey):
+        self.passkeys.append((conn_handle, action, passkey))
 
     def irq(self, fn):
         self.irq_fn = fn
@@ -248,6 +270,10 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(chars[1][0], TX_CHAR_UUID_STR)
         self.assertTrue(chars[0][1] & FakeBLE.FLAG_WRITE)
         self.assertTrue(chars[1][1] & FakeBLE.FLAG_NOTIFY)
+        self.assertTrue(chars[1][1] & FakeBLE.FLAG_READ)
+        # Characteristics require an encrypted, authenticated (MITM) link.
+        self.assertTrue(chars[0][1] & (0x1000 | 0x2000))
+        self.assertTrue(chars[1][1] & (0x0200 | 0x0400))
         self.assertTrue(ble.adv_calls and ble.adv_calls[-1][0] == 100000)
         adv = bytes(ble.adv_calls[-1][1])
         self.assertLessEqual(len(adv), 31)
@@ -277,6 +303,38 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         # Disconnect wakes read_exact with None.
         ble.disconnect()
         self.assertIsNone(await asyncio.wait_for(transport.read_exact(4), timeout=1))
+
+    async def test_start_activates_ble_radio(self):
+        ble = FakeBLE()
+        transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
+        self.assertFalse(ble.active())
+        transport.start()
+        self.assertTrue(ble.active())
+        self.assertEqual(ble.active_calls, [True])
+        transport.start()
+        self.assertEqual(ble.active_calls, [True])
+
+    async def test_bonding_secret_store_and_passkey(self):
+        ble = FakeBLE()
+        transport = BleByteTransport(
+            ble=ble, name="mcmpy-test", uuid_cls=lambda s: s, passkey=123456
+        )
+        transport.start()
+        self.assertIn({"gap_name": b"mcmpy-test"}, ble.config_calls)
+        self.assertIn(
+            {"io": 0, "mitm": True, "le_secure": True, "bond": True},
+            ble.config_calls,
+        )
+        transport._irq(FakeBLE._IRQ_PASSKEY_ACTION, (5, 3, 0))
+        self.assertEqual(ble.passkeys, [(5, 3, 123456)])
+        key = b"\x01" * 7
+        value = b"\x02" * 32
+        self.assertTrue(transport._irq(FakeBLE._IRQ_SET_SECRET, (1, key, value)))
+        self.assertEqual(transport._irq(FakeBLE._IRQ_GET_SECRET, (1, 0, key)), value)
+        self.assertIsNone(transport._irq(FakeBLE._IRQ_GET_SECRET, (1, 0, b"\x09" * 7)))
+        self.assertEqual(transport._irq(FakeBLE._IRQ_GET_SECRET, (1, 0, None)), value)
+        self.assertTrue(transport._irq(FakeBLE._IRQ_SET_SECRET, (1, key, None)))
+        self.assertIsNone(transport._irq(FakeBLE._IRQ_GET_SECRET, (1, 0, key)))
 
     async def test_overflow_disconnects(self):
         ble = FakeBLE()
@@ -345,7 +403,10 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             # Client disconnect -> session ends, service re-advertises.
             adv_before = len(ble.adv_calls)
             ble.disconnect()
-            await wait_for(lambda: service.sessions >= 2 and len(ble.adv_calls) > adv_before)
+            await wait_for(lambda: len(ble.adv_calls) > adv_before)
+            # Next connected client opens a new session.
+            ble.connect()
+            await wait_for(lambda: service.sessions >= 2)
         finally:
             service.stop()
             try:
@@ -383,6 +444,35 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             service.stop()
             cli_t.close()
             for t in (task, holder_task):
+                try:
+                    await asyncio.wait_for(t, timeout=2)
+                except Exception:
+                    t.cancel()
+
+    async def test_ble_advertising_does_not_hold_companion_slot(self):
+        # Idle BLE advertising must not claim the single companion slot, so a
+        # TCP-side session can connect while BLE is waiting for a client.
+        rt = Runtime(name="ble-idle", lib_path=LIB)
+        rt.start(0)
+        ble = FakeBLE()
+        transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
+        service = BleCompanionService(rt, transport)
+        task = asyncio.create_task(service.run())
+        srv_t, cli_t = MemoryByteTransport.pair()
+        holder = MeshCoreCompanionSession(rt, srv_t)
+        holder_task = None
+        try:
+            await wait_for(lambda: len(ble.adv_calls) >= 1)
+            self.assertFalse(rt.has_companion())
+            self.assertEqual(service.sessions, 0)
+            holder_task = asyncio.create_task(holder.run())
+            await wait_for(lambda: rt.active_companion() is holder)
+        finally:
+            service.stop()
+            cli_t.close()
+            for t in (task, holder_task):
+                if t is None:
+                    continue
                 try:
                     await asyncio.wait_for(t, timeout=2)
                 except Exception:
@@ -448,9 +538,9 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
 
             adv_before = len(periph.advertise_calls)
             periph.disconnect_event()
-            await wait_for(
-                lambda: service.sessions >= 2 and len(periph.advertise_calls) > adv_before
-            )
+            await wait_for(lambda: len(periph.advertise_calls) > adv_before)
+            periph.connect(3)
+            await wait_for(lambda: service.sessions >= 2)
         finally:
             service.stop()
             try:

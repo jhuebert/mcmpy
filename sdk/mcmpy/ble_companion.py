@@ -97,7 +97,7 @@ class _UbluepyBle:
                 attrs = 0
                 if flags & props_notify:
                     attrs = getattr(self._py.Characteristic, "ATTR_CCCD", 0)
-                char = self._py.Characteristic(char_uuid, props=flags, attrs=attrs)
+                char = self._py.Characteristic(char_uuid, props=flags & 0x001F, attrs=attrs)
                 service.addCharacteristic(char)
                 pending.append((char, flags))
             # addService links p_char->p_service->p_periph, which the C
@@ -246,9 +246,14 @@ class BleByteTransport:
         self._irq_set_secret = getattr(self._bt, "_IRQ_SET_SECRET", 30) if self._bt else 30
         self.passkey = int(passkey or 0)
         self._security_configured = False
+        self._secrets = []
+        self._flag_read = getattr(self._bt, "FLAG_READ", 0x0002) if self._bt else 0x0002
         self._flag_write = getattr(self._bt, "FLAG_WRITE", 0x0008) if self._bt else 0x0008
         self._flag_write_nr = getattr(self._bt, "FLAG_WRITE_NO_RESPONSE", 0x0004) if self._bt else 0x0004
         self._flag_notify = getattr(self._bt, "FLAG_NOTIFY", 0x0010) if self._bt else 0x0010
+        # NimBLE security flags match the MicroPython/NimBLE flag bit layout.
+        self._flag_read_secure = 0x0200 | 0x0400  # encrypted + authenticated
+        self._flag_write_secure = 0x1000 | 0x2000  # encrypted + authenticated
 
         self._rx_handle = None
         self._tx_handle = None
@@ -274,13 +279,14 @@ class BleByteTransport:
     def _register(self):
         if self._registered:
             return
-        rx_flags = self._flag_write | self._flag_write_nr
+        rx_flags = self._flag_write | self._flag_write_nr | self._flag_write_secure
+        tx_flags = self._flag_read | self._flag_notify | self._flag_read_secure
         services = (
             (
                 self.service_uuid,
                 (
                     (self.rx_uuid, rx_flags),
-                    (self.tx_uuid, self._flag_notify),
+                    (self.tx_uuid, tx_flags),
                 ),
             ),
         )
@@ -322,7 +328,7 @@ class BleByteTransport:
             return
         self._security_configured = True
         try:
-            self.ble.config(gap_name=self.name)
+            self.ble.config(gap_name=self.name.encode("utf-8"))
         except Exception:
             pass
         try:
@@ -335,10 +341,45 @@ class BleByteTransport:
         except Exception:
             pass
 
+    def _get_secret(self, sec_type, index, key):
+        key = None if key is None else bytes(key)
+        match_index = 0
+        for entry_type, entry_key, value in self._secrets:
+            if entry_type != sec_type:
+                continue
+            if key is not None:
+                if entry_key == key:
+                    return value
+            elif match_index == index:
+                return value
+            match_index += 1
+        return None
+
+    def _set_secret(self, sec_type, key, value):
+        key = bytes(key)
+        new_value = None if value is None else bytes(value)
+        for i in range(len(self._secrets)):
+            entry_type, entry_key, _old = self._secrets[i]
+            if entry_type == sec_type and entry_key == key:
+                if new_value is None:
+                    self._secrets.pop(i)
+                else:
+                    self._secrets[i] = (entry_type, entry_key, new_value)
+                return True
+        if new_value is None:
+            return False
+        if len(self._secrets) >= 8:
+            self._secrets.pop(0)
+        self._secrets.append((sec_type, key, new_value))
+        return True
+
     def start(self):
         """Register the GATT service, install the IRQ handler and advertise."""
         self._closing = False
         self._stopped = False
+        active = getattr(self.ble, "active", None)
+        if active is not None and not active():
+            active(True)
         self._register()
         self._configure_security()
         self.ble.irq(self._irq)
@@ -350,6 +391,12 @@ class BleByteTransport:
         self._conn_handle = None
         self._rx = bytearray()
         return self.start()
+
+    def is_connected(self):
+        return self._conn_handle is not None
+
+    def is_advertising(self):
+        return bool(self._adv_running)
 
     def _advertise(self):
         adv_data = self._adv_payload()
@@ -444,9 +491,15 @@ class BleByteTransport:
                 pass
             return
         if event == self._irq_get_secret:
-            return None
+            try:
+                return self._get_secret(data[0], data[1], data[2])
+            except Exception:
+                return None
         if event == self._irq_set_secret:
-            return False
+            try:
+                return self._set_secret(data[0], data[1], data[2])
+            except Exception:
+                return False
 
     def _disconnect(self, conn_handle=None):
         if conn_handle is None:
@@ -523,13 +576,13 @@ class BleCompanionService:
 
         self._stopped = False
         while not self._stopped:
-            if self.runtime.has_companion():
-                # One companion connection total: another transport (e.g.
-                # TCP) owns the slot, so stay dormant instead of advertising
-                # into a session that would be refused.
-                await _sleep_ms(100)
+            if self.runtime.has_companion() or not self.transport.is_connected():
+                # Advertise while the single companion slot is free, and only
+                # claim that slot once a BLE client actually connects.
+                if not self.runtime.has_companion() and not self.transport.is_advertising():
+                    self.transport.reset()
+                await _sleep_ms(20)
                 continue
-            self.transport.reset()
             session = MeshCoreCompanionSession(
                 self.runtime,
                 self.transport,
