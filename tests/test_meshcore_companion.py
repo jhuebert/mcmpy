@@ -251,6 +251,18 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(f[0], RESP_CODE_ERR)
         self.assertEqual(f[1], ERR_CODE_UNSUPPORTED_CMD)
 
+        # Firmware-style CLI commands, as sent by client apps to a stock
+        # companion (MeshChameleon physical allowlist, official app CLI).
+        for line in (b"ver", b"board", b"get radio", b"get af", b"get dutycycle", b"get name", b"get rxdelay"):
+            f = self.cmd(CMD_RUN_CLI_COMMAND, line)[0]
+            self.assertEqual(f[0], RESP_CODE_CLI_REPLY, line)
+            self.assertTrue(f[1:], line)
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set dutycycle 10")[0][1:], b"OK - 10.0%")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get af")[0][1:], b"> 9.0")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set af 99")[0][1:], b"ERROR: af must be 0-9")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set radio 869.525,62.5,8,5")[0][1:], b"OK")
+        self.assertIn(b"869.525", self.cmd(CMD_RUN_CLI_COMMAND, b"get radio")[0][1:])
+
         self.assertEqual(self.cmd(CMD_SET_CUSTOM_VAR, b"foo:bar")[0], b"\x00")
         f = self.cmd(CMD_GET_CUSTOM_VARS)[0]
         self.assertEqual(f[0], RESP_CODE_CUSTOM_VARS)

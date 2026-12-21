@@ -49,6 +49,7 @@ from mcmpy.meshcore_companion import (  # noqa: E402
     RESP_CODE_STATS,
     MeshCoreCompanionSession,
     SessionACL,
+    StreamByteTransport,
     create_tls_context,
     start_meshcore_tcp_server,
 )
@@ -157,7 +158,9 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         pass
 
-    async def test_single_connection_rejects_and_recovers(self):
+    async def test_single_connection_evicts_previous_client(self):
+        # OpenHop-style: a new connection on the same listener evicts the
+        # previous client, so reconnecting clients reclaim the slot.
         rt = make_rt("tcp-limit")
         server = await start_meshcore_tcp_server(rt, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
@@ -170,24 +173,23 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(server.active_count(), 1)
             r2, w2 = await asyncio.open_connection("127.0.0.1", port)
             try:
-                data = await asyncio.wait_for(r2.read(1), timeout=1)
-                self.assertEqual(data, b"")  # rejected connection closed
+                data = await asyncio.wait_for(r1.read(1), timeout=2)
+                self.assertEqual(data, b"")  # previous client evicted
+                w2.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
+                await w2.drain()
+                self.assertEqual((await read_frame(r2))[0], RESP_CODE_SELF_INFO)
             finally:
                 w2.close()
                 try:
                     await w2.wait_closed()
                 except Exception:
                     pass
+            self.assertEqual(server.rejected, 0)
             for _ in range(100):
-                if server.rejected == 1:
+                if server.active_count() == 0:
                     break
                 await asyncio.sleep(0.01)
-            self.assertEqual(server.rejected, 1)
-            self.assertEqual(server.active_count(), 1)
-            # Existing client still works.
-            w1.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
-            await w1.drain()
-            self.assertEqual((await read_frame(r1))[0], RESP_CODE_SELF_INFO)
+            self.assertEqual(server.active_count(), 0)
             w1.close()
             try:
                 await w1.wait_closed()
@@ -245,6 +247,36 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
                 pass
             server.close()
             await server.wait_closed()
+
+    async def test_stream_transport_close_closes_socket(self):
+        # MicroPython's Stream.close() is a no-op, so the transport must
+        # close the underlying socket itself (eviction depends on it).
+        class FakeSocket:
+            def __init__(self):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        class FakeWriter:
+            # MicroPython asyncio Stream: socket is .s, extra_info has
+            # only "peername", and close() is a no-op.
+            def __init__(self, sock):
+                self.s = sock
+                self.close_called = False
+
+            def close(self):
+                self.close_called = True  # no-op, like MicroPython
+
+            def get_extra_info(self, name):
+                raise KeyError(name)
+
+        sock = FakeSocket()
+        writer = FakeWriter(sock)
+        transport = StreamByteTransport(None, writer)
+        transport.close()
+        self.assertTrue(writer.close_called)
+        self.assertTrue(sock.closed)
 
     async def test_writer_failure_ends_session(self):
         # A transport write failure must close the transport so the

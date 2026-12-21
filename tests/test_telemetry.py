@@ -87,6 +87,7 @@ class TelemetryCodecTests(unittest.TestCase):
         a.add_contact(b.pubkey, "bob", 1, 0)
         b.add_contact(a.pubkey, "alice", 1, 0)
         b.battery_mv = 4000
+        b.telemetry_modes = 0b101010  # allow all: base, location, environment
         b.telemetry_lpp = lpp.encode_temperature(2, 22.5) + lpp.encode_humidity(3, 48.0)
         session = MeshCoreCompanionSession(a, None, admin=True)
         f = session.handle_payload(bytes((CMD_SEND_TELEMETRY_REQ,)) + b"\x00\x00\x00" + b.pubkey)[0]

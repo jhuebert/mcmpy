@@ -1342,10 +1342,58 @@ class Messenger:
                 rt, is_room=is_room
             )
         if req_type == REQ_TYPE_GET_TELEMETRY_DATA:
-            return struct.pack("<I", tag & 0xFFFFFFFF) + self._telemetry_payload(rt)
+            # Mirror firmware permission gating: per-category modes
+            # (0 deny, 1 honour sender contact flags, 2 allow all) from
+            # telemetry_modes bits 0-1/2-3/4-5, masked by the inverse
+            # permission byte in req_data[1]. No reply without base.
+            tm = int(getattr(rt, "telemetry_modes", 0) or 0) & 0x3F
+            cp = (int(getattr(contact, "flags", 0) or 0) >> 1) & 0x07 if contact is not None else 0
+            permissions = 0
+            for shift, bit in ((0, 0x01), (2, 0x02), (4, 0x04)):
+                mode = (tm >> shift) & 0x03
+                if mode == 2 or (mode == 1 and (cp & bit)):
+                    permissions |= bit
+            perm_mask = (~req_data[1]) & 0xFF if len(req_data) > 1 else 0xFF
+            permissions &= perm_mask
+            if not (permissions & 0x01):
+                return None
+            return struct.pack("<I", tag & 0xFFFFFFFF) + self._telemetry_payload(
+                rt, include_extra=bool(permissions & 0x06)
+            )
         if req_type == REQ_TYPE_KEEP_ALIVE:
             return struct.pack("<I", tag & 0xFFFFFFFF)
         return None
+
+    def _handle_peer_cli(self, contact, txt_type, text):
+        """Remote CLI from a peer contact, companion-firmware style.
+
+        Only contacts with the remote-CLI-allowed flag (0x10) may run
+        commands on a plain companion node; repeater/room server nodes
+        use the ACL login path in _server.handle_text instead. Returns
+        True when the command was handled (and not queued as a message).
+        """
+        if txt_type not in (TXT_TYPE_CLI_DATA, TXT_TYPE_CLI_COMMAND):
+            return False
+        if contact is None or not (int(getattr(contact, "flags", 0) or 0) & 0x10):
+            return False
+        reply = self.runtime.run_command(text, role="owner")
+        if reply:
+            reply = str(reply)
+            if len(reply) > 160:
+                reply = reply[:160]
+            try:
+                self.send_contact_text(
+                    contact,
+                    reply,
+                    txt_type=TXT_TYPE_CLI_DATA,
+                    attempt=0,
+                    timestamp=None,
+                    delay_ms=600,
+                    track_ack=False,
+                )
+            except Exception:
+                pass
+        return True
 
     def _send_plain_response(self, pkt, peer, secret, plaintext, delay_ms=RESPONSE_DELAY_MS):
         if pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD):
@@ -1663,6 +1711,14 @@ class Messenger:
                 except Exception as exc:
                     try:
                         self.runtime._log_error("server_text", exc)
+                    except Exception:
+                        pass
+            if not handled_text and txt_type in (TXT_TYPE_CLI_DATA, TXT_TYPE_CLI_COMMAND):
+                try:
+                    handled_text = self._handle_peer_cli(contact, txt_type, text)
+                except Exception as exc:
+                    try:
+                        self.runtime._log_error("peer_cli", exc)
                     except Exception:
                         pass
             if not handled_text:

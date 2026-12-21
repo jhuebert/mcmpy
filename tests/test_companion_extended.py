@@ -98,6 +98,7 @@ class ExtendedCompanionTests(unittest.IsolatedAsyncioTestCase):
     def test_status_telemetry_and_path_discovery(self):
         sim, a, b = setup_pair()
         b.battery_mv = 4100
+        b.telemetry_modes = 0b101010  # allow all: base, location, environment
         session = MeshCoreCompanionSession(a, None, admin=True)
         # Status request
         f = session.handle_payload(bytes((CMD_SEND_STATUS_REQ,)) + b.pubkey)[0]
@@ -272,6 +273,7 @@ class ExtendedCompanionTests(unittest.IsolatedAsyncioTestCase):
     async def test_extended_pushes_over_memory_transport(self):
         sim, a, b = setup_pair()
         b.battery_mv = 4100
+        b.telemetry_modes = 0b101010  # allow all: base, location, environment
         server_t, client_t = MemoryByteTransport.pair()
         session = MeshCoreCompanionSession(a, server_t, admin=True)
         task = asyncio.create_task(session.run())

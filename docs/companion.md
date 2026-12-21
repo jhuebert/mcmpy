@@ -89,14 +89,19 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 | 62 | SEND_CHANNEL_DATA | encrypted GRP_DATA datagram (flood or direct path), OK |
 | 63 / 64 | SET/GET_DEFAULT_FLOOD_SCOPE | stores name (31 bytes) + 16-byte key or returns it (empty frame when unset) |
 | 65 | SEND_RAW_PACKET | priority + raw frame → `send_raw` |
-| 66 | RUN_CLI_COMMAND | runs `runtime.run_command` (admin sessions), returns CLI_REPLY (truncated to 168 bytes) |
+| 66 | RUN_CLI_COMMAND | runs `runtime.run_command` (admin sessions) including firmware-style commands (`get/set radio`, `tx`, `af`, `dutycycle`, `rxdelay`, `name`, `ver`, `board`, `clock`, `reboot`, `poweroff`, ...), returns CLI_REPLY (truncated to 168 bytes) |
 
 Unknown commands return `RESP_CODE_ERR` with `ERR_CODE_UNSUPPORTED_CMD`;
 command argument/length validation follows MeshCore firmware error codes.
 Built-in request responders answer owner-info (`0x07`), status (`0x01`,
 RepeaterStats layout, or ServerStats for room-type companions) and telemetry
 (`0x03`, CayenneLPP voltage plus `telemetry_lpp`) requests; apps can subscribe
-to `request` events to answer custom request types.
+to `request` events to answer custom request types. Telemetry replies are
+gated like firmware: per-category `telemetry_modes` (deny, honour sender
+contact flags `0x02/0x04/0x08`, or allow all) intersected with the request's
+inverse permission mask, and no reply is sent without base permission.
+Peer CLI texts (`CLI_DATA`/`CLI_COMMAND`) run commands on plain companion
+nodes only when the sender contact has the remote-CLI flag (`0x10`).
 
 ### Pushes
 
@@ -159,7 +164,10 @@ to `request` events to answer custom request types.
   owns the slot (`acquire_companion` / `release_companion` / `has_companion`);
   `MeshCoreCompanionSession.run()` claims it on connect and releases it on
   disconnect, and the BLE service stays dormant while another transport holds
-  it. Additional connection attempts are closed immediately.
+  it. A new connection on a TCP listener evicts that listener's previous
+  client (OpenHop-style), so a reconnecting client can reclaim the slot from
+  a stale session; connection attempts while another listener or transport
+  holds the slot are closed immediately and counted as rejected.
 - Multiple `Companion` nodes on one device may each expose their own port/BLE
   identity (at most one BLE-enabled companion per device) and share the radio.
 - Session roles: companion sessions carry a role (`admin` for admin sessions,

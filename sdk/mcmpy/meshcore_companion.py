@@ -308,6 +308,21 @@ class StreamByteTransport:
             self.writer.close()
         except Exception:
             pass
+        # MicroPython's Stream.close() is a no-op (only wait_closed()
+        # closes the socket, and its extra_info has no "socket" key;
+        # the socket is the .s attribute), so close it directly or
+        # server-side eviction/rejection would leave the client open.
+        sock = getattr(self.writer, "s", None)
+        if sock is None:
+            try:
+                sock = self.writer.get_extra_info("socket")
+            except Exception:
+                sock = None
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
 
 
 class _MemoryQueue:
@@ -1850,8 +1865,11 @@ class CompanionTcpServer:
     """Wrapper around an asyncio server with session accounting.
 
     At most one companion session runs per runtime (see
-    ``Runtime.acquire_companion``); connections arriving while the slot is
-    taken are closed and counted in ``rejected``.
+    ``Runtime.acquire_companion``). A new connection on this listener
+    evicts the previous client of this listener (OpenHop-style), so a
+    reconnecting client can reclaim the slot from a stale session;
+    connections arriving while another listener or transport holds the
+    slot are closed and counted in ``rejected``.
     """
 
     def __init__(self, server):
@@ -1895,10 +1913,12 @@ def _configure_tcp_socket(writer):
     """
     if socket is None:
         return
-    try:
-        sock = writer.get_extra_info("socket")
-    except Exception:
-        return
+    sock = getattr(writer, "s", None)
+    if sock is None:
+        try:
+            sock = writer.get_extra_info("socket")
+        except Exception:
+            return
     if sock is None:
         return
     if hasattr(socket, "IPPROTO_TCP") and hasattr(socket, "TCP_NODELAY"):
@@ -1927,24 +1947,39 @@ async def start_meshcore_tcp_server(
     """Start a MeshCore companion frame-protocol TCP endpoint.
 
     Only one companion connection exists at a time per runtime, across all
-    listeners and the BLE service: while a session is active, further
-    connections (to this or any other companion listener on the node) are
-    closed immediately and counted in ``server.rejected``. Multiple
-    listeners on different ports may still be started (e.g. one per ACL),
-    but they take turns owning the connection. ``acl`` sets the default
-    SessionACL (derived from ``admin`` if omitted); ``ssl`` is an optional
-    TLS server context passed to ``asyncio.start_server``.
+    listeners and the BLE service. A new connection on this listener
+    evicts the previous client of this listener (OpenHop-style), so a
+    reconnecting client can reclaim the slot from a stale session;
+    connections arriving while another listener or transport holds the
+    slot are closed immediately and counted in ``server.rejected``.
+    Multiple listeners on different ports may still be started (e.g. one
+    per ACL), but they take turns owning the connection. ``acl`` sets the
+    default SessionACL (derived from ``admin`` if omitted); ``ssl`` is an
+    optional TLS server context passed to ``asyncio.start_server``.
     """
     wrapper = None
 
     async def _client(reader, writer):
         if runtime.has_companion():
-            wrapper.rejected += 1
-            try:
-                writer.close()
-            except Exception:
-                pass
-            return
+            active = runtime.active_companion()
+            if active is not None and wrapper is not None and active in wrapper.sessions:
+                # Evict our own previous client, like OpenHop's
+                # CompanionFrameServer, then wait for the slot to free.
+                try:
+                    active.transport.close()
+                except Exception:
+                    pass
+                for _ in range(200):
+                    if not runtime.has_companion():
+                        break
+                    await _sleep_ms(10)
+            if runtime.has_companion():
+                wrapper.rejected += 1
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+                return
         _configure_tcp_socket(writer)
         transport = StreamByteTransport(reader, writer)
         session = MeshCoreCompanionSession(

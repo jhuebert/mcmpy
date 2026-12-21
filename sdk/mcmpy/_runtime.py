@@ -40,6 +40,7 @@ from ._constants import (
     ROUTE_TRANSPORT_FLOOD,
     RX_FLAG_DUPLICATE,
     STAT_NAMES,
+    VERSION,
 )
 from ._model import Channel, Contact, Packet
 from .messaging import Messenger, TXT_TYPE_PLAIN, _channel_secret32
@@ -52,6 +53,36 @@ from .util import _run_background, _run_until_complete
 from .util import _sleep_ms, _spawn, _yield
 
 _NOARG = object()
+
+
+def _fw_ftoa(value):
+    text = ("%.6f" % float(value)).rstrip("0")
+    if text.endswith("."):
+        text += "0"
+    return text
+
+
+def _fw_ftoa3(value):
+    text = ("%.3f" % float(value)).rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _fw_parse_float(text, default=0.0):
+    try:
+        return float(text)
+    except Exception:
+        return default
+
+
+def _fw_parse_int(text, default=0):
+    try:
+        return int(str(text).strip(), 0)
+    except Exception:
+        return default
+
+
+def _fw_parse_bool(text):
+    return str(text).strip().lower() in ("on", "1", "true", "yes")
 
 # Payload types consumed by the built-in message layer: REQ, RESPONSE, TXT,
 # ACK, ADVERT, GRP_TXT, GRP_DATA, ANON_REQ, PATH, TRACE, MULTIPART, CONTROL.
@@ -1517,6 +1548,524 @@ class Runtime:
 
     # -- commands / config CLI -------------------------------------------
 
+    # -- firmware-style CLI (shared by CMD_RUN_CLI_COMMAND and the
+    # repeater/room remote CLI in _server.py) --------------------------
+
+    def _fw_radio_text(self):
+        st = _radio.status()
+        return "> %s,%s,%d,%d" % (
+            _fw_ftoa(st["freq_khz"] / 1000.0),
+            _fw_ftoa3(st["bw_hz"] / 1000.0),
+            int(st["sf"]),
+            int(st["cr"]),
+        )
+
+    def _fw_set_radio(self, text):
+        parts = text.replace(",", " ").split()
+        if len(parts) < 4:
+            return "Error, invalid radio params"
+        try:
+            freq_khz = int(round(float(parts[0]) * 1000))
+            bw_hz = int(round(float(parts[1]) * 1000))
+            sf = int(parts[2])
+            cr = int(parts[3])
+        except Exception:
+            return "Error, invalid radio params"
+        if not _radio._valid_params(freq_khz, bw_hz, sf, cr, 150000):
+            return "Error, invalid radio params"
+        cfg = _radio.config()
+        try:
+            cfg.freq_khz.set(freq_khz)
+            cfg.bw_hz.set(bw_hz)
+            cfg.sf.set(sf)
+            cfg.cr.set(cr)
+        except (TypeError, ValueError):
+            return "Error, invalid radio params"
+        self.apply_radio_settings(_radio.status())
+        return "OK"
+
+    def _fw_clock_set(self, epoch):
+        from . import clock as _clock
+
+        epoch = int(epoch) & 0xFFFFFFFF
+        _clock.set_unix(epoch)
+        try:
+            self.time_offset = int(self.time_offset) + epoch - int(self.now_seconds())
+        except Exception:
+            pass
+
+    def _fw_get(self, key):
+        rt = self
+        node = getattr(rt, "_node", None)
+        if key == "name":
+            return "> %s" % (node.name() if node is not None else rt.name)
+        if key == "radio":
+            return self._fw_radio_text()
+        if key == "freq":
+            return "> %s" % _fw_ftoa(_radio.status()["freq_khz"] / 1000.0)
+        if key == "tx":
+            return "> %d" % int(_radio.status()["tx_power"])
+        if key == "af":
+            return "> %s" % _fw_ftoa(getattr(rt, "airtime_factor", 1.0))
+        if key == "dutycycle":
+            af = float(getattr(rt, "airtime_factor", 1.0))
+            return "> %.1f%%" % (100.0 / (af + 1.0))
+        if key == "repeat":
+            return "> %s" % ("on" if getattr(rt, "repeat_en", 0) else "off")
+        if key == "lat":
+            return "> %s" % _fw_ftoa(getattr(rt, "latitude", 0) / 1000000.0)
+        if key == "lon":
+            return "> %s" % _fw_ftoa(getattr(rt, "longitude", 0) / 1000000.0)
+        if key == "public.key":
+            return "> " + bytes(rt.pubkey).hex()
+        if key == "role":
+            return "> repeater" if getattr(rt, "_server", None) is not None else "> companion"
+        if key == "guest.password":
+            return "> %s" % (getattr(rt, "guest_password", "") or "")
+        if key == "ro.password":
+            return "> %s" % (getattr(rt, "read_only_password", "") or "")
+        if key == "owner.info":
+            return "> " + (getattr(rt, "owner_info", "") or "").replace("\n", "|")
+        if key == "allow.read.only":
+            return "> %s" % ("on" if getattr(rt, "allow_read_only", 0) else "off")
+        if key == "advert.interval":
+            fn = getattr(node, "advert_interval", None) if node is not None else None
+            secs = fn() if fn is not None else int(getattr(rt, "advert_interval_s", 0) or 0)
+            return "> %d" % (secs // 60)
+        if key == "flood.advert.interval":
+            fn = getattr(node, "flood_advert_interval", None) if node is not None else None
+            secs = fn() if fn is not None else int(getattr(rt, "flood_advert_interval_s", 0) or 0)
+            return "> %d" % (secs // 3600)
+        if key == "flood.max":
+            return "> %d" % int(getattr(rt, "flood_max", 64))
+        if key == "flood.max.unscoped":
+            return "> %d" % int(getattr(rt, "flood_max_unscoped", 64))
+        if key == "flood.max.advert":
+            return "> %d" % int(getattr(rt, "flood_max_advert", 8))
+        if key == "path.hash.mode":
+            return "> %d" % int(getattr(rt, "path_hash_mode", 0))
+        if key == "multi.acks":
+            return "> %d" % int(getattr(rt, "multi_acks", 0))
+        if key == "loop.detect":
+            return "> " + ("off", "minimal", "moderate", "strict")[min(3, max(0, int(getattr(rt, "loop_detect", 1))))]
+        if key == "advert.loc":
+            pol = int(getattr(rt, "advert_loc_policy", 0))
+            return "> " + ("none", "share", "prefs")[min(2, max(0, pol))]
+        if key == "rxdelay":
+            return "> %s" % _fw_ftoa(getattr(rt, "rx_delay_base", 0.0))
+        if key == "txdelay":
+            return "> %s" % _fw_ftoa(getattr(rt, "tx_delay_factor", 0.5))
+        if key == "direct.txdelay":
+            return "> %s" % _fw_ftoa(getattr(rt, "direct_tx_delay_factor", 0.2))
+        if key == "int.thresh":
+            return "> %d" % int(getattr(rt, "int_thresh", 0))
+        if key == "agc.reset.interval":
+            return "> %d" % int(getattr(rt, "agc_reset_interval", 0))
+        if key == "cad":
+            return "> %s; channel busy: 0" % ("on" if getattr(rt, "cad_enabled", 0) else "off")
+        if key.startswith("wifi."):
+            return self._fw_get_wifi(key)
+        # custom vars: get <name> falls back to custom.<name>
+        val = rt.kv_get("custom." + key)
+        if val is not None:
+            return "> " + bytes(val).decode("utf-8", "replace")
+        return "??: " + key
+
+    def _fw_get_wifi(self, key):
+        try:
+            from . import net as _netmod
+        except Exception:
+            return "??: " + key
+        cfg = getattr(_netmod, "_configured", None) or {}
+        try:
+            status = _netmod.wifi_status()
+        except Exception:
+            status = {"mode": "unavailable", "sta": {}, "ap": {}}
+        sta = status.get("sta") or {}
+        ap = status.get("ap") or {}
+        if key == "wifi.ssid":
+            return "> %s" % (cfg.get("sta_ssid") or "")
+        if key == "wifi.pwd":
+            return "> %s" % (cfg.get("sta_password") or "")
+        if key == "wifi.enabled":
+            on = bool(cfg.get("sta_ssid") or cfg.get("ap_ssid") or status.get("mode") not in (None, "off", "unavailable"))
+            return "> %s" % ("on" if on else "off")
+        if key == "wifi.ip":
+            return "> %s" % (sta.get("ip") or ap.get("ip") or "")
+        if key == "wifi.status":
+            return "> %s %s" % (status.get("mode") or "off", sta.get("ip") or ap.get("ip") or "")
+        return "??: " + key
+
+    def _fw_set_wifi(self, key, value):
+        try:
+            from . import net as _net
+
+            cfg = dict(getattr(_net, "_configured", None) or {})
+        except Exception:
+            return "Error, wifi not available"
+        value = value.strip()
+        if key == "wifi.clear":
+            try:
+                _net.stop_sta()
+            except Exception:
+                pass
+            _net.configure()
+            return "OK"
+        if key == "wifi.ssid":
+            cfg["sta_ssid"] = value or None
+        elif key == "wifi.pwd":
+            cfg["sta_password"] = value or None
+        elif key == "wifi.enabled":
+            if not _fw_parse_bool(value):
+                try:
+                    _net.stop_sta()
+                except Exception:
+                    pass
+                cfg["sta_ssid"] = None
+                cfg["ap_ssid"] = None
+            elif not cfg.get("sta_ssid") and not cfg.get("ap_ssid"):
+                return "Error, wifi not configured"
+        else:
+            return "??: " + key
+        _net.configure(
+            sta_ssid=cfg.get("sta_ssid"),
+            sta_password=cfg.get("sta_password"),
+            sta_hostname=cfg.get("sta_hostname"),
+            ap_ssid=cfg.get("ap_ssid"),
+            ap_password=cfg.get("ap_password"),
+            ap_channel=cfg.get("ap_channel"),
+            timeout_ms=cfg.get("timeout_ms", 15000),
+        )
+        if key == "wifi.enabled" and _fw_parse_bool(value):
+            try:
+                _spawn(_net.apply_configured())
+            except Exception:
+                pass
+        return "OK"
+
+    def _fw_set(self, key, value):
+        rt = self
+        node = getattr(rt, "_node", None)
+        value = value.strip()
+        if key == "name":
+            if not value or any(ch in value for ch in "[]\\:,?*"):
+                return "Error, bad chars"
+            try:
+                if node is not None:
+                    node.name(value[:31])
+                else:
+                    rt.set_name(value[:31])
+            except Exception:
+                return "Error, bad chars"
+            rt.persist_settings()
+            return "OK"
+        if key == "radio":
+            return self._fw_set_radio(value)
+        if key == "freq":
+            try:
+                freq_khz = int(round(float(value) * 1000))
+            except Exception:
+                return "Error, invalid frequency"
+            cfg = _radio.config()
+            if not _radio._valid_params(
+                freq_khz,
+                int(cfg.bw_hz.get()),
+                int(cfg.sf.get()),
+                int(cfg.cr.get()),
+                150000,
+            ):
+                return "Error, invalid frequency"
+            try:
+                cfg.freq_khz.set(freq_khz)
+            except (TypeError, ValueError):
+                return "Error, invalid frequency"
+            rt.apply_radio_settings(_radio.status())
+            return "OK"
+        if key == "tx":
+            try:
+                power = int(value)
+            except Exception:
+                return "Error, invalid tx power"
+            if not (-9 <= power <= 22):
+                return "Error, invalid tx power"
+            try:
+                _radio.config().tx_power.set(power)
+            except (TypeError, ValueError):
+                return "Error, invalid tx power"
+            rt.apply_radio_settings(_radio.status())
+            return "OK"
+        if key == "af":
+            af = _fw_parse_float(value, -1.0)
+            if af < 0 or af > 9:
+                return "ERROR: af must be 0-9"
+            rt.airtime_factor = af
+            rt.tuning_af_ms = int(round(af * 1000))
+            rt.persist_settings()
+            return "OK"
+        if key == "dutycycle":
+            dc = _fw_parse_float(value, 0.0)
+            if dc < 1 or dc > 100:
+                return "ERROR: dutycycle must be 1-100"
+            af = (100.0 / dc) - 1.0
+            rt.airtime_factor = af
+            rt.tuning_af_ms = int(round(af * 1000))
+            rt.persist_settings()
+            return "OK - %.1f%%" % (100.0 / (af + 1.0))
+        if key == "repeat":
+            on = _fw_parse_bool(value)
+            rt.repeat_en = 1 if on else 0
+            rt.set_forwarding(on)
+            rt.persist_settings()
+            return "OK - repeat is now %s" % ("ON" if on else "OFF")
+        if key == "lat":
+            try:
+                lat = float(value)
+            except Exception:
+                return "Error, invalid latitude"
+            if lat < -90 or lat > 90:
+                return "Error, invalid latitude"
+            if node is not None:
+                node.set_position(lat, getattr(rt, "longitude", 0) / 1000000.0)
+            else:
+                rt.set_position_microdegrees(int(round(lat * 1000000)), int(getattr(rt, "longitude", 0) or 0))
+            return "OK"
+        if key == "lon":
+            try:
+                lon = float(value)
+            except Exception:
+                return "Error, invalid longitude"
+            if lon < -180 or lon > 180:
+                return "Error, invalid longitude"
+            if node is not None:
+                node.set_position(getattr(rt, "latitude", 0) / 1000000.0, lon)
+            else:
+                rt.set_position_microdegrees(int(getattr(rt, "latitude", 0) or 0), int(round(lon * 1000000)))
+            return "OK"
+        if key == "guest.password":
+            pw = value[:15]
+            guest = getattr(rt, "guest_password", "") or ""
+            ro = getattr(rt, "read_only_password", "") or ""
+            admin_ok = bool(node is not None and hasattr(node, "check_admin_password") and node.check_admin_password(pw))
+            if pw and (admin_ok or (ro and pw == ro)):
+                return "Error, must differ from admin and ro passwords"
+            rt.guest_password = pw
+            rt.persist_settings()
+            return "OK"
+        if key == "ro.password":
+            pw = value[:15]
+            guest = getattr(rt, "guest_password", "") or ""
+            ro = getattr(rt, "read_only_password", "") or ""
+            admin_ok = bool(node is not None and hasattr(node, "check_admin_password") and node.check_admin_password(pw))
+            if pw and (admin_ok or (guest and pw == guest)):
+                return "Error, must differ from admin and guest passwords"
+            rt.read_only_password = pw
+            rt.persist_settings()
+            return "OK"
+        if key == "owner.info":
+            text = value.replace("|", "\n")[:120]
+            rt.owner_info = text
+            rt.persist_settings()
+            return "OK"
+        if key == "allow.read.only":
+            rt.allow_read_only = 1 if _fw_parse_bool(value) else 0
+            rt.persist_settings()
+            return "OK"
+        if key == "advert.interval":
+            mins = _fw_parse_int(value, -1)
+            if mins < 0 or (mins > 0 and (mins < 60 or mins > 240)):
+                return "Error: interval range is 60-240 minutes"
+            fn = getattr(node, "advert_interval", None) if node is not None else None
+            if fn is not None:
+                fn(mins * 60)
+            else:
+                rt.advert_interval_s = mins * 60
+                rt.persist_settings()
+            return "OK"
+        if key == "flood.advert.interval":
+            hours = _fw_parse_int(value, -1)
+            if hours < 0 or (hours > 0 and (hours < 3 or hours > 168)):
+                return "Error: interval range is 3-168 hours"
+            fn = getattr(node, "flood_advert_interval", None) if node is not None else None
+            if fn is not None:
+                fn(hours * 3600)
+            else:
+                rt.flood_advert_interval_s = hours * 3600
+                rt.persist_settings()
+            return "OK"
+        if key in ("flood.max", "flood.max.unscoped", "flood.max.advert"):
+            m = _fw_parse_int(value, 255)
+            if m < 0 or m > 64:
+                return "Error, max 64"
+            setattr(rt, key.replace(".", "_"), m)
+            rt.persist_settings()
+            return "OK"
+        if key == "path.hash.mode":
+            mode = _fw_parse_int(value, 9)
+            if mode not in (0, 1, 2):
+                return "Error, must be 0,1, or 2"
+            fn = getattr(node, "path_hash_mode", None) if node is not None else None
+            if fn is not None:
+                fn(mode)
+            else:
+                rt.path_hash_mode = mode
+                rt.persist_settings()
+            return "OK"
+        if key == "multi.acks":
+            v = _fw_parse_int(value, 0)
+            if v not in (0, 1):
+                return "Error, must be 0 or 1"
+            fn = getattr(node, "multi_acks", None) if node is not None else None
+            if fn is not None:
+                fn(bool(v))
+            else:
+                rt.multi_acks = v
+                rt.persist_settings()
+            return "OK"
+        if key == "loop.detect":
+            names = {"off": 0, "minimal": 1, "moderate": 2, "strict": 3}
+            if value.lower() not in names:
+                return "Error, must be: off, minimal, moderate, or strict"
+            rt.loop_detect = names[value.lower()]
+            rt.persist_settings()
+            return "OK"
+        if key == "advert.loc":
+            names = {"none": 0, "share": 1, "prefs": 2}
+            if value.lower() not in names:
+                return "Error, invalid policy"
+            rt.advert_loc_policy = names[value.lower()]
+            rt.persist_settings()
+            return "OK"
+        if key == "rxdelay":
+            val = _fw_parse_float(value, -1.0)
+            if val < 0 or val > 20:
+                return "Error, must be 0-20"
+            rt.rx_delay_base = val
+            rt.tuning_rx_ms = int(round(val * 1000))
+            rt.persist_settings()
+            return "OK"
+        if key == "txdelay":
+            val = _fw_parse_float(value, -1.0)
+            if val < 0 or val > 2:
+                return "Error, must be 0-2"
+            rt.tx_delay_factor = val
+            rt.persist_settings()
+            return "OK"
+        if key == "direct.txdelay":
+            val = _fw_parse_float(value, -1.0)
+            if val < 0 or val > 2:
+                return "Error, must be 0-2"
+            rt.direct_tx_delay_factor = val
+            rt.persist_settings()
+            return "OK"
+        if key == "int.thresh":
+            rt.int_thresh = max(0, min(255, _fw_parse_int(value, 0)))
+            rt.persist_settings()
+            return "OK"
+        if key == "agc.reset.interval":
+            secs = max(0, min(1020, _fw_parse_int(value, 0)))
+            secs -= secs % 4
+            rt.agc_reset_interval = secs
+            rt.persist_settings()
+            return "OK - interval rounded to %d" % secs
+        if key == "cad":
+            rt.cad_enabled = 1 if _fw_parse_bool(value) else 0
+            rt.persist_settings()
+            return "OK"
+        if key.startswith("wifi."):
+            return self._fw_set_wifi(key, value)
+        # custom vars
+        if len(key) >= 1:
+            rt.kv_set("custom." + key, value.encode())
+            rt.persist_settings()
+            return "OK"
+        return "unknown config: " + key
+
+    def _firmware_cli(self, line):
+        """Firmware-style CLI commands, as on stock companion/repeater
+        firmware serial consoles. Returns None if not a firmware command."""
+        if line == "ver":
+            return "mcmpy %s" % VERSION
+        if line == "board":
+            return _radio.board or "mcmpy"
+        if line == "role":
+            return "repeater" if getattr(self, "_server", None) is not None else "companion"
+        if line == "reboot":
+            self.reboot()
+            return ""
+        if line in ("poweroff", "shutdown"):
+            self.reboot()
+            return ""
+        if line == "clear stats":
+            node = getattr(self, "_node", None)
+            if node is not None and hasattr(node, "reset_stats"):
+                node.reset_stats()
+            else:
+                self.reset_stats()
+            return "(OK - stats reset)"
+        if line == "clock" or line.startswith("clock "):
+            from . import clock as _clock
+
+            return "%s - %s UTC" % (_clock.hms()[:5], _clock.dmy())
+        if line.startswith("time "):
+            from . import clock as _clock
+
+            secs = _fw_parse_int(line[5:], 0)
+            if secs > int(_clock.now_seconds()):
+                self._fw_clock_set(secs)
+                return "OK - clock set: %s - %s UTC" % (
+                    _clock.hms()[:5],
+                    _clock.dmy(),
+                )
+            return "(ERR: clock cannot go backwards)"
+        if line == "advert.zerohop":
+            self.after(1.5, lambda: self.send_advert(flood=False))
+            return "OK - zerohop advert sent"
+        if line.startswith("stats-core"):
+            return '{"battery_mv":%d,"uptime_secs":%d,"errors":%d,"queue_len":%d}' % (
+                int(getattr(self, "battery_mv", 0) or 0),
+                (self.now_ms // 1000) & 0xFFFFFFFF,
+                min(len(self.errors()), 0xFFFF),
+                0,
+            )
+        if line.startswith("stats-radio"):
+            st = self.stats()
+            return '{"noise_floor":0,"last_rssi":%d,"last_snr":%.2f,"tx_air_secs":%d,"rx_air_secs":0}' % (
+                int(getattr(self.messaging, "last_rssi", 0) or 0),
+                float(getattr(self.messaging, "last_snr", 0.0) or 0.0),
+                (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,
+            )
+        if line.startswith("stats-packets"):
+            st = self.stats()
+            return '{"recv":%d,"sent":%d,"flood_tx":%d,"direct_tx":0,"flood_rx":%d,"direct_rx":%d,"recv_errors":0}' % (
+                st["rx_total"],
+                st["tx_total"],
+                st["tx_total"],
+                st["rx_valid"],
+                st["rx_direct_forwarded"],
+            )
+        if line.startswith("get "):
+            return self._fw_get(line[4:].strip())
+        if line.startswith("set "):
+            rest = line[4:].strip()
+            if not rest:
+                return "Error, missing value"
+            parts = rest.split(None, 1)
+            return self._fw_set(parts[0], parts[1] if len(parts) > 1 else "")
+        if line.startswith("password "):
+            pw = line[9:].strip()[:15]
+            if not pw:
+                return "Error, empty password"
+            rt = self
+            guest = getattr(rt, "guest_password", "") or ""
+            ro = getattr(rt, "read_only_password", "") or ""
+            if (guest and pw == guest) or (ro and pw == ro):
+                return "Error, must differ from guest and ro passwords"
+            node = getattr(rt, "_node", None)
+            if node is not None and hasattr(node, "admin_password"):
+                node.admin_password(pw)
+            return "password now: " + pw
+        return None
+
     def run_command(self, line, admin=False, role=None):
         line = (line or "").strip()
         if not line:
@@ -1550,28 +2099,28 @@ class Runtime:
             return "\n".join(out)
         if name == "get":
             app, _, key = rest.partition(".")
-            if not key or app not in self._configs:
-                return "error: usage: get <app>.<key>"
-            cfg = self._configs[app]
-            if key not in cfg._fields:
-                return "error: unknown config key %s" % key
-            try:
-                return str(cfg._fields[key].get())
-            except Exception as exc:
-                return "error: %r" % (exc,)
+            if key and app in self._configs:
+                cfg = self._configs[app]
+                if key not in cfg._fields:
+                    return "error: unknown config key %s" % key
+                try:
+                    return str(cfg._fields[key].get())
+                except Exception as exc:
+                    return "error: %r" % (exc,)
+            # Fall through to firmware-style get below.
         if name == "set":
             target, _, value = rest.partition(" ")
             app, _, key = target.partition(".")
-            if not key or app not in self._configs:
-                return "error: usage: set <app>.<key> <value>"
-            cfg = self._configs[app]
-            if key not in cfg._fields:
-                return "error: unknown config key %s" % key
-            try:
-                v = cfg._fields[key]._set_from_cli(value.strip())
-                return "ok %s.%s = %s" % (app, key, v)
-            except Exception as exc:
-                return "error: %r" % (exc,)
+            if key and app in self._configs:
+                cfg = self._configs[app]
+                if key not in cfg._fields:
+                    return "error: unknown config key %s" % key
+                try:
+                    v = cfg._fields[key]._set_from_cli(value.strip())
+                    return "ok %s.%s = %s" % (app, key, v)
+                except Exception as exc:
+                    return "error: %r" % (exc,)
+            # Fall through to firmware-style set below.
         if name == "stats":
             st = self.stats()
             return "\n".join("%s=%d" % (k, st[k]) for k in STAT_NAMES)
@@ -1615,6 +2164,9 @@ class Runtime:
                 self._log_error("command", exc)
                 return "error: %r" % (exc,)
             return "" if res is None else str(res)
+        fw = self._firmware_cli(line)
+        if fw is not None:
+            return fw
         return "error: unknown command %r" % (name,)
 
 

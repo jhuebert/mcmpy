@@ -109,6 +109,48 @@ class CryptoAndIdentityTests(unittest.TestCase):
         self.assertFalse(legacy.backend.can_sign())
 
 
+class TelemetryAndPeerCliPermissionTests(unittest.TestCase):
+    def _runtime_with_contact(self, flags):
+        rt = Runtime(name="perm-node", lib_path=LIB)
+        pub = b"\x22" * 32
+        rt.add_contact(pub, "peer", 1, flags, last_seen=100)
+        rt.telemetry_lpp = b"EXTRA"
+        return rt, rt.contact_find(pub)
+
+    def test_telemetry_permission_gating(self):
+        req = bytes((0x03, 0x00, 0, 0, 0))
+        # telemetry_modes bits 0-1 base, 2-3 loc, 4-5 env (0 deny, 1 flags, 2 all)
+        rt, contact = self._runtime_with_contact(0x06)  # base+loc flag bits
+        rt.telemetry_modes = 0  # deny all (upstream default)
+        self.assertIsNone(rt.messaging._builtin_request_reply(req, contact=contact, tag=7))
+        rt.telemetry_modes = 0b000110  # base allow-all, loc allow-flags, env deny
+        reply = rt.messaging._builtin_request_reply(req, contact=contact, tag=7)
+        self.assertIsNotNone(reply)
+        self.assertIn(b"EXTRA", reply)  # loc flag allows extra telemetry
+        _, contact_no_flags = self._runtime_with_contact(0)
+        rt2 = rt
+        reply = rt2.messaging._builtin_request_reply(req, contact=contact_no_flags, tag=7)
+        self.assertIsNotNone(reply)
+        self.assertNotIn(b"EXTRA", reply)  # base only without loc flag
+        # Inverse mask in req_data[1] excluding base suppresses the reply.
+        masked = bytes((0x03, 0x01, 0, 0, 0))
+        self.assertIsNone(rt.messaging._builtin_request_reply(masked, contact=contact, tag=7))
+
+    def test_peer_cli_requires_remote_cli_flag(self):
+        from mcmpy.messaging import TXT_TYPE_CLI_COMMAND, TXT_TYPE_CLI_DATA
+
+        rt, contact = self._runtime_with_contact(0x10)
+
+        @rt.command("pingcli")
+        def pingcli(args):
+            return "pong"
+
+        self.assertTrue(rt.messaging._handle_peer_cli(contact, TXT_TYPE_CLI_DATA, "pingcli"))
+        self.assertTrue(rt.messaging._handle_peer_cli(contact, TXT_TYPE_CLI_COMMAND, "pingcli"))
+        _, plain = self._runtime_with_contact(0x01)
+        self.assertFalse(rt.messaging._handle_peer_cli(plain, TXT_TYPE_CLI_DATA, "pingcli"))
+
+
 class MessagingTests(unittest.TestCase):
     def setUp(self):
         self.sim = VirtualMesh()
