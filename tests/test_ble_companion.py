@@ -19,6 +19,7 @@ from mcmpy.ble_companion import (  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_APP_START,
     CMD_DEVICE_QUERY,
+    CMD_EXPORT_PRIVATE_KEY,
     CMD_GET_CONTACTS,
     CMD_GET_CHANNEL,
     CMD_RUN_CLI_COMMAND,
@@ -26,6 +27,7 @@ from mcmpy.meshcore_companion import (  # noqa: E402
     RESP_CODE_CHANNEL_INFO,
     RESP_CODE_DEVICE_INFO,
     RESP_CODE_END_OF_CONTACTS,
+    RESP_CODE_PRIVATE_KEY,
     RESP_CODE_SELF_INFO,
     MemoryByteTransport,
     MeshCoreCompanionSession,
@@ -484,6 +486,15 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(frames[0][0], 29)
             self.assertIn(b"rx_total=", frames[0][1:])
             self.assertEqual(transport.rx_bytes, sent)
+
+            # Private key export over BLE: one payload notification.
+            ble.notifications.clear()
+            ble.client_write(bytes((CMD_EXPORT_PRIVATE_KEY,)))
+            await wait_for(lambda: len(ble.notifications) >= 1)
+            frames = notify_payloads(ble)
+            self.assertEqual(len(frames), 1)
+            self.assertEqual(frames[0][0], RESP_CODE_PRIVATE_KEY)
+            self.assertEqual(frames[0][1:], rt.export_private_key())
 
             # Client disconnect -> session ends, service re-advertises.
             adv_before = len(ble.adv_calls)

@@ -6,6 +6,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import types
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -58,6 +59,7 @@ from mcmpy.meshcore_companion import (  # noqa: E402
     RESP_CODE_STATS,
     MeshCoreCompanionSession,
     MemoryByteTransport,
+    SessionACL,
     start_meshcore_tcp_server,
 )
 from mcmpy._model import build_packet  # noqa: E402
@@ -119,6 +121,61 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(f[20:60].rstrip(b"\x00"), b"mcmpy")
         self.assertTrue(f[60:80].rstrip(b"\x00").startswith(b"0."))
         self.assertEqual(f[80:], b"\x00\x00")
+
+    def test_device_query_model_uses_board_profile(self):
+        with open(os.path.join(ROOT, "boards", "xiao_s3_wio.json")) as fh:
+            profile = json.load(fh)
+        fake = types.ModuleType("_mcmpy_board")
+        fake.PROFILE = profile
+        sys.modules["_mcmpy_board"] = fake
+        try:
+            f = self.cmd(CMD_DEVICE_QUERY, b"\x03")[0]
+        finally:
+            del sys.modules["_mcmpy_board"]
+        self.assertEqual(
+            f[20:60].rstrip(b"\x00"), b"mcmpy Seeed XIAO ESP32-S3 + Wio-SX1262"
+        )
+
+    def test_cli_prv_key_pin_and_gps(self):
+        # CLI private key access requires allow_secrets at the runtime layer.
+        self.assertEqual(self.rt.run_command("get prv.key"), "??: prv.key")
+        key_hex = bytes(self.rt.export_private_key()).hex()
+        f = self.cmd(CMD_RUN_CLI_COMMAND, ("get prv.key").encode())[0]
+        self.assertEqual(f[0], RESP_CODE_CLI_REPLY)
+        self.assertEqual(f[1:], ("> " + key_hex).encode())
+        f = self.cmd(CMD_RUN_CLI_COMMAND, ("set prv.key " + key_hex).encode())[0]
+        self.assertEqual(f[1:], b"OK")
+        # Correlation tag prefix is preserved in the reply.
+        f = self.cmd(CMD_RUN_CLI_COMMAND, b"A7|get prv.key")[0]
+        self.assertTrue(f[1:].startswith(b"A7|> "))
+        # Non-admin direct sessions may still read the key when secrets are
+        # allowed (mirrors binary CMD_EXPORT_PRIVATE_KEY gating), but no
+        # other CLI commands open up.
+        plain = MeshCoreCompanionSession(self.rt, None, admin=False)
+        f = plain.handle_payload(bytes((CMD_RUN_CLI_COMMAND,)) + b"get prv.key")[0]
+        self.assertEqual(f[1:], ("> " + key_hex).encode())
+        f = plain.handle_payload(bytes((CMD_RUN_CLI_COMMAND,)) + b"ver")[0]
+        self.assertEqual(f, bytes((RESP_CODE_ERR, ERR_CODE_UNSUPPORTED_CMD)))
+        locked = MeshCoreCompanionSession(
+            self.rt, None, acl=SessionACL(admin=False, allow_secrets=False)
+        )
+        f = locked.handle_payload(bytes((CMD_RUN_CLI_COMMAND,)) + b"get prv.key")[0]
+        self.assertEqual(f, bytes((RESP_CODE_ERR, ERR_CODE_UNSUPPORTED_CMD)))
+        # BLE PIN via CLI get/set.
+        f = self.cmd(CMD_RUN_CLI_COMMAND, b"get pin")[0]
+        self.assertEqual(f[1:], b"> 0")
+        f = self.cmd(CMD_RUN_CLI_COMMAND, b"set pin 234567")[0]
+        self.assertEqual(f[1:], b"OK")
+        self.assertEqual(self.rt.ble_pin, 234567)
+        f = self.cmd(CMD_RUN_CLI_COMMAND, b"set pin 42")[0]
+        self.assertTrue(f[1:].startswith(b"Error"))
+        # Phone-GPS custom variables via CLI.
+        f = self.cmd(CMD_RUN_CLI_COMMAND, b"get gps")[0]
+        self.assertEqual(f[1:], b"> 0")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set gps 1")[0][1:], b"OK")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get gps")[0][1:], b"> 1")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set gps_interval 60")[0][1:], b"OK")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get gps_interval")[0][1:], b"> 60")
 
     def test_time_name_latlon(self):
         f = self.cmd(CMD_GET_DEVICE_TIME)[0]
@@ -289,7 +346,20 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(self.cmd(CMD_SET_CUSTOM_VAR, b"foo:bar")[0], b"\x00")
         f = self.cmd(CMD_GET_CUSTOM_VARS)[0]
         self.assertEqual(f[0], RESP_CODE_CUSTOM_VARS)
-        self.assertEqual(f[1:], b"foo:bar")
+        self.assertEqual(f[1:], b"gps:0,gps_interval:0,foo:bar")
+        # GPS custom vars roundtrip; wifi vars are not exposed per companion.
+        self.assertEqual(self.cmd(CMD_SET_CUSTOM_VAR, b"gps:1")[0], b"\x00")
+        self.assertEqual(self.cmd(CMD_SET_CUSTOM_VAR, b"gps_interval:30")[0], b"\x00")
+        f = self.cmd(CMD_GET_CUSTOM_VARS)[0]
+        self.assertIn(b"gps:1,gps_interval:30", f[1:])
+        self.assertEqual(
+            self.cmd(CMD_SET_CUSTOM_VAR, b"gps:2")[0],
+            bytes((RESP_CODE_ERR, ERR_CODE_ILLEGAL_ARG)),
+        )
+        self.assertEqual(
+            self.cmd(CMD_SET_CUSTOM_VAR, b"wifi.ssid:home")[0],
+            bytes((RESP_CODE_ERR, ERR_CODE_ILLEGAL_ARG)),
+        )
 
         # Sending to an unknown contact is NOT_FOUND; an actually unsupported
         # command still returns UNSUPPORTED_CMD.

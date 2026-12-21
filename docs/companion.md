@@ -61,7 +61,7 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 | 19 | REBOOT | persists and reboots (requires `reboot` argument) |
 | 20 | GET_BATT_AND_STORAGE | BATT_AND_STORAGE frame (battery/storage) |
 | 21 / 43 | SET/GET_TUNING_PARAMS | stores rx/airtime tuning ms values and returns them |
-| 22 | DEVICE_QUERY | DEVICE_INFO (fw code 14, max contacts/channels, BLE PIN, model/version, repeat, path hash mode); records app protocol version for V3 message frames |
+| 22 | DEVICE_QUERY | DEVICE_INFO (fw code 14, max contacts/channels, BLE PIN, model/version, repeat, path hash mode; model is `mcmpy` plus the embedded board name when available); records app protocol version for V3 message frames |
 | 23 / 24 | EXPORT/IMPORT_PRIVATE_KEY | 64-byte Ed25519 private key export/import with MeshCore key validation |
 | 25 | SEND_RAW_DATA | sends raw custom payload with an encoded direct path, OK |
 | 26 | SEND_LOGIN | anonymous login (room contacts use stored sync_since); pushes LOGIN_SUCCESS/LOGIN_FAIL |
@@ -71,10 +71,10 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 | 31 / 32 | GET/SET_CHANNEL | CHANNEL_INFO frames with 32-byte name + 16-byte secret; empty name clears slot |
 | 33 / 34 / 35 | SIGN_START / SIGN_DATA / SIGN_FINISH | incremental Ed25519 signing (up to 8192 bytes) |
 | 36 | SEND_TRACE_PATH | sends a TRACE packet, returns SENT with tag/timeout |
-| 37 | SET_DEVICE_PIN | stores 32-bit BLE PIN (0 or 6 digits, reflected in DEVICE_INFO), OK |
+| 37 | SET_DEVICE_PIN | stores 32-bit BLE PIN (0 or 6 digits, reflected in DEVICE_INFO), OK; a running BLE service adopts the new PIN for the next pairing without a reboot |
 | 38 | SET_OTHER_PARAMS | stores manual_add/telemetry modes/advert loc policy/multi-acks (reflected in SELF_INFO and persisted), OK |
 | 39 | SEND_TELEMETRY_REQ | self telemetry (3 reserved bytes) or encrypted remote telemetry request; pushes TELEMETRY_RESPONSE |
-| 40 / 41 | GET/SET_CUSTOM_VAR | core KV entries under `custom.*` |
+| 40 / 41 | GET/SET_CUSTOM_VAR | core KV entries under `custom.*`, plus built-in `gps`/`gps_interval` phone-GPS variables (defaults 0); `wifi.*` variables are not exposed here because WiFi is device-wide configuration |
 | 42 | GET_ADVERT_PATH | returns the RAM advert-path cache entry (receive timestamp + encoded path), NOT_FOUND if unseen |
 | 50 | SEND_BINARY_REQ | encrypted REQ to a contact, returns SENT with tag/timeout; response arrives as PUSH_CODE_BINARY_RESPONSE |
 | 51 | FACTORY_RESET | erases node config/ACL and reboots (requires `reset` argument) |
@@ -149,6 +149,11 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   dispatches `runtime.run_command` with the session role; `examples/python_cli.py`
   registers an admin-only `py` eval/exec command (see docs/examples.md §17).
   `Companion(..., adv_type=ADV_TYPE_ROOM)` reports and advertises the room type.
+  As an exception matching the binary private-key commands, direct-client
+  `get prv.key`/`set prv.key` CLI is available to non-admin sessions when
+  `allow_secrets` (and `allow_config` for set) permits; it is never available
+  through remote LoRa peer CLI. WiFi `get/set wifi.*` CLI keys remain
+  admin-only and are not part of the custom-variables list.
 - Contact advert blobs used by `SHARE_CONTACT` / `EXPORT_CONTACT` are persisted
   in the node config directory as `adverts.json` alongside `config.json` so
   they survive reboot; `GET_ADVERT_PATH` matches MeshCore's RAM-only

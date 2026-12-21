@@ -252,6 +252,24 @@ class RepeaterProtocolTests(unittest.TestCase):
         f = session.handle_payload(bytes((CMD_IMPORT_PRIVATE_KEY,)) + key)[0]
         self.assertEqual(f, b"\x00")
         self.assertEqual(comp.pubkey, pub)
+        # Local node CLI (owner context) can read the private key.
+        self.assertEqual(comp.run_command("get prv.key"), "> " + key.hex())
+
+    def test_companion_ble_pin_live_update(self):
+        comp = mesh.Companion("pinlive", port=None, ble=False, lib_path=LIB)
+
+        class _Transport:
+            passkey = 123456
+
+        class _Service:
+            transport = _Transport()
+
+        comp._ble_service = _Service()
+        comp.set_ble_pin(234567)
+        self.assertEqual(comp.runtime.ble_pin, 234567)
+        self.assertEqual(comp._ble_service.transport.passkey, 234567)
+        comp.set_ble_pin(0)
+        self.assertEqual(comp._ble_service.transport.passkey, 123456)
 
     def test_app_config_persists_across_reload(self):
         comp = mesh.Companion("persist", port=None, ble=False, lib_path=LIB)

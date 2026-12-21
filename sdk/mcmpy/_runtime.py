@@ -1403,6 +1403,33 @@ class Runtime:
     def export_private_key(self):
         return self.backend.export_private_key()
 
+    def import_private_key(self, key):
+        """Validate and adopt a 64-byte Ed25519 private key (expanded form)."""
+        try:
+            key = bytes(key)
+            if len(key) != 64:
+                return False
+            backend = self.backend
+            pub = backend.ed25519_public_from_private(key)
+            if pub is None or pub[0] in (0x00, 0xFF):
+                return False
+            # X25519 consistency check, as in MeshCore validatePrivateKey:
+            # ss(priv, test_pub) must equal ss(test_priv, derived_pub).
+            test_prv = bytes.fromhex(
+                "7065e18fd9fabb70c1ed90dca19907de698c88b709ea146eafd93d9b830c7b60"
+                "c4681193c79bbc39945ba8064104bb618f8fd7a84a0af6f57033d6e8ddcd6471"
+            )
+            test_pub = bytes.fromhex(
+                "1ec77175b0918ed206f9ae04ec136d6d5d4315bb26305427f645b492e9350c10"
+            )
+            ss1 = backend.ed25519_shared_secret_from_private(key, test_pub)
+            ss2 = backend.ed25519_shared_secret_from_private(test_prv, pub)
+            if ss1 is None or ss2 is None or ss1 != ss2 or not any(ss1):
+                return False
+            return bool(self.set_identity_private_key(key, self.name))
+        except Exception:
+            return False
+
     def _apply_kernel_limits(self):
         """Push duty-cycle, flood hop-limit, and loop-detect settings
         into the kernel (created before node config is loaded, so this
@@ -1626,7 +1653,7 @@ class Runtime:
         except Exception:
             pass
 
-    def _fw_get(self, key):
+    def _fw_get(self, key, allow_secrets=False):
         rt = self
         node = getattr(rt, "_node", None)
         if key == "name":
@@ -1650,6 +1677,23 @@ class Runtime:
             return "> %s" % _fw_ftoa(getattr(rt, "longitude", 0) / 1000000.0)
         if key == "public.key":
             return "> " + bytes(rt.pubkey).hex()
+        if key == "prv.key":
+            # Direct-client only (serial/BLE/TCP companion CLI with secrets
+            # allowed), matching upstream: never over remote LoRa CLI.
+            if not allow_secrets:
+                return "??: prv.key"
+            prv = rt.export_private_key()
+            if not prv or len(prv) != 64:
+                return "??: prv.key"
+            return "> " + bytes(prv).hex()
+        if key in ("pin", "ble_pin"):
+            return "> %d" % int(getattr(rt, "ble_pin", 0) or 0)
+        if key == "gps":
+            val = rt.kv_get("custom.gps")
+            return "> " + (bytes(val).decode("utf-8", "replace") if val else "0")
+        if key == "gps_interval":
+            val = rt.kv_get("custom.gps_interval")
+            return "> " + (bytes(val).decode("utf-8", "replace") if val else "0")
         if key == "role":
             return "> repeater" if getattr(rt, "_server", None) is not None else "> companion"
         if key == "guest.password":
@@ -1775,7 +1819,7 @@ class Runtime:
                 pass
         return "OK"
 
-    def _fw_set(self, key, value):
+    def _fw_set(self, key, value, allow_secrets=False):
         rt = self
         node = getattr(rt, "_node", None)
         value = value.strip()
@@ -2007,6 +2051,38 @@ class Runtime:
             rt.cad_enabled = 1 if _fw_parse_bool(value) else 0
             rt.persist_settings()
             return "OK"
+        if key == "prv.key":
+            if not allow_secrets:
+                return "Error, private key export disabled"
+            try:
+                raw = bytes.fromhex(value.strip())
+            except Exception:
+                return "Error, invalid private key"
+            if len(raw) != 64 or not rt.import_private_key(raw):
+                return "Error, invalid private key"
+            rt.persist_settings()
+            return "OK"
+        if key in ("pin", "ble_pin"):
+            pin = _fw_parse_int(value, -1)
+            if pin != 0 and not (100000 <= pin <= 999999):
+                return "Error, pin must be 0 or 6 digits"
+            if node is not None and hasattr(node, "set_ble_pin"):
+                node.set_ble_pin(pin)
+            else:
+                rt.ble_pin = pin
+            rt.persist_settings()
+            return "OK"
+        if key == "gps":
+            rt.kv_set("custom.gps", b"1" if _fw_parse_bool(value) else b"0")
+            rt.persist_settings()
+            return "OK"
+        if key == "gps_interval":
+            secs = _fw_parse_int(value, -1)
+            if secs < 0 or secs > 86400:
+                return "Error, gps_interval must be 0-86400"
+            rt.kv_set("custom.gps_interval", str(secs).encode())
+            rt.persist_settings()
+            return "OK"
         if key.startswith("wifi."):
             return self._fw_set_wifi(key, value)
         # custom vars
@@ -2016,7 +2092,7 @@ class Runtime:
             return "OK"
         return "unknown config: " + key
 
-    def _firmware_cli(self, line):
+    def _firmware_cli(self, line, allow_secrets=False):
         """Firmware-style CLI commands, as on stock companion/repeater
         firmware serial consoles. Returns None if not a firmware command."""
         if line == "ver":
@@ -2081,13 +2157,13 @@ class Runtime:
                 st["rx_direct_forwarded"],
             )
         if line.startswith("get "):
-            return self._fw_get(line[4:].strip())
+            return self._fw_get(line[4:].strip(), allow_secrets=allow_secrets)
         if line.startswith("set "):
             rest = line[4:].strip()
             if not rest:
                 return "Error, missing value"
             parts = rest.split(None, 1)
-            return self._fw_set(parts[0], parts[1] if len(parts) > 1 else "")
+            return self._fw_set(parts[0], parts[1] if len(parts) > 1 else "", allow_secrets=allow_secrets)
         if line.startswith("password "):
             pw = line[9:].strip()[:15]
             if not pw:
@@ -2103,7 +2179,7 @@ class Runtime:
             return "password now: " + pw
         return None
 
-    def run_command(self, line, admin=False, role=None):
+    def run_command(self, line, admin=False, role=None, allow_secrets=False):
         line = (line or "").strip()
         if not line:
             return ""
@@ -2201,7 +2277,7 @@ class Runtime:
                 self._log_error("command", exc)
                 return "error: %r" % (exc,)
             return "" if res is None else str(res)
-        fw = self._firmware_cli(line)
+        fw = self._firmware_cli(line, allow_secrets=allow_secrets)
         if fw is not None:
             return fw
         return "error: unknown command %r" % (name,)

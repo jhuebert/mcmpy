@@ -838,8 +838,8 @@ class BaseNode:
     def uptime_seconds(self):
         return _clock.uptime_seconds()
 
-    def run_command(self, line, role="owner", admin=False):
-        return self.runtime.run_command(line, admin=admin, role=role)
+    def run_command(self, line, role="owner", admin=False, allow_secrets=True):
+        return self.runtime.run_command(line, admin=admin, role=role, allow_secrets=allow_secrets)
 
     def _ensure_runtime_started(self, now_ms):
         if not self.runtime.started:
@@ -1058,6 +1058,19 @@ class Companion(BaseNode):
                 idle_timeout=self.idle_timeout_s or None,
             )
             self._ble_task = _spawn(self._ble_service.run())
+
+    def set_ble_pin(self, pin):
+        """Set the BLE pairing PIN (0 restores the 123456 default).
+
+        Takes effect for the next pairing immediately when the BLE service
+        is running; callers persist via the node config (ble_pin field).
+        """
+        pin = int(pin) & 0xFFFFFFFF
+        self.runtime.ble_pin = pin
+        service = getattr(self, "_ble_service", None)
+        transport = getattr(service, "transport", None) if service is not None else None
+        if transport is not None:
+            transport.passkey = pin or 123456
 
     def stop(self):
         if self._ble_service is not None:

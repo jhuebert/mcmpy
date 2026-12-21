@@ -643,7 +643,7 @@ class MeshCoreCompanionSession:
         )
         frame.extend(struct.pack("<I", int(getattr(self.runtime, "ble_pin", 0)) & 0xFFFFFFFF))
         frame.extend(_pad(b"2026-12-18", 12))
-        frame.extend(_pad(b"mcmpy", 40))
+        frame.extend(_pad(self._device_model(), 40))
         frame.extend(_pad(VERSION.encode("utf-8", "replace"), 20))
         frame.extend(
             bytes(
@@ -654,6 +654,21 @@ class MeshCoreCompanionSession:
             )
         )
         return bytes(frame)
+
+    def _device_model(self):
+        # Upstream reports the board manufacturer/model here. Combine the
+        # mcmpy name with the embedded board profile name when available
+        # (for example "mcmpy Seeed XIAO ESP32-S3 + Wio-SX1262").
+        try:
+            from .boards import embedded_profile
+
+            profile = embedded_profile()
+            board = profile.get("name") if profile else None
+        except Exception:
+            board = None
+        if board:
+            return ("mcmpy " + str(board)).encode("utf-8", "replace")[:40]
+        return b"mcmpy"
 
     def _contact_frame(self, c):
         name = c.name.encode("utf-8", "replace")[:32]
@@ -1239,29 +1254,10 @@ class MeshCoreCompanionSession:
             return self._deny()
         if len(data) < 64:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
-        try:
-            key = bytes(data[:64])
-            backend = self.runtime.backend
-            pub = backend.ed25519_public_from_private(key)
-            if pub is None or pub[0] in (0x00, 0xFF):
-                return [self._err(ERR_CODE_ILLEGAL_ARG)]
-            # MeshCore LocalIdentity::validatePrivateKey consistency check.
-            test_prv = bytes.fromhex(
-                "7065e18fd9fabb70c1ed90dca19907de698c88b709ea146eafd93d9b830c7b60"
-                "c4681193c79bbc39945ba8064104bb618f8fd7a84a0af6f57033d6e8ddcd6471"
-            )
-            test_pub = bytes.fromhex(
-                "1ec77175b0918ed206f9ae04ec136d6d5d4315bb26305427f645b492e9350c10"
-            )
-            ss1 = backend.ed25519_shared_secret_from_private(key, test_pub)
-            ss2 = backend.ed25519_shared_secret_from_private(test_prv, pub)
-            if ss1 is None or ss2 is None or ss1 != ss2 or not any(ss1):
-                return [self._err(ERR_CODE_ILLEGAL_ARG)]
-            if not self.runtime.set_identity_private_key(key, self.runtime.name):
-                return [self._err(ERR_CODE_ILLEGAL_ARG)]
-            self._persist()
-        except Exception:
+        key = bytes(data[:64])
+        if not self.runtime.import_private_key(key):
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        self._persist()
         return [self._ok()]
 
     def _cmd_25(self, data):  # SEND_RAW_DATA
@@ -1438,7 +1434,11 @@ class MeshCoreCompanionSession:
         pin = struct.unpack_from("<I", data, 0)[0]
         if pin != 0 and not (100000 <= pin <= 999999):
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        self.runtime.ble_pin = pin
+        node = getattr(self.runtime, "_node", None)
+        if node is not None and hasattr(node, "set_ble_pin"):
+            node.set_ble_pin(pin)
+        else:
+            self.runtime.ble_pin = pin
         self._persist()
         return [self._ok()]
 
@@ -1483,12 +1483,26 @@ class MeshCoreCompanionSession:
         return [self._sent_frame(result.tag, result.is_flood, result.timeout_ms)]
 
     def _cmd_40(self, data):  # GET_CUSTOM_VARS
-        parts = []
+        # Built-in phone-GPS variables (upstream exposes these when a GPS
+        # source is present; here they gate app-supplied location updates).
+        # WiFi variables are deliberately not exposed: WiFi is device-wide
+        # and managed in device configuration, not per companion.
+        values = {}
         for key in self.runtime.kv_list():
             if key.startswith("custom."):
+                name = key[7:]
+                if name.startswith("wifi."):
+                    continue
                 val = self.runtime.kv_get(key)
                 if val is not None:
-                    parts.append("%s:%s" % (key[7:], val.decode("utf-8", "replace")))
+                    values[name] = val.decode("utf-8", "replace")
+        parts = []
+        for name in ("gps", "gps_interval"):
+            parts.append("%s:%s" % (name, values.get(name, "0")))
+            if name in values:
+                del values[name]
+        for name, val in values.items():
+            parts.append("%s:%s" % (name, val))
         text = ",".join(parts)[:140]
         return [bytes((RESP_CODE_CUSTOM_VARS,)) + text.encode("utf-8", "replace")]
 
@@ -1501,7 +1515,20 @@ class MeshCoreCompanionSession:
         sep = text.find(":")
         if sep < 1:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        if not self.runtime.kv_set("custom." + text[:sep], text[sep + 1 :].encode()):
+        name, value = text[:sep], text[sep + 1 :]
+        if name.startswith("wifi."):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        if name == "gps" and value not in ("0", "1"):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        if name == "gps_interval":
+            try:
+                secs = int(value)
+            except ValueError:
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            if secs < 0 or secs > 86400:
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            value = str(secs)
+        if not self.runtime.kv_set("custom." + name, value.encode()):
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         self._persist()
         return [self._ok()]
@@ -1819,15 +1846,34 @@ class MeshCoreCompanionSession:
         return [self._ok() if rc == 0 else self._err(ERR_CODE_TABLE_FULL)]
 
     def _cmd_66(self, data):  # RUN_CLI_COMMAND
-        if not self.acl.allow_cli:
-            return self._deny()
         if len(data) < 2:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         line = _decode_str(data)
-        out = self.runtime.run_command(line, admin=self.admin, role=self.role)
+        # Clients may prefix a two-character correlation tag and "|";
+        # the reply preserves it (upstream companion CLI behavior).
+        prefix, core = "", line
+        if len(line) > 3 and line[2] == "|":
+            prefix, core = line[:3], line[3:]
+        if not self.acl.allow_cli:
+            # Private key access on a direct client mirrors the binary
+            # CMD_EXPORT/IMPORT_PRIVATE_KEY gating (allow_secrets for get,
+            # allow_config for set) without opening the full CLI.
+            is_prv_get = core == "get prv.key"
+            is_prv_set = core.startswith("set prv.key ")
+            if is_prv_set and not self.acl.allow_config:
+                return self._deny()
+            if not self.acl.allow_secrets or not (is_prv_get or is_prv_set):
+                return self._deny()
+            out = self.runtime.run_command(
+                core, admin=self.admin, role=self.role, allow_secrets=True
+            )
+        else:
+            out = self.runtime.run_command(
+                core, admin=self.admin, role=self.role, allow_secrets=self.acl.allow_secrets
+            )
         if isinstance(out, str):
             out = out.encode("utf-8", "replace")
-        return [bytes((RESP_CODE_CLI_REPLY,)) + bytes(out)[:168]]
+        return [bytes((RESP_CODE_CLI_REPLY,)) + (prefix.encode("utf-8") + bytes(out))[:168]]
 
     # -- session loop -----------------------------------------------------
 
