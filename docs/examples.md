@@ -737,6 +737,63 @@ behind TLS/ACL controls. For a MeshCore-style RF remote CLI, combine
 `TXT_TYPE_CLI_COMMAND` handling with `node.run_command(cmd, role="admin")`
 (see `examples/room_server.py`).
 
+## 18. OpenHop-style WebUI (repeater + companions over HTTP)
+
+`examples/webui.py` is a self-contained web UI app for connected boards
+(ESP32-S3 with WiFi, such as the XIAO S3 WIO). It serves a styled
+single-page UI plus a small JSON API on port 8080 (`WEBUI_PORT` at the top
+of the file) and boots one repeater (optional) plus a list of companions
+sharing the one radio:
+
+- **Overview**: device board/version, storage, battery, uptime, WiFi IP,
+  repeater/radio/companion summary cards, one-click repeater advert and
+  reboot.
+- **Repeater**: name, position, owner info, guest/read-only passwords,
+  allow-read-only, repeat, advert location policy, zero-hop and flood
+  advert intervals, path hash mode, multi-ACK, new admin password, and the
+  enabled switch. Field changes apply to the running node immediately.
+- **Radio**: frequency (MHz), bandwidth, SF, CR, TX power, preamble
+  (0 = auto). Saved through `radio.config()` and applied to hardware
+  immediately.
+- **Companions**: table of companions (name, pubkey, TCP/headless endpoint,
+  BLE badge, admin, advert/remove actions), an add-companion form
+  (name, TCP port with 0 = headless, admin), and a **BLE picker**: choose
+  exactly one companion (or none) to expose over BLE; its BLE name is
+  `MeshCore-<name>`.
+- **Network**: WiFi STA SSID/password and an optional WebUI password
+  (HTTP Basic, user name ignored). With no WebUI password set, anyone on
+  the LAN can change settings, so set one on untrusted networks.
+
+Desired topology is persisted in `/config/webui/state.json` (repeater
+enabled, companion list with config names/ports/admin flags, `ble_id`,
+WiFi credentials, WebUI password) and nodes are built from it on every
+boot. The C kernel owns a fixed pool of node slots and cannot free them
+live, so adding/removing companions, changing a companion port, picking
+a different BLE companion, toggling the repeater, and changing WiFi are
+saved and apply **on reboot**: the page shows a reboot banner after such
+a change and polls the device back online. Removing a companion clears
+`ble_id` if it pointed at it and keeps its saved `/config/<name>/`
+identity on flash. WiFi passwords are never returned by the API.
+
+Set `WIFI_SSID` / `WIFI_PASSWORD` at the top of the file before deploying
+(or leave them blank and set them later in the Network tab). The app
+joins STA with hostname `mcmpy-webui`; if no SSID is configured or the
+join fails, it starts a fallback setup AP (`mcmpy-webui` /
+`mcmpy-webui`) so the UI stays reachable at `http://192.168.4.1:8080/`:
+
+```bash
+tools/deploy.sh xiao_s3_wio --main examples/webui.py --port /dev/ttyACM0
+# then open http://<device-IP>:8080/  (or http://mcmpy-webui.local:8080/
+# on mDNS-capable networks; port 80 works too if you change WEBUI_PORT)
+```
+
+The JSON API (`GET /`, `GET /api/state`, `POST /api/repeater`,
+`POST /api/radio`, `POST /api/companions`,
+`POST /api/companions/<id>[/delete]`, `POST /api/ble`, `POST /api/wifi`,
+`POST /api/security`, `POST /api/advert`, `POST /api/reboot`) is pure
+request dispatch on `WebUIManager`, covered by `tests/test_webui.py` and
+`tests/mpy_webui_smoke.py`.
+
 ## MicroPython networking notes
 
 - **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use
