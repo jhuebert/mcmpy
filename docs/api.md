@@ -85,7 +85,7 @@ typed handles.
 ```python
 cfg = mesh.Config(
     "filter",
-    path="/config/filter.json",          # default "/config/<name>.json"
+    path="/config/filter/",              # config directory; default "/config/<name>/"
     min_snr=mesh.Float(-12.0, min=-30.0, max=10.0, help="drop threshold"),
     interval=mesh.Int(60, min=1, max=3600),
     label=mesh.Str("home", max_len=16),
@@ -102,8 +102,9 @@ cfg.autosave()          # True by default; .autosave(False) for manual save
 cfg.save()              # immediate persistence (explicit/manual mode)
 ```
 
-Config files are plain flat JSON key/value objects mapping field names to
-values, with no wrapper or metadata header:
+Each config directory holds its main document as `config.json`. Config files
+are plain flat JSON key/value objects mapping field names to values, with no
+wrapper or metadata header:
 
 ```json
 {"min_snr": -5.0, "interval": 60, "label": "home", "enabled": true, "token": "2e2e2e"}
@@ -119,7 +120,7 @@ values, with no wrapper or metadata header:
   saved. Fixed node configs still carry a `version` field like any other key.
 - Autosave defaults on: field changes write atomically; explicit `.save()` is
   only needed for immediate durability or standalone configs without a loop.
-- `cfg.config_name`, `cfg.path`; duplicate config field names/methods rejected.
+- `cfg.config_name`, `cfg.path` (the config directory); duplicate config field names/methods rejected.
 - `cfg` standalone does not require any node. A node's CLI/companion `get`/
   `set` config commands only see configs explicitly registered on the low-level
   runtime (for example `rpt.runtime.register_config(SETTINGS)`); device-level
@@ -337,14 +338,15 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
 
 ### Persistence & memory model
 
-- Node config files are atomic flat JSON key/value documents (`.tmp` → rename
-  with `.bak` fallback via `mcmpy.storage`). Autosave is default; snapshot state includes
-  identity seed/pubkey, name, contacts + learned paths/meta, channels/PSKs,
+- Node config directories hold an atomic flat JSON key/value document at
+  `<config-dir>/config.json` (`.tmp` → rename with `.bak` fallback via
+  `mcmpy.storage`). Autosave is default; snapshot state includes identity
+  seed/pubkey, name, contacts + learned paths/meta, channels/PSKs,
   KV/regions/admin verifier. Own position is stored in config fields and
   re-applied on load. Contact advert blobs for companion export/share are
-  stored in a flat `<name>.adverts.json` sidecar (pubkey hex → raw advert hex)
-  so shared/exported contacts survive reboot; Repeater ACL state uses
-  `<name>.acl.json`.
+  stored in `<config-dir>/adverts.json` (pubkey hex → raw advert hex) so
+  shared/exported contacts survive reboot; Repeater ACL state uses
+  `<config-dir>/acl.json`.
 - Ephemeral/RAM-only, never written to flash: RX/TX packets, message inbox
   (no fixed count cap by default; optional `Messenger(max_inbox=N)`),
   pending ACK/request futures, dedup/seen caches, companion session/outbox

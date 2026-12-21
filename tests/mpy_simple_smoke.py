@@ -15,24 +15,29 @@ except OSError:
 
 def clean(name):
     p = BASE + "/" + name
-    for suffix in ("", ".tmp", ".bak"):
-        try:
-            os.remove(p + suffix)
-        except OSError:
-            pass
+    for filename in ("config.json", "acl.json", "adverts.json"):
+        for suffix in ("", ".tmp", ".bak"):
+            try:
+                os.remove(p + "/" + filename + suffix)
+            except OSError:
+                pass
+    try:
+        os.rmdir(p)
+    except OSError:
+        pass
     return p
 
 
-STATE = clean("state.json")
-clean("smoke.json")
-clean("comp.json")
-clean("peer.json")
+STATE = clean("state")
+clean("smoke")
+clean("comp")
+clean("peer")
 SEED = bytes(range(32))
 
 # Generic typed Config: field handles, schema, autosave default true.
 CFG = mesh.Config(
     "smoke",
-    path=BASE + "/smoke.json",
+    path=BASE + "/smoke",
     threshold=mesh.Float(-10.0, min=-30.0, max=10.0, help="threshold"),
     label=mesh.Str("hi", max_len=8),
     flag=mesh.Bool(True),
@@ -107,7 +112,7 @@ assert rep2.contact("alice") is not None
 
 # Headless companion shares the radio; message fan-out and global events.
 mesh.reset()
-ccfg = mesh.CompanionConfig("comp", path=BASE + "/comp.json")
+ccfg = mesh.CompanionConfig("comp", path=BASE + "/comp")
 comp = mesh.Companion(ccfg)  # defaults: port=None, ble=False (headless)
 assert comp.port is None and comp.ble is False
 assert "headless" in comp.status()
@@ -116,7 +121,7 @@ comp.private_key(SEED)
 comp.add_channel("home", psk=b"public shared secret")
 assert comp.channel("home") is not None
 
-ccfg2 = mesh.CompanionConfig("peer", path=BASE + "/peer.json")
+ccfg2 = mesh.CompanionConfig("peer", path=BASE + "/peer")
 peer = mesh.Companion(ccfg2)
 peer.name("peer")
 peer.private_key(bytes(range(32, 64)))
@@ -170,7 +175,7 @@ try:
 except AttributeError:
     pass
 
-for name in ("state.json", "comp.json", "peer.json", "smoke.json"):
+for name in ("state", "comp", "peer", "smoke"):
     clean(name)
 try:
     os.rmdir(BASE)

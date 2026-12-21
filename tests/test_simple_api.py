@@ -29,7 +29,8 @@ def frame(payload):
 class ConfigTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="mcmpy-config-")
-        self.path = os.path.join(self.tmp, "app.json")
+        self.path = os.path.join(self.tmp, "app")
+        self.config_file = os.path.join(self.path, "config.json")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -62,7 +63,8 @@ class ConfigTests(unittest.TestCase):
 
         cfg.min_snr.set(-5.0)          # autosave default true
         self.assertFalse(cfg.is_empty())
-        self.assertTrue(os.path.exists(self.path))
+        self.assertEqual(cfg.path, self.path)
+        self.assertTrue(os.path.exists(self.config_file))
         cfg.label.set("hello")
         cfg.enabled.set(False)
         cfg.token.set(b"\x01\x02")
@@ -109,7 +111,7 @@ class ConfigTests(unittest.TestCase):
             token=mesh.Bytes(b"abc"),
         )
         cfg.min_snr.set(-5.0)  # autosave
-        with open(self.path, "r") as f:
+        with open(self.config_file, "r") as f:
             doc = json.load(f)
         # Config files are flat JSON key/value documents (no wrapper/header).
         self.assertEqual(doc["min_snr"], -5.0)
@@ -123,7 +125,7 @@ class ConfigTests(unittest.TestCase):
 
         # Unknown/deleted keys are ignored on load; new fields default and are
         # written on the next save.
-        with open(self.path, "w") as f:
+        with open(self.config_file, "w") as f:
             json.dump({"min_snr": -4.0, "label": "kept", "obsolete": 123}, f)
         cfg2 = mesh.Config(
             "filter",
@@ -138,7 +140,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg2.count.get(), 4)
         self.assertEqual(cfg2.added_later.get(), "new-default")
         self.assertTrue(cfg2.save())
-        with open(self.path, "r") as f:
+        with open(self.config_file, "r") as f:
             doc = json.load(f)
         self.assertEqual(
             doc,
@@ -150,6 +152,14 @@ class ConfigTests(unittest.TestCase):
             },
         )
         self.assertNotIn("obsolete", doc)
+
+    def test_config_dir_default_path_and_bak_fallback(self):
+        self.assertEqual(mesh.Config("hilltop").path, "/config/hilltop/")
+        cfg = mesh.Config("fallback", path=self.path, value=mesh.Int(5))
+        cfg.value.set(7)
+        os.rename(self.config_file, self.config_file + ".bak")
+        cfg2 = mesh.Config("fallback", path=self.path, value=mesh.Int(0))
+        self.assertEqual(cfg2.value.get(), 7)
 
     def test_in_memory_config_and_invalid_fields(self):
         cfg = mesh.Config("mem", a=mesh.Int(1))
@@ -242,7 +252,10 @@ class NodeApiTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def cfg_path(self, name):
-        return os.path.join(self.tmp, name + ".json")
+        return os.path.join(self.tmp, name)
+
+    def cfg_file(self, name):
+        return os.path.join(self.cfg_path(name), "config.json")
 
     def test_radio_is_global_settings(self):
         before = mesh.radio.settings()
@@ -308,7 +321,7 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(r.pubkey, _backend.ed25519_public(SEED))
         self.assertEqual(r.position(), (45.5, -122.5))
         self.assertFalse(cfg.is_empty())
-        self.assertTrue(os.path.exists(self.cfg_path("hilltop")))
+        self.assertTrue(os.path.exists(self.cfg_file("hilltop")))
         key = hashlib.sha256(b"#oma").digest()[:16]
         self.assertEqual(r.regions, [("#oma", key)])
         self.assertEqual(r.channel("#oma").hash, hashlib.sha256(key).digest()[0])
@@ -394,7 +407,7 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(r.run_command("show"), "interval=30")
         self.assertEqual(r.run_command("interval 10"), "interval=10")
         self.assertEqual(APP.interval.get(), 10)
-        self.assertTrue(os.path.exists(self.cfg_path("settings")))
+        self.assertTrue(os.path.exists(self.cfg_file("settings")))
         self.assertEqual(r.run_command("op x"), "op:x")
         self.assertEqual(r.runtime.run_command("interval 9", role="client"),
                          "error: admin required")
@@ -462,7 +475,7 @@ class NodeApiTests(unittest.TestCase):
         comp.multi_acks(True)
         self.assertTrue(comp.multi_acks())
         self.assertTrue(cfg.multi_acks.get())
-        with open(self.cfg_path("acks"), "r") as f:
+        with open(self.cfg_file("acks"), "r") as f:
             doc = json.load(f)
         self.assertIs(doc["multi_acks"], True)
         with self.assertRaises(TypeError):
@@ -833,7 +846,7 @@ class CompanionServeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         mesh.reset()
         self.tmp = tempfile.mkdtemp(prefix="mcmpy-simple-serve-")
-        self.state = os.path.join(self.tmp, "state.json")
+        self.state = os.path.join(self.tmp, "state")
 
     def tearDown(self):
         mesh.reset()

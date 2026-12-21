@@ -31,7 +31,12 @@ except ImportError:  # pragma: no cover - older MicroPython builds
 from . import clock as _clock
 from . import radio as _radio
 from . import storage as _storage
-from ._config import CompanionConfig, RepeaterConfig
+from ._config import (
+    ADVERTS_FILENAME,
+    CompanionConfig,
+    RepeaterConfig,
+    config_file_path,
+)
 from ._device import get_device
 from ._model import Channel, Contact
 from ._runtime import Runtime
@@ -210,8 +215,7 @@ class BaseNode:
         path = getattr(self.config, "path", None)
         if not path:
             return None
-        base = path[:-5] if path.endswith(".json") else path
-        return base + ".adverts.json"
+        return config_file_path(path, ADVERTS_FILENAME)
 
     def _load_advert_blobs(self):
         path = self._advert_blob_path()

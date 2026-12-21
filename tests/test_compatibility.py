@@ -50,7 +50,7 @@ class RepeaterProtocolTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _pair(self):
-        rcfg = mesh.RepeaterConfig("rpt", path=os.path.join(self.tmp, "rpt.json"))
+        rcfg = mesh.RepeaterConfig("rpt", path=os.path.join(self.tmp, "rpt"))
         rpt = mesh.Repeater(rcfg, lib_path=LIB)
         if rcfg.is_empty():
             rpt.name("rpt")
@@ -59,7 +59,7 @@ class RepeaterProtocolTests(unittest.TestCase):
             rpt.read_only_password("ro")
             rpt.owner_info("owner here")
             rpt.add_region("#test")
-        ccfg = mesh.CompanionConfig("cli", path=os.path.join(self.tmp, "cli.json"))
+        ccfg = mesh.CompanionConfig("cli", path=os.path.join(self.tmp, "cli"))
         cli = mesh.Companion(ccfg, port=None, ble=False, lib_path=LIB)
         if ccfg.is_empty():
             cli.name("cli")
@@ -84,6 +84,7 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertEqual(logins[0]["data"][3] & 3, 3)
         self.assertIn(cli.pubkey, rpt.server.clients)
         self.assertEqual(rpt.server.clients[cli.pubkey]["permissions"], 3)
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "rpt", "acl.json")))
         # Status request.
         events.clear()
         f = session.handle_payload(bytes((CMD_SEND_STATUS_REQ,)) + rpt.pubkey)[0]
@@ -153,7 +154,7 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertGreaterEqual(len(replies[0]), 9)  # sender_ts + clock + features (+ padding)
 
     def test_repeater_default_password_and_repeat_persistence(self):
-        path = os.path.join(self.tmp, "defaults.json")
+        path = os.path.join(self.tmp, "defaults")
         r = mesh.Repeater(mesh.RepeaterConfig("defaults", path=path), lib_path=LIB)
         r.name("defaults")
         self.assertTrue(r.check_admin_password("password"))
@@ -198,7 +199,7 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertEqual(rpt.server.execute_cli("region list denied"), "-none-")
 
     def test_companion_private_key_import_validation(self):
-        cfg = mesh.CompanionConfig("keys", path=os.path.join(self.tmp, "keys.json"))
+        cfg = mesh.CompanionConfig("keys", path=os.path.join(self.tmp, "keys"))
         comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
         session = MeshCoreCompanionSession(comp.runtime, None, admin=True)
         f = session.handle_payload(bytes((CMD_EXPORT_PRIVATE_KEY,)))[0]
@@ -215,7 +216,7 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertEqual(comp.pubkey, pub)
 
     def test_app_config_persists_across_reload(self):
-        path = os.path.join(self.tmp, "persist.json")
+        path = os.path.join(self.tmp, "persist")
         cfg = mesh.CompanionConfig("persist", path=path)
         comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
         comp.name("mynode")
@@ -262,7 +263,7 @@ class RepeaterProtocolTests(unittest.TestCase):
 
 
     def test_imported_advert_blob_persists_across_reboot(self):
-        path = os.path.join(self.tmp, "blob.json")
+        path = os.path.join(self.tmp, "blob")
         cfg = mesh.CompanionConfig("blob", path=path)
         comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
         comp.name("blob")
@@ -280,8 +281,8 @@ class RepeaterProtocolTests(unittest.TestCase):
         f = session.handle_payload(bytes((CMD_EXPORT_CONTACT,)) + peer.pubkey)[0]
         self.assertEqual(f[0], RESP_CODE_EXPORT_CONTACT)
         self.assertEqual(f[1:], raw)
-        sidecar = path[:-5] + ".adverts.json"
-        self.assertTrue(os.path.exists(sidecar))
+        self.assertTrue(os.path.exists(os.path.join(path, "config.json")))
+        self.assertTrue(os.path.exists(os.path.join(path, "adverts.json")))
         # Reboot: contact + advert blob are restored from config + sidecar.
         mesh.reset()
         comp2 = mesh.Companion(
@@ -368,28 +369,35 @@ class FactoryResetTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_factory_reset_erases_node_files_without_resaving(self):
-        path = os.path.join(self.tmp, "node.json")
+        path = os.path.join(self.tmp, "node")
+        config_file = os.path.join(path, "config.json")
         cfg = mesh.CompanionConfig("node", path=path)
         comp = mesh.Companion(cfg, port=None, ble=False, lib_path=LIB)
         comp.name("factory-node")
         comp.save()
-        base = path[:-5]
-        for sidecar in (path + ".bak", base + ".acl.json", base + ".adverts.json"):
-            with open(sidecar, "w") as f:
+        for target in (
+            config_file + ".bak",
+            config_file + ".tmp",
+            os.path.join(path, "acl.json"),
+            os.path.join(path, "adverts.json"),
+        ):
+            with open(target, "w") as f:
                 f.write("stale")
-        self.assertTrue(os.path.exists(path))
+        other = os.path.join(self.tmp, "other")
+        os.mkdir(other)
+        with open(os.path.join(other, "config.json"), "w") as f:
+            f.write("{}")
+        self.assertTrue(os.path.exists(config_file))
         session = MeshCoreCompanionSession(comp.runtime, None, admin=True)
         self.assertEqual(session.handle_payload(bytes((CMD_FACTORY_RESET,)))[0][0], RESP_CODE_ERR)
         f = session.handle_payload(bytes((CMD_FACTORY_RESET,)) + b"reset")[0]
         self.assertEqual(f[0], RESP_CODE_OK)
-        self.assertFalse(os.path.exists(path))
+        self.assertFalse(os.path.exists(config_file))
         # The delayed reboot must not flush the old config back to flash.
         mesh.get_device().start(0)
         mesh.get_device().run_for(1500, step_ms=50)
         self.assertFalse(os.path.exists(path))
-        self.assertFalse(os.path.exists(path + ".bak"))
-        self.assertFalse(os.path.exists(base + ".acl.json"))
-        self.assertFalse(os.path.exists(base + ".adverts.json"))
+        self.assertTrue(os.path.exists(os.path.join(other, "config.json")))
         # A fresh boot gets a new identity/default name.
         mesh.reset()
         cfg2 = mesh.CompanionConfig("node", path=path)

@@ -64,7 +64,7 @@ class ExampleBehaviourTests(unittest.TestCase):
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
         node = mod.make_python_cli(
-            config_path=os.path.join(self.tmp, "python_cli.json"), port=None
+            config_path=os.path.join(self.tmp, "python_cli"), port=None
         )
         self.assertEqual(node.run_command("py 1 + 2"), "3")
         self.assertEqual(node.run_command("py x = 5"), "ok")
@@ -92,10 +92,10 @@ class ExampleBehaviourTests(unittest.TestCase):
         mod = load_example("bbs.py", "example_bbs")
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
-        cfg_path = os.path.join(self.tmp, "bbs.json")
+        cfg_path = os.path.join(self.tmp, "bbs_node")
         posts_path = os.path.join(self.tmp, "bbs", "posts.json")
         node = mod.make_bbs(config_path=cfg_path, posts_path=posts_path)
-        cfg = mesh.CompanionConfig("other", path=os.path.join(self.tmp, "other.json"))
+        cfg = mesh.CompanionConfig("other", path=os.path.join(self.tmp, "other"))
         other = mesh.Companion(cfg, port=None, ble=False)
         if cfg.is_empty():
             other.name("alice")
@@ -131,10 +131,10 @@ class ExampleBehaviourTests(unittest.TestCase):
         mod = load_example("room_server.py", "example_room_server")
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
-        room = mod.make_room(config_path=os.path.join(self.tmp, "room.json"))
+        room = mod.make_room(config_path=os.path.join(self.tmp, "room"))
 
         def make_client(name):
-            cfg = mesh.CompanionConfig(name, path=os.path.join(self.tmp, name + ".json"))
+            cfg = mesh.CompanionConfig(name, path=os.path.join(self.tmp, name))
             node = mesh.Companion(cfg, port=None, ble=False)
             if cfg.is_empty():
                 node.name(name)

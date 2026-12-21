@@ -33,6 +33,19 @@ from ._constants import PASS, DROP  # re-exported convenience
 
 _UNSET = object()
 
+CONFIG_FILENAME = "config.json"
+ACL_FILENAME = "acl.json"
+ADVERTS_FILENAME = "adverts.json"
+
+
+def config_file_path(path, filename=CONFIG_FILENAME):
+    """Return a file path inside a config directory."""
+    if not path:
+        return None
+    if path.endswith("/"):
+        return path + filename
+    return path + "/" + filename
+
 
 def _default_path(name):
     if not name:
@@ -41,11 +54,13 @@ def _default_path(name):
     # keep the same convention for explicit paths; if no path was supplied
     # and the directory is unavailable, autosave simply leaves the config in
     # memory unless the caller supplies a path.
-    return "/config/%s.json" % name
+    return "/config/%s/" % name
 
 
 def _basename_noext(path):
     base = path
+    while len(base) > 1 and base.endswith("/"):
+        base = base[:-1]
     idx = base.rfind("/")
     if idx >= 0:
         base = base[idx + 1 :]
@@ -415,10 +430,12 @@ class Config:
             self._fields[key] = BoundField(self, key, definition)
             self._values[key] = definition.validate(definition.default)
 
-        if self._path and _storage._exists(self._path):
-            self._load_file(self._path)
-        elif self._path and _storage._exists(self._path + ".bak"):
-            self._load_file(self._path + ".bak")
+        if self._path:
+            file_path = config_file_path(self._path)
+            if _storage._exists(file_path):
+                self._load_file(file_path)
+            elif _storage._exists(file_path + ".bak"):
+                self._load_file(file_path + ".bak")
 
     # -- properties -------------------------------------------------------
 
@@ -494,7 +511,7 @@ class Config:
         if not path:
             return False
         data = self._encode()
-        _storage.atomic_write(path, data)
+        _storage.atomic_write(config_file_path(path), data)
         object.__setattr__(self, "_persisted", True)
         object.__setattr__(self, "_dirty", False)
         return True

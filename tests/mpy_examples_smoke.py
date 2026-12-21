@@ -18,10 +18,16 @@ mesh.reset()
 ROOT = "/tmp/mcmpy-mpy-examples"
 try:
     for name in os.listdir(ROOT):
+        target = ROOT + "/" + name
         try:
-            os.remove(ROOT + "/" + name)
+            for child in os.listdir(target):
+                os.remove(target + "/" + child)
+            os.rmdir(target)
         except OSError:
-            pass
+            try:
+                os.remove(target)
+            except OSError:
+                pass
 except OSError:
     try:
         os.mkdir(ROOT)
@@ -30,7 +36,7 @@ except OSError:
 
 # python_cli: persistent eval/exec, print capture, errors, role gate.
 mesh.reset()
-node = python_cli.make_python_cli(config_path=ROOT + "/python_cli.json", port=None)
+node = python_cli.make_python_cli(config_path=ROOT + "/python_cli", port=None)
 assert node.run_command("py 1 + 2") == "3"
 assert node.run_command("py x = 5") == "ok"
 assert node.run_command("py x * 3") == "15"
@@ -42,7 +48,7 @@ assert node.runtime.run_command("py 1 + 1", role="admin") == "2"
 # bbs: persistent post storage + admin CLI commands.
 mesh.reset()
 bot = bbs.make_bbs(
-    config_path=ROOT + "/bbs.json", posts_path=ROOT + "/bbs_posts.json"
+    config_path=ROOT + "/bbs_node", posts_path=ROOT + "/bbs_posts.json"
 )
 assert bot.run_command("bbs.post hello", role="admin") == "posted #1"
 assert bot.run_command("bbs.clear", role="admin") == "cleared"
@@ -53,11 +59,11 @@ mesh.clock.set_unix(1700000000)
 mesh.clock._set_now_ms(0)
 dev = mesh.get_device()
 dev.simulate_air = True
-room = room_server.make_room(config_path=ROOT + "/room.json")
+room = room_server.make_room(config_path=ROOT + "/room")
 
 
 def make_client(name):
-    cfg = mesh.CompanionConfig(name, path=ROOT + "/" + name + ".json")
+    cfg = mesh.CompanionConfig(name, path=ROOT + "/" + name)
     c = mesh.Companion(cfg, port=None, ble=False)
     if cfg.is_empty():
         c.name(name)

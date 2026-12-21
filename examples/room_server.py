@@ -10,7 +10,7 @@
 #     pubkey prefix and acknowledged by the client
 #
 # The last 32 posts live in RAM (same ring size as MeshCore's room server).
-# Identity/config live in /config/room.json. The node is a Companion, so it
+# Identity/config live in /config/room/config.json. The node is a Companion, so it
 # does not auto-advertise: call room.send_advert() (or the built-in "advert"
 # CLI command) when you want it to announce itself, or add your own @mesh.every
 # advert timer. Change the passwords before deploying.

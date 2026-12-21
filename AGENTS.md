@@ -309,10 +309,10 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   companion session/outbox state, stats/errors/timers, and caches are RAM-only
   and never written to flash. Core node persistence covers identity seed/pubkey,
   name, contacts and learned metadata, channels/PSKs, KV/regions, admin
-  verifier and config fields. Sidecar files `<name>.adverts.json` (contact
-  advert blobs) and `<name>.acl.json` (repeater ACL state) are narrow,
-  documented exceptions; do not widen them. Do not persist something just for
-  convenience.
+  verifier and config fields. Sidecar files `adverts.json` (contact advert
+  blobs) and `acl.json` (repeater ACL state) inside the node config directory
+  are narrow, documented exceptions; do not widen them. Do not persist
+  something just for convenience.
 - **MeshCore interop is not backwards compatibility.** On-air packet wire
   format, header layout, path hash encoding, packet hash (SHA-256 truncated to
   8 bytes), LoRa airtime and SNR-based forwarding delay math, adverts, and

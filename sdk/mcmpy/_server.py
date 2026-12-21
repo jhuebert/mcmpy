@@ -14,6 +14,7 @@ import struct
 from . import clock as _clock
 from . import radio as _radio
 from . import storage as _storage
+from ._config import ACL_FILENAME, config_file_path
 from ._constants import (
     PAYLOAD_CONTROL,
     VERSION,
@@ -73,7 +74,7 @@ class RepeaterServer:
         self._anon_count = 0
         self._discover_window_start = 0
         self._discover_count = 0
-        self._acl_path = self._derive_acl_path(node.config.path)
+        self._acl_path = config_file_path(node.config.path, ACL_FILENAME)
         self._load_acl()
 
     def _rate_allow(self, attr_prefix, maximum, secs):
@@ -93,14 +94,6 @@ class RepeaterServer:
 
     def _discover_allow(self):
         return self._rate_allow("_discover", 4, 120)
-
-    @staticmethod
-    def _derive_acl_path(path):
-        if not path:
-            return None
-        if path.endswith(".json"):
-            return path[:-5] + ".acl.json"
-        return path + ".acl.json"
 
     # -- ACL persistence ---------------------------------------------------
 

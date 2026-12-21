@@ -132,8 +132,9 @@ to `request` events to answer custom request types.
   registers an admin-only `py` eval/exec command (see docs/examples.md §17).
   `Companion(..., adv_type=ADV_TYPE_ROOM)` reports and advertises the room type.
 - Contact advert blobs used by `SHARE_CONTACT` / `EXPORT_CONTACT` are persisted
-  next to the node config (`<name>.adverts.json`) so they survive reboot;
-  `GET_ADVERT_PATH` matches MeshCore's RAM-only advert-path cache.
+  in the node config directory as `adverts.json` alongside `config.json` so
+  they survive reboot; `GET_ADVERT_PATH` matches MeshCore's RAM-only
+  advert-path cache.
 
 ## TCP transport
 

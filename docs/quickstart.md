@@ -130,8 +130,8 @@ when `mesh.run()` starts. Set `WIFI_SSID` / `WIFI_PASSWORD` and/or `AP_SSID` /
 `AP_PASSWORD` in the connected templates, plus channels, regions, ports and
 `COMPANION_ADMIN` as needed. Node identities are generated and persisted
 automatically on first boot if `private_key()` is not called; flat JSON
-config and learned state live in `/config/<name>.json` (unknown keys are
-ignored on load, new fields get defaults and are saved).
+config and learned state live in `/config/<name>/config.json` (unknown keys
+are ignored on load, new fields get defaults and are saved).
 
 `mesh.run()` runs the asyncio device loop headless. Use
 `mesh.run_with_repl()` to keep the serial REPL interactive on ports with a

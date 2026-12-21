@@ -37,6 +37,12 @@ except ImportError:  # pragma: no cover
         return bytes.fromhex(text)
 
 
+from ._config import (
+    ACL_FILENAME,
+    ADVERTS_FILENAME,
+    CONFIG_FILENAME,
+    config_file_path,
+)
 from ._constants import VERSION
 from ._model import Packet, build_packet, parse_packet
 
@@ -1526,20 +1532,22 @@ class MeshCoreCompanionSession:
         try:
             path = getattr(self.runtime, "config_path", None)
             if path:
-                base = path[:-5] if path.endswith(".json") else path
-                for target in (
-                    path,
-                    path + ".bak",
-                    path + ".tmp",
-                    base + ".acl.json",
-                    base + ".acl.json.bak",
-                    base + ".adverts.json",
-                    base + ".adverts.json.bak",
+                for filename in (
+                    CONFIG_FILENAME,
+                    ACL_FILENAME,
+                    ADVERTS_FILENAME,
                 ):
-                    try:
-                        os.remove(target)
-                    except Exception:
-                        pass
+                    target = config_file_path(path, filename)
+                    for suffix in ("", ".bak", ".tmp"):
+                        try:
+                            os.remove(target + suffix)
+                        except Exception:
+                            pass
+                target_dir = path.rstrip("/") if path != "/" else path
+                try:
+                    os.rmdir(target_dir)
+                except Exception:
+                    pass
             # Do not re-save the erased config from the reboot callback or the
             # autosave flush before the reset happens.
             node = getattr(self.runtime, "_node", None)
