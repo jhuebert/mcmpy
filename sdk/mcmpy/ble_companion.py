@@ -19,11 +19,7 @@ MTU-3 are chunked across notifications as a fallback.
 
 import binascii
 
-try:
-    import json
-except ImportError:  # pragma: no cover
-    import ujson as json
-
+from . import storage as _storage
 from .util import _sleep_ms
 
 SERVICE_UUID_STR = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -403,8 +399,7 @@ class BleByteTransport:
         if not self._secrets_path:
             return
         try:
-            with open(self._secrets_path, "r") as f:
-                entries = json.load(f)
+            entries = _storage.load_json(self._secrets_path, None)
             secrets = []
             for sec_type, key_b64, value_b64 in entries:
                 secrets.append(
@@ -423,8 +418,6 @@ class BleByteTransport:
         if not self._secrets_path:
             return
         try:
-            from .storage import atomic_write
-
             entries = [
                 [
                     sec_type,
@@ -433,7 +426,7 @@ class BleByteTransport:
                 ]
                 for sec_type, key, value in list(self._secrets)
             ]
-            atomic_write(self._secrets_path, json.dumps(entries).encode("utf-8"))
+            _storage.save_json(self._secrets_path, entries)
         except Exception:
             pass
 

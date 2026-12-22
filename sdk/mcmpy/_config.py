@@ -74,6 +74,19 @@ def _default_path(name, global_root=False):
     return root + "/" + name + "/"
 
 
+def app_config_dir(name=None):
+    """Return the scoped config directory for the active app, with trailing ``/``.
+
+    With ``name``, returns the config directory matching ``Config(name).path``.
+    When no app is active, returns the global config root used by standalone
+    configs and scripts.
+    """
+    if name:
+        return _default_path(name)
+    root = _app_root()
+    return root if root.endswith("/") else root + "/"
+
+
 def _is_name_char(ch):
     return ch.isalnum() or ch in ("_", "-", ".", "#")
 

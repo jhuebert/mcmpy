@@ -113,6 +113,14 @@ class ConfigScopingTests(ManagerBase):
             os.path.join(self.root, "config", "apps", "webui", "hilltop") + "/",
         )
         self.assertEqual(
+            mesh.app_config_dir(),
+            os.path.join(self.root, "config", "apps", "webui") + "/",
+        )
+        self.assertEqual(
+            mesh.app_config_dir("hilltop"),
+            os.path.join(self.root, "config", "apps", "webui", "hilltop") + "/",
+        )
+        self.assertEqual(
             mesh.radio.config().path,
             os.path.join(self.root, "config", "radio") + "/",
         )
@@ -135,6 +143,14 @@ class ConfigScopingTests(ManagerBase):
         config_mod._set_app_id(None)
         self.assertEqual(
             mesh.Config("settings").path,
+            os.path.join(self.root, "config", "settings") + "/",
+        )
+        self.assertEqual(
+            mesh.app_config_dir(),
+            os.path.join(self.root, "config") + "/",
+        )
+        self.assertEqual(
+            mesh.app_config_dir("settings"),
             os.path.join(self.root, "config", "settings") + "/",
         )
         with open(saved) as f:

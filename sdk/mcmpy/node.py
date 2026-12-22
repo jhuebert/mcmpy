@@ -18,11 +18,6 @@ identity, channels, contacts, messaging and node-local handlers/gates/commands.
 import hashlib
 import os
 
-try:
-    import json
-except ImportError:  # pragma: no cover - older MicroPython builds
-    import ujson as json
-
 from . import clock as _clock
 from . import radio as _radio
 from . import storage as _storage
@@ -190,13 +185,7 @@ class BaseNode:
         path = self._advert_blob_path()
         if not path:
             return
-        try:
-            if not _storage._exists(path):
-                return
-            raw = _storage.read_file(path)
-            doc = json.loads(raw.decode())
-        except Exception:
-            return
+        doc = _storage.load_json(path, None)
         if not isinstance(doc, dict):
             return
         blobs = self.runtime.messaging._advert_blobs
@@ -218,7 +207,7 @@ class BaseNode:
             if len(pub) == 32 and blob:
                 doc[bytes(pub).hex()] = bytes(blob).hex()
         try:
-            _storage.atomic_write(path, json.dumps(doc).encode() + b"\n")
+            _storage.save_json(path, doc)
         except Exception:
             pass
 

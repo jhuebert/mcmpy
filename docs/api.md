@@ -5,7 +5,7 @@ virtual mesh). See [docs/examples.md](examples.md) for complete focused apps.
 
 ```python
 import mcmpy as mesh
-from mcmpy import battery, clock, radio, util
+from mcmpy import battery, clock, http, radio, util
 ```
 
 ## Simple node API (the fundamental path)
@@ -70,7 +70,11 @@ filters, handles and (for a repeater) forwards independently.
     `NetworkConfig` stored at `/config/network/config.json` (`sta_ssid`,
     `sta_password`, `sta_hostname`, `ap_ssid`, `ap_password`); manager mode and
     apps share it. `net.saved_config()` returns the keyword dict for
-    `net.configure(**net.saved_config())`.
+    `net.configure(**net.saved_config())`. `await net.connect_saved(hostname=None,
+    timeout_ms=15000, sync_ntp=True)` connects the saved STA settings (using the
+    saved hostname unless overridden) and returns the IP or `""` when no STA
+    SSID is configured. `net.start_saved_ap(channel=None)` starts the saved
+    setup AP, falling back to `net.DEFAULT_AP_SSID` / `net.DEFAULT_AP_PASSWORD`.
   - `await net.sync_time(host=..., port=123)` (SNTP -> shared clock);
     `net.hostname(name)`. Raises RuntimeError for WiFi on ports without
     `network`. NTP sync starts automatically in the background when STA
@@ -83,6 +87,37 @@ filters, handles and (for a repeater) forwards independently.
   -> `Message(topic, payload)`, `publish(topic, payload, retain=False)` (QoS 0
   queue; `await client.publish_async(...)` or `await client.drain()`),
   `await disconnect()`. Avoids blocking the radio/companion loop.
+- **`http`**: small HTTP server and request helpers for app web UIs and APIs:
+  - `await http.start_server(dispatch, host="0.0.0.0", port=80,
+    max_body=131072, stream=None, auth_realm=None, on_close=None, ssl=None)`
+    and `await http.handle_client(dispatch, reader, writer, ...)` accept
+    `dispatch(method, path, body, headers)` returning
+    `(status, content_type, body)`. They parse requests, handle `HEAD` and
+    body limits, write responses with chunked drains and close connections.
+    Optional `stream(method, path, headers, writer)` can return True after
+    writing a long-lived response (SSE); `on_close()` runs after the socket
+    closes. `await http.write_response(writer, status, ctype, payload=b"",
+    head=False, auth_realm=None)` writes a response directly.
+  - Request/response helpers: `http.split_path(path)` ->
+    `(path_only, query_dict)`, `http.parse_json_body(body)` -> dict,
+    `http.json_response(status, doc)` -> response tuple.
+  - Strict JSON validation: `http.want_str(data, key, default=None,
+    max_len=None, allow_empty=True, required=False)`, `http.want_int(...,
+    default=None, min=None, max=None, required=False)`, `http.want_float(...)`
+    and `http.want_bool(...)`. Native JSON types are required; numeric strings
+    and booleans-as-ints are rejected with `ValueError`.
+  - Auth: `http.check_auth(headers, password, header="x-mcmpy-password")`
+    accepts HTTP Basic credentials or the named password header. Empty
+    passwords return False; callers decide whether auth is optional.
+  - Static files: `http.StaticFiles(root, files, cache=False)` takes a
+    whitelist mapping request paths to a filename or `(filename, content_type)`
+    pair; `.response(method, path)` returns a response tuple for matching
+    `GET`/`HEAD` requests or `None`. `http.content_type(filename)` maps common
+    extensions.
+  - SSE: `http.sse_event(event)` formats one event; `await http.stream_events(
+    writer, events_after, since=0, limit=64, interval_ms=500, ping_polls=30)`
+    writes the SSE response and polls `events_after(since, limit)` with
+    keepalive comments until the stream closes.
 - **`util`** — generic non-MeshCore helpers:
   - `util.RateLimiter(seconds, max_keys=None)` -> `.allow(key=None)`, `.reset()`
   - `util.Hysteresis(low, high, samples=3)` -> `.update(value) -> changed`,
@@ -142,7 +177,10 @@ wrapper or metadata header:
   is `/config/apps/<app-id>/`, so standalones land in
   `/config/apps/<app-id>/<name>/`); duplicate config field names/methods
   rejected. Device-global configs (`RadioConfig`, `net.config()`, manager
-  settings) stay directly under `/config/`.
+  settings) stay directly under `/config/`. `mesh.app_config_dir(name=None)`
+  returns the active app's scoped config root with trailing `/` (or the
+  matching config directory when `name` is given); outside an app it returns
+  the global config root with trailing `/`.
 - `cfg` standalone does not require any node. A node's CLI/companion `get`/
   `set` config commands only see configs explicitly registered on the low-level
   runtime (for example `rpt.runtime.register_config(SETTINGS)`); device-level
@@ -368,6 +406,8 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   `route_char` (`"D"`/`"F"`), `payload_type_name`, `channel_hash`,
   `src_hash` (req/response/txt/path source hash byte), `packet_hash`, `score`,
   `forwarded`, `dropped`, `path_tokens()`, `path_text(max_chars=None, upper=True, sep=" ")`.
+  `mesh.format_path(raw, hash_size=1, max_chars=None, upper=True, sep=" ")`
+  formats raw grouped path bytes with the same options.
   Fork filter inputs map to: `type` -> `payload_type`/`payload_type_name`;
   `route` -> `route`/`is_flood`/`is_direct`; `hops` -> `hops`; `len` ->
   `payload_len`; `snr`/`rssi`; `src` -> `src_hash`; `path`/`hsize` ->
@@ -438,7 +478,10 @@ guidance.
   re-applied on load. Contact advert blobs for companion export/share are
   stored in `<config-dir>/adverts.json` (pubkey hex → raw advert hex) so
   shared/exported contacts survive reboot; Repeater ACL state uses
-  `<config-dir>/acl.json`.
+  `<config-dir>/acl.json`. Public storage helpers: `storage.exists(path)`,
+  `storage.load_json(path, default=None)` (falls back to `.bak`),
+  `storage.save_json(path, doc)` (atomic write with trailing newline),
+  `storage.atomic_write(path, data)` and `storage.read_file(path)`.
 - Ephemeral/RAM-only, never written to flash: RX/TX packets, message inbox
   (no fixed count cap by default; set one with `node.inbox_limit(N)` or
   `Messenger(max_inbox=N)`),

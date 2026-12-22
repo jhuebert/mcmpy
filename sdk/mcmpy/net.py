@@ -35,6 +35,8 @@ _sta_iface = None
 _ap_iface = None
 _configured = None
 _auto_registered = False
+DEFAULT_AP_SSID = "mcmpy-manager"
+DEFAULT_AP_PASSWORD = "mcmpy-setup"
 _ntp_task = None
 _net_config = None
 
@@ -61,6 +63,37 @@ def saved_config():
         "ap_ssid": cfg.ap_ssid.get() or None,
         "ap_password": cfg.ap_password.get() or None,
     }
+
+
+async def connect_saved(hostname=None, timeout_ms=15000, sync_ntp=True):
+    """Connect the saved STA network from ``net.config()``.
+
+    Returns the assigned IP address, or an empty string when no STA SSID is
+    configured.  Uses the saved hostname when ``hostname`` is omitted.
+    """
+    cfg = config()
+    ssid = cfg.sta_ssid.get()
+    if not ssid:
+        return ""
+    if hostname is None:
+        hostname = cfg.sta_hostname.get() or None
+    return await start_sta(
+        ssid,
+        cfg.sta_password.get() or None,
+        hostname,
+        timeout_ms=timeout_ms,
+        sync_ntp=sync_ntp,
+    )
+
+
+def start_saved_ap(channel=None):
+    """Start the configured setup AP (or default credentials) and return its IP."""
+    cfg = config()
+    return start_ap(
+        cfg.ap_ssid.get() or DEFAULT_AP_SSID,
+        cfg.ap_password.get() or DEFAULT_AP_PASSWORD,
+        channel,
+    )
 
 
 def _import_network():

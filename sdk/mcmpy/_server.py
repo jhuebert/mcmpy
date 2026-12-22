@@ -7,7 +7,6 @@ remote admin CLI over TXT_TYPE_CLI_COMMAND/CLI_DATA, and node discovery
 control traffic.
 """
 
-import json
 import os
 import struct
 
@@ -101,13 +100,7 @@ class RepeaterServer:
         path = self._acl_path
         if not path:
             return
-        try:
-            if not _storage._exists(path):
-                return
-            raw = _storage.read_file(path)
-            data = json.loads(raw.decode())
-        except Exception:
-            return
+        data = _storage.load_json(path, None)
         if not isinstance(data, list):
             return
         for item in data:
@@ -165,7 +158,7 @@ class RepeaterServer:
                 }
             )
         try:
-            _storage.atomic_write(path, json.dumps(entries).encode() + b"\n")
+            _storage.save_json(path, entries)
         except Exception:
             pass
 

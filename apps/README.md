@@ -23,7 +23,9 @@ tools/package_app.py my-app
 | `repeater_remote_admin/` | none | Starter repeater with password-gated admin commands |
 
 App configs created by your code are scoped to your app id under
-`/config/apps/<id>/`, so they do not collide with other apps. Keep app
+`/config/apps/<id>/`, so they do not collide with other apps. Use
+`mesh.app_config_dir()` for files in that directory, or
+`mesh.app_config_dir("name")` for a named config directory. Keep app
 documentation in a top-level `README.md`; `tools/package_app.py` excludes it
 from installable zips. Shared screenshots belong under `docs/images/`.
 

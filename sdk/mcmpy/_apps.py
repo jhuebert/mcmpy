@@ -10,11 +10,6 @@ file-management surface, not an installed app.
 import os
 import sys
 
-try:
-    import json
-except ImportError:  # pragma: no cover - older MicroPython builds
-    import ujson as json
-
 from . import _config
 from . import storage as _storage
 from ._constants import API_VERSION
@@ -57,12 +52,7 @@ def _ensure_dir(path):
 
 
 def _read_json(path, default=None):
-    try:
-        raw = _storage.read_file(path)
-        doc = json.loads(raw.decode())
-    except Exception:
-        return default
-    return doc
+    return _storage.load_json(path, default)
 
 
 def _remove_tree(path):
@@ -447,7 +437,7 @@ def _write_boot_record(doc):
             if _exists(path):
                 os.remove(path)
             return
-        _storage.atomic_write(path, json.dumps(doc).encode() + b"\n")
+        _storage.save_json(path, doc)
     except OSError:
         pass
 

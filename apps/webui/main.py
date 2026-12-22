@@ -33,7 +33,6 @@
 #
 # Install as an app: zip this directory (app.json + main.py + assets) and
 # upload it from manager mode. Developers can also deploy the files manually.
-import binascii
 import os
 
 try:
@@ -47,11 +46,14 @@ except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
 import mcmpy as mesh
-from mcmpy import battery, clock, net, radio, storage
+from mcmpy import battery, clock, http, net, radio, storage
 
 HOSTNAME = "mcmpy-webui"
 WEBUI_PORT = 8080
 WEBUI_PASSWORD = ""  # optional HTTP Basic password (user "admin"); "" = open
+MAX_BODY = 65536
+AUTH_REALM = "mcmpy WebUI"
+UNAUTHORIZED_BODY = b'{"error":"unauthorized","auth":"required"}'
 
 MAX_COMPANIONS = 6  # device has 8 kernel slots; keep headroom for a repeater
 STATE_VERSION = 1
@@ -65,26 +67,12 @@ MAX_TRACES = 32
 MAX_CONTACTS_SHOWN = 256
 ASSET_DIR = "/webui"
 STATIC_FILES = {
-    "/": "index.html",
-    "/index.html": "index.html",
-    "/style.css": "style.css",
-    "/app.js": "app.js",
-    "/favicon.svg": "favicon.svg",
-    "/favicon.ico": "favicon.svg",
-}
-CONTENT_TYPES = {
-    "index.html": "text/html",
-    "style.css": "text/css",
-    "app.js": "application/javascript",
-    "favicon.svg": "image/svg+xml",
-}
-REASONS = {
-    200: "OK",
-    204: "No Content",
-    400: "Bad Request",
-    401: "Unauthorized",
-    404: "Not Found",
-    500: "Internal Server Error",
+    "/": ("index.html", "text/html"),
+    "/index.html": ("index.html", "text/html"),
+    "/style.css": ("style.css", "text/css"),
+    "/app.js": ("app.js", "application/javascript"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/favicon.ico": ("favicon.svg", "image/svg+xml"),
 }
 COMPANION_DEFAULTS = {
     "adv_type": 1,
@@ -98,10 +86,7 @@ COMPANION_DEFAULTS = {
 
 
 def _state_path():
-    from mcmpy import _config as config_mod
-
-    root = config_mod._app_root().rstrip("/")
-    return root + "/state.json"
+    return mesh.app_config_dir() + "state.json"
 
 
 def _default_state():
@@ -167,16 +152,14 @@ def _normalize_state(doc):
 
 
 def _load_state(path):
-    try:
-        if not storage._exists(path):
-            return _default_state()
-        return _normalize_state(json.loads(storage.read_file(path).decode()))
-    except Exception:
+    doc = storage.load_json(path, None)
+    if doc is None:
         return _default_state()
+    return _normalize_state(doc)
 
 
 def _save_state(path, state):
-    storage.atomic_write(path, json.dumps(state).encode() + b"\n")
+    storage.save_json(path, state)
 
 
 def _boot_id():
@@ -196,71 +179,12 @@ def _default_asset_dir():
     except Exception:
         here = ""
     for cand in (ASSET_DIR, here, "/apps/webui", "."):
-        if cand and storage._exists(cand.rstrip("/") + "/index.html"):
+        if cand and storage.exists(cand.rstrip("/") + "/index.html"):
             return cand.rstrip("/")
     return ASSET_DIR
 
 
 # -- validation helpers ----------------------------------------------------------
-
-
-def _want_bool(data, key, default=None):
-    if key not in data:
-        return default
-    value = data[key]
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int) and value in (0, 1):
-        return bool(value)
-    if isinstance(value, str) and value.strip().lower() in ("1", "true", "on", "yes"):
-        return True
-    if isinstance(value, str) and value.strip().lower() in ("0", "false", "off", "no"):
-        return False
-    raise ValueError("%s must be true or false" % key)
-
-
-def _want_int(data, key, default=None, lo=None, hi=None):
-    if key not in data or data[key] is None:
-        return default
-    value = data[key]
-    if isinstance(value, bool):
-        raise ValueError("%s must be an integer" % key)
-    try:
-        value = int(value)
-    except (TypeError, ValueError):
-        raise ValueError("%s must be an integer" % key)
-    if lo is not None and value < lo:
-        raise ValueError("%s must be >= %d" % (key, lo))
-    if hi is not None and value > hi:
-        raise ValueError("%s must be <= %d" % (key, hi))
-    return value
-
-
-def _want_float(data, key, default=None, lo=None, hi=None):
-    if key not in data or data[key] is None:
-        return default
-    try:
-        value = float(data[key])
-    except (TypeError, ValueError):
-        raise ValueError("%s must be a number" % key)
-    if lo is not None and value < lo:
-        raise ValueError("%s must be >= %s" % (key, lo))
-    if hi is not None and value > hi:
-        raise ValueError("%s must be <= %s" % (key, hi))
-    return value
-
-
-def _want_str(data, key, default=None, max_len=None, allow_empty=True):
-    if key not in data or data[key] is None:
-        return default
-    value = data[key]
-    if not isinstance(value, str):
-        raise ValueError("%s must be a string" % key)
-    if max_len is not None and len(value) > max_len:
-        raise ValueError("%s is too long (max %d characters)" % (key, max_len))
-    if not allow_empty and not value.strip():
-        raise ValueError("%s must not be empty" % key)
-    return value
 
 
 def _check_port(port, companions, exclude_id=None, webui_port=WEBUI_PORT):
@@ -292,14 +216,6 @@ def _hex(value):
         return ""
 
 
-def _path_text(raw, hash_size=1):
-    raw = bytes(raw or b"")
-    hash_size = int(hash_size or 1)
-    if hash_size < 1:
-        hash_size = 1
-    return " ".join(raw[i : i + hash_size].hex().upper() for i in range(0, len(raw), hash_size))
-
-
 def _ring_append(items, item, limit):
     items.append(item)
     while len(items) > limit:
@@ -316,34 +232,6 @@ def _error_dicts(errors):
     return out[-16:]
 
 
-def _parse_query(query):
-    params = {}
-    if not query:
-        return params
-    for part in query.split("&"):
-        if not part:
-            continue
-        key, _sep, value = part.partition("=")
-        try:
-            from urllib.parse import unquote_plus
-
-            key = unquote_plus(key)
-            value = unquote_plus(value)
-        except Exception:
-            pass
-        params[key] = value
-    return params
-
-
-def _split_path(path):
-    clean = (path or "/").split("#", 1)[0]
-    if "?" in clean:
-        base, query = clean.split("?", 1)
-    else:
-        base, query = clean, ""
-    return base or "/", _parse_query(query)
-
-
 # -- manager -----------------------------------------------------------------------
 
 
@@ -356,6 +244,7 @@ class WebUIManager:
         self.reset_fn = reset_fn or _default_reset
         self.webui_port = int(webui_port)
         self.asset_dir = asset_dir or _default_asset_dir()
+        self._static = http.StaticFiles(self.asset_dir, STATIC_FILES)
         self.repeater = None
         self.nodes = {}
         self.pending_reboot = False
@@ -388,11 +277,6 @@ class WebUIManager:
 
     def webui_password(self):
         return self.state.get("webui_password") or WEBUI_PASSWORD or ""
-
-    def read_asset(self, name):
-        # No cache: assets total over 100 KB and MCU heap is precious. They
-        # are read from flash once per page load.
-        return storage.read_file(self.asset_dir.rstrip("/") + "/" + name)
 
     def build_nodes(self):
         """Create live nodes from desired state (call once at boot)."""
@@ -583,7 +467,7 @@ class WebUIManager:
             "snr": float(getattr(msg, "snr", 0.0) or 0.0),
             "rssi": int(getattr(msg, "rssi", 0) or 0),
             "hops": hops,
-            "path": _path_text(path, hash_size),
+            "path": mesh.format_path(path, hash_size),
             "path_hex": _hex(path),
             "path_hash_size": hash_size,
             "is_flood": is_flood,
@@ -625,7 +509,7 @@ class WebUIManager:
                 "peer": peer,
                 "tag": int(obj.get("tag", 0) or 0),
                 "data_hex": _hex(obj.get("data")),
-                "in_path": _path_text(obj.get("in_path"), ((int(obj.get("in_path_len_enc", 0) or 0) >> 6) + 1)),
+                "in_path": mesh.format_path(obj.get("in_path"), ((int(obj.get("in_path_len_enc", 0) or 0) >> 6) + 1)),
                 "in_path_hex": _hex(obj.get("in_path")),
                 "in_path_len_enc": int(obj.get("in_path_len_enc", 0) or 0),
                 "time": clock.iso(),
@@ -639,7 +523,7 @@ class WebUIManager:
                         contact = None
                     break
             if contact is not None:
-                item["out_path"] = _path_text(contact.out_path, ((int(contact.out_path_len) >> 6) + 1) if contact.out_path_len != 0xFF else 1)
+                item["out_path"] = mesh.format_path(contact.out_path, ((int(contact.out_path_len) >> 6) + 1) if contact.out_path_len != 0xFF else 1)
                 item["out_path_hex"] = _hex(contact.out_path)
                 item["out_path_len"] = int(contact.out_path_len)
             self.path_discoveries[node_id + ":" + peer] = item
@@ -697,7 +581,7 @@ class WebUIManager:
                 "snr": float(getattr(pkt, "snr", 0.0) or 0.0),
                 "rssi": int(getattr(pkt, "rssi", 0) or 0),
                 "hops": int(getattr(pkt, "hops", 0) or 0),
-                "path": _path_text(getattr(pkt, "path", b""), getattr(pkt, "path_hash_size", 1)),
+                "path": mesh.format_path(getattr(pkt, "path", b""), getattr(pkt, "path_hash_size", 1)),
                 "path_hex": _hex(getattr(pkt, "path", b"")),
                 "path_hash_size": int(getattr(pkt, "path_hash_size", 1) or 1),
                 "channel_hash": getattr(pkt, "channel_hash", None),
@@ -782,7 +666,7 @@ class WebUIManager:
             "type": int(getattr(contact, "type", 0) or 0),
             "last_seen": int(getattr(contact, "last_seen", 0) or 0),
             "last_advert": int(getattr(contact, "last_advert", 0) or 0),
-            "out_path": _path_text(contact.out_path, hash_size),
+            "out_path": mesh.format_path(contact.out_path, hash_size),
             "out_path_len": out_len,
             "out_hops": hops,
             "path_hash_size": hash_size,
@@ -1053,7 +937,7 @@ class WebUIManager:
 
     def apply_repeater(self, data):
         reboot_required = False
-        enabled = _want_bool(data, "enabled")
+        enabled = http.want_bool(data, "enabled")
         rpt_cfg = self.state.setdefault(
             "repeater", {"enabled": True, "config_name": "repeater"}
         )
@@ -1066,11 +950,11 @@ class WebUIManager:
                 return {"ok": True, "reboot_required": reboot_required}
             raise ValueError("repeater is disabled; reboot to enable it first")
         node = self.repeater
-        name = _want_str(data, "name", max_len=31, allow_empty=False)
+        name = http.want_str(data, "name", max_len=31, allow_empty=False)
         if name is not None:
             node.name(name)
-        lat = _want_float(data, "latitude", lo=-90.0, hi=90.0)
-        lon = _want_float(data, "longitude", lo=-180.0, hi=180.0)
+        lat = http.want_float(data, "latitude", min=-90.0, max=90.0)
+        lon = http.want_float(data, "longitude", min=-180.0, max=180.0)
         if lat is not None or lon is not None:
             cur_lat, cur_lon = node.position()
             node.set_position(lat if lat is not None else cur_lat, lon if lon is not None else cur_lon)
@@ -1079,7 +963,7 @@ class WebUIManager:
             ("guest_password", node.guest_password, 15),
             ("read_only_password", node.read_only_password, 15),
         ):
-            value = _want_str(data, key, max_len=max_len)
+            value = http.want_str(data, key, max_len=max_len)
             if value is not None:
                 setter(value)
         checks = (
@@ -1092,7 +976,7 @@ class WebUIManager:
             ("multi_acks", node.multi_acks, None, None, "bool"),
         )
         for key, setter, lo, hi, kind in checks:
-            value = _want_bool(data, key) if kind == "bool" else _want_int(data, key, lo=lo, hi=hi)
+            value = http.want_bool(data, key) if kind == "bool" else http.want_int(data, key, min=lo, max=hi)
             if value is not None:
                 setter(value)
         admin_pw = data.get("admin_password")
@@ -1104,8 +988,8 @@ class WebUIManager:
 
     def apply_radio(self, data):
         cfg = radio.config()
-        freq_khz = _want_int(data, "freq_khz", lo=150000, hi=2500000)
-        freq_mhz = _want_float(data, "freq_mhz", lo=150.0, hi=2500.0)
+        freq_khz = http.want_int(data, "freq_khz", min=150000, max=2500000)
+        freq_mhz = http.want_float(data, "freq_mhz", min=150.0, max=2500.0)
         if freq_mhz is not None:
             freq_khz = int(round(freq_mhz * 1000))
         if freq_khz is not None:
@@ -1117,10 +1001,10 @@ class WebUIManager:
             ("tx_power", cfg.tx_power, -9, 22),
             ("preamble", cfg.preamble, 0, 65535),
         ):
-            value = _want_int(data, key, lo=lo, hi=hi)
+            value = http.want_int(data, key, min=lo, max=hi)
             if value is not None:
                 field.set(value)
-        duty = _want_float(data, "tx_duty_cycle", lo=1.0, hi=100.0)
+        duty = http.want_float(data, "tx_duty_cycle", min=1.0, max=100.0)
         if duty is not None:
             for _nid, node, _kind, _entry in self._all_nodes():
                 reply = node.run_command("set dutycycle %s" % duty, role="owner")
@@ -1132,20 +1016,20 @@ class WebUIManager:
 
     def _companion_entry(self, data, companions):
         entry = {
-            "name": _want_str(data, "name", max_len=31, allow_empty=False),
-            "port": _check_port(_want_int(data, "port", default=0), companions, webui_port=self.webui_port),
-            "admin": bool(_want_bool(data, "admin", default=True)),
-            "read_only": bool(_want_bool(data, "read_only", default=False)),
+            "name": http.want_str(data, "name", max_len=31, allow_empty=False),
+            "port": _check_port(http.want_int(data, "port", default=0), companions, webui_port=self.webui_port),
+            "admin": bool(http.want_bool(data, "admin", default=True)),
+            "read_only": bool(http.want_bool(data, "read_only", default=False)),
         }
         for key, default in COMPANION_DEFAULTS.items():
             if key == "allow_secrets":
-                entry[key] = bool(_want_bool(data, key, default=default))
+                entry[key] = bool(http.want_bool(data, key, default=default))
             elif key == "adv_type":
-                entry[key] = _want_int(data, key, default=default, lo=1, hi=4)
+                entry[key] = http.want_int(data, key, default=default, min=1, max=4)
             elif key == "idle_timeout_s":
-                entry[key] = _want_int(data, key, default=default, lo=0, hi=604800)
+                entry[key] = http.want_int(data, key, default=default, min=0, max=604800)
             else:
-                entry[key] = _want_int(data, key, default=default, lo=0, hi=3600)
+                entry[key] = http.want_int(data, key, default=default, min=0, max=3600)
         return entry
 
     def add_companion(self, data):
@@ -1176,26 +1060,26 @@ class WebUIManager:
         reboot_required = False
         clean = {}
         if "name" in data:
-            name = _want_str(data, "name", max_len=31, allow_empty=False)
+            name = http.want_str(data, "name", max_len=31, allow_empty=False)
             if name is None:
                 raise ValueError("name is required")
             clean["name"] = name
         if "port" in data:
             clean["port"] = _check_port(
-                _want_int(data, "port", default=0), self.state.get("companions", []),
+                http.want_int(data, "port", default=0), self.state.get("companions", []),
                 exclude_id=comp_id, webui_port=self.webui_port,
             )
         for key in ("admin", "read_only", "allow_secrets"):
-            value = _want_bool(data, key)
+            value = http.want_bool(data, key)
             if value is not None:
                 clean[key] = bool(value)
         for key, lo, hi in (("adv_type", 1, 4), ("idle_timeout_s", 0, 604800), ("heartbeat_s", 0, 3600)):
-            value = _want_int(data, key, lo=lo, hi=hi)
+            value = http.want_int(data, key, min=lo, max=hi)
             if value is not None:
                 clean[key] = value
         ble_pin = None
         if "ble_pin" in data:
-            ble_pin = _want_int(data, "ble_pin", lo=0, hi=999999)
+            ble_pin = http.want_int(data, "ble_pin", min=0, max=999999)
             if ble_pin is None:
                 raise ValueError("ble_pin is required")
         node = self.nodes.get(comp_id)
@@ -1244,9 +1128,9 @@ class WebUIManager:
         _nid, node, kind, _entry = self.node_by_id(comp_id)
         if kind != "companion":
             raise ValueError("BLE PIN applies to a companion")
-        pin = _want_int(data, "pin", lo=0, hi=999999)
+        pin = http.want_int(data, "pin", min=0, max=999999)
         if pin is None and "ble_pin" in data:
-            pin = _want_int(data, "ble_pin", lo=0, hi=999999)
+            pin = http.want_int(data, "ble_pin", min=0, max=999999)
         if pin is None:
             raise ValueError("pin is required")
         node.set_ble_pin(pin)
@@ -1259,7 +1143,7 @@ class WebUIManager:
     # -- mutations: security / backup / setup -------------------------------------------
 
     def set_security(self, data):
-        password = _want_str(data, "webui_password", default=None, max_len=64)
+        password = http.want_str(data, "webui_password", default=None, max_len=64)
         if password is None:
             return {"ok": True, "reboot_required": False}
         if password and len(password) < 8:
@@ -1324,7 +1208,7 @@ class WebUIManager:
     def _node_channels(self, node_id, data):
         _nid, node, _k, _e = self.node_by_id(node_id)
         action = str(data.get("action") or "add").lower()
-        name = _want_str(data, "name", max_len=63, allow_empty=False)
+        name = http.want_str(data, "name", max_len=63, allow_empty=False)
         if name is None:
             raise ValueError("name is required")
         if action == "add":
@@ -1350,7 +1234,7 @@ class WebUIManager:
     def _node_regions(self, node_id, data):
         _nid, node, _k, _e = self.node_by_id(node_id)
         action = str(data.get("action") or "add").lower()
-        name = _want_str(data, "name", max_len=31, allow_empty=False)
+        name = http.want_str(data, "name", max_len=31, allow_empty=False)
         if name is None:
             raise ValueError("name is required")
         if action == "add":
@@ -1387,10 +1271,10 @@ class WebUIManager:
             return {"ok": True, "reboot_required": False}
         if action != "add":
             raise ValueError("action must be add or remove")
-        name = _want_str(data, "name", max_len=31, allow_empty=False)
+        name = http.want_str(data, "name", max_len=31, allow_empty=False)
         if name is None:
             raise ValueError("name is required")
-        pubkey_hex = _want_str(data, "pubkey", max_len=128, allow_empty=False)
+        pubkey_hex = http.want_str(data, "pubkey", max_len=128, allow_empty=False)
         if pubkey_hex is None:
             raise ValueError("pubkey must be 64 hex characters")
         try:
@@ -1402,8 +1286,8 @@ class WebUIManager:
         node.add_contact(
             name,
             pubkey,
-            type=_want_int(data, "type", default=1, lo=0, hi=15),
-            flags=_want_int(data, "flags", default=0, lo=0, hi=255),
+            type=http.want_int(data, "type", default=1, min=0, max=15),
+            flags=http.want_int(data, "flags", default=0, min=0, max=255),
         )
         return {"ok": True, "reboot_required": False}
 
@@ -1441,7 +1325,7 @@ class WebUIManager:
 
     def _node_command(self, node_id, data):
         _nid, node, _k, _e = self.node_by_id(node_id)
-        line = _want_str(data, "line", max_len=512, allow_empty=False)
+        line = http.want_str(data, "line", max_len=512, allow_empty=False)
         if line is None:
             raise ValueError("line is required")
         out = node.run_command(line, role="owner")
@@ -1507,7 +1391,7 @@ class WebUIManager:
 
     def _node_trace(self, node_id, data):
         _nid, node, _k, _e = self.node_by_id(node_id)
-        hash_size = _want_int(data, "hash_size", default=1, lo=1, hi=4)
+        hash_size = http.want_int(data, "hash_size", default=1, min=1, max=4)
         if hash_size not in (1, 2, 4):
             raise ValueError("hash_size must be 1, 2 or 4")
         hops = data.get("hops") or []
@@ -1533,7 +1417,7 @@ class WebUIManager:
                 raise ValueError("each trace hop needs at least %d byte(s) of hex" % hash_size)
             path.extend(raw)
         result = node.send_trace(bytes(path), hash_size=hash_size)
-        return {"ok": True, "success": bool(result.success), "tag": int(result.tag), "timeout_ms": int(result.timeout_ms), "path": _path_text(bytes(path), hash_size)}
+        return {"ok": True, "success": bool(result.success), "tag": int(result.tag), "timeout_ms": int(result.timeout_ms), "path": mesh.format_path(bytes(path), hash_size)}
 
     # -- messages ---------------------------------------------------------------
 
@@ -1542,9 +1426,9 @@ class WebUIManager:
         _nid, node, _k, _e = self.node_by_id(node_id)
         kind = str(data.get("kind") or "contact").lower()
         if kind == "channel_data":
-            text = _want_str(data, "text", max_len=1024) or ""
+            text = http.want_str(data, "text", max_len=1024) or ""
         else:
-            text = _want_str(data, "text", max_len=1024, allow_empty=False)
+            text = http.want_str(data, "text", max_len=1024, allow_empty=False)
         status = "sent"
         ack = 0
         result = None
@@ -1552,14 +1436,14 @@ class WebUIManager:
         channel_name = ""
         data_type = 0
         if kind == "channel":
-            channel_name = _want_str(data, "channel", max_len=63, allow_empty=False)
+            channel_name = http.want_str(data, "channel", max_len=63, allow_empty=False)
             result = node.send_channel_message(channel_name, text)
         elif kind == "channel_data":
-            channel_name = _want_str(data, "channel", max_len=63, allow_empty=False)
-            data_type = _want_int(data, "data_type", lo=1, hi=65535)
+            channel_name = http.want_str(data, "channel", max_len=63, allow_empty=False)
+            data_type = http.want_int(data, "data_type", min=1, max=65535)
             if data_type is None:
                 raise ValueError("data_type is required")
-            data_hex = _want_str(data, "data_hex", max_len=512) or ""
+            data_hex = http.want_str(data, "data_hex", max_len=512) or ""
             try:
                 payload = bytes.fromhex(data_hex.strip()) if data_hex.strip() else b""
             except Exception:
@@ -1604,7 +1488,7 @@ class WebUIManager:
             "snr": 0.0,
             "rssi": 0,
             "hops": len(path) // hash_size if hash_size else 0,
-            "path": _path_text(path, hash_size),
+            "path": mesh.format_path(path, hash_size),
             "path_hex": _hex(path),
             "path_hash_size": hash_size,
             "is_flood": bool(getattr(result, "is_flood", True)),
@@ -1624,50 +1508,42 @@ class WebUIManager:
         password = self.webui_password()
         if not password:
             return True
-        auth = (headers or {}).get("authorization") or ""
-        if not auth.lower().startswith("basic "):
-            return False
-        try:
-            decoded = binascii.a2b_base64(auth[6:].strip()).decode()
-        except Exception:
-            return False
-        _user, _sep, given = decoded.partition(":")
-        return given == password
+        return http.check_auth(headers, password)
 
     def dispatch(self, method, path, body=b"", headers=None):
         """Route one request. Returns (status, content_type, body_bytes)."""
         method = (method or "GET").upper()
-        path_only, query = _split_path(path)
+        path_only, query = http.split_path(path)
         if not self._authorized(headers):
-            return 401, "application/json", b'{"error":"unauthorized","auth":"required"}'
+            return 401, "application/json", UNAUTHORIZED_BODY
         try:
-            if method == "GET" and path_only in STATIC_FILES:
-                name = STATIC_FILES[path_only]
-                return 200, CONTENT_TYPES[name], self.read_asset(name)
+            response = self._static.response(method, path_only)
+            if response is not None:
+                return response
             if method == "GET" and path_only == "/api/state":
                 compact = query.get("compact") in ("1", "true", "yes")
-                return _json_response(200, self.snapshot(compact))
+                return http.json_response(200, self.snapshot(compact))
             if method == "GET" and path_only == "/api/messages":
-                return _json_response(200, self._list_messages(query))
+                return http.json_response(200, self._list_messages(query))
             if method == "GET" and path_only == "/api/packets":
-                return _json_response(200, self._list_packets(query))
+                return http.json_response(200, self._list_packets(query))
             if method == "GET" and path_only == "/api/events":
                 since = int(query.get("since", 0) or 0)
-                payload = "".join(_sse_event(e) for e in self.events_after(since, 128))
+                payload = "".join(http.sse_event(e) for e in self.events_after(since, 128))
                 return 200, "text/event-stream", payload.encode()
             if method == "GET" and path_only == "/api/backup":
                 include = query.get("include_secrets") in ("1", "true", "yes")
-                return _json_response(200, self.backup_export(include))
+                return http.json_response(200, self.backup_export(include))
             if path_only.startswith("/api/"):
-                data = _parse_body(body) if method in ("POST", "PUT", "PATCH") else {}
+                data = http.parse_json_body(body) if method in ("POST", "PUT", "PATCH") else {}
                 return self._dispatch_post(method, path_only, data)
-            return _json_response(404, {"error": "not found: " + path_only})
+            return http.json_response(404, {"error": "not found: " + path_only})
         except KeyError as exc:
-            return _json_response(404, {"error": str(exc).strip("'") or "not found"})
+            return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
         except ValueError as exc:
-            return _json_response(400, {"error": str(exc)})
+            return http.json_response(400, {"error": str(exc)})
         except Exception as exc:
-            return _json_response(500, {"error": "internal error: %s" % (exc,)})
+            return http.json_response(500, {"error": "internal error: %s" % (exc,)})
 
     def _list_messages(self, query):
         node_id = query.get("node") or ""
@@ -1699,39 +1575,39 @@ class WebUIManager:
     def _dispatch_post(self, method, path, data):
         parts = [p for p in path.strip("/").split("/") if p]
         if method == "DELETE" and len(parts) == 3 and parts[:2] == ["api", "companions"]:
-            return _json_response(200, self.remove_companion(parts[2]))
+            return http.json_response(200, self.remove_companion(parts[2]))
         if method != "POST":
-            return _json_response(404, {"error": "not found: " + path})
+            return http.json_response(404, {"error": "not found: " + path})
         # /api/nodes/<id>/<action>
         if len(parts) == 4 and parts[0] == "api" and parts[1] == "nodes":
             node_id, action = parts[2], parts[3]
             if action == "channels":
-                return _json_response(200, self._node_channels(node_id, data))
+                return http.json_response(200, self._node_channels(node_id, data))
             if action == "regions":
-                return _json_response(200, self._node_regions(node_id, data))
+                return http.json_response(200, self._node_regions(node_id, data))
             if action == "contacts":
-                return _json_response(200, self._node_contacts(node_id, data))
+                return http.json_response(200, self._node_contacts(node_id, data))
             if action == "command":
-                return _json_response(200, self._node_command(node_id, data))
+                return http.json_response(200, self._node_command(node_id, data))
             if action == "advert":
-                return _json_response(200, self._node_advert(node_id, data))
+                return http.json_response(200, self._node_advert(node_id, data))
             if action == "discover":
-                return _json_response(200, self._node_discover(node_id, data))
+                return http.json_response(200, self._node_discover(node_id, data))
             if action == "path-discovery":
-                return _json_response(200, self._node_path_discovery(node_id, data))
+                return http.json_response(200, self._node_path_discovery(node_id, data))
             if action == "trace":
-                return _json_response(200, self._node_trace(node_id, data))
+                return http.json_response(200, self._node_trace(node_id, data))
             if action == "ble-pin":
-                return _json_response(200, self.set_ble_pin(node_id, data))
+                return http.json_response(200, self.set_ble_pin(node_id, data))
         if len(parts) == 5 and parts[0] == "api" and parts[1] == "nodes" and parts[3] == "neighbors" and parts[4] == "remove":
-            return _json_response(200, self._node_neighbor_remove(parts[2], data))
+            return http.json_response(200, self._node_neighbor_remove(parts[2], data))
         if len(parts) == 5 and parts[0] == "api" and parts[1] == "nodes" and parts[3] == "acl" and parts[4] == "remove":
-            return _json_response(200, self._node_acl_remove(parts[2], data))
+            return http.json_response(200, self._node_acl_remove(parts[2], data))
         if len(parts) == 3 and parts[:2] == ["api", "companions"]:
             comp_id = parts[2]
-            return _json_response(200, self.edit_companion(comp_id, data))
+            return http.json_response(200, self.edit_companion(comp_id, data))
         if len(parts) == 4 and parts[:2] == ["api", "companions"] and parts[3] == "delete":
-            return _json_response(200, self.remove_companion(parts[2]))
+            return http.json_response(200, self.remove_companion(parts[2]))
         routes = {
             "/api/repeater": self.apply_repeater,
             "/api/radio": self.apply_radio,
@@ -1745,39 +1621,35 @@ class WebUIManager:
             "/api/backup/import": self.backup_import,
         }
         if path in routes:
-            return _json_response(200, routes[path](data))
+            return http.json_response(200, routes[path](data))
         if path == "/api/reboot":
             self.pending_reboot = True
             self.pending_manager = False
-            return _json_response(200, {"ok": True, "reboot": True})
+            return http.json_response(200, {"ok": True, "reboot": True})
         if path == "/api/manager":
             self.pending_reboot = True
             self.pending_manager = True
-            return _json_response(200, {"ok": True, "reboot": True, "manager": True})
-        return _json_response(404, {"error": "not found: " + path})
+            return http.json_response(200, {"ok": True, "reboot": True, "manager": True})
+        return http.json_response(404, {"error": "not found: " + path})
 
 
-def _parse_body(body):
-    if not body:
-        return {}
-    if isinstance(body, str):
-        body = body.encode()
-    doc = json.loads(bytes(body).decode())
-    if not isinstance(doc, dict):
-        raise ValueError("request body must be a JSON object")
-    return doc
-
-
-def _json_response(status, doc):
-    return status, "application/json", json.dumps(doc).encode()
-
-
-def _sse_event(event):
-    return "id: %d\nevent: %s\ndata: %s\n\n" % (
-        int(event.get("seq", 0)),
-        str(event.get("type", "message")),
-        json.dumps(event.get("data", {})),
-    )
+def _sse_events(manager, method, path, headers, writer):
+    path_only, query = http.split_path(path)
+    if method == "GET" and path_only == "/api/events":
+        if not manager._authorized(headers):
+            return http.write_response(
+                writer,
+                401,
+                "application/json",
+                UNAUTHORIZED_BODY,
+                auth_realm=AUTH_REALM,
+            )
+        try:
+            since = int(query.get("since", 0) or 0)
+        except Exception:
+            since = 0
+        return http.stream_events(writer, manager.events_after, since)
+    return None
 
 
 def make_webui(state_path=None, reset_fn=None, webui_port=WEBUI_PORT, asset_dir=None):
@@ -1791,139 +1663,15 @@ def make_webui(state_path=None, reset_fn=None, webui_port=WEBUI_PORT, asset_dir=
 # -- HTTP server -------------------------------------------------------------------
 
 
-async def _read_exact(reader, count):
-    readexactly = getattr(reader, "readexactly", None)
-    if readexactly is not None:
-        return await readexactly(count)
-    chunks = []
-    remaining = count
-    while remaining > 0:
-        chunk = await reader.read(remaining)
-        if not chunk:
-            break
-        chunks.append(chunk)
-        remaining -= len(chunk)
-    return b"".join(chunks)
-
-
-def _unauthorized(writer):
-    body = b'{"error":"unauthorized","auth":"required"}'
-    writer.write(
-        (
-            "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\n"
-            'WWW-Authenticate: Basic realm="mcmpy WebUI"\r\n'
-            "Content-Length: %d\r\nConnection: close\r\n\r\n" % len(body)
-        ).encode()
-    )
-    writer.write(body)
-
-
-async def _stream_events(manager, writer, query):
-    try:
-        since = int(query.get("since", 0) or 0)
-    except Exception:
-        since = 0
-    writer.write(
-        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
-        b"Cache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n"
-    )
-    await writer.drain()
-    idle_loops = 0
-    while True:
-        transport = getattr(writer, "transport", None)
-        if transport is not None:
-            try:
-                if transport.is_closing():
-                    break
-            except Exception:
-                pass
-        events = manager.events_after(since, 64)
-        if events:
-            for event in events:
-                since = int(event.get("seq", since))
-                writer.write(_sse_event(event).encode())
-            await writer.drain()
-            idle_loops = 0
-            continue
-        idle_loops += 1
-        if idle_loops % 30 == 0:
-            writer.write(b": ping\n\n")
-            await writer.drain()
-        await asyncio.sleep(0.5)
-
-
-def _close_writer(writer):
-    try:
-        writer.close()
-    except Exception:
-        pass
-    # MicroPython's Stream.close() is a no-op; the socket lives on .s.
-    sock = getattr(writer, "s", None)
-    if sock is not None:
-        try:
-            sock.close()
-        except Exception:
-            pass
-
-
 async def handle_client(manager, reader, writer):
-    try:
-        line = await reader.readline()
-        if not line:
-            return
-        parts = line.decode().strip().split(" ", 2)
-        if len(parts) < 2:
-            return
-        method, path = parts[0], parts[1]
-        headers = {}
-        content_length = 0
-        while True:
-            hline = await reader.readline()
-            if hline in (b"\r\n", b"\n", b""):
-                break
-            text = hline.decode().strip()
-            if ":" in text:
-                key, value = text.split(":", 1)
-                headers[key.strip().lower()] = value.strip()
-                if key.strip().lower() == "content-length":
-                    try:
-                        content_length = int(value.strip())
-                    except ValueError:
-                        content_length = 0
-        path_only, query = _split_path(path)
-        if method == "GET" and path_only == "/api/events":
-            if not manager._authorized(headers):
-                _unauthorized(writer)
-                await writer.drain()
-                return
-            await _stream_events(manager, writer, query)
-            return
-        body = b""
-        if content_length > 0:
-            body = await _read_exact(reader, min(content_length, 65536))
-        dispatch_method = "GET" if method == "HEAD" else method
-        status, ctype, payload = manager.dispatch(dispatch_method, path, body, headers)
-        reason = REASONS.get(status, "OK")
-        writer.write(
-            (
-                "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
-                "Cache-Control: no-store\r\nConnection: close\r\n"
-                % (status, reason, ctype, len(payload))
-            ).encode()
-        )
-        if status == 401:
-            writer.write(b'WWW-Authenticate: Basic realm="mcmpy WebUI"\r\n')
-        writer.write(b"\r\n")
-        if method != "HEAD":
-            for off in range(0, len(payload), 4096):
-                writer.write(payload[off : off + 4096])
-                await writer.drain()
-            if not payload:
-                await writer.drain()
-    except Exception:
-        pass
-    finally:
-        _close_writer(writer)
+    async def _stream(method, path, headers, w):
+        result = _sse_events(manager, method, path, headers, w)
+        if result is not None:
+            await result
+            return True
+        return False
+
+    async def _on_close():
         if manager.pending_reboot:
             try:
                 await asyncio.sleep(1)
@@ -1931,25 +1679,29 @@ async def handle_client(manager, reader, writer):
                 pass
             manager.reboot_now()
 
+    await http.handle_client(
+        manager.dispatch,
+        reader,
+        writer,
+        max_body=MAX_BODY,
+        stream=_stream,
+        auth_realm=AUTH_REALM,
+        on_close=_on_close,
+    )
+
 
 async def start_web(manager):
-    ssid, password = manager.effective_wifi()
+    ssid = manager.effective_wifi()[0]
     ip = ""
     if ssid:
         try:
-            ip = await net.start_sta(
-                ssid, password or None, hostname=HOSTNAME, timeout_ms=20000
-            )
+            ip = await net.connect_saved(hostname=HOSTNAME, timeout_ms=20000)
         except Exception as exc:
             print("mcmpy WebUI: WiFi STA failed (%s); starting fallback AP" % (exc,))
             ip = ""
     if not ip:
         try:
-            cfg = net.config()
-            ip = net.start_ap(
-                cfg.ap_ssid.get() or "mcmpy-manager",
-                cfg.ap_password.get() or "mcmpy-setup",
-            )
+            ip = net.start_saved_ap()
         except Exception as exc:
             print("mcmpy WebUI: fallback AP failed (%s)" % (exc,))
     if asyncio is None:

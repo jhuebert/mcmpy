@@ -30,6 +30,22 @@ class StorageTests(unittest.TestCase):
         self.assertFalse(os.path.exists(path + ".tmp"))
         self.assertFalse(os.path.exists(path + ".bak"))
 
+    def test_json_helpers_exists_and_bak_fallback(self):
+        path = os.path.join(self.tmp, "state", "doc.json")
+        self.assertFalse(storage.exists(path))
+        self.assertIsNone(storage.load_json(path))
+        self.assertEqual(storage.load_json(path, []), [])
+        self.assertTrue(storage.save_json(path, {"a": [1, 2]}))
+        self.assertTrue(storage.exists(path))
+        self.assertEqual(storage.load_json(path), {"a": [1, 2]})
+        with open(path, "rb") as f:
+            self.assertTrue(f.read().endswith(b"\n"))
+        os.rename(path, path + ".bak")
+        self.assertEqual(storage.load_json(path, {}), {"a": [1, 2]})
+        with open(path, "wb") as f:
+            f.write(b"not json")
+        self.assertEqual(storage.load_json(path, {"fallback": True}), {"a": [1, 2]})
+
     def test_snapshot_save_load_and_bak_fallback(self):
         rt = Runtime(name="persist", lib_path=LIB)
         rt.add_channel("home", psk=b"secret")

@@ -15,35 +15,28 @@
 # msg.reply() (a DM back to the sender) and outgoing messages get normal
 # MeshCore DM ACKs.
 #
-# Posts persist in a small JSON file under the app config area (default
-# /config/apps/bbs/bbs/posts.json). The bot never
-# auto-advertises; call node.send_advert() or add a timer when it should be
-# discoverable. Admin CLI commands bbs.post <text> and bbs.clear are also
-# available (companion admin RUN_CLI_COMMAND or node.run_command()).
-import json
-
+# Posts persist in a small JSON file under the app-scoped config directory
+# (default /config/apps/bbs/bbs/posts.json when installed as the bbs app). The
+# bot never auto-advertises; call node.send_advert() or add a timer when it
+# should be discoverable. Admin CLI commands bbs.post <text> and bbs.clear are
+# also available (companion admin RUN_CLI_COMMAND or node.run_command()).
 import mcmpy as mesh
 from mcmpy import clock, storage
 
 MAX_POSTS = 32
 MAX_POST_TEXT = 120
 REPLY_MAX = 130
-POSTS_PATH = "/config/apps/bbs/bbs/posts.json"
 
 
 def _save_posts(path, posts):
     if path:
-        storage.atomic_write(path, json.dumps(posts).encode() + b"\n")
+        storage.save_json(path, posts)
 
 
 def _load_posts(path):
-    if not path or not storage._exists(path):
+    if not path:
         return []
-    try:
-        raw = storage.read_file(path)
-        data = json.loads(raw.decode())
-    except Exception:
-        return []
+    data = storage.load_json(path, None)
     if not isinstance(data, list):
         return []
     out = []
@@ -63,7 +56,9 @@ def _load_posts(path):
     return out
 
 
-def make_bbs(posts_path=POSTS_PATH):
+def make_bbs(posts_path=None):
+    if posts_path is None:
+        posts_path = mesh.app_config_dir("bbs") + "posts.json"
     node = mesh.Companion("bbs")
 
     posts = _load_posts(posts_path)

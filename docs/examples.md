@@ -403,15 +403,14 @@ wrapper so blocking `umqtt` calls do not stall LoRa processing.
 ## 8. Web server and mDNS
 
 ESP32 MicroPython builds include the Wi-Fi `network.WLAN` and ESP-IDF mDNS
-hostname responder/query support (`.local`). Web servers can be written
-directly with `asyncio.start_server`; set the hostname before connecting WiFi:
+hostname responder/query support (`.local`). `mcmpy.http` provides the small
+HTTP server, request parsing, JSON responses, validation, auth, static file
+and SSE helpers. Set the hostname before connecting WiFi:
 
 ```python
-import asyncio
-import json
 import network
 import mcmpy as mesh
-from mcmpy import battery, clock
+from mcmpy import battery, clock, http
 
 PAGE = b"""<!doctype html><html><body><h1>mcmpy node</h1>
 <pre id="s">loading...</pre><script>
@@ -420,37 +419,19 @@ document.getElementById('s').textContent=await x.text()}
 r();setInterval(r,5000)</script></body></html>"""
 
 
-async def handle_http(reader, writer):
-    try:
-        line = await reader.readline()
-        if not line:
-            return
-        method, path, _ = line.decode().split(" ", 2)
-        while True:
-            h = await reader.readline()
-            if h in (b"\r\n", b"\n", b""):
-                break
-        if method == "GET" and path == "/":
-            status, ctype, body = "200 OK", "text/html", PAGE
-        elif method == "GET" and path == "/api/status":
-            status, ctype = "200 OK", "application/json"
-            body = json.dumps({
-                "name": node.name(),
-                "pubkey": node.pubkey.hex().upper(),
-                "battery_mv": battery.voltage_mv() or 0,
-                "now": clock.now_seconds(),
-                "stats": node.stats(),
-            }).encode()
-        else:
-            status, ctype, body = "404 Not Found", "text/plain", b"not found"
-        writer.write((
-            "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
-            "Connection: close\r\n\r\n" % (status, ctype, len(body))
-        ).encode())
-        writer.write(body)
-        await writer.drain()
-    finally:
-        writer.close()
+def dispatch(method, path, body, headers):
+    path, query = http.split_path(path)
+    if method == "GET" and path == "/":
+        return 200, "text/html", PAGE
+    if method == "GET" and path == "/api/status":
+        return http.json_response(200, {
+            "name": node.name(),
+            "pubkey": node.pubkey.hex().upper(),
+            "battery_mv": battery.voltage_mv() or 0,
+            "now": clock.now_seconds(),
+            "stats": node.stats(),
+        })
+    return http.json_response(404, {"error": "not found"})
 
 
 @mesh.boot
@@ -459,12 +440,17 @@ async def start_web():
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
     # wlan.connect(ssid, password); wait until connected ...
-    await asyncio.start_server(handle_http, "0.0.0.0", 80)
+    await http.start_server(dispatch, "0.0.0.0", 80)
 ```
 
-`asyncio.start_server(..., ssl=ctx)` can serve HTTPS when an SSL context is
-available in the image. `webrepl` (micropython-lib) is a separate REPL service,
-not a website server.
+`http.start_server(..., ssl=ctx)` can serve HTTPS when an SSL context is
+available in the image. Use `http.handle_client(dispatch, reader, writer)` when
+you supply your own `asyncio.start_server(...)`; static UI files can be served
+through `http.StaticFiles` and live updates through `http.stream_events`. JSON
+request fields are validated with the strict `http.want_int`/`want_str`/
+`want_float`/`want_bool` helpers, and `http.check_auth` covers Basic auth (plus
+the manager `X-Mcmpy-Password` header). `webrepl` (micropython-lib) is a
+separate REPL service, not a website server.
 
 ## 9. Sensor telemetry companion
 
@@ -857,5 +843,7 @@ browser.
   advertises `name.local`, and `socket.getaddrinfo("peer.local", ...)` performs
   mDNS queries. Arbitrary service discovery (e.g. `_meshcore._tcp`) is not a
   core API.
-- **Web server**: no framework built in; `socket` and `asyncio.start_server`
-  are available. `webrepl` is available from micropython-lib for REPL access.
+- **Web server**: `mcmpy.http` provides the small server, validation, auth,
+  static-file and SSE helpers; `socket` and `asyncio.start_server` remain
+  available for custom transports. `webrepl` is available from micropython-lib
+  for REPL access.

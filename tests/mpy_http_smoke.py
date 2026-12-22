@@ -1,0 +1,111 @@
+# MicroPython unix-port smoke test for the public mcmpy.http helpers.
+import asyncio
+import binascii
+import os
+import sys
+
+sys.path.insert(0, "sdk")
+
+from mcmpy import http  # noqa: E402
+
+path, query = http.split_path("/api/state?compact=1&name=a+b#frag")
+assert path == "/api/state" and query == {"compact": "1", "name": "a b"}
+assert http.split_path("") == ("/", {})
+
+status, ctype, body = http.json_response(200, {"ok": True})
+assert status == 200 and ctype == "application/json"
+assert http.parse_json_body(body) == {"ok": True}
+try:
+    http.parse_json_body(b"[1]")
+    raise AssertionError("list body accepted")
+except ValueError:
+    pass
+
+data = {"name": "hilltop", "count": 3, "flag": True}
+assert http.want_str(data, "name", max_len=10) == "hilltop"
+assert http.want_int(data, "count", min=1, max=5) == 3
+assert http.want_float(data, "count") == 3.0
+assert http.want_bool(data, "flag") is True
+assert http.want_int(data, "missing", default=0) == 0
+for call in (
+    lambda: http.want_int(data, "flag"),
+    lambda: http.want_bool(data, "count"),
+    lambda: http.want_str(data, "missing", required=True),
+    lambda: http.want_int(data, "count", min=4),
+):
+    try:
+        call()
+        raise AssertionError("strict validation accepted")
+    except ValueError:
+        pass
+
+token = binascii.b2a_base64(b"admin:secret").decode().strip()
+assert http.check_auth({"authorization": "Basic " + token}, "secret")
+assert http.check_auth({"X-Mcmpy-Password": "secret"}, "secret")
+assert not http.check_auth({"X-Mcmpy-Password": "bad"}, "secret")
+assert not http.check_auth({}, "secret")
+
+root = "/tmp/mcmpy-mpy-http"
+try:
+    os.mkdir(root)
+except OSError:
+    pass
+with open(root + "/index.html", "wb") as f:
+    f.write(b"<h1>ok</h1>")
+statics = http.StaticFiles(root, {"/": ("index.html", "text/html")})
+assert statics.response("GET", "/") == (200, "text/html", b"<h1>ok</h1>")
+assert statics.response("POST", "/") is None
+assert statics.response("GET", "/missing") is None
+assert http.sse_event({"seq": 2, "type": "packet", "data": {}}) == (
+    "id: 2\nevent: packet\ndata: {}\n\n"
+)
+
+
+def dispatch(method, path, body, headers):
+    path, query = http.split_path(path)
+    if method == "GET" and path == "/hello":
+        return http.json_response(200, {"ok": True})
+    if method == "POST" and path == "/echo":
+        return 200, "text/plain", body
+    return http.json_response(404, {"error": "not found"})
+
+
+async def exchange(port, raw):
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(raw)
+    await writer.drain()
+    status_line = await reader.readline()
+    length = 0
+    while True:
+        line = await reader.readline()
+        if line in (b"\r\n", b"\n", b""):
+            break
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":", 1)[1].strip())
+    payload = await reader.readexactly(length) if length else b""
+    writer.close()
+    return status_line, payload
+
+
+async def test_server():
+    server = await http.start_server(dispatch, "127.0.0.1", 54323)
+    try:
+        status_line, payload = await exchange(
+            54323, b"GET /hello HTTP/1.1\r\nHost: x\r\n\r\n"
+        )
+        assert b"200 OK" in status_line and b'"ok": true' in payload, (status_line, payload)
+        status_line, payload = await exchange(
+            54323,
+            b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello",
+        )
+        assert b"200 OK" in status_line and payload == b"hello", (status_line, payload)
+    finally:
+        server.close()
+        try:
+            await server.wait_closed()
+        except Exception:
+            pass
+
+
+asyncio.run(test_server())
+print("MicroPython HTTP smoke test: OK")

@@ -11,10 +11,10 @@ Public API:
   * Node-level behaviour: ``@node.on(...)``, ``@node.gate(...)``,
     ``@node.command(..., role=...)``.
   * Generic helpers live in ``mcmpy.util``; optional networking in
-    ``mcmpy.net`` and ``mcmpy.mqtt``.
+    ``mcmpy.net``, ``mcmpy.mqtt`` and ``mcmpy.http``.
 """
 
-from . import battery, clock, mqtt, net, radio, util
+from . import battery, clock, http, mqtt, net, radio, util
 from . import telemetry
 from ._constants import (
     ACK,
@@ -85,7 +85,7 @@ from ._constants import (
     PacketType,
     Route,
 )
-from ._model import Advert, Channel, Contact, Packet, build_packet, parse_packet
+from ._model import Advert, Channel, Contact, Packet, build_packet, format_path, parse_packet
 from .messaging import (
     ADV_TYPE_CHAT,
     ADV_TYPE_REPEATER,
@@ -113,6 +113,7 @@ from ._config import (
     RadioConfig,
     RepeaterConfig,
     Str,
+    app_config_dir,
 )
 from ._device import get_device, reset_device
 from .node import (
@@ -144,6 +145,7 @@ __all__ = [
     "util",
     "net",
     "mqtt",
+    "http",
     "telemetry",
     "get_device",
     "reset_device",
@@ -166,6 +168,7 @@ __all__ = [
     "REQ_TYPE_GET_OWNER_INFO",
     "RESP_SERVER_LOGIN_OK",
     "Config",
+    "app_config_dir",
     "RadioConfig",
     "RepeaterConfig",
     "CompanionConfig",
@@ -181,6 +184,7 @@ __all__ = [
     "Action",
     "build_packet",
     "parse_packet",
+    "format_path",
     "build_epoch",
     "BUILD_EPOCH",
     "reboot_to_manager",

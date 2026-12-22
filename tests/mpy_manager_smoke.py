@@ -91,6 +91,8 @@ dec = _apps.boot_decision(apps_dir=ROOT + "/apps", legacy_main=ROOT + "/none", c
 assert dec["mode"] == "app" and dec["app"] == "smoke"
 config_mod._set_app_id("smoke")
 assert mesh.Config("settings").path == ROOT + "/config/apps/smoke/settings/"
+assert mesh.app_config_dir() == ROOT + "/config/apps/smoke/"
+assert mesh.app_config_dir("settings") == ROOT + "/config/apps/smoke/settings/"
 assert mesh.radio.config().path == ROOT + "/config/radio/"
 from mcmpy import net
 

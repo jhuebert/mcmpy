@@ -66,6 +66,12 @@ Done:
 - Measured connected-image footprints (pinned MicroPython v1.29.0, ESP-IDF
   v5.4.2) recorded in `docs/radio.md` and summarized in
   `docs/architecture.md` for `xiao_s3_wio`, `heltec_v42` and `t1000e`.
+- Shared SDK helpers: `mcmpy.http` (HTTP server/dispatch, strict JSON
+  field validation, auth, static files, SSE), saved WiFi helpers
+  `net.connect_saved()`/`net.start_saved_ap()`, JSON helpers
+  `storage.exists()`/`load_json()`/`save_json()`, public
+  `mesh.app_config_dir()` and `mesh.format_path`; manager mode and the WebUI
+  app use them.
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
   primitives, installable apps in `apps/` (`webui`, `room_server`, `bbs` and
   starter apps usable as starting points), `tools/package_app.py`,

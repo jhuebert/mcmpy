@@ -54,6 +54,56 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
             else:
                 sys.modules["network"] = old
 
+    async def test_saved_wifi_helpers_with_fake_config(self):
+        class Field:
+            def __init__(self, value):
+                self.value = value
+
+            def get(self):
+                return self.value
+
+        cfg = types.SimpleNamespace(
+            sta_ssid=Field("home-ssid"),
+            sta_password=Field("homepass"),
+            sta_hostname=Field("mcmpy-node"),
+            ap_ssid=Field(""),
+            ap_password=Field(""),
+        )
+        calls = []
+        old_config = net.config
+        old_start_sta = net.start_sta
+        old_start_ap = net.start_ap
+
+        async def fake_start_sta(ssid, password=None, hostname=None, timeout_ms=15000, sync_ntp=True):
+            calls.append(("sta", ssid, password, hostname, timeout_ms, sync_ntp))
+            return "192.0.2.20"
+
+        def fake_start_ap(ssid, password=None, channel=None):
+            calls.append(("ap", ssid, password, channel))
+            return "192.168.4.1"
+
+        net.config = lambda: cfg
+        net.start_sta = fake_start_sta
+        net.start_ap = fake_start_ap
+        try:
+            ip = await net.connect_saved(timeout_ms=1234, sync_ntp=False)
+            self.assertEqual(ip, "192.0.2.20")
+            self.assertEqual(calls[-1], ("sta", "home-ssid", "homepass", "mcmpy-node", 1234, False))
+            await net.connect_saved(hostname="override-host")
+            self.assertEqual(calls[-1][3], "override-host")
+            cfg.sta_ssid = Field("")
+            self.assertEqual(await net.connect_saved(), "")
+            self.assertEqual(net.start_saved_ap(), "192.168.4.1")
+            self.assertEqual(calls[-1], ("ap", net.DEFAULT_AP_SSID, net.DEFAULT_AP_PASSWORD, None))
+            cfg.ap_ssid = Field("custom-ap")
+            cfg.ap_password = Field("secret123")
+            net.start_saved_ap(channel=6)
+            self.assertEqual(calls[-1], ("ap", "custom-ap", "secret123", 6))
+        finally:
+            net.config = old_config
+            net.start_sta = old_start_sta
+            net.start_ap = old_start_ap
+
     def test_wifi_scan_with_fake_network(self):
         class FakeWLAN:
             def __init__(self, iface):

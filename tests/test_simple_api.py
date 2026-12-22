@@ -802,6 +802,7 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(p.channel_hash, 0x2B)
         self.assertEqual(p.path_text(), "01 02 03")
         self.assertEqual(p.path_text(max_chars=6), "01 ...")
+        self.assertEqual(mesh.format_path(b"\x01\x02\x03\x04", 2), "0102 0304")
         self.assertEqual(p.path_tokens()[1], b"\x02")
         with self.assertRaises(AttributeError):
             p.raw = b"new"

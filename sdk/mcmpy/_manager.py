@@ -12,17 +12,8 @@ import binascii
 import hashlib
 import os
 
-try:
-    import asyncio
-except ImportError:  # pragma: no cover - minimal ports without asyncio
-    asyncio = None
-
-try:
-    import json
-except ImportError:  # pragma: no cover - older MicroPython builds
-    import ujson as json
-
 from . import _apps
+from . import http
 from . import storage as _storage
 from ._config import ManagerConfig
 from ._constants import API_VERSION, VERSION
@@ -30,9 +21,21 @@ from .util import _run_until_complete, _sleep_ms, _spawn
 
 MANAGER_PORT = 80
 MAX_CHUNK = 16384
-MAX_BODY = 131072
+MAX_BODY = http.MAX_BODY
 UPLOAD_SUFFIX = ".uploading"
-TEXT_TYPES = ("application/json", "text/html; charset=utf-8")
+_STATIC_ASSETS = {
+    "/": ("index", "text/html; charset=utf-8"),
+    "/index.html": ("index", "text/html; charset=utf-8"),
+    "/manager.html": ("index", "text/html; charset=utf-8"),
+    "/style.css": ("css", "text/css"),
+    "/app.js": ("js", "application/javascript"),
+    "/favicon.svg": ("favicon", "image/svg+xml"),
+    "/favicon.ico": ("favicon", "image/svg+xml"),
+}
+_MISSING_MANAGER_HTML = (
+    b"<!doctype html><title>mcmpy manager</title>"
+    b"<h1>mcmpy manager UI missing</h1>"
+)
 _MANAGER_ASSETS = None
 
 
@@ -58,86 +61,6 @@ def _b64d(text):
         return binascii.a2b_base64(text.encode())
     except Exception:
         raise ValueError("data_b64 is not valid base64")
-
-
-def _unquote(text):
-    text = text.replace("+", " ")
-    out = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == "%" and i + 2 < n:
-            try:
-                out.append(chr(int(text[i + 1 : i + 3], 16)))
-                i += 3
-                continue
-            except Exception:
-                pass
-        out.append(ch)
-        i += 1
-    return "".join(out)
-
-
-def _split_path(path):
-    if "?" in path:
-        path, query_text = path.split("?", 1)
-    else:
-        query_text = ""
-    query = {}
-    if query_text:
-        for part in query_text.split("&"):
-            if not part:
-                continue
-            if "=" in part:
-                key, value = part.split("=", 1)
-            else:
-                key, value = part, ""
-            query[_unquote(key)] = _unquote(value)
-    return path, query
-
-
-def _json_response(status, doc):
-    return status, "application/json", json.dumps(doc).encode()
-
-
-def _want_str(data, key, max_len=256, required=False, allow_empty=True):
-    if key not in data:
-        if required:
-            raise ValueError("%s is required" % key)
-        return None
-    value = data[key]
-    if value is None:
-        raise ValueError("%s must be a string" % key)
-    if not isinstance(value, str):
-        raise ValueError("%s must be a string" % key)
-    if len(value) > max_len:
-        raise ValueError("%s is too long" % key)
-    if not allow_empty and not value:
-        raise ValueError("%s must not be empty" % key)
-    return value
-
-
-def _want_int(data, key, minimum=None, maximum=None, default=None):
-    if key not in data:
-        if default is not None:
-            return default
-        raise ValueError("%s is required" % key)
-    value = data[key]
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError("%s must be an integer" % key)
-    if minimum is not None and value < minimum:
-        raise ValueError("%s is below minimum %d" % (key, minimum))
-    if maximum is not None and value > maximum:
-        raise ValueError("%s is above maximum %d" % (key, maximum))
-    return value
-
-
-def _want_bool(data, key, default=False):
-    value = data.get(key, default)
-    if not isinstance(value, bool):
-        raise ValueError("%s must be a boolean" % key)
-    return value
 
 
 def _sha256_file(path):
@@ -650,10 +573,10 @@ class ManagerService:
         cfg = net.config()
         updates = {}
         if "sta_ssid" in data:
-            value = _want_str(data, "sta_ssid", max_len=64)
+            value = http.want_str(data, "sta_ssid", max_len=64)
             updates["sta_ssid"] = value or ""
         if "sta_password" in data:
-            value = _want_str(data, "sta_password", max_len=64)
+            value = http.want_str(data, "sta_password", max_len=64)
             if value == "***":
                 pass
             elif value == "":
@@ -663,15 +586,15 @@ class ManagerService:
             else:
                 updates["sta_password"] = ""
         if "sta_hostname" in data:
-            updates["sta_hostname"] = _want_str(
+            updates["sta_hostname"] = http.want_str(
                 data, "sta_hostname", max_len=63, allow_empty=False
             )
         if "ap_ssid" in data:
-            updates["ap_ssid"] = _want_str(
+            updates["ap_ssid"] = http.want_str(
                 data, "ap_ssid", max_len=31, allow_empty=False
             )
         if "ap_password" in data:
-            value = _want_str(data, "ap_password", max_len=64)
+            value = http.want_str(data, "ap_password", max_len=64)
             if value != "***":
                 if len(value) < 8:
                     raise ValueError("ap_password must be at least 8 characters")
@@ -695,10 +618,10 @@ class ManagerService:
         return {"ok": True, "networks": networks[:32]}
 
     def change_password(self, data):
-        current = _want_str(data, "current", max_len=64, required=True)
+        current = http.want_str(data, "current", max_len=64, required=True)
         if current != self.password():
             raise ValueError("current password is incorrect")
-        new = _want_str(data, "new_password", max_len=64, required=True)
+        new = http.want_str(data, "new_password", max_len=64, required=True)
         if len(new) < 8:
             raise ValueError("new password must be at least 8 characters")
         cfg = self.config()
@@ -712,100 +635,52 @@ class ManagerService:
     # -- auth / dispatch -------------------------------------------------------
 
     def _authorized(self, headers):
-        password = self.password()
-        if not password:
-            return False
-        headers = headers or {}
-        given = ""
-        for key, value in headers.items():
-            if key.lower() == "x-mcmpy-password":
-                given = value or ""
-                break
-        if not given:
-            for key, value in headers.items():
-                if key.lower() != "authorization":
-                    continue
-                auth = value or ""
-                if not auth.lower().startswith("basic "):
-                    continue
-                try:
-                    decoded = binascii.a2b_base64(auth[6:].strip().encode()).decode()
-                except Exception:
-                    decoded = ""
-                _user, _sep, password_part = decoded.partition(":")
-                if _sep:
-                    given = password_part
-                break
-        return given == password
-
-    def _body_json(self, body):
-        if not body:
-            return {}
-        if isinstance(body, str):
-            body = body.encode()
-        try:
-            doc = json.loads(bytes(body).decode())
-        except Exception:
-            raise ValueError("request body must be valid JSON")
-        if not isinstance(doc, dict):
-            raise ValueError("request body must be a JSON object")
-        return doc
+        return http.check_auth(headers, self.password())
 
     def dispatch(self, method, path, body=b"", headers=None):
         method = (method or "GET").upper()
-        path_only, query = _split_path(path)
+        path_only, query = http.split_path(path)
         # Public surface: static UI assets, setup state, first-run password setup.
-        if method in ("GET", "HEAD") and path_only in ("/", "/index.html", "/manager.html"):
+        if method in ("GET", "HEAD") and path_only in _STATIC_ASSETS:
+            key, ctype = _STATIC_ASSETS[path_only]
             assets = _load_assets()
-            html = assets["index"].encode() if assets else b"<!doctype html><title>mcmpy manager</title><h1>mcmpy manager UI missing</h1>"
-            return 200, "text/html; charset=utf-8", b"" if method == "HEAD" else html
-        if method in ("GET", "HEAD") and path_only == "/style.css":
-            assets = _load_assets()
-            if not assets:
-                return 404, "text/plain", b"manager UI missing"
-            return 200, "text/css", b"" if method == "HEAD" else assets["css"].encode()
-        if method in ("GET", "HEAD") and path_only == "/app.js":
-            assets = _load_assets()
-            if not assets:
-                return 404, "text/plain", b"manager UI missing"
-            return 200, "application/javascript", b"" if method == "HEAD" else assets["js"].encode()
-        if method in ("GET", "HEAD") and path_only in ("/favicon.svg", "/favicon.ico"):
-            assets = _load_assets()
-            if not assets:
-                return 404, "text/plain", b"manager UI missing"
-            payload = assets["favicon"].encode()
-            return 200, "image/svg+xml", b"" if method == "HEAD" else payload
+            if assets:
+                payload = assets[key].encode()
+                return 200, ctype, b"" if method == "HEAD" else payload
+            if key == "index":
+                return 200, ctype, b"" if method == "HEAD" else _MISSING_MANAGER_HTML
+            return 404, "text/plain", b"manager UI missing"
         if method in ("GET", "HEAD") and path_only == "/api/info":
-            return _json_response(200, self.info(authenticated=False))
+            return http.json_response(200, self.info(authenticated=False))
         try:
             if method == "POST" and path_only == "/api/setup":
                 if self.initialized():
                     raise ValueError("manager is already initialized; sign in to change the password")
-                data = self._body_json(body)
-                password = _want_str(data, "password", max_len=64, required=True)
+                data = http.parse_json_body(body)
+                password = http.want_str(data, "password", max_len=64, required=True)
                 if len(password) < 8:
                     raise ValueError("password must be at least 8 characters")
                 cfg = self.config()
                 cfg.password.set(password)
                 cfg.save()
-                return _json_response(200, {"ok": True, "initialized": True})
+                return http.json_response(200, {"ok": True, "initialized": True})
             if not self.initialized():
-                return _json_response(401, {"error": "setup required", "initialized": False})
+                return http.json_response(401, {"error": "setup required", "initialized": False})
             if not self._authorized(headers):
-                return _json_response(401, {"error": "unauthorized", "authenticated": False})
+                return http.json_response(401, {"error": "unauthorized", "authenticated": False})
             if method in ("GET", "HEAD") and path_only == "/api/info":
-                return _json_response(200, self.info(authenticated=True))
+                return http.json_response(200, self.info(authenticated=True))
             if method in ("GET", "HEAD") and path_only == "/api/state":
-                return _json_response(200, self.info(authenticated=True))
+                return http.json_response(200, self.info(authenticated=True))
             if method in ("GET", "HEAD") and path_only == "/api/apps":
-                return _json_response(200, self.list_apps())
+                return http.json_response(200, self.list_apps())
             if method in ("GET", "HEAD") and path_only == "/api/files/list":
                 path = query.get("path", "/")
-                return _json_response(200, {"ok": True, "path": self.virtual_path(path), "entries": self.list_dir(path)})
+                return http.json_response(200, {"ok": True, "path": self.virtual_path(path), "entries": self.list_dir(path)})
             if method in ("GET", "HEAD") and path_only == "/api/files/stat":
                 path = query.get("path", "")
                 vpath = self.virtual_path(path)
-                return _json_response(200, {"ok": True, "entry": self._entry_info(vpath)})
+                return http.json_response(200, {"ok": True, "entry": self._entry_info(vpath)})
             if method in ("GET", "HEAD") and path_only == "/api/files/read":
                 path = query.get("path", "")
                 try:
@@ -814,7 +689,7 @@ class ManagerService:
                 except Exception:
                     raise ValueError("offset and length must be integers")
                 data, size, off, eof = self.read_chunk(path, offset, length)
-                return _json_response(200, {
+                return http.json_response(200, {
                     "ok": True,
                     "path": self.virtual_path(path, allow_root=False),
                     "offset": off,
@@ -824,61 +699,61 @@ class ManagerService:
                     "data_b64": _b64e(data),
                 })
             if method in ("GET", "HEAD") and path_only == "/api/wifi/scan":
-                return _json_response(200, self.scan_wifi())
+                return http.json_response(200, self.scan_wifi())
             if method != "POST":
-                return _json_response(404, {"error": "not found: " + path_only})
-            data = self._body_json(body)
+                return http.json_response(404, {"error": "not found: " + path_only})
+            data = http.parse_json_body(body)
             if path_only == "/api/apps/stage":
                 app_id = _apps.validate_app_id(data.get("id"))
-                return _json_response(200, self.stage_app(app_id, bool(data.get("restore_configs"))))
+                return http.json_response(200, self.stage_app(app_id, bool(data.get("restore_configs"))))
             if path_only == "/api/apps/install":
                 app_id = _apps.validate_app_id(data.get("id"))
-                return _json_response(200, self.install_app(app_id, bool(data.get("restore_configs"))))
+                return http.json_response(200, self.install_app(app_id, bool(data.get("restore_configs"))))
             if path_only == "/api/apps/activate":
                 app_id = _apps.validate_app_id(data.get("id"))
-                return _json_response(200, self.activate_app(app_id))
+                return http.json_response(200, self.activate_app(app_id))
             if path_only == "/api/apps/uninstall":
                 app_id = _apps.validate_app_id(data.get("id"))
-                return _json_response(200, self.uninstall_app(app_id, bool(data.get("delete_configs"))))
+                return http.json_response(200, self.uninstall_app(app_id, bool(data.get("delete_configs"))))
             if path_only == "/api/apps/rollback":
                 app_id = _apps.validate_app_id(data.get("id"))
-                return _json_response(200, self.rollback_app(app_id))
+                return http.json_response(200, self.rollback_app(app_id))
             if path_only == "/api/files/mkdir":
-                return _json_response(200, self.mkdir(data.get("path")))
+                return http.json_response(200, self.mkdir(data.get("path")))
             if path_only == "/api/files/rename":
-                overwrite = _want_bool(data, "overwrite", False)
-                return _json_response(200, self.rename(data.get("from"), data.get("to"), overwrite))
+                overwrite = http.want_bool(data, "overwrite", default=False)
+                return http.json_response(200, self.rename(data.get("from"), data.get("to"), overwrite))
             if path_only == "/api/files/copy":
-                overwrite = _want_bool(data, "overwrite", False)
-                return _json_response(200, self.copy(data.get("from"), data.get("to"), overwrite))
+                overwrite = http.want_bool(data, "overwrite", default=False)
+                return http.json_response(200, self.copy(data.get("from"), data.get("to"), overwrite))
             if path_only == "/api/files/delete":
                 paths = data.get("paths")
                 if paths is None and "path" in data:
                     paths = [data.get("path")]
-                return _json_response(200, self.delete_paths(paths))
+                return http.json_response(200, self.delete_paths(paths))
             if path_only == "/api/files/write":
                 path = data.get("path")
-                offset = _want_int(data, "offset", 0)
-                total = _want_int(data, "total_size", 0)
+                offset = http.want_int(data, "offset", default=0)
+                total = http.want_int(data, "total_size", default=0)
                 sha = data.get("sha256") or None
                 chunk = _b64d(data.get("data_b64", ""))
-                return _json_response(200, self.write_chunk(path, offset, chunk, total, sha))
+                return http.json_response(200, self.write_chunk(path, offset, chunk, total, sha))
             if path_only == "/api/security":
-                return _json_response(200, self.change_password(data))
+                return http.json_response(200, self.change_password(data))
             if path_only == "/api/wifi":
-                return _json_response(200, self.save_wifi(data))
+                return http.json_response(200, self.save_wifi(data))
             if path_only == "/api/reboot":
                 self.pending_reboot = True
-                return _json_response(200, {"ok": True, "reboot": True})
-            return _json_response(404, {"error": "not found: " + path_only})
+                return http.json_response(200, {"ok": True, "reboot": True})
+            return http.json_response(404, {"error": "not found: " + path_only})
         except KeyError as exc:
-            return _json_response(404, {"error": str(exc).strip("'") or "not found"})
+            return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
         except ValueError as exc:
-            return _json_response(400, {"error": str(exc)})
+            return http.json_response(400, {"error": str(exc)})
         except OSError as exc:
-            return _json_response(400, {"error": str(exc)})
+            return http.json_response(400, {"error": str(exc)})
         except Exception as exc:
-            return _json_response(500, {"error": "internal error: %s" % (exc,)})
+            return http.json_response(500, {"error": "internal error: %s" % (exc,)})
 
     def reboot_now(self):
         if self.pending_reboot:
@@ -889,109 +764,11 @@ class ManagerService:
 # -- HTTP server -----------------------------------------------------------------
 
 
-_HTTP_REASONS = {
-    200: "OK",
-    204: "No Content",
-    400: "Bad Request",
-    401: "Unauthorized",
-    404: "Not Found",
-    405: "Method Not Allowed",
-    409: "Conflict",
-    500: "Internal Server Error",
-}
+async def start_manager_http(service, host="0.0.0.0", port=None):
+    if port is None:
+        port = service.manager_port
 
-
-async def _read_exact(reader, count):
-    readexactly = getattr(reader, "readexactly", None)
-    if readexactly is not None:
-        return await readexactly(count)
-    chunks = []
-    remaining = count
-    while remaining > 0:
-        chunk = await reader.read(remaining)
-        if not chunk:
-            break
-        chunks.append(chunk)
-        remaining -= len(chunk)
-    return b"".join(chunks)
-
-
-def _close_writer(writer):
-    try:
-        writer.close()
-    except Exception:
-        pass
-    sock = getattr(writer, "s", None)
-    if sock is not None:
-        try:
-            sock.close()
-        except Exception:
-            pass
-
-
-async def handle_client(service, reader, writer):
-    try:
-        line = await reader.readline()
-        if not line:
-            return
-        parts = line.decode().strip().split(" ", 2)
-        if len(parts) < 2:
-            return
-        method, path = parts[0], parts[1]
-        headers = {}
-        content_length = 0
-        while True:
-            hline = await reader.readline()
-            if hline in (b"\r\n", b"\n", b""):
-                break
-            text = hline.decode().strip()
-            if ":" not in text:
-                continue
-            key, value = text.split(":", 1)
-            key = key.strip().lower()
-            headers[key] = value.strip()
-            if key == "content-length":
-                try:
-                    content_length = int(value.strip())
-                except ValueError:
-                    content_length = 0
-        body = b""
-        if content_length > 0:
-            if content_length > MAX_BODY:
-                payload = b'{"error":"request body too large"}'
-                writer.write(
-                    (
-                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\n"
-                        "Content-Length: %d\r\nConnection: close\r\n\r\n" % len(payload)
-                    ).encode()
-                )
-                writer.write(payload)
-                await writer.drain()
-                return
-            body = await _read_exact(reader, content_length)
-        dispatch_method = "GET" if method == "HEAD" else method
-        status, ctype, payload = service.dispatch(dispatch_method, path, body, headers)
-        reason = _HTTP_REASONS.get(status, "OK")
-        writer.write(
-            (
-                "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
-                "Cache-Control: no-store\r\nConnection: close\r\n"
-                % (status, reason, ctype, len(payload))
-            ).encode()
-        )
-        if status == 401:
-            writer.write(b'WWW-Authenticate: Basic realm="mcmpy manager"\r\n')
-        writer.write(b"\r\n")
-        if method != "HEAD":
-            for off in range(0, len(payload), 4096):
-                writer.write(payload[off : off + 4096])
-                await writer.drain()
-            if not payload:
-                await writer.drain()
-    except Exception:
-        pass
-    finally:
-        _close_writer(writer)
+    async def _after_close():
         if service.pending_reboot:
             try:
                 await _sleep_ms(500)
@@ -999,39 +776,25 @@ async def handle_client(service, reader, writer):
                 pass
             service.reboot_now()
 
-
-async def start_manager_http(service, host="0.0.0.0", port=None):
-    if asyncio is None:
-        raise RuntimeError("asyncio is unavailable on this port")
-    if port is None:
-        port = service.manager_port
-    server = await asyncio.start_server(
-        lambda r, w: handle_client(service, r, w), host, int(port)
+    return await http.start_server(
+        service.dispatch,
+        host,
+        int(port),
+        max_body=MAX_BODY,
+        auth_realm="mcmpy manager",
+        on_close=_after_close,
     )
-    return server
 
 
 async def _connect_saved_sta(service):
     try:
         from . import net
 
-        cfg = net.config()
-        ssid = cfg.sta_ssid.get()
-        if not ssid:
-            return
-        try:
-            ip = await net.start_sta(
-                ssid,
-                cfg.sta_password.get() or None,
-                cfg.sta_hostname.get() or None,
-                timeout_ms=15000,
-                sync_ntp=True,
-            )
+        ip = await net.connect_saved(timeout_ms=15000, sync_ntp=True)
+        if ip:
             print("mcmpy manager: WiFi STA connected, IP %s" % (ip or "?"))
-        except Exception as exc:
-            print("mcmpy manager: WiFi STA failed (%s); setup AP remains active" % (exc,))
-    except Exception:
-        pass
+    except Exception as exc:
+        print("mcmpy manager: WiFi STA failed (%s); setup AP remains active" % (exc,))
 
 
 def _setup_ap():
@@ -1039,9 +802,9 @@ def _setup_ap():
         from . import net
 
         cfg = net.config()
-        ssid = cfg.ap_ssid.get() or "mcmpy-manager"
-        password = cfg.ap_password.get() or "mcmpy-setup"
-        ip = net.start_ap(ssid, password)
+        ssid = cfg.ap_ssid.get() or net.DEFAULT_AP_SSID
+        password = cfg.ap_password.get() or net.DEFAULT_AP_PASSWORD
+        ip = net.start_saved_ap()
         print("mcmpy manager: AP %r ready at http://%s/ (WPA2 password %s)" % (ssid, ip or "192.168.4.1", password))
         return ip
     except Exception as exc:

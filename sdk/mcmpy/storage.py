@@ -8,6 +8,11 @@ primary file is missing or fails validation.
 
 import os
 
+try:
+    import json
+except ImportError:  # pragma: no cover - older MicroPython builds
+    import ujson as json
+
 
 def _exists(path):
     try:
@@ -15,6 +20,11 @@ def _exists(path):
         return True
     except OSError:
         return False
+
+
+def exists(path):
+    """Return True when ``path`` exists."""
+    return _exists(path)
 
 
 def dirname(path):
@@ -101,6 +111,25 @@ def atomic_write(path, data):
 def read_file(path):
     with open(path, "rb") as f:
         return f.read()
+
+
+def load_json(path, default=None):
+    """Load a JSON document from ``path`` (or its ``.bak``) or return ``default``."""
+    if not path:
+        return default
+    for candidate in (path, path + ".bak"):
+        if not _exists(candidate):
+            continue
+        try:
+            return json.loads(read_file(candidate).decode())
+        except Exception:
+            continue
+    return default
+
+
+def save_json(path, doc):
+    """Atomically write ``doc`` as JSON with a trailing newline."""
+    return atomic_write(path, json.dumps(doc).encode() + b"\n")
 
 
 def load_snapshot(runtime, path):
