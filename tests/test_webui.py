@@ -93,6 +93,7 @@ class WebUITests(unittest.TestCase):
         self.assertIn(b"localStorage", payload)
         self.assertIn(b"/api/manager", payload)
         self.assertIn(b"doManagerReboot", payload)
+        self.assertIn(b"renderedConvKey", payload)
         self.assertNotIn(b"/api/wifi", payload)
         self.assertNotIn(b"wifiForm", payload)
         self.assertNotIn(b"topologySvg", payload)

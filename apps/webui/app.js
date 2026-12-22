@@ -15,6 +15,7 @@
   var stateTimer = null;
   var storageId = "";
   var activeConvKey = "";
+  var renderedConvKey = "";
   var activePane = "overview";
   var encoder = window.TextEncoder ? new TextEncoder() : null;
 
@@ -494,6 +495,11 @@
       var first = convs.filter(function (c) { return c.key === wanted; })[0] || channels[0] || contacts[0] || convs[0];
       activeConvKey = first ? first.key : "";
     }
+    if (activeConvKey !== renderedConvKey) {
+      renderedConvKey = activeConvKey;
+      if (document.activeElement !== $("msgText")) $("msgText").value = local.drafts[activeConvKey] || "";
+      updateComposer();
+    }
     renderMessages();
     updateBadge();
   }
@@ -966,8 +972,6 @@
         activeConvKey = convBtn.getAttribute("data-conv");
         var info = parseConvKey(activeConvKey);
         $("convNodeSel").value = info.nodeId;
-        var draft = local.drafts[activeConvKey] || "";
-        $("msgText").value = draft;
         renderConversations();
         saveLocalSoon();
         return;
