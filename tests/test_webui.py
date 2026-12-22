@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, "sdk"))
 import mcmpy as mesh  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
 
-WEBUI_DIR = os.path.join(ROOT, "examples", "webui")
+WEBUI_DIR = os.path.join(ROOT, "apps", "webui")
 
 
 def load_webui():
@@ -80,6 +80,9 @@ class WebUITests(unittest.TestCase):
         self.assertIn(b'href="/style.css"', payload)
         self.assertIn(b'src="/app.js"', payload)
         self.assertIn(b"Conversations", payload)
+        self.assertIn(b"Return to manager", payload)
+        self.assertIn(b"WiFi status", payload)
+        self.assertNotIn(b'id="wifiForm"', payload)
         self.assertIn(b"BLE companion", payload)
         self.assertIn(b"TX duty cycle", payload)
         self.assertIn(b"Zero-hop advert (hours", payload)
@@ -99,6 +102,10 @@ class WebUITests(unittest.TestCase):
         self.assertEqual((status, ctype), (200, "application/javascript"))
         self.assertIn(b"EventSource", payload)
         self.assertIn(b"localStorage", payload)
+        self.assertIn(b"/api/manager", payload)
+        self.assertIn(b"doManagerReboot", payload)
+        self.assertNotIn(b"/api/wifi", payload)
+        self.assertNotIn(b"wifiForm", payload)
         self.assertNotIn(b"topologySvg", payload)
         self.assertNotIn(b"PRESETS", payload)
         self.assertNotIn(b"radioPreset", payload)
@@ -413,51 +420,55 @@ class WebUITests(unittest.TestCase):
         self.assertEqual([c["id"] for c in self.companions(doc)], ["c1", "c2"])
         self.assertIsNone(doc["ble_id"])
 
-    def test_wifi_backup_setup_and_auth(self):
-        status, _ctype, payload = self.dispatch(
-            "POST", "/api/wifi", {"ssid": "TestNet", "password": "secret123"}
-        )
-        self.assertEqual(status, 200, payload)
-        self.assertTrue(json.loads(payload)["reboot_required"])
+    def test_shared_wifi_backup_setup_and_auth(self):
+        # WiFi credentials live in the shared NetworkConfig (manager mode),
+        # not in WebUI state, and WebUI has no provisioning endpoints.
+        cfg = mesh.net.config()
+        cfg.sta_ssid.set("TestNet")
+        cfg.sta_password.set("secret123")
+        cfg.save()
+        for path in ("/api/wifi", "/api/wifi/scan"):
+            status, _ctype, _payload = self.dispatch("POST", path, {"ssid": "Other"})
+            self.assertEqual(status, 404)
+        self.assertEqual(cfg.sta_ssid.get(), "TestNet")
+        self.assertEqual(cfg.sta_password.get(), "secret123")
         status, _ctype, payload = self.dispatch("GET", "/api/state")
         self.assertEqual(status, 200)
         self.assertNotIn(b"secret123", payload)
         self.assertEqual(json.loads(payload)["wifi_configured_ssid"], "TestNet")
 
-        # Backup redacts secrets by default and refuses to import redacted secrets.
         status, _ctype, payload = self.dispatch("GET", "/api/backup")
         self.assertEqual(status, 200)
         backup = json.loads(payload)
-        self.assertEqual(backup["state"]["wifi"]["password"], "***")
-        status, _ctype, _payload = self.dispatch("POST", "/api/backup/import", backup)
-        self.assertEqual(status, 400)
-        status, _ctype, payload = self.dispatch("GET", "/api/backup?include_secrets=1")
-        full = json.loads(payload)
-        self.assertEqual(full["state"]["wifi"]["password"], "secret123")
-        status, _ctype, payload = self.dispatch("POST", "/api/backup/import", full)
+        self.assertNotIn("wifi", backup["state"])
+        status, _ctype, payload = self.dispatch("POST", "/api/backup/import", backup)
         self.assertEqual(status, 200, payload)
         self.assertTrue(json.loads(payload)["reboot_required"])
+        status, _ctype, payload = self.dispatch("GET", "/api/backup?include_secrets=1")
+        full = json.loads(payload)
+        self.assertNotIn("wifi", full["state"])
 
-        # Setup completes without a reboot unless topology/wifi changed.
+        # Setup completes without a reboot unless topology changed.
         status, _ctype, payload = self.dispatch(
             "POST", "/api/setup", {"name": "Setup Hill", "latitude": 1.5, "longitude": 2.5}
         )
         self.assertEqual(status, 200, payload)
         self.assertFalse(self.state()["device"]["needs_setup"])
 
-        # Nested wifi applies and requires a reboot.
+        # Nested repeater setup updates the live node without touching WiFi.
         status, _ctype, payload = self.dispatch(
             "POST",
             "/api/setup",
             {
                 "repeater": {"name": "Nested Hill"},
-                "wifi": {"ssid": "TestNet", "password": "secret123"},
+                "wifi": {"ssid": "Ignored", "password": "nope"},
             },
         )
         self.assertEqual(status, 200, payload)
-        self.assertTrue(json.loads(payload)["reboot_required"])
+        self.assertFalse(json.loads(payload)["reboot_required"])
         self.assertEqual(self.mgr.repeater.name(), "Nested Hill")
         self.assertEqual(self.state()["wifi_configured_ssid"], "TestNet")
+        self.assertEqual(cfg.sta_ssid.get(), "TestNet")
 
         status, _ctype, payload = self.dispatch(
             "POST", "/api/security", {"webui_password": "webui-test-pw"}
@@ -510,9 +521,6 @@ class WebUITests(unittest.TestCase):
             ("/api/nodes/c1/contacts", {"action": "add", "name": "x"}),
             ("/api/nodes/c1/command", {}),
             ("/api/nodes/c1/command", {"line": None}),
-            ("/api/wifi", {}),
-            ("/api/wifi", {"ssid": None, "password": "x"}),
-            ("/api/wifi", {"ssid": "ok", "password": None}),
             ("/api/backup/import", {"companions": "nope"}),
             ("/api/messages/send", {"node_id": "c1", "kind": "channel_data", "channel": "x"}),
         ):
@@ -530,9 +538,21 @@ class WebUITests(unittest.TestCase):
         status, _ctype, payload = self.dispatch("POST", "/api/reboot", {})
         self.assertEqual(status, 200, payload)
         self.assertTrue(self.mgr.pending_reboot)
+        self.assertFalse(self.mgr.pending_manager)
         self.mgr.reboot_now()
         self.assertEqual(self.reset_calls, [1])
         self.assertFalse(self.mgr.pending_reboot)
+        status, _ctype, payload = self.dispatch("POST", "/api/manager", {})
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(self.mgr.pending_reboot)
+        self.assertTrue(self.mgr.pending_manager)
+        self.mgr.reboot_now()
+        self.assertEqual(self.reset_calls, [1, 1])
+        self.assertFalse(self.mgr.pending_reboot)
+        self.assertFalse(self.mgr.pending_manager)
+        self.assertTrue(
+            os.path.exists(os.path.join(self.tmp, "manager", "manager.flag"))
+        )
 
     def test_http_server_end_to_end_and_sse(self):
         mgr = self.mgr

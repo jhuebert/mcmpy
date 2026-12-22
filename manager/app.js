@@ -1,0 +1,1475 @@
+(function(){
+"use strict";
+const BLE_SERVICE_UUID="6D630001-B5A3-F393-E0A9-E50E24DCCA9E";
+const BLE_RX_UUID="6D630002-B5A3-F393-E0A9-E50E24DCCA9E";
+const BLE_TX_UUID="6D630003-B5A3-F393-E0A9-E50E24DCCA9E";
+const IS_HTTP=location.protocol==="http:"||location.protocol==="https:";
+const PW_KEY="mcmpy_manager_password";
+const MAX_EDIT=400000;
+const TEXT_EXT=[".txt",".json",".py",".js",".css",".html",".htm",".md",".conf",".cfg",".csv",".log",".xml",".ini",".yaml",".yml"];
+const $=function(sel){return document.querySelector(sel);};
+const $$=function(sel){return Array.prototype.slice.call(document.querySelectorAll(sel));};
+
+const state={
+  transport:null,
+  info:null,
+  view:"apps",
+  apps:{list:[],active:"",features:{},api_version:1},
+  files:{path:"/",history:["/"],entries:[],selected:new Set()},
+  progress:null,
+  modal:null,
+  rebooting:false
+};
+
+function esc(value){
+  return String(value==null?"":value).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
+function fmtBytes(n){
+  n=Number(n||0);
+  if(n<1024)return n+" B";
+  if(n<1024*1024)return (n/1024).toFixed(n<10240?1:0)+" KB";
+  return (n/(1024*1024)).toFixed(2)+" MB";
+}
+function icon(name,cls){
+  return '<svg'+(cls?' class="'+cls+'"':'')+' aria-hidden="true"><use href="#i-'+name+'"/></svg>';
+}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+function utf8Encode(text){return new TextEncoder().encode(String(text));}
+function utf8Decode(bytes){return new TextDecoder().decode(bytes);}
+function bytesToB64(bytes){
+  let s="";
+  const step=0x8000;
+  for(let i=0;i<bytes.length;i+=step){
+    s+=String.fromCharCode.apply(null,bytes.subarray(i,Math.min(i+step,bytes.length)));
+  }
+  return btoa(s);
+}
+function b64ToBytes(text){
+  if(!text)return new Uint8Array(0);
+  const bin=atob(text);
+  const out=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);
+  return out;
+}
+function joinPath(base,name){
+  if(!base||base==="/")return "/"+name;
+  return base.replace(/\/+$/,"")+"/"+name;
+}
+function parentPath(path){
+  if(path==="/")return "/";
+  const parts=path.split("/").filter(Boolean);
+  parts.pop();
+  return "/"+parts.join("/");
+}
+function baseName(path){return path.replace(/\/+$/,"").split("/").pop()||"/";}
+function isTextPath(path){
+  const lower=path.toLowerCase();
+  for(const ext of TEXT_EXT){if(lower.endsWith(ext))return true;}
+  return false;
+}
+function toast(message,kind){
+  const host=$("#toasts");
+  const el=document.createElement("div");
+  el.className="toast"+(kind?" "+kind:"");
+  el.textContent=message;
+  host.appendChild(el);
+  setTimeout(function(){el.remove();},kind==="err"?5200:3200);
+}
+function fail(err){
+  if(err&&err.status===401){
+    clearPassword();
+    renderLogin("Your session is locked. Enter the manager password.");
+    return;
+  }
+  toast((err&&err.message)?err.message:"Request failed","err");
+}
+
+/* ---------- transports ---------- */
+
+class HttpTransport{
+  constructor(){
+    this.kind="http";
+    this.chunkSize=12288;
+    this.connected=true;
+    this.password="";
+    try{this.password=localStorage.getItem(PW_KEY)||"";}catch(e){}
+  }
+  async request(method,path,body){
+    const headers={};
+    if(this.password)headers["X-Mcmpy-Password"]=this.password;
+    const opts={method:method,headers:headers};
+    if(body!==undefined&&body!==null){
+      headers["Content-Type"]="application/json";
+      opts.body=JSON.stringify(body);
+    }
+    let res;
+    try{res=await fetch(path,opts);}
+    catch(e){const err=new Error("Device is not reachable");err.network=true;throw err;}
+    const bytes=new Uint8Array(await res.arrayBuffer());
+    return {status:res.status,body_b64:bytesToB64(bytes)};
+  }
+  disconnect(){this.connected=false;}
+}
+
+class BleTransport{
+  constructor(){
+    this.kind="ble";
+    this.chunkSize=512;
+    this.connected=false;
+    this.device=null;
+    this.rx=null;
+    this.tx=null;
+    this.buffer="";
+    this.pending=new Map();
+    this.nextId=1;
+    this.password="";
+    try{this.password=sessionStorage.getItem(PW_KEY)||"";}catch(e){}
+    this._onNotify=this._onNotify.bind(this);
+    this._onDisconnect=this._onDisconnect.bind(this);
+  }
+  async connect(){
+    if(!navigator.bluetooth)throw new Error("Web Bluetooth is not available in this browser. Use Chrome or Edge on desktop or Android.");
+    const device=await navigator.bluetooth.requestDevice({filters:[{services:[BLE_SERVICE_UUID]}],optionalServices:[BLE_SERVICE_UUID]});
+    this.device=device;
+    device.addEventListener("gattserverdisconnected",this._onDisconnect);
+    const server=await device.gatt.connect();
+    const service=await server.getPrimaryService(BLE_SERVICE_UUID);
+    this.rx=await service.getCharacteristic(BLE_RX_UUID);
+    this.tx=await service.getCharacteristic(BLE_TX_UUID);
+    await this.tx.startNotifications();
+    this.tx.addEventListener("characteristicvaluechanged",this._onNotify);
+    this.buffer="";
+    this.connected=true;
+    return device.name||"mcmpy device";
+  }
+  _onDisconnect(){
+    this.connected=false;
+    this.pending.forEach(function(p){clearTimeout(p.timer);p.reject(new Error("Bluetooth connection lost"));});
+    this.pending.clear();
+    if(!state.rebooting){
+      toast("Bluetooth connection lost","err");
+      setTimeout(function(){if(!state.rebooting&&!state.transport.connected)renderConnect("Bluetooth connection lost. Reconnect to continue.");},250);
+    }
+  }
+  _onNotify(event){
+    const value=event.target.value;
+    const bytes=new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
+    this.buffer+=utf8Decode(bytes);
+    let idx;
+    while((idx=this.buffer.indexOf("\n"))>=0){
+      const line=this.buffer.slice(0,idx);
+      this.buffer=this.buffer.slice(idx+1);
+      if(!line.trim())continue;
+      let doc;
+      try{doc=JSON.parse(line);}catch(e){continue;}
+      const p=this.pending.get(doc.id);
+      if(p){
+        this.pending.delete(doc.id);
+        clearTimeout(p.timer);
+        p.resolve(doc);
+      }
+    }
+  }
+  async request(method,path,body){
+    if(!this.connected)throw new Error("Not connected over Bluetooth");
+    const id=this.nextId++;
+    const headers={};
+    if(this.password)headers["x-mcmpy-password"]=this.password;
+    const line=JSON.stringify({id:id,method:method,path:path,headers:headers,body:body===undefined?null:body})+"\n";
+    const bytes=utf8Encode(line);
+    const self=this;
+    const promise=new Promise(function(resolve,reject){
+      const timer=setTimeout(function(){self.pending.delete(id);reject(new Error("Device did not respond in time"));},60000);
+      self.pending.set(id,{resolve:resolve,reject:reject,timer:timer});
+    });
+    try{
+      for(let off=0;off<bytes.length;off+=this.chunkSize){
+        const chunk=bytes.slice(off,off+this.chunkSize);
+        try{
+          if(typeof this.rx.writeValueWithoutResponse==="function"){
+            await this.rx.writeValueWithoutResponse(chunk);
+          }else{
+            await this.rx.writeValue(chunk);
+          }
+        }catch(e){
+          await this.rx.writeValue(chunk);
+        }
+      }
+    }catch(err){
+      const p=this.pending.get(id);
+      if(p){this.pending.delete(id);clearTimeout(p.timer);p.reject(new Error("Bluetooth write failed: "+err.message));}
+    }
+    return await promise;
+  }
+  disconnect(){
+    this.connected=false;
+    try{if(this.device&&this.device.gatt&&this.device.gatt.connected)this.device.gatt.disconnect();}catch(e){}
+  }
+}
+
+async function api(method,path,body){
+  const res=await state.transport.request(method,path,body);
+  const payload=res.body_b64?b64ToBytes(res.body_b64):new Uint8Array(0);
+  let doc=null;
+  if(payload.length){
+    try{doc=JSON.parse(utf8Decode(payload));}catch(e){doc=null;}
+  }
+  if(res.status<200||res.status>=300){
+    const err=new Error((doc&&doc.error)||("Request failed ("+res.status+")"));
+    err.status=res.status;
+    err.doc=doc;
+    throw err;
+  }
+  return doc===null?{}:doc;
+}
+
+function storedPassword(){
+  try{return state.transport.kind==="http"?(localStorage.getItem(PW_KEY)||""):(sessionStorage.getItem(PW_KEY)||"");}catch(e){return "";}
+}
+function savePassword(pw){
+  state.transport.password=pw||"";
+  try{
+    if(state.transport.kind==="http")localStorage.setItem(PW_KEY,pw||"");
+    else sessionStorage.setItem(PW_KEY,pw||"");
+  }catch(e){}
+}
+function clearPassword(){state.transport.password="";try{localStorage.removeItem(PW_KEY);}catch(e){}try{sessionStorage.removeItem(PW_KEY);}catch(e){}}
+
+/* ---------- auth screens ---------- */
+
+function authBrand(){
+  return '<div class="brand"><span class="mark">m</span><div><h1>mcmpy</h1><p>Manager</p></div></div>';
+}
+
+function renderConnect(error){
+  $("#appShell").classList.add("hidden");
+  $("#authScreen").classList.remove("hidden");
+  $("#authCard").innerHTML=authBrand()+
+    '<h2>Connect to your device</h2>'+
+    '<p class="lead">Open this page in Chrome or Edge on desktop or Android, then connect over Bluetooth to manage apps and files.</p>'+
+    (error?'<div class="msg err">'+esc(error)+'</div>':'')+
+    '<button class="btn primary" id="bleConnectBtn" type="button" style="width:100%">'+icon("bluetooth")+'Connect via Bluetooth</button>'+
+    '<div class="help" style="margin-top:12px">No internet connection is needed. The setup password is checked by the device before any operation.</div>';
+  $("#bleConnectBtn").onclick=async function(){
+    const btn=$("#bleConnectBtn");
+    btn.disabled=true;
+    try{
+      const name=await state.transport.connect();
+      state.transport.password=storedPassword();
+      const info=await api("GET","/api/info");
+      state.transport.password=storedPassword();
+      if(!info.initialized){renderSetup();return;}
+      if(state.transport.password){
+        try{await enterShell();return;}catch(e){if(e.status!==401){throw e;}}
+      }
+      renderLogin();
+    }catch(err){
+      btn.disabled=false;
+      renderConnect(err.message||"Could not connect");
+    }
+  };
+}
+
+function renderSetup(){
+  $("#appShell").classList.add("hidden");
+  $("#authScreen").classList.remove("hidden");
+  $("#authCard").innerHTML=authBrand()+
+    '<h2>Set your manager password</h2>'+
+    '<p class="lead">This password protects file and app changes in manager mode. Use at least 8 characters and store it somewhere safe.</p>'+
+    '<form id="setupForm" autocomplete="off">'+
+      '<div class="field"><label for="setupPw">Password</label><input id="setupPw" type="password" minlength="8" required autocomplete="new-password"></div>'+
+      '<div class="field"><label for="setupPw2">Confirm password</label><input id="setupPw2" type="password" minlength="8" required autocomplete="new-password"></div>'+
+      '<div id="setupMsg"></div>'+
+      '<button class="btn primary" type="submit" style="width:100%">'+icon("lock")+'Create password</button>'+
+    '</form>';
+  $("#setupForm").onsubmit=async function(ev){
+    ev.preventDefault();
+    const pw=$("#setupPw").value,pw2=$("#setupPw2").value;
+    const msg=$("#setupMsg");
+    if(pw.length<8){msg.innerHTML='<div class="msg err">Use at least 8 characters.</div>';return;}
+    if(pw!==pw2){msg.innerHTML='<div class="msg err">Passwords do not match.</div>';return;}
+    try{
+      await api("POST","/api/setup",{password:pw});
+      savePassword(pw);
+      await enterShell();
+    }catch(err){msg.innerHTML='<div class="msg err">'+esc(err.message)+'</div>';}
+  };
+}
+
+function renderLogin(message){
+  $("#appShell").classList.add("hidden");
+  $("#authScreen").classList.remove("hidden");
+  $("#authCard").innerHTML=authBrand()+
+    '<h2>Unlock manager</h2>'+
+    '<p class="lead">Enter the manager password for this device.</p>'+
+    '<form id="loginForm" autocomplete="off">'+
+      '<div class="field"><label for="loginPw">Password</label><input id="loginPw" type="password" required autocomplete="current-password" autofocus></div>'+
+      '<div id="loginMsg">'+(message?'<div class="msg warn">'+esc(message)+'</div>':'')+'</div>'+
+      '<button class="btn primary" type="submit" style="width:100%">'+icon("lock")+'Unlock</button>'+
+    '</form>'+
+    (state.transport.kind==="ble"?'<div class="help" style="margin-top:12px"><button class="btn ghost small" id="bleChangeBtn" type="button">Connect a different device</button></div>':'');
+  const change=$("#bleChangeBtn");
+  if(change)change.onclick=function(){state.transport.disconnect();renderConnect();};
+  $("#loginForm").onsubmit=async function(ev){
+    ev.preventDefault();
+    const pw=$("#loginPw").value;
+    state.transport.password=pw;
+    try{
+      await enterShell();
+      savePassword(pw);
+    }catch(err){
+      state.transport.password=storedPassword();
+      if(err.status===401)$("#loginMsg").innerHTML='<div class="msg err">Incorrect password.</div>';
+      else $("#loginMsg").innerHTML='<div class="msg err">'+esc(err.message)+'</div>';
+    }
+  };
+}
+
+/* ---------- shell ---------- */
+
+async function enterShell(){
+  const info=await api("GET","/api/state");
+  state.info=info;
+  state.apps.features=info.features||{};
+  state.apps.api_version=(info.device&&info.device.api_version)||1;
+  $("#authScreen").classList.add("hidden");
+  $("#appShell").classList.remove("hidden");
+  updateHeader();
+  populateDevice();
+  await loadApps();
+  switchView(state.view||"apps");
+  if(state.files.entries.length===0)await goFiles(state.files.path||"/",{push:false});
+}
+
+function updateHeader(){
+  const info=state.info||{};
+  const dev=info.device||{};
+  const storage=info.storage||{};
+  const used=Number(storage.used_kb||0),total=Number(storage.total_kb||0);
+  const pct=total>0?Math.min(100,Math.round(used*100/total)):0;
+  const conn=state.transport.kind==="http"?"WiFi":"BLE";
+  $("#connText").textContent=conn;
+  $("#sideConn").textContent=conn;
+  $("#deviceText").textContent=dev.board||dev.machine||"mcmpy";
+  const usedText=total>0?(fmtBytes(used*1024)+" / "+fmtBytes(total*1024)):fmtBytes(used*1024);
+  $("#storageText").textContent=usedText;
+  $("#sideStorage").textContent=usedText;
+  $("#sideStorageBar").style.width=pct+"%";
+  $("#deviceStorageBar").style.width=pct+"%";
+  $("#deviceStorageText").textContent=usedText+(total>0?" ("+pct+"% used)":"");
+}
+
+function switchView(name){
+  state.view=name;
+  setNavActive(name);
+  showSection(name);
+  if(name==="apps")setViewTitle("Apps","Install, update and switch device apps.");
+  else if(name==="files")setViewTitle("Files","Browse, upload, download and edit device files.");
+  else setViewTitle("Device","Storage, security and shared network settings.");
+  if(name==="apps")loadApps().catch(fail);
+  else if(name==="files")goFiles(state.files.path||"/",{push:false}).catch(fail);
+  else if(name==="device")populateDevice();
+}
+function setNavActive(name){
+  $$(".nav-btn").forEach(function(b){
+    b.classList.toggle("active",b.getAttribute("data-nav")===name);
+  });
+}
+function showSection(name){
+  $$(".view").forEach(function(v){
+    v.classList.toggle("active",v.getAttribute("data-view")===name);
+  });
+  $("#content").scrollTop=0;
+}
+function setViewTitle(title,subtitle){
+  $("#viewTitle").textContent=title;
+  $("#viewSubtitle").textContent=subtitle;
+}
+function showRebootBar(){
+  $("#rebootBar").classList.remove("hidden");
+}
+function hideRebootBar(){$("#rebootBar").classList.add("hidden");}
+
+/* ---------- modal / progress ---------- */
+
+function openModal(opts){
+  return new Promise(function(resolve){
+    const host=$("#modalHost");
+    const buttons=(opts.buttons||[{label:"Close",value:null}]);
+    let buttonsHtml="";
+    buttons.forEach(function(btn,i){
+      const kind=btn.kind==="primary"?" primary":(btn.kind==="danger"?" danger":(btn.kind==="ghost"?" ghost":""));
+      buttonsHtml+='<button class="btn'+kind+'" data-mbtn="'+i+'" type="button">'+esc(btn.label)+'</button>';
+    });
+    host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true">'+
+      '<h2>'+esc(opts.title||"")+'</h2><div class="modal-body">'+(opts.body||"")+'</div>'+
+      '<div class="modal-msg" id="modalMsg"></div>'+
+      '<div class="modal-actions">'+buttonsHtml+'</div></div></div>';
+    const modal=host.querySelector(".modal");
+    function close(value){host.innerHTML="";resolve(value);}
+    modal.querySelectorAll("[data-mbtn]").forEach(function(btnEl){
+      btnEl.onclick=function(){
+        const btn=buttons[Number(btnEl.getAttribute("data-mbtn"))];
+        if(btn.validate){
+          const result=btn.validate();
+          if(typeof result==="string"){
+            const msg=modal.querySelector("#modalMsg");
+            msg.innerHTML='<div class="msg err">'+esc(result)+'</div>';
+            return;
+          }
+          if(result===false)return;
+        }
+        close(btn.value);
+      };
+    });
+    if(opts.onMount)opts.onMount(modal,close);
+    const focus=modal.querySelector("input,select,textarea");
+    if(focus)setTimeout(function(){focus.focus();},30);
+  });
+}
+
+function createProgress(title){
+  const host=$("#progressHost");
+  host.innerHTML='<div class="progress-panel"><h3><span id="progressTitle"></span><button class="icon-btn" id="progressClose" type="button" title="Close">'+icon("close")+'</button></h3><div id="progressItems"></div></div>';
+  host.querySelector("#progressTitle").textContent=title;
+  const items={};
+  host.querySelector("#progressClose").onclick=function(){close();};
+  function close(){host.innerHTML="";if(state.progress&&state.progress===handle)state.progress=null;}
+  function add(name){
+    const idx=Object.keys(items).length;
+    const row=document.createElement("div");
+    row.className="progress-item";
+    row.innerHTML='<div class="line"><b></b><span></span></div><div class="bar"><i style="width:0"></i></div>';
+    row.querySelector("b").textContent=name;
+    host.querySelector("#progressItems").appendChild(row);
+    const item={name:name,row:row,status:row.querySelector("span"),bar:row.querySelector(".bar i")};
+    items[name+":"+idx]=item;
+    return item;
+  }
+  function update(item,fraction,status){
+    if(!item||!item.row)return;
+    item.bar.style.width=Math.max(0,Math.min(100,Math.round(fraction*100)))+"%";
+    if(status)item.status.textContent=status;
+  }
+  function done(item,status){
+    if(!item||!item.row)return;
+    item.bar.style.width="100%";
+    item.status.textContent=status||"Done";
+  }
+  const handle={close:close,add:add,update:update,done:done};
+  state.progress=handle;
+  return handle;
+}
+
+/* ---------- apps ---------- */
+
+async function loadApps(){
+  const doc=await api("GET","/api/apps");
+  state.apps=doc;
+  renderApps();
+}
+function renderApps(){
+  const grid=$("#appsGrid");
+  const apps=(state.apps&&state.apps.apps)||[];
+  const active=state.apps.active||"";
+  $("#appsActiveBadge").textContent="Active: "+(active||"none");
+  if(!apps.length){
+    grid.className="";
+    grid.innerHTML='<div class="empty">'+icon("apps")+'<h3>No apps installed</h3><p>Install a zip app bundle to get started. The device boots into manager mode until an app is activated.</p></div>';
+    return;
+  }
+  grid.className="apps-grid";
+  grid.innerHTML=apps.map(function(app){
+    const id=app.id;
+    if(app.valid===false){
+      return '<div class="app-card" data-app="'+esc(id)+'">'+
+        '<div class="app-head"><div class="app-icon">!</div><div class="app-title"><h3>'+esc(id)+'</h3><div class="meta">Invalid app</div></div></div>'+
+        '<div class="app-desc">'+esc(app.error||"Invalid app manifest")+'</div>'+
+        '<div class="app-actions">'+
+          '<button class="btn small danger" data-app-action="uninstall" data-id="'+esc(id)+'" type="button">Uninstall</button>'+
+        '</div></div>';
+    }
+    const activeCls=app.active?" active-app":"";
+    const badges=[];if(app.active)badges.push('<span class="badge active">Active</span>');
+    if(!app.compatible)badges.push('<span class="badge err">Incompatible</span>');
+    if(app.has_previous)badges.push('<span class="badge">Rollback available</span>');
+    const features=(app.features||[]).map(function(f){return '<span class="badge">'+esc(f)+'</span>';}).join("");
+    const actions=[];
+    if(app.compatible&&!app.active){
+      actions.push('<button class="btn small primary" data-app-action="activate" data-id="'+esc(id)+'" type="button">'+icon("play")+'Activate</button>');
+    }
+    actions.push('<button class="btn small" data-app-action="details" data-id="'+esc(id)+'" type="button">Details</button>');
+    actions.push('<button class="btn small" data-app-action="backup" data-id="'+esc(id)+'" type="button">'+icon("download")+'Backup</button>');
+    if(app.has_previous){
+      actions.push('<button class="btn small" data-app-action="rollback" data-id="'+esc(id)+'" type="button">'+icon("undo")+'Rollback</button>');
+    }
+    actions.push('<button class="btn small danger" data-app-action="uninstall" data-id="'+esc(id)+'" type="button">'+icon("trash")+'Uninstall</button>');
+    return '<div class="app-card'+activeCls+'" data-app="'+esc(id)+'">'+
+      '<div class="app-head"><div class="app-icon">'+esc((app.name||id).slice(0,1).toUpperCase())+'</div>'+
+      '<div class="app-title"><h3>'+esc(app.name||id)+'</h3><div class="meta">v'+esc(app.version)+' &middot; '+fmtBytes(app.size)+'</div></div></div>'+
+      '<div class="app-desc">'+esc(app.description||"No description.")+'</div>'+
+      '<div class="app-badges">'+badges.join("")+features+'</div>'+
+      (app.compatible?'':'<div class="msg err">'+esc(app.compatibility_error||"Incompatible with this device")+'</div>')+
+      '<div class="app-actions">'+actions.join("")+'</div></div>';
+  }).join("");
+}
+function findApp(id){
+  return ((state.apps&&state.apps.apps)||[]).filter(function(a){return a.id===id;})[0]||null;
+}
+$("#appsGrid").addEventListener("click",function(ev){
+  const btn=ev.target.closest("[data-app-action]");
+  if(!btn)return;
+  const id=btn.getAttribute("data-id");
+  const action=btn.getAttribute("data-app-action");
+  if(action==="activate")activateApp(id);
+  else if(action==="uninstall")uninstallApp(id);
+  else if(action==="backup")backupApp(id);
+  else if(action==="rollback")rollbackApp(id);
+  else if(action==="details")showAppDetails(id);
+});
+$("#refreshAppsBtn").onclick=function(){loadApps().catch(fail);};
+$("#installAppBtn").onclick=function(){$("#appZipInput").click();};
+$("#restoreBackupBtn").onclick=function(){$("#appZipInput").click();};
+
+async function activateApp(id){
+  try{
+    await api("POST","/api/apps/activate",{id:id});
+    await loadApps();
+    await refreshInfo();
+    showRebootBar();
+    toast("Activated "+id+". Reboot when ready.","ok");
+  }catch(err){fail(err);}
+}
+async function rollbackApp(id){
+  const app=findApp(id);
+  const ok=await openModal({title:"Rollback app",body:"<p>Restore the previous installed version of <b>"+esc(app?app.name:id)+"</b>? The current version becomes the rollback copy.</p>",buttons:[{label:"Cancel",value:null},{label:"Rollback",kind:"primary",value:true}]});
+  if(!ok)return;
+  try{
+    const res=await api("POST","/api/apps/rollback",{id:id});
+    await loadApps();
+    await refreshInfo();
+    if(res.reboot_required)showRebootBar();
+    toast("Rolled back "+id,"ok");
+  }catch(err){fail(err);}
+}
+async function uninstallApp(id){
+  const app=findApp(id);
+  let deleteConfigs=false;
+  const confirmed=await new Promise(function(resolve){
+    const host=$("#modalHost");
+    host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true">'+
+      '<h2>Uninstall app</h2><div class="modal-body"><p>Remove <b>'+esc(app?app.name:id)+'</b> from /apps/'+esc(id)+'?</p>'+
+      '<label class="check" style="margin-top:12px"><input type="checkbox" id="uninstallConfigs"><span>Also delete app configs in /config/apps/'+esc(id)+'</span></label></div>'+
+      '<div class="modal-actions"><button class="btn" data-u="cancel" type="button">Cancel</button><button class="btn danger" data-u="ok" type="button">Uninstall</button></div></div></div>';
+    function done(v){host.innerHTML="";resolve(v);}
+    host.querySelector('[data-u="cancel"]').onclick=function(){done(false);};
+    host.querySelector('[data-u="ok"]').onclick=function(){deleteConfigs=host.querySelector("#uninstallConfigs").checked;done(true);};
+  });
+  if(!confirmed)return;
+  try{
+    await api("POST","/api/apps/uninstall",{id:id,delete_configs:deleteConfigs});
+    await loadApps();
+    await refreshInfo();
+    toast("Uninstalled "+id,"ok");
+  }catch(err){fail(err);}
+}
+async function showAppDetails(id){
+  const app=findApp(id);
+  if(!app)return;
+  let html="";
+  if(app.valid===false){html="<p>"+esc(app.error||"Invalid app")+"</p>";}
+  else{
+    html='<dl class="kv">'+
+      '<dt>App id</dt><dd class="mono">'+esc(app.id)+'</dd>'+
+      '<dt>Name</dt><dd>'+esc(app.name)+'</dd>'+
+      '<dt>Version</dt><dd>'+esc(app.version)+'</dd>'+
+      '<dt>SDK API</dt><dd>'+esc(app.api_version)+'</dd>'+
+      '<dt>Entry</dt><dd class="mono">'+esc(app.entry)+'</dd>'+
+      '<dt>Features</dt><dd>'+esc((app.features||[]).join(", ")||"none")+'</dd>'+
+      '<dt>Size</dt><dd>'+fmtBytes(app.size)+'</dd>'+
+      '<dt>Status</dt><dd>'+(app.active?"Active":"Inactive")+(app.has_previous?" &middot; rollback available":"")+'</dd>'+
+      (app.compatible?'':'<dt>Compatibility</dt><dd>'+esc(app.compatibility_error)+'</dd>')+
+    '</dl>';
+  }
+  await openModal({title:app.name||id,body:html,buttons:[{label:"Close",kind:"primary",value:null}]});
+}
+$("#appZipInput").addEventListener("change",async function(ev){
+  const file=ev.target.files&&ev.target.files[0];
+  ev.target.value="";
+  if(!file)return;
+  try{await installAppArchive(file);}catch(err){fail(err);}
+});
+
+function normalizeZipRel(path){
+  let p=String(path||"").replace(/\\/g,"/").replace(/^\/+/, "");
+  const parts=[];
+  p.split("/").forEach(function(part){
+    if(!part||part===".")return;
+    if(part==="..")throw new Error("Zip contains an unsafe path: "+path);
+    parts.push(part);
+  });
+  return parts.join("/");
+}
+
+async function installAppArchive(file){
+  const entries=await readZipFile(file);
+  const backupEntry=entries.filter(function(e){return e.path==="backup.json";})[0];
+  if(backupEntry){
+    await importAppBackup(entries,backupEntry);
+    return;
+  }
+  const manifests=entries.filter(function(e){return e.path==="app.json"||e.path.endsWith("/app.json");});
+  if(!manifests.length)throw new Error("Zip is neither an app bundle nor an app backup: app.json is missing");
+  manifests.sort(function(a,b){return a.path.split("/").length-b.path.split("/").length;});
+  const m=manifests[0];
+  const prefix=m.path.slice(0,-"app.json".length);
+  let manifest;
+  try{manifest=JSON.parse(utf8Decode(m.data));}catch(e){throw new Error("app.json is not valid JSON");}
+  if(!manifest.id||!/^[a-z0-9][a-z0-9_-]*$/.test(manifest.id))throw new Error("Invalid app id in app.json");
+  if(!manifest.name||!manifest.version)throw new Error("app.json needs name and version");
+  if(typeof manifest.api_version!=="number"||manifest.api_version>(state.apps.api_version||1))throw new Error("App API version "+manifest.api_version+" is newer than this device supports");
+  const feats=manifest.features||[];
+  if(!Array.isArray(feats))throw new Error("app.json features must be a list");
+  feats.forEach(function(f){
+    if(f!=="wifi"&&f!=="ble")throw new Error("Unknown app feature: "+f);
+    if(!(state.apps.features[f]))throw new Error("App requires "+f+" support, which this device does not have");
+  });
+  const entry=manifest.entry||"main.py";
+  const appFiles=[];
+  entries.forEach(function(e){
+    if(e.path.endsWith("/"))return;
+    if(prefix&&!e.path.startsWith(prefix))return;
+    const rel=normalizeZipRel(e.path.slice(prefix.length));
+    if(rel)appFiles.push({path:rel,data:e.data});
+  });
+  if(!appFiles.some(function(f){return f.path===normalizeZipRel(entry);}))throw new Error("App entry "+entry+" is missing from the zip");
+  const installed=findApp(manifest.id);
+  const ok=await openModal({
+    title:"Install app",
+    body:'<p><b>'+esc(manifest.name)+'</b> v'+esc(manifest.version)+'</p>'+
+      (manifest.description?'<p>'+esc(manifest.description)+'</p>':'')+
+      '<dl class="kv" style="margin-top:12px"><dt>App id</dt><dd class="mono">'+esc(manifest.id)+'</dd>'+
+      '<dt>Files</dt><dd>'+appFiles.length+'</dd><dt>Features</dt><dd>'+esc(feats.join(", ")||"none")+'</dd></dl>'+
+      (installed?'<div class="msg warn">This replaces the installed version. Its configs are kept.</div>':''),
+    buttons:[{label:"Cancel",value:null},{label:"Install",kind:"primary",value:true}]
+  });
+  if(!ok)return;
+  await uploadStagedApp(manifest.id,appFiles,[],false,"Installing "+manifest.name);
+}
+
+async function importAppBackup(entries,backupEntry){
+  let backup;
+  try{backup=JSON.parse(utf8Decode(backupEntry.data));}catch(e){throw new Error("backup.json is not valid JSON");}
+  if(!backup||backup.format!=="mcmpy-app-backup"||backup.version!==1)throw new Error("Unsupported app backup format");
+  const id=backup.app&&backup.app.id;
+  if(!id||!/^[a-z0-9][a-z0-9_-]*$/.test(id))throw new Error("Backup has an invalid app id");
+  const appPrefix="apps/"+id+"/";
+  const cfgPrefix="config/apps/"+id+"/";
+  const appFiles=[];
+  const configFiles=[];
+  entries.forEach(function(e){
+    if(e.path.endsWith("/"))return;
+    if(e.path.startsWith(appPrefix)){
+      const rel=normalizeZipRel(e.path.slice(appPrefix.length));
+      if(rel)appFiles.push({path:rel,data:e.data});
+    }else if(e.path.startsWith(cfgPrefix)){
+      const rel=normalizeZipRel(e.path.slice(cfgPrefix.length));
+      if(rel)configFiles.push({path:rel,data:e.data});
+    }
+  });
+  if(!appFiles.some(function(f){return f.path==="app.json";}))throw new Error("Backup is missing app files");
+  const installed=findApp(id);
+  const ok=await openModal({
+    title:"Restore app backup",
+    body:'<p>Restore <b>'+esc((backup.app&&backup.app.name)||id)+'</b>'+
+      (backup.app&&backup.app.version?' v'+esc(backup.app.version):'')+' from '+esc(backup.created||"backup")+'.</p>'+
+      '<dl class="kv" style="margin-top:12px"><dt>App files</dt><dd>'+appFiles.length+'</dd><dt>Config files</dt><dd>'+configFiles.length+'</dd></dl>'+
+      '<div class="msg warn">This overwrites '+(installed?'the installed app':'the app location')+' and /config/apps/'+esc(id)+' with the backup contents, including stored keys and passwords.</div>',
+    buttons:[{label:"Cancel",value:null},{label:"Restore backup",kind:"danger",value:true}]
+  });
+  if(!ok)return;
+  await uploadStagedApp(id,appFiles,configFiles,true,"Restoring "+id);
+}
+
+async function uploadOne(prog,path,data,label){
+  const item=prog.add(label);
+  if(data.length===0){
+    await api("POST","/api/files/write",{path:path,offset:0,total_size:0,data_b64:""});
+    prog.done(item);
+    return;
+  }
+  let off=0;
+  while(off<data.length){
+    const end=Math.min(off+state.transport.chunkSize,data.length);
+    const chunk=data.slice(off,end);
+    await api("POST","/api/files/write",{path:path,offset:off,total_size:data.length,data_b64:bytesToB64(chunk)});
+    off=end;
+    prog.update(item,off/data.length,fmtBytes(off)+" / "+fmtBytes(data.length));
+  }
+  prog.done(item);
+}
+
+async function uploadStagedApp(id,appFiles,configFiles,restoreConfigs,title){
+  const prog=createProgress(title);
+  try{
+    await api("POST","/api/apps/stage",{id:id,restore_configs:!!restoreConfigs});
+    for(const file of appFiles){
+      await uploadOne(prog,"/apps/.staging/"+id+"/"+file.path,file.data,file.path);
+    }
+    for(const file of configFiles){
+      await uploadOne(prog,"/config/apps/.staging/"+id+"/"+file.path,file.data,"config/"+file.path);
+    }
+    const res=await api("POST","/api/apps/install",{id:id,restore_configs:!!restoreConfigs});
+    prog.close();
+    await loadApps();
+    await refreshInfo();
+    if(res.reboot_required)showRebootBar();
+    toast((restoreConfigs?"Restored ":"Installed ")+id,"ok");
+    return res;
+  }catch(err){
+    prog.close();
+    throw err;
+  }
+}
+
+async function backupApp(id){
+  const app=findApp(id);
+  const ok=await openModal({
+    title:"Backup app",
+    body:'<p>Download <b>'+esc(app?app.name:id)+'</b> app files and app configs as one zip.</p>'+
+      '<div class="msg warn">This backup contains node private keys, channel PSKs, admin password hashes, BLE bond secrets and other credentials. Store the zip securely.</div>',
+    buttons:[{label:"Cancel",value:null},{label:"Download backup",kind:"primary",value:true}]
+  });
+  if(!ok)return;
+  const prog=createProgress("Backing up "+id);
+  try{
+    const files=[];
+    const appEntries=await listTree("/apps/"+id);
+    for(const e of appEntries){
+      if(e.type!=="dir"){
+        const item=prog.add(e.rel);
+        const res=await readBytes(e.path,function(done,total){prog.update(item,done/Math.max(1,total),fmtBytes(done)+" / "+fmtBytes(total));});
+        prog.done(item);
+        files.push({path:"apps/"+id+"/"+e.rel,data:res.bytes});
+      }
+    }
+    let configEntries=[];
+    try{configEntries=await listTree("/config/apps/"+id);}catch(err){if(err.status!==404)throw err;}
+    for(const e of configEntries){
+      if(e.type!=="dir"){
+        const item=prog.add("config/"+e.rel);
+        const res=await readBytes(e.path,function(done,total){prog.update(item,done/Math.max(1,total),fmtBytes(done)+" / "+fmtBytes(total));});
+        prog.done(item);
+        files.push({path:"config/apps/"+id+"/"+e.rel,data:res.bytes});
+      }
+    }
+    const manifest={format:"mcmpy-app-backup",version:1,created:new Date().toISOString(),app:{id:id,name:app?app.name:id,version:app?app.version:"",include_secrets:true}};
+    files.unshift({path:"backup.json",data:utf8Encode(JSON.stringify(manifest,null,2)+"\n")});
+    const blob=makeZipBlob(files);
+    downloadBlob(blob,"mcmpy-"+id+"-backup.zip");
+    prog.close();
+    toast("Backup downloaded","ok");
+  }catch(err){prog.close();fail(err);}
+}
+
+/* ---------- zip ---------- */
+
+const CRC_TABLE=(function(){const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1);t[n]=c>>>0;}return t;})();
+function crc32(bytes){
+  let c=0xFFFFFFFF;
+  for(let i=0;i<bytes.length;i++)c=CRC_TABLE[(c^bytes[i])&0xFF]^(c>>>8);
+  return (c^0xFFFFFFFF)>>>0;
+}
+function dosDateTime(d){
+  return {time:((d.getHours()&31)<<11)|((d.getMinutes()&63)<<5)|((d.getSeconds()/2)&31),date:(((d.getFullYear()-1980)&127)<<9)|(((d.getMonth()+1)&15)<<5)|(d.getDate()&31)};
+}
+function makeZipBlob(files){
+  const now=dosDateTime(new Date());
+  const encoder=new TextEncoder();
+  const localParts=[];
+  const centralParts=[];
+  let offset=0;
+  files.forEach(function(f){
+    const name=encoder.encode(f.path);
+    const data=f.data instanceof Uint8Array?f.data:new Uint8Array(f.data);
+    const crc=crc32(data);
+    const local=new Uint8Array(30+name.length);
+    const lv=new DataView(local.buffer);
+    lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint16(6,0x0800,true);lv.setUint16(8,0,true);
+    lv.setUint16(10,now.time,true);lv.setUint16(12,now.date,true);lv.setUint32(14,crc,true);
+    lv.setUint32(18,data.length,true);lv.setUint32(22,data.length,true);lv.setUint16(26,name.length,true);lv.setUint16(28,0,true);
+    local.set(name,30);
+    localParts.push(local,data);
+    const central=new Uint8Array(46+name.length);
+    const cv=new DataView(central.buffer);
+    cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint16(8,0x0800,true);cv.setUint16(10,0,true);
+    cv.setUint16(12,now.time,true);cv.setUint16(14,now.date,true);cv.setUint32(16,crc,true);
+    cv.setUint32(20,data.length,true);cv.setUint32(24,data.length,true);cv.setUint16(28,name.length,true);
+    cv.setUint16(30,0,true);cv.setUint16(32,0,true);cv.setUint16(34,0,true);cv.setUint16(36,0,true);cv.setUint32(38,0,true);cv.setUint32(42,offset,true);
+    central.set(name,46);
+    centralParts.push(central);
+    offset+=local.length+data.length;
+  });
+  const centralSize=centralParts.reduce(function(s,p){return s+p.length;},0);
+  const eocd=new Uint8Array(22);
+  const ev=new DataView(eocd.buffer);
+  ev.setUint32(0,0x06054b50,true);ev.setUint16(4,0,true);ev.setUint16(6,0,true);
+  ev.setUint16(8,files.length,true);ev.setUint16(10,files.length,true);ev.setUint32(12,centralSize,true);ev.setUint32(16,offset,true);ev.setUint16(20,0,true);
+  return new Blob(localParts.concat(centralParts,[eocd]),{type:"application/zip"});
+}
+async function inflateRaw(bytes){
+  if(typeof DecompressionStream!=="function")throw new Error("This browser cannot decompress deflate zips. Use a stored zip or a newer browser.");
+  const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function readZipFile(file){
+  const buf=await file.arrayBuffer();
+  const view=new DataView(buf);
+  let eocd=-1;
+  const min=Math.max(0,buf.byteLength-65557);
+  for(let i=buf.byteLength-22;i>=min;i--){
+    if(view.getUint32(i,true)===0x06054b50){eocd=i;break;}
+  }
+  if(eocd<0)throw new Error("Not a valid zip file");
+  const count=view.getUint16(eocd+10,true);
+  let ptr=view.getUint32(eocd+16,true);
+  const entries=[];
+  const decoder=new TextDecoder();
+  for(let i=0;i<count;i++){
+    if(view.getUint32(ptr,true)!==0x02014b50)throw new Error("Corrupt zip central directory");
+    const flags=view.getUint16(ptr+8,true);
+    const method=view.getUint16(ptr+10,true);
+    const csize=view.getUint32(ptr+20,true);
+    const fnlen=view.getUint16(ptr+28,true);
+    const elen=view.getUint16(ptr+30,true);
+    const clen=view.getUint16(ptr+32,true);
+    const localOff=view.getUint32(ptr+42,true);
+    const name=decoder.decode(new Uint8Array(buf,ptr+46,fnlen));
+    ptr+=46+fnlen+elen+clen;
+    if(view.getUint32(localOff,true)!==0x04034b50)throw new Error("Corrupt zip local header");
+    const lfnlen=view.getUint16(localOff+26,true);
+    const lelen=view.getUint16(localOff+28,true);
+    const dataStart=localOff+30+lfnlen+lelen;
+    const raw=new Uint8Array(buf,dataStart,csize);
+    let data;
+    if(name.endsWith("/")){
+      data=new Uint8Array(0);
+    }else if(method===0){
+      data=raw;
+    }else if(method===8){
+      data=await inflateRaw(raw);
+    }else{
+      throw new Error("Unsupported zip compression method "+method);
+    }
+    entries.push({path:normalizeZipRel(name),data:data,rawPath:name});
+  }
+  return entries;
+}
+function downloadBlob(blob,name){
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){URL.revokeObjectURL(url);},1500);
+}
+
+/* ---------- files ---------- */
+
+$("#pathGoBtn").onclick=function(){goFiles($("#pathInput").value||"/").catch(fail);};
+$("#pathInput").addEventListener("keydown",function(ev){if(ev.key==="Enter"){ev.preventDefault();goFiles($("#pathInput").value||"/").catch(fail);}});
+$("#fileRefreshBtn").onclick=function(){goFiles(state.files.path,{push:false}).catch(fail);};
+$("#fileUpBtn").onclick=function(){goFiles(parentPath(state.files.path)).catch(fail);};
+$("#fileBackBtn").onclick=function(){
+  const hist=state.files.history;
+  if(hist.length>1){
+    hist.pop();
+    goFiles(hist[hist.length-1],{push:false}).catch(fail);
+  }
+};
+$("#uploadFilesBtn").onclick=function(){$("#filesInput").click();};
+$("#uploadFolderBtn").onclick=function(){$("#folderInput").click();};
+$("#newFolderBtn").onclick=function(){newFolder();};
+$("#extractZipBtn").onclick=function(){$("#extractInput").click();};
+$("#filesInput").addEventListener("change",function(ev){
+  const files=Array.prototype.slice.call(ev.target.files||[]);
+  ev.target.value="";
+  if(files.length)uploadFiles(files,false).catch(fail);
+});
+$("#folderInput").addEventListener("change",function(ev){
+  const files=Array.prototype.slice.call(ev.target.files||[]);
+  ev.target.value="";
+  if(files.length)uploadFiles(files,true).catch(fail);
+});
+$("#extractInput").addEventListener("change",async function(ev){
+  const file=ev.target.files&&ev.target.files[0];
+  ev.target.value="";
+  if(!file)return;
+  try{await extractZip(file);}catch(err){fail(err);}
+});
+
+async function goFiles(path,opts){
+  opts=opts||{};
+  let p=path||"/";
+  if(!p.startsWith("/"))p="/"+p;
+  p=p.replace(/\/+/g,"/");
+  if(p.length>1&&p.endsWith("/"))p=p.slice(0,-1);
+  try{
+    const doc=await api("GET","/api/files/list?path="+encodeURIComponent(p));
+    state.files.path=doc.path;
+    state.files.entries=doc.entries||[];
+    state.files.selected=new Set();
+    if(opts.push!==false){
+      const hist=state.files.history;
+      if(hist[hist.length-1]!==doc.path)hist.push(doc.path);
+      if(hist.length>30)hist.shift();
+    }
+    renderFiles();
+  }catch(err){
+    if(err.status===404&&p!=="/"){toast("Folder not found: "+p,"err");return;}
+    throw err;
+  }
+}
+function renderFiles(){
+  const f=state.files;
+  $("#pathInput").value=f.path;
+  $("#fileFootPath").textContent=f.path;
+  $("#fileCount").textContent=f.entries.length+" item"+(f.entries.length===1?"":"s");
+  $("#fileFootInfo").textContent=(state.info&&state.info.storage)?(fmtBytes((state.info.storage.used_kb||0)*1024)+" used"):"";
+  const list=$("#fileList");
+  if(!f.entries.length){
+    list.innerHTML='<div class="empty" style="border:0;border-radius:0">'+icon("folder")+'<h3>This folder is empty</h3><p>Upload files, create a folder, or extract a zip here.</p></div>';
+    updateBulk();
+    return;
+  }
+  let html='<div class="file-row head"><div class="sel"><input type="checkbox" id="selectAllFiles" aria-label="Select all"></div><div>Name</div><div class="file-size">Size</div><div></div></div>';
+  f.entries.forEach(function(e){
+    const isDir=e.type==="dir";
+    let iconName=isDir?"folder":(e.name.toLowerCase().endsWith(".zip")?"zip":(isTextPath(e.name)?"text":"file"));
+    let extraCls="";
+    if(isDir&&f.path==="/apps")extraCls=" app-dir";
+    const selected=f.selected.has(e.path);
+    const actions=[];
+    if(isDir){
+      actions.push('<button class="icon-btn" data-row-action="open" data-path="'+esc(e.path)+'" type="button" title="Open">'+icon("folder")+'</button>');
+    }else if(isTextPath(e.name)&&e.size<=MAX_EDIT){
+      actions.push('<button class="icon-btn" data-row-action="edit" data-path="'+esc(e.path)+'" type="button" title="Edit">'+icon("edit")+'</button>');
+      actions.push('<button class="icon-btn" data-row-action="download" data-path="'+esc(e.path)+'" type="button" title="Download">'+icon("download")+'</button>');
+    }else{
+      actions.push('<button class="icon-btn" data-row-action="download" data-path="'+esc(e.path)+'" type="button" title="Download">'+icon("download")+'</button>');
+    }
+    actions.push('<button class="icon-btn" data-row-action="rename" data-path="'+esc(e.path)+'" type="button" title="Rename">'+icon("edit")+'</button>');
+    actions.push('<button class="icon-btn" data-row-action="delete" data-path="'+esc(e.path)+'" type="button" title="Delete">'+icon("trash")+'</button>');
+    html+='<div class="file-row'+(selected?" selected":"")+'" data-entry-path="'+esc(e.path)+'">'+
+      '<div class="sel"><input type="checkbox" data-select-entry="'+esc(e.path)+'"'+(selected?" checked":"")+' aria-label="Select '+esc(e.name)+'"></div>'+
+      '<div class="file-name"><span class="icon'+(isDir?" dir":"")+extraCls+'">'+icon(iconName)+'</span>'+
+      '<button class="name-btn" data-open-entry="'+esc(e.path)+'" type="button" title="'+esc(e.path)+'">'+esc(e.name)+'</button></div>'+
+      '<div class="file-size">'+(isDir?"Folder":fmtBytes(e.size))+'</div>'+
+      '<div class="file-actions">'+actions.join("")+'</div></div>';
+  });
+  list.innerHTML=html;
+  const selAll=$("#selectAllFiles");
+  if(selAll){
+    selAll.checked=f.entries.length>0&&f.selected.size===f.entries.length;
+    selAll.onchange=function(){
+      if(selAll.checked)f.entries.forEach(function(e){f.selected.add(e.path);});
+      else f.selected.clear();
+      renderFiles();
+    };
+  }
+  updateBulk();
+}
+function entryByPath(path){return state.files.entries.filter(function(e){return e.path===path;})[0]||null;}
+function updateBulk(){
+  const selected=state.files.selected;
+  const bulk=$("#fileBulk");
+  if(!selected.size){bulk.classList.add("hidden");return;}
+  bulk.classList.remove("hidden");
+  $("#bulkCount").textContent=selected.size;
+}
+function toggleSelect(path,checked){
+  if(checked)state.files.selected.add(path);else state.files.selected.delete(path);
+  renderFiles();
+}
+$("#fileList").addEventListener("click",function(ev){
+  const chk=ev.target.closest("[data-select-entry]");
+  if(chk){toggleSelect(chk.getAttribute("data-select-entry"),chk.checked);return;}
+  const actionBtn=ev.target.closest("[data-row-action]");
+  if(actionBtn){
+    const path=actionBtn.getAttribute("data-path");
+    const action=actionBtn.getAttribute("data-row-action");
+    if(action==="open")goFiles(path).catch(fail);
+    else if(action==="edit")openEditor(path).catch(fail);
+    else if(action==="download")downloadFile(path).catch(fail);
+    else if(action==="rename")renameEntry(path).catch(fail);
+    else if(action==="delete")deleteEntries([path]).catch(fail);
+    return;
+  }
+  const openBtn=ev.target.closest("[data-open-entry]");
+  if(openBtn){
+    const path=openBtn.getAttribute("data-open-entry");
+    const entry=entryByPath(path);
+    if(entry&&entry.type==="dir")goFiles(path).catch(fail);
+    else if(entry)openEntry(entry).catch(fail);
+  }
+});
+function openEntry(entry){
+  if(entry.type==="dir")return goFiles(entry.path);
+  if(isTextPath(entry.name)&&entry.size<=MAX_EDIT)return openEditor(entry.path);
+  return downloadFile(entry.path);
+}
+$("#bulkClearBtn").onclick=function(){state.files.selected.clear();renderFiles();};
+$("#bulkDownloadBtn").onclick=function(){bulkDownloadZip().catch(fail);};
+$("#bulkCopyBtn").onclick=function(){bulkCopyMove("copy").catch(fail);};
+$("#bulkMoveBtn").onclick=function(){bulkMove().catch(fail);};
+$("#bulkDeleteBtn").onclick=function(){deleteEntries(Array.from(state.files.selected)).catch(fail);};
+
+async function listPath(path){
+  const doc=await api("GET","/api/files/list?path="+encodeURIComponent(path));
+  return doc.entries||[];
+}
+async function listTree(root){
+  const out=[];
+  async function walk(vpath,relBase){
+    const entries=await listPath(vpath);
+    for(const e of entries){
+      if(e.name.endsWith(".uploading"))continue;
+      const rel=relBase?relBase+"/"+e.name:e.name;
+      if(e.type==="dir"){
+        out.push({path:e.path,rel:rel,type:"dir"});
+        await walk(e.path,rel);
+      }else{
+        out.push({path:e.path,rel:rel,type:"file",size:e.size});
+      }
+    }
+  }
+  await walk(root,"");
+  return out;
+}
+async function readBytes(path,onProgress){
+  const chunks=[];
+  let offset=0,size=0;
+  while(true){
+    const doc=await api("GET","/api/files/read?path="+encodeURIComponent(path)+"&offset="+offset+"&length="+state.transport.chunkSize);
+    const chunk=b64ToBytes(doc.data_b64||"");
+    size=Number(doc.size||size);
+    if(chunk.length)chunks.push(chunk);
+    offset+=chunk.length;
+    if(onProgress)onProgress(offset,size||offset+chunk.length);
+    if(doc.eof||chunk.length===0)break;
+  }
+  const out=new Uint8Array(offset);
+  let pos=0;
+  chunks.forEach(function(c){out.set(c,pos);pos+=c.length;});
+  return {bytes:out,size:offset};
+}
+async function writeBytes(path,bytes,onProgress){
+  const total=bytes.length;
+  let off=0;
+  if(total===0){
+    await api("POST","/api/files/write",{path:path,offset:0,total_size:0,data_b64:""});
+    if(onProgress)onProgress(1,1);
+    return;
+  }
+  while(off<total){
+    const end=Math.min(off+state.transport.chunkSize,total);
+    const chunk=bytes.slice(off,end);
+    const doc=await api("POST","/api/files/write",{path:path,offset:off,total_size:total,data_b64:bytesToB64(chunk)});
+    off=end;
+    if(onProgress)onProgress(off,total);
+    if(doc.final)break;
+  }
+}
+async function downloadFile(path){
+  const res=await readBytes(path);
+  downloadBlob(new Blob([res.bytes],{type:"application/octet-stream"}),baseName(path));
+  toast("Downloaded "+baseName(path),"ok");
+}
+function promptValue(title,lead,value,placeholder){
+  let captured="";
+  return openModal({
+    title:title,
+    body:'<p>'+esc(lead||"")+'</p><div class="field" style="margin-top:12px"><input id="promptInput" type="text" value="'+esc(value||"")+'" placeholder="'+esc(placeholder||"")+'" spellcheck="false"></div>',
+    buttons:[{label:"Cancel",value:null},{label:"OK",kind:"primary",value:"__ok__",validate:function(){captured=$("#promptInput")?$("#promptInput").value:"";if(!captured.trim())return "Enter a value.";return true;}}],
+    onMount:function(el,close){
+      el.querySelector("#promptInput").addEventListener("keydown",function(ev){if(ev.key==="Enter"){ev.preventDefault();el.querySelector('[data-mbtn="1"]').click();}});
+    }
+  }).then(function(v){return v?captured:null;});
+}
+async function newFolder(){
+  const name=await promptValue("New folder","Name for the new folder inside "+state.files.path+".","","folder-name");
+  if(!name)return;
+  try{
+    await api("POST","/api/files/mkdir",{path:joinPath(state.files.path,name)});
+    await goFiles(state.files.path,{push:false});
+    toast("Folder created","ok");
+  }catch(err){fail(err);}
+}
+async function renameEntry(path){
+  const name=await promptValue("Rename","New name for "+baseName(path)+".",baseName(path),"new-name");
+  if(!name||name===baseName(path))return;
+  try{
+    await api("POST","/api/files/rename",{from:path,to:joinPath(parentPath(path),name)});
+    await goFiles(state.files.path,{push:false});
+    toast("Renamed","ok");
+  }catch(err){fail(err);}
+}
+async function deleteEntries(paths){
+  if(!paths.length)return;
+  const label=paths.length===1?baseName(paths[0]):paths.length+" items";
+  const ok=await openModal({
+    title:"Delete",
+    body:"<p>Delete <b>"+esc(label)+"</b>? Folders are removed with all their contents. This cannot be undone.</p>",
+    buttons:[{label:"Cancel",value:null},{label:"Delete",kind:"danger",value:true}]
+  });
+  if(!ok)return;
+  try{
+    await api("POST","/api/files/delete",{paths:paths});
+    state.files.selected.clear();
+    await goFiles(state.files.path,{push:false});
+    await refreshInfo();
+    toast("Deleted","ok");
+  }catch(err){fail(err);}
+}
+async function refreshInfo(){
+  const info=await api("GET","/api/state");
+  state.info=info;
+  updateHeader();
+  populateDevice();
+}
+async function bulkCopyMove(mode){
+  const paths=Array.from(state.files.selected);
+  if(!paths.length)return;
+  const first=paths[0];
+  const def=joinPath(parentPath(first),baseName(first)+"-copy");
+  const dest=await promptValue(mode==="copy"?"Copy to":"Move to","Destination path for "+(paths.length===1?baseName(first):paths.length+" items")+".",def,parentPath(first));
+  if(!dest)return;
+  try{
+    if(paths.length===1){
+      const endpoint=mode==="copy"?"/api/files/copy":"/api/files/rename";
+      await api("POST",endpoint,{from:first,to:dest});
+    }else{
+      // Multiple items go into the destination folder.
+      await api("POST","/api/files/mkdir",{path:dest}).catch(function(err){if(err.message.indexOf("already exists")<0)throw err;});
+      for(const p of paths){
+        const target=joinPath(dest,baseName(p));
+        const endpoint=mode==="copy"?"/api/files/copy":"/api/files/rename";
+        await api("POST",endpoint,{from:p,to:target});
+      }
+    }
+    state.files.selected.clear();
+    await goFiles(state.files.path,{push:false});
+    toast(mode==="copy"?"Copied":"Moved","ok");
+  }catch(err){fail(err);}
+}
+async function bulkMove(){return bulkCopyMove("move");}
+async function bulkDownloadZip(){
+  const paths=Array.from(state.files.selected);
+  if(!paths.length)return;
+  await downloadZipPaths(paths,state.files.path);
+}
+async function downloadZipPaths(paths,baseDir){
+  const prog=createProgress("Building zip");
+  try{
+    const files=[];
+    for(const p of paths){
+      const entry=entryByPath(p);
+      const relBase=baseName(p);
+      if(entry&&entry.type==="dir"){
+        const tree=await listTree(p);
+        for(const e of tree){
+          if(e.type==="dir")continue;
+          const item=prog.add(relBase+"/"+e.rel);
+          const res=await readBytes(e.path,function(done,total){prog.update(item,done/Math.max(1,total),fmtBytes(done)+" / "+fmtBytes(total));});
+          prog.done(item);
+          files.push({path:relBase+"/"+e.rel,data:res.bytes});
+        }
+      }else{
+        const item=prog.add(relBase);
+        const res=await readBytes(p,function(done,total){prog.update(item,done/Math.max(1,total),fmtBytes(done)+" / "+fmtBytes(total));});
+        prog.done(item);
+        files.push({path:relBase,data:res.bytes});
+      }
+    }
+    if(!files.length){prog.close();toast("Nothing to download","err");return;}
+    downloadBlob(makeZipBlob(files),(baseName(baseDir)||"files")+".zip");
+    prog.close();
+    toast("Zip downloaded","ok");
+  }catch(err){prog.close();fail(err);}
+}
+async function uploadFiles(files,folderMode){
+  const current=state.files.path;
+  const existing=new Set(state.files.entries.map(function(e){return e.name;}));
+  const items=files.map(function(file){
+    const rel=folderMode?(file.webkitRelativePath||file.name):file.name;
+    const clean=normalizeZipRel(rel);
+    return {file:file,path:joinPath(current,clean),rel:clean};
+  });
+  let conflicts=false;
+  items.forEach(function(item){
+    if(existing.has(item.rel.split("/")[0]))conflicts=true;
+  });
+  if(conflicts){
+    const ok=await openModal({title:"Replace existing items?",body:"<p>Some uploaded files or folders already exist in <b>"+esc(current)+"</b>. Existing files will be replaced.</p>",buttons:[{label:"Cancel",value:null},{label:"Upload and replace",kind:"primary",value:true}]});
+    if(!ok)return;
+  }
+  const prog=createProgress("Uploading "+items.length+" file"+(items.length===1?"":"s"));
+  try{
+    for(const item of items){
+      const pitem=prog.add(item.rel);
+      const buf=new Uint8Array(await item.file.arrayBuffer());
+      await writeBytes(item.path,buf,function(done,total){prog.update(pitem,done/Math.max(1,total),fmtBytes(done)+" / "+fmtBytes(total));});
+      prog.done(pitem);
+    }
+    prog.close();
+    await goFiles(current,{push:false});
+    await refreshInfo();
+    toast("Uploaded "+items.length+" file"+(items.length===1?"":"s"),"ok");
+  }catch(err){prog.close();fail(err);}
+}
+async function extractZip(file){
+  const entries=await readZipFile(file);
+  const files=entries.filter(function(e){return !e.path.endsWith("/")&&e.path;});
+  if(!files.length)throw new Error("Zip is empty");
+  const ok=await openModal({title:"Extract zip",body:"<p>Extract <b>"+files.length+"</b> files into <b>"+esc(state.files.path)+"</b>? Existing files with the same names will be replaced.</p>",buttons:[{label:"Cancel",value:null},{label:"Extract",kind:"primary",value:true}]});
+  if(!ok)return;
+  const prog=createProgress("Extracting "+file.name);
+  try{
+    for(const entry of files){
+      const item=prog.add(entry.path);
+      await writeBytes(joinPath(state.files.path,entry.path),entry.data,function(done,total){prog.update(item,done/Math.max(1,total),fmtBytes(done)+" / "+fmtBytes(total));});
+      prog.done(item);
+    }
+    prog.close();
+    await goFiles(state.files.path,{push:false});
+    await refreshInfo();
+    toast("Extracted "+files.length+" files","ok");
+  }catch(err){prog.close();fail(err);}
+}
+
+/* editor */
+let editorState=null;
+async function openEditor(path){
+  const entry=entryByPath(path);
+  if(entry&&entry.size>MAX_EDIT){toast("File is too large for the text editor","err");return;}
+  const res=await readBytes(path);
+  let text="";
+  try{text=utf8Decode(res.bytes);}catch(e){toast("File is not valid UTF-8 text","err");return;}
+  const host=$("#editorHost");
+  editorState={path:path,original:text,dirty:false};
+  host.innerHTML='<div class="editor">'+
+    '<div class="editor-head"><button class="icon-btn" id="editorBack" type="button" title="Close editor">'+icon("close")+'</button>'+
+    '<div class="title"><h3>'+esc(baseName(path))+'</h3><p>'+esc(path)+'</p></div>'+
+    '<span class="badge" id="editorDirty">Saved</span>'+
+    '<button class="btn primary" id="editorSave" type="button">'+icon("save")+'Save</button></div>'+
+    '<div class="editor-body"><pre class="editor-lines" id="editorLines">1</pre><textarea id="editorText" spellcheck="false" autocomplete="off" wrap="off"></textarea></div></div>';
+  const ta=$("#editorText");
+  ta.value=text;
+  updateEditorLines();
+  function dirtyChanged(){
+    if(!editorState)return;
+    editorState.dirty=ta.value!==editorState.original;
+    $("#editorDirty").textContent=editorState.dirty?"Modified":"Saved";
+    $("#editorDirty").className="badge"+(editorState.dirty?" warn":" ok");
+  }
+  function updateEditorLines(){
+    const count=Math.min(ta.value.split("\n").length,9999);
+    let s="";for(let i=1;i<=count;i++)s+=i+(i<count?"\n":"");
+    $("#editorLines").textContent=s;
+  }
+  ta.addEventListener("input",function(){updateEditorLines();dirtyChanged();});
+  ta.addEventListener("scroll",function(){$("#editorLines").scrollTop=ta.scrollTop;});
+  $("#editorSave").onclick=async function(){
+    const bytes=utf8Encode(ta.value);
+    const btn=$("#editorSave");
+    btn.disabled=true;
+    try{
+      await writeBytes(path,bytes);
+      editorState.original=ta.value;
+      dirtyChanged();
+      await refreshInfo();
+      toast("Saved "+baseName(path),"ok");
+    }catch(err){fail(err);}
+    btn.disabled=false;
+  };
+  async function closeEditor(){
+    if(editorState&&editorState.dirty){
+      const ok=await openModal({title:"Discard changes?",body:"<p>Unsaved changes to <b>"+esc(baseName(path))+"</b> will be lost.</p>",buttons:[{label:"Keep editing",value:null},{label:"Discard",kind:"danger",value:true}]});
+      if(!ok)return;
+    }
+    host.innerHTML="";editorState=null;
+    await goFiles(state.files.path,{push:false}).catch(function(){});
+  }
+  $("#editorBack").onclick=closeEditor;
+  dirtyChanged();
+  setTimeout(function(){ta.focus();},30);
+}
+
+/* ---------- device ---------- */
+
+function populateDevice(){
+  const info=state.info||{};
+  const dev=info.device||{};
+  const feats=info.features||{};
+  const net=info.network||{};
+  const appId=info.active_app||state.apps.active||"";
+  const kv=$("#deviceKv");
+  kv.innerHTML=
+    '<dt>Board</dt><dd>'+esc(dev.board||"unknown")+'</dd>'+
+    '<dt>Machine</dt><dd>'+esc(dev.machine||"unknown")+'</dd>'+
+    '<dt>mcmpy version</dt><dd>'+esc(dev.version||"?")+'</dd>'+
+    '<dt>SDK API</dt><dd>'+esc(dev.api_version||"?")+'</dd>'+
+    '<dt>Active app</dt><dd>'+(appId?esc(appId):"none")+'</dd>'+
+    '<dt>Features</dt><dd>'+esc(Object.keys(feats).filter(function(k){return feats[k];}).join(", ")||"none")+'</dd>'+
+    '<dt>Manager port</dt><dd>'+esc(info.manager_port||80)+'</dd>';
+  const hasWifi=!!feats.wifi;
+  $("#wifiUnavailable").classList.toggle("hidden",hasWifi);
+  $("#wifiFormWrap").classList.toggle("hidden",!hasWifi);
+  if(hasWifi){
+    $("#apSsid").value=net.ap_ssid||"mcmpy-manager";
+    $("#staSsid").value=net.sta_ssid||"";
+    $("#staHostname").value=net.sta_hostname||"mcmpy-manager";
+    $("#apPassword").value="";
+    $("#staPassword").value="";
+    $("#apPassword").placeholder=net.ap_password_set?"Leave blank to keep current":"At least 8 characters";
+    $("#staPassword").placeholder=net.sta_password_set?"Leave blank to keep current":"Optional";
+  }
+}
+$("#passwordForm").addEventListener("submit",async function(ev){
+  ev.preventDefault();
+  const current=$("#pwCurrent").value,newPw=$("#pwNew").value,confirm=$("#pwConfirm").value;
+  if(newPw.length<8){toast("New password must be at least 8 characters","err");return;}
+  if(newPw!==confirm){toast("New passwords do not match","err");return;}
+  try{
+    await api("POST","/api/security",{current:current,new_password:newPw});
+    savePassword(newPw);
+    $("#passwordForm").reset();
+    toast("Password changed","ok");
+  }catch(err){fail(err);}
+});
+$("#wifiForm").addEventListener("submit",async function(ev){
+  ev.preventDefault();
+  const body={sta_ssid:$("#staSsid").value||"",sta_hostname:$("#staHostname").value||"mcmpy-manager",ap_ssid:$("#apSsid").value||"mcmpy-manager"};
+  const apPw=$("#apPassword").value,staPw=$("#staPassword").value;
+  if(apPw)body.ap_password=apPw;
+  if(staPw)body.sta_password=staPw;
+  try{
+    await api("POST","/api/wifi",body);
+    $("#apPassword").value="";$("#staPassword").value="";
+    showRebootBar();
+    toast("Network settings saved","ok");
+    await refreshInfo();
+  }catch(err){fail(err);}
+});
+$("#wifiScanBtn").onclick=async function(){
+  const list=$("#wifiScanList");
+  list.classList.remove("hidden");
+  list.innerHTML='<div class="msg">Scanning...</div>';
+  try{
+    const doc=await api("GET","/api/wifi/scan");
+    const nets=doc.networks||[];
+    if(!nets.length){list.innerHTML='<div class="msg">No networks found.</div>';return;}
+    list.innerHTML=nets.map(function(n){
+      return '<button class="scan-item" data-ssid="'+esc(n.ssid)+'" type="button"><b>'+esc(n.ssid||"(hidden)")+'</b><span class="muted">'+esc(n.rssi)+' dBm &middot; ch '+esc(n.channel||"?")+'</span></button>';
+    }).join("");
+    list.querySelectorAll("[data-ssid]").forEach(function(btn){
+      btn.onclick=function(){$("#staSsid").value=btn.getAttribute("data-ssid");toast("Network name filled","ok");};
+    });
+  }catch(err){list.innerHTML='<div class="msg err">'+esc(err.message)+'</div>';}
+};
+
+/* reboot */
+$("#rebootNowBtn").onclick=function(){rebootDevice();};
+$("#rebootLaterBtn").onclick=function(){hideRebootBar();};
+$("#deviceRebootBtn").onclick=function(){rebootDevice();};
+async function rebootDevice(){
+  const ok=await openModal({title:"Reboot device",body:"<p>Reboot now? The device will restart into its active app, or back into manager mode when no app is active.</p>",buttons:[{label:"Cancel",value:null},{label:"Reboot",kind:"primary",value:true}]});
+  if(!ok)return;
+  state.rebooting=true;
+  try{await api("POST","/api/reboot",{});}catch(err){state.rebooting=false;fail(err);return;}
+  hideRebootBar();
+  const active=(state.info&&state.info.active_app)||state.apps.active||"";
+  const host=$("#modalHost");
+  if(active){
+    host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Rebooting into '+esc(active)+'</h2><div class="modal-body"><p>The device is restarting into the active app. This manager page will stop responding unless the app serves its own UI; to manage files again, use the app\'s Return to manager action, hold the boot button during startup, or call mesh.reboot_to_manager().</p></div></div></div>';
+    if(state.transport.kind==="ble"){
+      state.transport.disconnect();
+      state.rebooting=false;
+      await sleep(800);
+      renderConnect("The device rebooted into "+active+". Reconnect over Bluetooth only if manager mode is active.");
+    }else{
+      setTimeout(function(){location.reload();},12000);
+    }
+    return;
+  }
+  host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Rebooting...</h2><div class="modal-body"><p>The device is restarting. This can take a few seconds.</p></div></div></div>';
+  if(state.transport.kind==="http"){
+    const start=Date.now();
+    while(Date.now()-start<20000){
+      await sleep(1200);
+      try{
+        const res=await fetch("/api/info",{cache:"no-store"});
+        if(res.ok){location.reload();return;}
+      }catch(e){}
+    }
+    host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Manager did not come back</h2><div class="modal-body"><p>If the setup AP name or password changed, reconnect to the new access point and open http://192.168.4.1/ again.</p></div><div class="modal-actions"><button class="btn primary" id="rebootReload">Reload</button></div></div></div>';
+    $("#rebootReload").onclick=function(){location.reload();};
+  }else{
+    state.transport.disconnect();
+    state.rebooting=false;
+    await sleep(800);
+    renderConnect("Manager mode is restarting. Reconnect over Bluetooth once it is back.");
+  }
+}
+
+/* header controls */
+$("#themeBtn").onclick=function(){
+  const cur=document.documentElement.getAttribute("data-theme")==="light"?"dark":"light";
+  setTheme(cur);
+  try{localStorage.setItem("mcmpy_manager_theme",cur);}catch(e){}
+};
+function setTheme(theme){
+  document.documentElement.setAttribute("data-theme",theme);
+  const use=$("#themeBtn use");
+  if(use)use.setAttribute("href",theme==="light"?"#i-sun":"#i-sun");
+}
+$("#logoutBtn").onclick=function(){
+  clearPassword();
+  if(state.transport.kind==="http")renderLogin("Manager locked. Enter the password to continue.");
+  else{state.transport.disconnect();renderConnect();}
+};
+$$(".nav-btn").forEach(function(btn){
+  btn.onclick=function(){switchView(btn.getAttribute("data-nav"));};
+});
+
+/* startup */
+async function startup(){
+  try{
+    const theme=localStorage.getItem("mcmpy_manager_theme")||"dark";
+    document.documentElement.setAttribute("data-theme",theme);
+  }catch(e){}
+  if(IS_HTTP){
+    state.transport=new HttpTransport();
+    try{
+      const info=await api("GET","/api/info");
+      if(!info.initialized){renderSetup();return;}
+      if(!state.transport.password){renderLogin();return;}
+      try{await enterShell();}
+      catch(err){
+        if(err.status===401){clearPassword();renderLogin("Enter the manager password.");}
+        else{
+          $("#authScreen").classList.remove("hidden");
+          $("#authCard").innerHTML=authBrand()+'<h2>Device is not reachable</h2><p class="lead">'+esc(err.message)+'</p><button class="btn primary" id="retryHttpBtn" type="button" style="width:100%">Retry</button>';
+          $("#retryHttpBtn").onclick=function(){startup();};
+        }
+      }
+    }catch(err){
+      $("#authScreen").classList.remove("hidden");
+      $("#authCard").innerHTML=authBrand()+'<h2>Device is not reachable</h2><p class="lead">'+esc(err.message)+'</p><button class="btn primary" id="retryHttpBtn" type="button" style="width:100%">Retry</button>';
+      $("#retryHttpBtn").onclick=function(){startup();};
+    }
+  }else{
+    state.transport=new BleTransport();
+    renderConnect();
+  }
+}
+startup();
+})();

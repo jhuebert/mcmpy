@@ -1,0 +1,247 @@
+{
+  "name": "mcmpy manager mode fixture",
+  "state": {
+    "ok": true,
+    "initialized": true,
+    "auth_required": true,
+    "authenticated": true,
+    "device": {
+      "board": "xiao_s3_wio",
+      "machine": "Seeed XIAO ESP32S3 + Wio-SX1262 with ESP32-S3",
+      "version": "0.3.0",
+      "api_version": 1
+    },
+    "features": {
+      "wifi": true,
+      "ble": true
+    },
+    "storage": {
+      "used_kb": 248,
+      "total_kb": 5056
+    },
+    "network": {
+      "status": {
+        "mode": "sta+ap",
+        "sta": {
+          "present": true,
+          "active": true,
+          "connected": true,
+          "ip": "192.168.1.50",
+          "netmask": "255.255.255.0",
+          "gateway": "192.168.1.1",
+          "dns": "192.168.1.1"
+        },
+        "ap": {
+          "present": true,
+          "active": true,
+          "ip": "192.168.4.1",
+          "netmask": "255.255.255.0",
+          "gateway": "192.168.4.1",
+          "dns": "0.0.0.0"
+        }
+      },
+      "ap_ssid": "mcmpy-manager",
+      "sta_ssid": "HomeMesh",
+      "sta_hostname": "mcmpy-manager",
+      "sta_password_set": true,
+      "ap_password_set": true,
+      "error": ""
+    },
+    "manager_port": 80,
+    "active_app": "webui",
+    "apps_root": "/apps"
+  },
+  "apps": {
+    "ok": true,
+    "active": "webui",
+    "features": {
+      "wifi": true,
+      "ble": true
+    },
+    "api_version": 1,
+    "apps": [
+      {
+        "id": "webui",
+        "valid": true,
+        "name": "WebUI",
+        "version": "1.0.0",
+        "description": "Offline MeshCore repeater, radio, mesh and companion configuration with chat, packet monitor and diagnostics.",
+        "entry": "main.py",
+        "api_version": 1,
+        "features": [
+          "wifi"
+        ],
+        "active": true,
+        "size": 46220,
+        "has_previous": true,
+        "compatible": true,
+        "compatibility_error": ""
+      },
+      {
+        "id": "repeater",
+        "valid": true,
+        "name": "Repeater",
+        "version": "1.0.0",
+        "description": "Starter MeshCore repeater with the core zero-hop and flood advert schedule.",
+        "entry": "main.py",
+        "api_version": 1,
+        "features": [],
+        "active": false,
+        "size": 640,
+        "has_previous": false,
+        "compatible": true,
+        "compatibility_error": ""
+      },
+      {
+        "id": "room_server",
+        "valid": true,
+        "name": "Room Server",
+        "version": "1.0.0",
+        "description": "MeshCore-compatible room server companion with login, posts, signed pushes and remote CLI.",
+        "entry": "main.py",
+        "api_version": 1,
+        "features": [],
+        "active": false,
+        "size": 3120,
+        "has_previous": false,
+        "compatible": true,
+        "compatibility_error": ""
+      },
+      {
+        "id": "bbs",
+        "valid": true,
+        "name": "DM BBS",
+        "version": "1.0.0",
+        "description": "Persistent direct-message bulletin board bot for MeshCore contacts.",
+        "entry": "main.py",
+        "api_version": 1,
+        "features": [],
+        "active": false,
+        "size": 2330,
+        "has_previous": false,
+        "compatible": true,
+        "compatibility_error": ""
+      },
+      {
+        "id": "companion_tcp",
+        "valid": true,
+        "name": "TCP Companion",
+        "version": "1.0.0",
+        "description": "Starter MeshCore TCP companion using the shared device WiFi settings.",
+        "entry": "main.py",
+        "api_version": 1,
+        "features": [
+          "wifi"
+        ],
+        "active": false,
+        "size": 720,
+        "has_previous": false,
+        "compatible": true,
+        "compatibility_error": ""
+      }
+    ]
+  },
+  "files": {
+    "/": {
+      "ok": true,
+      "path": "/",
+      "entries": [
+        {
+          "name": "apps",
+          "path": "/apps",
+          "type": "dir",
+          "size": 0
+        },
+        {
+          "name": "config",
+          "path": "/config",
+          "type": "dir",
+          "size": 0
+        }
+      ]
+    },
+    "/apps": {
+      "ok": true,
+      "path": "/apps",
+      "entries": [
+        {
+          "name": "bbs",
+          "path": "/apps/bbs",
+          "type": "dir",
+          "size": 0
+        },
+        {
+          "name": "companion_tcp",
+          "path": "/apps/companion_tcp",
+          "type": "dir",
+          "size": 0
+        },
+        {
+          "name": "repeater",
+          "path": "/apps/repeater",
+          "type": "dir",
+          "size": 0
+        },
+        {
+          "name": "room_server",
+          "path": "/apps/room_server",
+          "type": "dir",
+          "size": 0
+        },
+        {
+          "name": "webui",
+          "path": "/apps/webui",
+          "type": "dir",
+          "size": 0
+        }
+      ]
+    },
+    "/config": {
+      "ok": true,
+      "path": "/config",
+      "entries": [
+        {
+          "name": "apps",
+          "path": "/config/apps",
+          "type": "dir",
+          "size": 0
+        },
+        {
+          "name": "manager",
+          "path": "/config/manager",
+          "type": "dir",
+          "size": 0
+        },
+        {
+          "name": "network",
+          "path": "/config/network",
+          "type": "dir",
+          "size": 0
+        },
+        {
+          "name": "radio",
+          "path": "/config/radio",
+          "type": "dir",
+          "size": 0
+        }
+      ]
+    }
+  },
+  "wifi_scan": {
+    "ok": true,
+    "networks": [
+      {
+        "ssid": "HomeMesh",
+        "rssi": -47,
+        "channel": 6,
+        "bssid": "02:11:22:33:44:55"
+      },
+      {
+        "ssid": "HilltopLab",
+        "rssi": -71,
+        "channel": 11,
+        "bssid": "02:11:22:33:44:66"
+      }
+    ]
+  }
+}

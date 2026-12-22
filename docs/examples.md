@@ -617,7 +617,7 @@ async def sync_clock():
 
 ## 14. Remote repeater commands over RF
 
-`templates/main_repeater_remote_admin.py` shows a password-gated direct
+`apps/repeater_remote_admin/main.py` shows a password-gated direct
 message handler on a repeater: a client connected to another device's companion
 adds the repeater contact and sends `"<password> status"`. Built-in encrypted
 status/telemetry/path-discovery requests work without app code. Repeater core
@@ -628,7 +628,7 @@ remain available if you want a different schedule.
 
 ## 15. MeshCore room server (fancy companion)
 
-`examples/room_server.py` is a runnable, wire-compatible MeshCore room server
+`apps/room_server/` (app id `room_server`) is a runnable, wire-compatible MeshCore room server
 built on a headless `Companion("room", adv_type=mesh.ADV_TYPE_ROOM)`. A room
 server is just a companion that stores posts and uses the room login/sync
 protocol:
@@ -656,15 +656,17 @@ role="admin")`), or add an explicit `@mesh.every` timer if you want periodic
 adverts. The example keeps posts in RAM (matching MeshCore's 32-post ring);
 change `ADMIN_PASSWORD` / `GUEST_PASSWORD` before deploying.
 
-```bash
-tools/deploy.sh xiao_s3_wio --main examples/room_server.py --port /dev/ttyACM0
-```
+Install it from manager mode (zip `apps/room_server/`, or use the release
+bundle `mcmpy-app-room_server-1.0.0.zip`). For a legacy `/main.py` development
+deploy: `tools/deploy.sh xiao_s3_wio --main apps/room_server/main.py --port
+/dev/ttyACM0`. Its node config lives under
+`/config/apps/room_server/room/` when launched as an app.
 
 ## 16. Direct-message BBS bot
 
-`examples/bbs.py` is a lightweight persistent BBS bot for direct messages. It
-is a headless `Companion` using the `@node.dm` decorator and a small JSON post
-file (`/bbs/posts.json`):
+`apps/bbs/` (app id `bbs`) is a lightweight persistent BBS bot for direct
+messages. It is a headless `Companion` using the `@node.dm` decorator and a
+small JSON post file (`/config/apps/bbs/bbs/posts.json`):
 
 ```python
 @node.dm
@@ -692,9 +694,9 @@ their side). The bot also exposes admin CLI commands `bbs.post <text>` and
 atomically with `mcmpy.storage` and survive restarts; DM replies and requests
 use normal MeshCore ACKs.
 
-```bash
-tools/deploy.sh heltec_v42 --main examples/bbs.py --port /dev/ttyACM0
-```
+Install it from manager mode (zip `apps/bbs/`, or release bundle
+`mcmpy-app-bbs-1.0.0.zip`); for legacy `/main.py` development use
+`tools/deploy.sh heltec_v42 --main apps/bbs/main.py --port /dev/ttyACM0`.
 
 ## 17. Execute MicroPython from the companion/repeater CLI
 
@@ -735,19 +737,19 @@ access. It is registered only for `role="admin"`, so non-admin companion
 sessions cannot call it, but only enable `admin=True` on a trusted network or
 behind TLS/ACL controls. For a MeshCore-style RF remote CLI, combine
 `TXT_TYPE_CLI_COMMAND` handling with `node.run_command(cmd, role="admin")`
-(see `examples/room_server.py`).
+(see `apps/room_server/main.py`).
 
 ## 18. OpenHop-style WebUI (repeater + companions over HTTP)
 
-`examples/webui/` is the premier WebUI example: a full device app for
-connected boards (ESP32-S3 with WiFi, such as the XIAO S3 WIO) split into
+`apps/webui/` (app id `webui`) is the full offline WebUI app for connected
+boards with WiFi, such as the XIAO S3 WIO. It is a directory with `app.json`,
 `main.py` (state, JSON API, HTTP and Server-Sent Events server),
-`index.html`, `style.css` and `app.js` (deployed to `/webui/`). It needs
-no internet, CDN or external asset: every byte is served from the device
-flash. It boots one repeater (optional) plus a list of companions sharing
-the one radio, and is a deliberate stress test of the framework:
+`index.html`, `style.css` and `app.js`, installed under `/apps/webui/`. It
+needs no internet, CDN or external asset: every byte is served from the
+device flash. It boots one repeater (optional) plus a list of companions
+sharing the one radio, and is a deliberate stress test of the framework:
 
-- **Overview**: board, storage, heap, battery, clock, WiFi, setup
+- **Overview**: board, storage, heap, battery, clock, WiFi status, setup
   checklist, traffic history sparkline, RF health (noise floor, CAD busy),
   one-click advert, NTP sync and reboot.
 - **Repeater**: name, position (with browser geolocation fill), owner info,
@@ -785,44 +787,47 @@ the one radio, and is a deliberate stress test of the framework:
   live BLE PIN actions, and a **BLE picker**: choose exactly one companion
   (or none) to expose over BLE; its BLE name is `MeshCore-<name>`.
 - **Terminal**: per-node CLI (`node.run_command`) with quick commands.
-- **Network**: WiFi STA SSID/password, best-effort WiFi scan
-  (`net.scan_wifi()`), NTP clock sync, topology backup export/import
-  (secrets redacted by default), an optional WebUI password (HTTP Basic,
-  user name ignored), and reboot. With no WebUI password set, anyone on
-  the LAN can change settings, so set one on untrusted networks. Live
-  updates use SSE (`GET /api/events`) with automatic polling fallback.
+- **Network**: read-only WiFi status from the shared device network config
+  (`/config/network/config.json`, provisioned in manager mode), NTP clock
+  sync, topology backup export/import (secrets redacted by default), an
+  optional WebUI password (HTTP Basic, user name ignored), and reboot. With
+  no WebUI password set, anyone on the LAN can change settings, so set one on
+  untrusted networks. Live updates use SSE (`GET /api/events`) with automatic
+  polling fallback.
 
-Desired topology is persisted in `/config/webui/state.json` (repeater
-enabled, companion list with config names/ports/roles, `ble_id`, WiFi
-credentials, WebUI password, setup flag) and nodes are built from it on every
-boot. The C kernel owns a fixed pool of node slots and cannot free them
-live, so adding/removing companions, changing a companion port, picking
-a different BLE companion, toggling the repeater, and changing WiFi are
-saved and apply **on reboot**: the page shows a reboot banner after such
-a change and polls the device back online. Removing a companion clears
-`ble_id` if it pointed at it and keeps its saved `/config/<name>/`
-identity on flash. WiFi passwords are never returned by the API.
+Desired topology is persisted in `/config/apps/webui/state.json` (repeater
+enabled, companion list with config names/ports/roles, `ble_id`, WebUI
+password, setup flag) and nodes are built from it on every boot. Node configs
+and learned state live under `/config/apps/webui/<name>/` because the app
+runs with its own config scope. Device-global WiFi credentials are shared
+with manager mode through `/config/network/config.json`; the WebUI only reads
+them and leaves provisioning to manager mode. The C kernel owns a fixed pool
+of node slots and cannot free them live, so adding/removing companions,
+changing a companion port, picking a different BLE companion, and toggling the
+repeater are saved and apply **on reboot**: the page shows a reboot banner
+after such a change and polls the device back online. Removing a companion
+clears `ble_id` if it pointed at it and keeps its saved
+`/config/apps/webui/<name>/` identity on flash. WiFi passwords are never
+returned by the API.
 
-Set `WIFI_SSID` / `WIFI_PASSWORD` at the top of the file before deploying
-(or leave them blank and set them later in the Network tab). The app
-joins STA with hostname `mcmpy-webui`; if no SSID is configured or the
-join fails, it starts a fallback setup AP (`mcmpy-webui` /
-`mcmpy-webui`) so the UI stays reachable at `http://192.168.4.1:8080/`:
+The app joins STA with hostname `mcmpy-webui` using the shared network
+settings configured in manager mode. If no STA SSID is configured or the join
+fails, it starts the configured setup AP (`mcmpy-manager` / `mcmpy-setup` by
+default) so the UI stays reachable at `http://192.168.4.1:8080/`. Install the
+app from manager mode:
 
 ```bash
-tools/deploy.sh xiao_s3_wio --main examples/webui/main.py \
-  --file examples/webui/index.html:webui/index.html \
-  --file examples/webui/style.css:webui/style.css \
-  --file examples/webui/app.js:webui/app.js --port /dev/ttyACM0
+tools/package_app.py apps/webui
+# upload dist/mcmpy-app-webui-1.0.0.zip in manager mode: Apps -> Install app
 # then open http://<device-IP>:8080/  (or http://mcmpy-webui.local:8080/
-# on mDNS-capable networks; port 80 works too if you change WEBUI_PORT)
+# on mDNS-capable networks)
 ```
 
 The JSON API (static `/`, `/style.css`, `/app.js`; `GET /api/state`,
 `/api/messages`, `/api/packets`, `/api/events` SSE, `/api/backup`;
 `POST /api/repeater`, `/api/radio`, `/api/companions`,
-`/api/companions/<id>[/delete]`, `/api/ble`, `/api/wifi`, `/api/wifi/scan`,
-`/api/security`, `/api/setup`, `/api/clock/sync`, `/api/advert`,
+`/api/companions/<id>[/delete]`, `/api/ble`, `/api/security`, `/api/setup`,
+`/api/clock/sync`, `/api/advert`,
 `/api/messages/send`, `/api/backup/import`, `/api/reboot`, and per-node
 `/api/nodes/<id>/channels|regions|contacts|command|advert|discover|ble-pin|path-discovery|trace`
 plus `neighbors/remove` and `acl/remove`) is pure request dispatch on

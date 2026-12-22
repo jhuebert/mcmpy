@@ -178,7 +178,6 @@ jobs:
       contents: write
     steps:
       - name: Check out main
-        if: ${{ !inputs.dry_run }}
         uses: actions/checkout@v4
         with:
           ref: main
@@ -190,6 +189,8 @@ jobs:
           pattern: mcmpy-*
           merge-multiple: true
           path: dist
+      - name: Build app bundles and local manager page
+        run: python3 tools/build_app_bundles.py
       - name: Upload dry-run images
         if: ${{ inputs.dry_run }}
         uses: actions/upload-artifact@v4

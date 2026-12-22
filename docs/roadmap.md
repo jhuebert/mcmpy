@@ -46,10 +46,16 @@ Done:
 - Hardware profiles and MicroPython board definitions for `waveshare_rp2040_lora`,
   `heltec_v3`, `heltec_v4`, `heltec_v42`, `heltec_v43`, `heltec_v4_r8`,
   `xiao_s3_wio`, and `t1000e` (nRF52840 + LR1110, S140 7.3.0, UF2 bootloader).
-- Legacy Supervisor/app-bundle surfaces removed: no `/apps` supervisor,
-  signature app bundle/distribution layer, legacy `Node`/`Bot`/`Runtime`
-  public API, `mcmpy.sim`, or JSON-lines companion session. The public SDK is
-  device/node-only; the internal engine lives in `mcmpy._runtime` for tests.
+- Legacy Supervisor/signed app-bundle surfaces removed; apps are now plain
+  owner-installed directories under `/apps/<id>/` with an `app.json` manifest,
+  active pointer and app-scoped configs under `/config/apps/<id>/`. Connected
+  images boot into built-in manager mode (files, app install/switch/backup and
+  shared WiFi settings) when no app is active or recovery is needed: device
+  HTTP UI on WiFi boards (setup AP always available), local single-file HTML
+  over a separate BLE GATT service for BLE-only boards. Legacy public
+  `Node`/`Bot`/`Runtime`, `mcmpy.sim` and JSON-lines companion sessions remain
+  removed. The public SDK is device/node-only; the internal engine lives in
+  `mcmpy._runtime` for tests.
 - MicroPython pinned to `v1.29.0` in `micropython.version`; `renovate.json`
   tracks MicroPython GitHub releases and `tools/_micropython.sh` enforces the
   exact tag during image builds.
@@ -58,10 +64,13 @@ Done:
   drive, T1000-E UF2 drive + `mpremote`), CI for C/Python/MicroPython smoke
   tests and release firmware workflow for RP2, nRF52840 and ESP32-S3 boards.
 - Measured connected-image footprints (pinned MicroPython v1.29.0, ESP-IDF
-  v5.4.2) recorded in the README for `xiao_s3_wio`, `heltec_v42` and `t1000e`.
+  v5.4.2) recorded in `docs/radio.md` and summarized in
+  `docs/architecture.md` for `xiao_s3_wio`, `heltec_v42` and `t1000e`.
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
-  primitives, and runnable `examples/room_server.py`, `examples/bbs.py` and
-  `examples/python_cli.py` (admin-only MicroPython eval/exec over CLI).
+  primitives, installable apps in `apps/` (`webui`, `room_server`, `bbs` and
+  starter apps usable as starting points), `tools/package_app.py`,
+  `tools/build_app_bundles.py`, and `examples/python_cli.py` (admin-only
+  MicroPython eval/exec over CLI).
 - Hardware CAD/LBT before TX (default on, OpenHop style): per-node
   `cad_enabled` in kernel and radio loop with SX1262 and LR1110 driver
   scans, passive reception guard, 200 ms busy retry and 4 s force-TX
@@ -76,7 +85,12 @@ Remaining validation and follow-ups:
 - Real-hardware validation: LR1110 radio on T1000-E, BLE companion over
   `ubluepy` (connection/advertising/notifications/MTU), Wi-Fi STA/AP and TLS on
   ESP32, SX1262 on Heltec V4 family/XIAO, and on-air interoperability with
-  MeshCore nodes/apps.
+  MeshCore nodes/apps. Manager mode host tests cover file/app APIs, boot
+  decisions and fake-BLE framing; hardware still needs Web Bluetooth from a
+  local HTML file, BLE manager pairing/transfer on T1000-E, manager mode HTTP
+  serving on ESP32, and the per-board recovery button gesture validated.
+- App catalog in the manager UI (one-click install from release bundles) and
+  optional device-wide backup; manual app bundles are implemented.
 - Verify all firmware build matrix targets in CI (Heltec V4/V4.2/V4.3/V4-R8,
   XIAO S3 WIO, T1000-E, RP2040) and publish release artifacts.
 - Complete the nRF/T1000-E deployment story if a device lacks factory
@@ -98,7 +112,7 @@ Remaining validation and follow-ups:
 - **Radio2 / time-sliced retuning.** It complicates every radio operation and
   app-visible timing. Revisit only if it can be completely hidden from apps.
 - **REPL over LoRa.** Use a line-oriented remote shell if remote commands are
-  wanted; code/app upload belongs to development flashing/tooling.
+  wanted; app upload belongs to manager mode or development tooling.
 - **Full MeshCore parity for its own sake.** Keep wire forwarding compatible;
   change or omit anything that does not make sense for a scriptable MCU
   runtime.

@@ -1,0 +1,11 @@
+{
+  "id": "repeater_companion",
+  "name": "Repeater + Companion",
+  "version": "1.0.0",
+  "description": "Repeater and companion sharing one radio.",
+  "api_version": 1,
+  "entry": "main.py",
+  "features": [
+    "ble"
+  ]
+}

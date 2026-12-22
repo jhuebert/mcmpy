@@ -240,6 +240,12 @@ class Device:
             if spec[3] is None:
                 self._register_timer(spec)
         self._started = True
+        try:
+            from . import _apps
+
+            _apps.mark_app_healthy()
+        except Exception:
+            pass
         for node in list(self.nodes):
             try:
                 node._ensure_runtime_started(self.now_ms)

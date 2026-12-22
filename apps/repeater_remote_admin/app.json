@@ -1,0 +1,9 @@
+{
+  "id": "repeater_remote_admin",
+  "name": "Remote Admin Repeater",
+  "version": "1.0.0",
+  "description": "Repeater with password-gated remote admin commands.",
+  "api_version": 1,
+  "entry": "main.py",
+  "features": []
+}

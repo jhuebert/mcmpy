@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mcmpy Manager</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+<symbol id="i-apps" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+<symbol id="i-files" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="i-device" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 6h6M9 10h6M9 14h4"/><circle cx="12" cy="18" r=".8" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5"/></symbol>
+<symbol id="i-text" viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5M9 12h6M9 16h6"/></symbol>
+<symbol id="i-zip" viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5M10 9v2M10 13v2"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v4h16v-4"/></symbol>
+<symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+<symbol id="i-move" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M10 13h6M13 10l3 3-3 3"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6"/><path d="M20 4v7h-7"/></symbol>
+<symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
+<symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M7 6.5a8 8 0 1 0 10 0"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7L4 12l5 5"/><path d="M4 12h9a6 6 0 0 1 6 6"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h7V3M8 21v-7h8v7"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-bluetooth" viewBox="0 0 24 24"><path d="M7 7l10 10-5 4V3l5 4L7 17"/></symbol>
+<symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r=".8" fill="currentColor" stroke="none"/></symbol>
+</svg>
+
+<div id="authScreen">
+  <div class="auth-card" id="authCard"></div>
+</div>
+
+<div id="appShell" class="hidden">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="mark">m</span>
+      <div><h1>mcmpy</h1><p>Manager</p></div>
+    </div>
+    <nav class="nav" aria-label="Manager sections">
+      <button class="nav-btn active" data-nav="apps" type="button"><svg><use href="#i-apps"/></svg><span>Apps</span></button>
+      <button class="nav-btn" data-nav="files" type="button"><svg><use href="#i-files"/></svg><span>Files</span></button>
+      <button class="nav-btn" data-nav="device" type="button"><svg><use href="#i-device"/></svg><span>Device</span></button>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="row"><span>Storage</span><b id="sideStorage">-</b></div>
+      <div class="bar"><i id="sideStorageBar" style="width:0"></i></div>
+      <div class="row"><span>Connection</span><b id="sideConn">-</b></div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-title">
+        <h2 id="viewTitle">Apps</h2>
+        <p id="viewSubtitle">Install, update and switch device apps.</p>
+      </div>
+      <div class="topbar-right">
+        <span class="pill" id="pillConn"><span class="dot on"></span><b id="connText">-</b></span>
+        <span class="pill opt" id="pillDevice"><b id="deviceText">-</b></span>
+        <span class="pill opt" id="pillStorage"><b id="storageText">-</b></span>
+        <button class="icon-btn" id="themeBtn" type="button" title="Toggle theme"><svg><use href="#i-sun"/></svg></button>
+        <button class="icon-btn" id="logoutBtn" type="button" title="Lock manager"><svg><use href="#i-lock"/></svg></button>
+      </div>
+    </header>
+    <div id="rebootBar" class="hidden" role="status">
+      <span><b>Saved.</b> Changes apply after a reboot.</span>
+      <div class="actions">
+        <button class="btn" id="rebootLaterBtn" type="button">Later</button>
+        <button class="btn primary" id="rebootNowBtn" type="button">Reboot device now</button>
+      </div>
+    </div>
+    <main class="content" id="content">
+      <section class="view active" data-view="apps" id="viewApps">
+        <div class="toolbar">
+          <div class="toolbar-left"><span class="badge" id="appsActiveBadge">Active: none</span></div>
+          <div class="toolbar-right">
+            <button class="btn" id="refreshAppsBtn" type="button"><svg><use href="#i-refresh"/></svg>Refresh</button>
+            <button class="btn" id="restoreBackupBtn" type="button"><svg><use href="#i-undo"/></svg>Restore backup</button>
+            <button class="btn primary" id="installAppBtn" type="button"><svg><use href="#i-plus"/></svg>Install app</button>
+          </div>
+        </div>
+        <div id="appsGrid" class="apps-grid"></div>
+      </section>
+
+      <section class="view" data-view="files" id="viewFiles">
+        <div class="file-shell">
+          <div class="file-pathbar">
+            <button class="icon-btn" id="fileBackBtn" type="button" title="Back"><svg><use href="#i-back"/></svg></button>
+            <button class="icon-btn" id="fileUpBtn" type="button" title="Up one folder"><svg><use href="#i-arrow-up"/></svg></button>
+            <button class="icon-btn" id="fileRefreshBtn" type="button" title="Refresh"><svg><use href="#i-refresh"/></svg></button>
+            <div class="path-wrap">
+              <svg class="muted"><use href="#i-folder"/></svg>
+              <input id="pathInput" type="text" spellcheck="false" autocomplete="off" aria-label="Current path">
+              <button class="btn small" id="pathGoBtn" type="button">Go</button>
+            </div>
+          </div>
+          <div class="file-toolbar">
+            <div class="group">
+              <button class="btn small" id="uploadFilesBtn" type="button"><svg><use href="#i-upload"/></svg>Upload files</button>
+              <button class="btn small" id="uploadFolderBtn" type="button"><svg><use href="#i-folder-plus"/></svg>Upload folder</button>
+              <button class="btn small" id="newFolderBtn" type="button"><svg><use href="#i-plus"/></svg>New folder</button>
+              <button class="btn small" id="extractZipBtn" type="button"><svg><use href="#i-zip"/></svg>Extract zip</button>
+            </div>
+            <div class="group"><span class="small muted" id="fileCount"></span></div>
+          </div>
+          <div class="file-bulk hidden" id="fileBulk">
+            <span class="small"><b id="bulkCount">0</b> selected</span>
+            <button class="btn small" id="bulkDownloadBtn" type="button"><svg><use href="#i-download"/></svg>Download zip</button>
+            <button class="btn small" id="bulkCopyBtn" type="button"><svg><use href="#i-copy"/></svg>Copy</button>
+            <button class="btn small" id="bulkMoveBtn" type="button"><svg><use href="#i-move"/></svg>Move</button>
+            <button class="btn small danger" id="bulkDeleteBtn" type="button"><svg><use href="#i-trash"/></svg>Delete</button>
+            <button class="btn small ghost" id="bulkClearBtn" type="button">Clear</button>
+          </div>
+          <div class="file-list" id="fileList"></div>
+          <div class="file-foot"><span id="fileFootPath">/</span><span id="fileFootInfo"></span></div>
+        </div>
+      </section>
+
+      <section class="view" data-view="device" id="viewDevice">
+        <div class="card">
+          <div class="section-head"><div><h2>Device</h2><p>Board, software and storage information.</p></div></div>
+          <dl class="kv" id="deviceKv"></dl>
+        </div>
+        <div class="card">
+          <div class="section-head"><div><h2>Storage</h2><p>Filesystem usage on the device.</p></div></div>
+          <div class="bar"><i id="deviceStorageBar" style="width:0"></i></div>
+          <p class="small" id="deviceStorageText" style="margin-top:9px"></p>
+        </div>
+        <div class="card">
+          <div class="section-head"><div><h2>Manager password</h2><p>Required for every manager session before file or app operations.</p></div></div>
+          <form id="passwordForm" autocomplete="off">
+            <div class="form-grid">
+              <div class="field"><label for="pwCurrent">Current password</label><input id="pwCurrent" type="password" autocomplete="current-password" required></div>
+              <div class="field"></div>
+              <div class="field"><label for="pwNew">New password</label><input id="pwNew" type="password" autocomplete="new-password" minlength="8" required><div class="help">At least 8 characters.</div></div>
+              <div class="field"><label for="pwConfirm">Confirm new password</label><input id="pwConfirm" type="password" autocomplete="new-password" minlength="8" required></div>
+            </div>
+            <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Change password</button></div>
+          </form>
+        </div>
+        <div class="card" id="wifiCard">
+          <div class="section-head"><div><h2>WiFi</h2><p>Shared device network settings. The setup AP always stays available in manager mode.</p></div></div>
+          <div id="wifiUnavailable" class="msg hidden">WiFi is not available on this device. Use the local manager page over BLE.</div>
+          <div id="wifiFormWrap">
+            <form id="wifiForm" autocomplete="off">
+              <h3 class="small muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">Setup access point</h3>
+              <div class="form-grid">
+                <div class="field"><label for="apSsid">AP name</label><input id="apSsid" type="text" maxlength="31" required></div>
+                <div class="field"><label for="apPassword">AP password</label><input id="apPassword" type="password" maxlength="64" minlength="8" placeholder="Leave blank to keep current"><div class="help">WPA2 passphrase, at least 8 characters.</div></div>
+              </div>
+              <div class="divider"></div>
+              <h3 class="small muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">Home network (station)</h3>
+              <div class="form-grid">
+                <div class="field"><label for="staSsid">Network name</label><input id="staSsid" type="text" maxlength="64" placeholder="Optional"></div>
+                <div class="field"><label for="staPassword">Network password</label><input id="staPassword" type="password" maxlength="64" placeholder="Leave blank to keep current"></div>
+                <div class="field"><label for="staHostname">Hostname</label><input id="staHostname" type="text" maxlength="63"></div>
+                <div class="field" style="display:flex;align-items:flex-end"><button class="btn" id="wifiScanBtn" type="button"><svg><use href="#i-wifi"/></svg>Scan networks</button></div>
+              </div>
+              <div class="scan-list hidden" id="wifiScanList"></div>
+              <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Save network settings</button></div>
+            </form>
+          </div>
+        </div>
+        <div class="card">
+          <div class="section-head"><div><h2>Restart</h2><p>Reboot the device into the active app, or back into manager mode when no app is active.</p></div></div>
+          <div class="form-actions" style="margin-top:0;padding-top:0;border-top:0;justify-content:flex-start"><button class="btn danger" id="deviceRebootBtn" type="button"><svg><use href="#i-power"/></svg>Reboot device</button></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div id="modalHost"></div>
+<div id="editorHost"></div>
+<div id="progressHost"></div>
+<div id="toasts" aria-live="polite"></div>
+
+<input type="file" id="filesInput" multiple class="hidden">
+<input type="file" id="folderInput" webkitdirectory multiple class="hidden">
+<input type="file" id="extractInput" accept=".zip,application/zip" class="hidden">
+<input type="file" id="appZipInput" accept=".zip,application/zip" class="hidden">
+<script src="app.js"></script>
+</body>
+</html>

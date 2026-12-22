@@ -183,6 +183,7 @@ __all__ = [
     "parse_packet",
     "build_epoch",
     "BUILD_EPOCH",
+    "reboot_to_manager",
 ]
 
 
@@ -268,3 +269,16 @@ def run_with_repl(step_ms=5):
 def reset():
     """Reset the device manager (useful for tests and reconfiguration)."""
     reset_device()
+
+
+def reboot_to_manager():
+    """Set the boot flag and reset the device into manager mode.
+
+    Apps with a UI should expose this as a Return to manager action so users
+    can switch apps, install updates or back up files without a CLI. Recovery
+    is also available through the boot button gesture and automatic fallback
+    when no app is installed or repeated boots fail.
+    """
+    from . import _apps
+
+    return _apps.request_manager_boot(reset=True)

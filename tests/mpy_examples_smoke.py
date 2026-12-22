@@ -8,11 +8,20 @@ sys.path.insert(0, "examples")
 import mcmpy as mesh
 from mcmpy import _config as config_mod
 
+
+def load_app(path, name):
+    ns = {"__name__": name}
+    with open(path, "r") as f:
+        source = f.read()
+    exec(compile(source, path, "exec"), ns)
+    return ns
+
+
 _orig_run = mesh.run
 mesh.run = lambda *a, **k: None
-import bbs
-import python_cli
-import room_server
+bbs = load_app("apps/bbs/main.py", "app_bbs")
+python_cli = load_app("examples/python_cli.py", "example_python_cli")
+room_server = load_app("apps/room_server/main.py", "app_room_server")
 mesh.run = _orig_run
 mesh.reset()
 
@@ -38,7 +47,7 @@ except OSError:
 
 # python_cli: persistent eval/exec, print capture, errors, role gate.
 mesh.reset()
-node = python_cli.make_python_cli(port=None)
+node = python_cli["make_python_cli"](port=None)
 assert node.run_command("py 1 + 2") == "3"
 assert node.run_command("py x = 5") == "ok"
 assert node.run_command("py x * 3") == "15"
@@ -49,7 +58,7 @@ assert node.runtime.run_command("py 1 + 1", role="admin") == "2"
 
 # bbs: persistent post storage + admin CLI commands.
 mesh.reset()
-bot = bbs.make_bbs(posts_path=ROOT + "/bbs_posts.json")
+bot = bbs["make_bbs"](posts_path=ROOT + "/bbs_posts.json")
 assert bot.run_command("bbs.post hello", role="admin") == "posted #1"
 assert bot.run_command("bbs.clear", role="admin") == "cleared"
 
@@ -59,7 +68,7 @@ mesh.clock.set_unix(1700000000)
 mesh.clock._set_now_ms(0)
 dev = mesh.get_device()
 dev.simulate_air = True
-room = room_server.make_room()
+room = room_server["make_room"]()
 
 
 def make_client(name):

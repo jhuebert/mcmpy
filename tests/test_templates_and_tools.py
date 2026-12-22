@@ -11,23 +11,90 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 
-class TemplateTests(unittest.TestCase):
-    def test_all_templates_compile(self):
-        paths = sorted(glob.glob(os.path.join(ROOT, "templates", "*.py")))
-        self.assertGreaterEqual(len(paths), 4)
-        for path in paths:
+class AppTemplateTests(unittest.TestCase):
+    STARTERS = (
+        "repeater",
+        "companion_ble",
+        "companion_tcp",
+        "repeater_companion",
+        "repeater_remote_admin",
+    )
+
+    def test_starter_apps_compile_and_validate(self):
+        sys.path.insert(0, os.path.join(ROOT, "sdk"))
+        from mcmpy import _apps
+
+        for app_id in self.STARTERS:
+            app_dir = os.path.join(ROOT, "apps", app_id)
+            path = os.path.join(app_dir, "main.py")
             with open(path, "r") as f:
                 source = f.read()
             compile(source, path, "exec")
             self.assertIn("mesh.run()", source)
             self.assertNotIn("__main__", source)
+            manifest = _apps.validate_manifest(_apps.load_manifest(app_dir), app_id)
+            self.assertTrue(os.path.exists(os.path.join(app_dir, manifest["entry"])))
             code = "\n".join(line.split("#", 1)[0] for line in source.splitlines())
             self.assertNotIn("radio.settings", code)
-            if os.path.basename(path) != "main_repeater_remote_admin.py":
+            if app_id != "repeater_remote_admin":
                 self.assertNotIn("send_advert", code)
             self.assertNotIn("boot_advert", code)
             self.assertNotIn("@mesh.every", code)
             self.assertNotIn("@mesh.boot", code)
+
+    def test_all_apps_validate_and_package(self):
+        sys.path.insert(0, os.path.join(ROOT, "sdk"))
+        from mcmpy import _apps
+
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "templates")))
+        manifest_paths = glob.glob(os.path.join(ROOT, "apps", "*", "app.json"))
+        self.assertGreaterEqual(len(manifest_paths), len(self.STARTERS) + 3)
+        for manifest_path in manifest_paths:
+            app_dir = os.path.dirname(manifest_path)
+            manifest = _apps.validate_manifest(
+                _apps.load_manifest(app_dir), os.path.basename(app_dir)
+            )
+            self.assertTrue(os.path.exists(os.path.join(app_dir, manifest["entry"])))
+        import tempfile
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = os.path.join(tmp, "webui.zip")
+            res = subprocess.run(
+                [sys.executable, os.path.join(ROOT, "tools", "package_app.py"),
+                 os.path.join(ROOT, "apps", "webui"), "--output", bundle],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            with zipfile.ZipFile(bundle) as zf:
+                names = set(zf.namelist())
+                self.assertIn("app.json", names)
+                self.assertIn("main.py", names)
+                self.assertIn("index.html", names)
+                self.assertNotIn("README.md", names)
+            out_dir = os.path.join(tmp, "bundles")
+            res = subprocess.run(
+                [sys.executable, os.path.join(ROOT, "tools", "build_app_bundles.py"),
+                 "--output-dir", out_dir],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            names = os.listdir(out_dir)
+            self.assertIn("mcmpy-manager.html", names)
+            for app_id in self.STARTERS:
+                self.assertTrue(
+                    any(n.startswith("mcmpy-app-%s-" % app_id) and n.endswith(".zip") for n in names),
+                    names,
+                )
+            with open(os.path.join(out_dir, "mcmpy-manager.html")) as f:
+                single = f.read()
+            self.assertIn("mcmpy Manager", single)
+            self.assertIn("<style>", single)
+            self.assertIn("<script>", single)
+            self.assertNotIn('href="style.css"', single)
+            self.assertNotIn('src="app.js"', single)
+            for name in ("index.html", "style.css", "app.js"):
+                self.assertTrue(os.path.exists(os.path.join(ROOT, "manager", name)))
 
 
 class ToolTests(unittest.TestCase):
@@ -47,17 +114,17 @@ class ToolTests(unittest.TestCase):
         self.assertIn("mpremote connect /dev/ttyUSB0 reset", res.stdout)
         res = subprocess.run(
             [
-                script, "xiao_s3_wio", "--main", "examples/webui/main.py",
-                "--file", "examples/webui/index.html:webui/index.html",
-                "--file", "examples/webui/app.js:webui/app.js",
+                script, "xiao_s3_wio", "--main", "apps/webui/main.py",
+                "--file", "apps/webui/index.html:webui/index.html",
+                "--file", "apps/webui/app.js:webui/app.js",
                 "--port", "/dev/ttyACM0", "--no-flash", "--dry-run",
             ],
             capture_output=True, text=True, cwd=ROOT,
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("os.mkdir", res.stdout)
-        self.assertIn("cp examples/webui/index.html :webui/index.html", res.stdout)
-        self.assertIn("cp examples/webui/app.js :webui/app.js", res.stdout)
+        self.assertIn("cp apps/webui/index.html :webui/index.html", res.stdout)
+        self.assertIn("cp apps/webui/app.js :webui/app.js", res.stdout)
         res = subprocess.run(
             [script, "xiao_s3_wio", "--firmware", "fw.bin", "--port", "/dev/ttyACM0",
              "--dry-run"],
@@ -81,6 +148,9 @@ class ToolTests(unittest.TestCase):
         self.assertIn('os.getenv("MCMPY_PORT")', manifest)
         self.assertIn('freeze("$(PORT_DIR)/modules")', manifest)
         self.assertIn('module("_boot.py", base_path="$(PORT_DIR)/modules/scripts"', manifest)
+        self.assertIn('if IMAGE == "connected":', manifest)
+        self.assertIn('freeze(SDK_DIR, ("boot.py",))', manifest)
+        self.assertIn('if _PORT == "nrf":', manifest)
         self.assertIn('"_backend_ctypes.py"', manifest)
         self.assertNotIn('freeze(SDK_DIR, "mcmpy")', manifest)
         with open(os.path.join(ROOT, "tools", "build_image.sh"), "r") as f:

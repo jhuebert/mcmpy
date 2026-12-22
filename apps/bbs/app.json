@@ -1,0 +1,9 @@
+{
+  "id": "bbs",
+  "name": "BBS Bot",
+  "version": "1.0.0",
+  "description": "Persistent direct-message bulletin board bot with post, read, latest and delete commands.",
+  "api_version": 1,
+  "entry": "main.py",
+  "features": []
+}

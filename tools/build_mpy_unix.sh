@@ -26,6 +26,7 @@ if [ -n "${MCMPY_BOARD_PROFILE:-}" ]; then
 fi
 
 VARIANT="${MPY_VARIANT:-standard}"
+export MCMPY_BUILD_ROOT="${MCMPY_BUILD_ROOT:-$BUILD_DIR}"
 cd "$MPY_DIR/ports/unix"
 MCMPY_SDK_DIR="$ROOT/sdk" make -j"$(nproc)" \
     VARIANT="$VARIANT" \

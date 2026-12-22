@@ -255,6 +255,24 @@ legacy `ubluepy` API (T1000-E):
   bring-up and pairing are hardware-validation work; BLE RAM is significant,
   so treat it as a `connected`-image feature.
 
+## Manager mode BLE service
+
+Manager mode uses its own GATT service, separate from the MeshCore companion
+NUS service, while no app is running:
+
+- Service `6D630001-B5A3-F393-E0A9-E50E24DCCA9E`
+- RX write `6D630002-B5A3-F393-E0A9-E50E24DCCA9E`
+- TX notify `6D630003-B5A3-F393-E0A9-E50E24DCCA9E`
+
+Writes carry newline-delimited JSON requests (`id`, `method`, `path`, optional
+`headers`/`password`, JSON `body`); notifications carry newline-delimited JSON
+responses with base64 `body_b64`. The service is advertised by manager mode
+only (`sdk/mcmpy/ble_manager.py`), gates every file/app request with the
+manager setup password, and pairs using the manager BLE PIN (default 123456,
+`ble_pin` in `/config/manager/config.json`). It is tested with fake BLE
+objects on CPython/MicroPython; hardware pairing and transfer on T1000-E are
+still pending validation.
+
 ## Next steps
 
 - Hardware validation of BLE pairing/PIN and TLS on MCU ports

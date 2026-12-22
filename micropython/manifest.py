@@ -6,6 +6,7 @@
 #   MCMPY_BOARD_PROFILE_MODULE  path to generated _mcmpy_board.py profile module
 #   MCMPY_IMAGE                 kernel | connected | full (default: full)
 import os
+import sys
 
 SDK_DIR = os.getenv("MCMPY_SDK_DIR")
 if not SDK_DIR:
@@ -32,19 +33,47 @@ elif _PORT == "nrf":
 _KERNEL_OPTIONAL = frozenset(
     (
         "ble_companion.py",
+        "ble_manager.py",
         "meshcore_companion.py",
+        "_manager.py",
     )
 )
 _DEVICE_EXCLUDED = frozenset(("_backend_ctypes.py",))
 _excluded = set(_DEVICE_EXCLUDED)
 if IMAGE == "kernel":
     _excluded.update(_KERNEL_OPTIONAL)
+if _PORT == "nrf":
+    # BLE-only images have no WiFi/HTTP server to serve the manager UI;
+    # the local single-file manager page uses the BLE service instead.
+    _excluded.add("_manager_assets.py")
 _pkg_dir = os.path.join(SDK_DIR, "mcmpy")
 _files = []
 for _name in sorted(os.listdir(_pkg_dir)):
     if _name.endswith(".py") and _name not in _excluded:
         _files.append("mcmpy/" + _name)
 freeze(SDK_DIR, _files)
+
+# Manager UI source lives as regular files in manager/ (index.html, style.css,
+# app.js).  For firmware, generate a frozen asset module in the build tree so
+# the UI is available offline over HTTP without shipping a Python source blob.
+if IMAGE != "kernel" and _PORT != "nrf":
+    _repo = os.path.dirname(os.path.abspath(SDK_DIR))
+    _tools = os.path.join(_repo, "tools")
+    if _tools not in sys.path:
+        sys.path.insert(0, _tools)
+    import build_manager_page
+
+    _build_root = os.getenv("MCMPY_BUILD_ROOT") or os.path.join(_repo, "build", "generated")
+    _frozen_root = os.path.join(_build_root, "manager-ui")
+    build_manager_page.write_assets_module(
+        os.path.join(_frozen_root, "mcmpy"), os.path.join(_repo, "manager")
+    )
+    freeze(_frozen_root, ("mcmpy/_manager_assets.py",))
+
+if IMAGE == "connected":
+    # Frozen boot.py provides first-boot manager mode, app switching and the
+    # failure fallback before MicroPython tries /main.py.
+    freeze(SDK_DIR, ("boot.py",))
 
 # Connected images get the standard micropython-lib networking modules frozen
 # (umqtt, ntptime, webrepl, requests/urequests, mip, ssl helpers) when the port

@@ -5,7 +5,7 @@ import os
 import sys
 
 sys.path.insert(0, "sdk")
-sys.path.insert(0, "examples/webui")
+sys.path.insert(0, "apps/webui")
 
 import mcmpy as mesh
 
@@ -35,7 +35,7 @@ mesh.run = _orig_run
 mesh.reset()
 
 mgr = webui.make_webui(
-    state_path=ROOT + "/webui/state.json", asset_dir="examples/webui"
+    state_path=ROOT + "/webui/state.json", asset_dir="apps/webui"
 )
 
 status, ctype, body = mgr.dispatch("GET", "/")
@@ -99,6 +99,9 @@ assert json.loads(mgr.dispatch("GET", "/api/state")[2])["radio"]["tx_duty_cycle"
 
 status, ctype, body = mgr.dispatch("POST", "/api/nodes/c1/command", json.dumps({"line": "help"}).encode())
 assert status == 200 and b"commands:" in body
+
+status, ctype, body = mgr.dispatch("POST", "/api/manager", b"{}")
+assert status == 200 and json.loads(body)["manager"]
 
 mesh.reset()
 print("MicroPython WebUI smoke test: OK")

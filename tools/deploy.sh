@@ -4,7 +4,8 @@
 #   tools/deploy.sh heltec_v3 --main main.py --port /dev/ttyUSB0
 #   tools/deploy.sh waveshare_rp2040_lora --main main.py
 #   tools/deploy.sh xiao_s3_wio --firmware mcmpy-xiao_s3_wio-connected.bin --port /dev/ttyACM0
-#   tools/deploy.sh t1000e --main templates/main_repeater.py --port /dev/ttyACM0
+#   tools/deploy.sh t1000e --main apps/repeater/main.py --port /dev/ttyACM0
+#   tools/deploy.sh xiao_s3_wio --port /dev/ttyACM0   # flash only; then manager mode
 #
 # Uses a prebuilt dist/mcmpy-<board>-<image>.<ext> when present; otherwise (or
 # with --build) runs tools/build_image.sh.  --firmware FILE flashes a specific

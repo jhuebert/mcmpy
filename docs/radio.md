@@ -292,13 +292,15 @@ dispatch, bumps the version and attaches the board images to a GitHub release.
 ## Measured connected-image footprints
 
 Clean build with pinned MicroPython `v1.29.0` (ESP-IDF `v5.4.2`, Arm GCC
-14.2.1 for nRF52840):
+14.2.1 for nRF52840). The `xiao_s3_wio` and `t1000e` rows include manager mode
+and the frozen boot hook; the Heltec row predates manager mode and needs an
+ESP-IDF rebuild to refresh its figures:
 
 | Board | Flash app used / free | Static RAM used / free |
 |---|---|---|
-| `xiao_s3_wio` | 1,958,336 / 1,187,392 B of 3 MiB (full image 2,023,872 B) | DIRAM 148,635 / 193,125 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,090,608 / 1,055,120 B of 3 MiB (full image 2,156,144 B) | DIRAM 147,459 / 194,301 B of 341,760 B; IRAM 16,383 / 1 B |
 | `heltec_v42` | 1,948,032 / 2,246,272 B of 4 MiB (full image 2,013,568 B) | DIRAM 145,367 / 196,393 B of 341,760 B; IRAM 16,383 / 1 B |
-| `t1000e` | 498,716 / 209,892 B of 708,608 B (0xAD000 app slot; UF2 997,888 B) | data+bss 6,276 B used of 204,800 B app RAM (198,524 B free; 8 KiB stack + 190,332 B GC heap) |
+| `t1000e` | 578,064 / 130,544 B of 708,608 B (0xAD000 app slot; UF2 1,156,608 B) | data+bss 6,444 B used of 204,800 B app RAM (198,356 B free; 8 KiB stack + 190,164 B GC heap) |
 
 On ESP32-S3, "full image" includes bootloader + partition table and the app
 is `micropython.bin`; remaining physical flash is registered as LittleFS at

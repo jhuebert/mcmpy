@@ -1,0 +1,11 @@
+{
+  "id": "companion_ble",
+  "name": "BLE Companion",
+  "version": "1.0.0",
+  "description": "Basic MeshCore BLE companion starter.",
+  "api_version": 1,
+  "entry": "main.py",
+  "features": [
+    "ble"
+  ]
+}

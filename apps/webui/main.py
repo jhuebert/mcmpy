@@ -1,7 +1,8 @@
-# Premier mcmpy WebUI example: repeater + companions on one device.
+# mcmpy WebUI app: repeater + companions on one device.
 #
 # Serves a styled, fully offline web UI (index.html, style.css, app.js in
-# this directory, deployed to /webui/) plus a JSON API on WEBUI_PORT. From
+# this app directory, installed under /apps/webui/) plus a JSON API on
+# WEBUI_PORT. From
 # the browser you can:
 #   * view live device, radio, node, packet and message activity (SSE with
 #     polling fallback; browser localStorage mirrors history per device)
@@ -13,27 +14,25 @@
 #     stay queued for an eventual TCP/BLE companion client.
 #   * add/remove companions and pick which companion is exposed over BLE
 #   * run node CLI commands, send traces, request path discovery
-#   * set WiFi STA credentials and an optional WebUI password, export or
-#     import the desired topology backup, and reboot
+#   * set an optional WebUI password, export or import the desired topology
+#     backup, and reboot
 #
-# Desired topology (repeater on/off, companion list, BLE pick, WiFi) is kept
-# in /config/webui/state.json and applied on boot. Companion add/remove and
+# Desired topology (repeater on/off, companion list, BLE pick) is kept in
+# /config/apps/webui/state.json and applied on boot. Companion add/remove and
 # BLE changes therefore save and require a reboot: the C kernel owns a fixed
 # pool of node slots, so nodes are created fresh each boot instead of being
 # created/destroyed live. Repeater, radio, channel, region and contact
 # changes apply immediately to the running nodes. The page makes this
 # explicit with a reboot banner.
 #
-# Deploy (connected ESP32 board, for example):
-#   tools/deploy.sh xiao_s3_wio --main examples/webui/main.py \
-#     --file examples/webui/index.html:webui/index.html \
-#     --file examples/webui/style.css:webui/style.css \
-#     --file examples/webui/app.js:webui/app.js --port /dev/ttyACM0
+# WiFi credentials come from the shared device NetworkConfig at
+# /config/network/config.json, configured in manager mode. This app does not
+# duplicate WiFi provisioning. If no STA SSID is configured or the STA join
+# fails, the configured setup AP is started so the UI stays reachable at
+# http://192.168.4.1:8080/.
 #
-# Edit WIFI_SSID / WIFI_PASSWORD below first (or set them later in the UI,
-# which stores them in /config/webui/state.json). If no STA SSID is
-# configured or the STA join fails, a fallback AP (AP_SSID) is started so the
-# UI stays reachable at http://192.168.4.1:8080/ for setup.
+# Install as an app: zip this directory (app.json + main.py + assets) and
+# upload it from manager mode. Developers can also deploy the files manually.
 import binascii
 import os
 
@@ -50,13 +49,9 @@ except ImportError:  # pragma: no cover - older MicroPython builds
 import mcmpy as mesh
 from mcmpy import battery, clock, net, radio, storage
 
-WIFI_SSID = ""
-WIFI_PASSWORD = ""
 HOSTNAME = "mcmpy-webui"
 WEBUI_PORT = 8080
 WEBUI_PASSWORD = ""  # optional HTTP Basic password (user "admin"); "" = open
-AP_SSID = "mcmpy-webui"
-AP_PASSWORD = "mcmpy-webui"  # fallback setup AP, WPA needs >= 8 characters
 
 MAX_COMPANIONS = 6  # device has 8 kernel slots; keep headroom for a repeater
 STATE_VERSION = 1
@@ -102,8 +97,8 @@ COMPANION_DEFAULTS = {
 def _state_path():
     from mcmpy import _config as config_mod
 
-    root = config_mod._CONFIG_ROOT.rstrip("/")
-    return root + "/webui/state.json"
+    root = config_mod._app_root().rstrip("/")
+    return root + "/state.json"
 
 
 def _default_state():
@@ -129,7 +124,6 @@ def _default_state():
         "repeater": {"enabled": True, "config_name": "repeater"},
         "companions": companions,
         "ble_id": "c1",
-        "wifi": {"ssid": "", "password": ""},
         "webui_password": "",
     }
 
@@ -146,10 +140,6 @@ def _normalize_state(doc):
         for key, value in doc["repeater"].items():
             if key in state["repeater"]:
                 state["repeater"][key] = value
-    if isinstance(doc.get("wifi"), dict):
-        for key in ("ssid", "password"):
-            if key in doc["wifi"]:
-                state["wifi"][key] = doc["wifi"][key] or ""
     if isinstance(doc.get("companions"), list):
         companions = []
         for entry in doc["companions"]:
@@ -202,7 +192,7 @@ def _default_asset_dir():
         here = os.path.dirname(__file__)
     except Exception:
         here = ""
-    for cand in (ASSET_DIR, here, "examples/webui", "/examples/webui", "."):
+    for cand in (ASSET_DIR, here, "/apps/webui", "."):
         if cand and storage._exists(cand.rstrip("/") + "/index.html"):
             return cand.rstrip("/")
     return ASSET_DIR
@@ -366,6 +356,7 @@ class WebUIManager:
         self.repeater = None
         self.nodes = {}
         self.pending_reboot = False
+        self.pending_manager = False
         self.boot_id = _boot_id()
         self.messages = []
         self.packets = []
@@ -386,10 +377,11 @@ class WebUIManager:
         _save_state(self.state_path, self.state)
 
     def effective_wifi(self):
-        wifi = self.state.get("wifi") or {}
-        if wifi.get("ssid"):
-            return wifi.get("ssid") or "", wifi.get("password") or ""
-        return WIFI_SSID, WIFI_PASSWORD
+        try:
+            cfg = net.config()
+            return cfg.sta_ssid.get() or "", cfg.sta_password.get() or ""
+        except Exception:
+            return "", ""
 
     def webui_password(self):
         return self.state.get("webui_password") or WEBUI_PASSWORD or ""
@@ -455,7 +447,13 @@ class WebUIManager:
         return node_id, node, "companion", entry
 
     def reboot_now(self):
+        to_manager = self.pending_manager
         self.pending_reboot = False
+        self.pending_manager = False
+        if to_manager:
+            from mcmpy import _apps
+
+            _apps.request_manager_boot(reset=False)
         self.reset_fn()
 
     # -- observers / rings -------------------------------------------------------
@@ -989,7 +987,6 @@ class WebUIManager:
             device_errors = []
         needs_setup = not bool(self.state.get("setup_done")) and (
             repeater_snap.get("name") in ("", rpt_entry.get("config_name") or "repeater")
-            or not self.effective_wifi()[0]
         )
         return {
             "device": {
@@ -1256,27 +1253,7 @@ class WebUIManager:
             pass
         return {"ok": True, "reboot_required": False, "ble_pin": int(pin)}
 
-    # -- mutations: wifi / security / backup / setup -------------------------------------
-
-    def set_wifi(self, data):
-        if "ssid" not in data:
-            raise ValueError("ssid is required")
-        ssid = _want_str(data, "ssid", max_len=32)
-        if ssid is None:
-            raise ValueError("ssid must be a string")
-        if "password" in data and data["password"] is None:
-            raise ValueError("password must be a string")
-        password = _want_str(data, "password", default="", max_len=64)
-        self.state["wifi"] = {"ssid": ssid, "password": password}
-        self.save()
-        return {"ok": True, "reboot_required": True}
-
-    def scan_wifi(self):
-        try:
-            found = net.scan_wifi()
-        except Exception as exc:
-            raise ValueError("WiFi scan unavailable: %s" % (exc,))
-        return {"ok": True, "networks": found[:32]}
+    # -- mutations: security / backup / setup -------------------------------------------
 
     def set_security(self, data):
         password = _want_str(data, "webui_password", default=None, max_len=64)
@@ -1304,8 +1281,6 @@ class WebUIManager:
     def backup_export(self, include_secrets=False):
         doc = json.loads(json.dumps(self.state))
         if not include_secrets:
-            if doc.get("wifi"):
-                doc["wifi"]["password"] = "***" if doc["wifi"].get("password") else ""
             if doc.get("webui_password"):
                 doc["webui_password"] = "***"
         return {
@@ -1320,8 +1295,7 @@ class WebUIManager:
         doc = data.get("state") if isinstance(data.get("state"), dict) else data
         if not isinstance(doc, dict) or not isinstance(doc.get("companions"), list):
             raise ValueError("backup must be a WebUI state object")
-        wifi = doc.get("wifi") or {}
-        if wifi.get("password") == "***" or doc.get("webui_password") == "***":
+        if doc.get("webui_password") == "***":
             raise ValueError("redacted backup cannot restore secrets; re-export with include_secrets")
         self.state = _normalize_state(doc)
         self.state["setup_done"] = bool(doc.get("setup_done", True))
@@ -1335,10 +1309,6 @@ class WebUIManager:
             result = self.apply_repeater(dict(repeater_data))
         if any(k in data for k in ("freq_mhz", "freq_khz", "bw_hz", "sf", "cr", "tx_power", "preamble")):
             self.apply_radio(data)
-        wifi_data = data.get("wifi") if isinstance(data.get("wifi"), dict) else data
-        if "ssid" in wifi_data or "password" in wifi_data:
-            wifi = self.set_wifi(wifi_data)
-            result["reboot_required"] = bool(result.get("reboot_required") or wifi["reboot_required"])
         if "webui_password" in data:
             self.set_security(data)
         self.state["setup_done"] = True
@@ -1766,8 +1736,6 @@ class WebUIManager:
             "/api/radio": self.apply_radio,
             "/api/companions": self.add_companion,
             "/api/ble": self.set_ble,
-            "/api/wifi": self.set_wifi,
-            "/api/wifi/scan": lambda d: self.scan_wifi(),
             "/api/security": self.set_security,
             "/api/clock/sync": lambda d: self.sync_clock(),
             "/api/setup": self.apply_setup,
@@ -1779,7 +1747,12 @@ class WebUIManager:
             return _json_response(200, routes[path](data))
         if path == "/api/reboot":
             self.pending_reboot = True
+            self.pending_manager = False
             return _json_response(200, {"ok": True, "reboot": True})
+        if path == "/api/manager":
+            self.pending_reboot = True
+            self.pending_manager = True
+            return _json_response(200, {"ok": True, "reboot": True, "manager": True})
         return _json_response(404, {"error": "not found: " + path})
 
 
@@ -1971,7 +1944,11 @@ async def start_web(manager):
             ip = ""
     if not ip:
         try:
-            ip = net.start_ap(AP_SSID, AP_PASSWORD)
+            cfg = net.config()
+            ip = net.start_ap(
+                cfg.ap_ssid.get() or "mcmpy-manager",
+                cfg.ap_password.get() or "mcmpy-setup",
+            )
         except Exception as exc:
             print("mcmpy WebUI: fallback AP failed (%s)" % (exc,))
     if asyncio is None:

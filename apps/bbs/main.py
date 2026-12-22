@@ -1,4 +1,5 @@
-# Direct-message BBS bot built as a headless Companion.
+# Direct-message BBS bot app built as a headless Companion.
+# Install as the "bbs" app from manager mode (app.json + this main.py).
 #
 # Users send direct messages (DMs) to the BBS companion:
 #   post <text>     add a post
@@ -14,7 +15,8 @@
 # msg.reply() (a DM back to the sender) and outgoing messages get normal
 # MeshCore DM ACKs.
 #
-# Posts persist in a small JSON file (default /bbs/posts.json). The bot never
+# Posts persist in a small JSON file under the app config area (default
+# /config/apps/bbs/bbs/posts.json). The bot never
 # auto-advertises; call node.send_advert() or add a timer when it should be
 # discoverable. Admin CLI commands bbs.post <text> and bbs.clear are also
 # available (companion admin RUN_CLI_COMMAND or node.run_command()).
@@ -26,7 +28,7 @@ from mcmpy import clock, storage
 MAX_POSTS = 32
 MAX_POST_TEXT = 120
 REPLY_MAX = 130
-POSTS_PATH = "/bbs/posts.json"
+POSTS_PATH = "/config/apps/bbs/bbs/posts.json"
 
 
 def _save_posts(path, posts):

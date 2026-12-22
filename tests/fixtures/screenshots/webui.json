@@ -1,0 +1,648 @@
+{
+  "name": "mcmpy WebUI fixture",
+  "state": {
+    "device": {
+      "board": "xiao_s3_wio",
+      "machine": "Seeed XIAO ESP32S3 + Wio-SX1262 with ESP32-S3",
+      "version": "0.3.0",
+      "battery_mv": 4172,
+      "uptime_s": 172800,
+      "now_iso": "2026-12-22T18:30:00Z",
+      "epoch": 1797964200,
+      "storage_used_kb": 248,
+      "storage_total_kb": 5056,
+      "mem_free": 174208,
+      "boot_id": "7a3f9c21",
+      "webui_port": 8080,
+      "webui_auth": true,
+      "needs_setup": false,
+      "event_seq": 42
+    },
+    "wifi": {
+      "mode": "sta",
+      "sta": {
+        "present": true,
+        "active": true,
+        "connected": true,
+        "ip": "192.168.1.50"
+      },
+      "ap": {
+        "present": true,
+        "active": false,
+        "ip": "192.168.4.1"
+      }
+    },
+    "wifi_configured_ssid": "HomeMesh",
+    "radio": {
+      "freq_khz": 869618,
+      "freq_mhz": 869.618,
+      "bw_hz": 62500,
+      "sf": 8,
+      "cr": 5,
+      "tx_power": 22,
+      "preamble": 32,
+      "preamble_auto": true,
+      "initialized": true,
+      "noise_floor_dbm": -112,
+      "cad_busy_count": 3,
+      "tx_duty_cycle": 50.0
+    },
+    "compact": false,
+    "nodes": [
+      {
+        "id": "repeater",
+        "kind": "repeater",
+        "config_name": "repeater",
+        "name": "Hilltop Repeater",
+        "pubkey": "FF2325970CC3165F9F49C767C16AACD9018557EFEE5449737EA68A63F7EB06EE",
+        "live": true,
+        "pending": false,
+        "position": [
+          47.6062,
+          -122.3321
+        ],
+        "latitude": 47.6062,
+        "longitude": -122.3321,
+        "status": "repeater core",
+        "stats": {
+          "rx_total": 1284,
+          "rx_forwarded": 612,
+          "tx_total": 498
+        },
+        "errors": [],
+        "pending_inbox": 0,
+        "repeat": true,
+        "owner_info": "Hilltop mesh node",
+        "guest_password": "",
+        "read_only_password": "",
+        "allow_read_only": false,
+        "advert_loc_policy": 1,
+        "path_hash_mode": 1,
+        "multi_acks": true,
+        "advert_interval_s": 0,
+        "flood_advert_interval_s": 169200,
+        "enabled": true,
+        "channels": [
+          {
+            "name": "#weather",
+            "hash": 165
+          },
+          {
+            "name": "#test",
+            "hash": 93
+          }
+        ],
+        "regions": [
+          {
+            "name": "#pnw"
+          }
+        ],
+        "contacts": [
+          {
+            "pubkey": "60DE1AAB0B0B77563B2F461BF0C143C99D5305D2950464295C00119548F66618",
+            "name": "Weather Station",
+            "type": 4,
+            "last_seen": 1797964080,
+            "last_advert": 1797964020,
+            "out_path": "AA BB",
+            "out_path_len": 2,
+            "out_hops": 1,
+            "path_hash_size": 1
+          },
+          {
+            "pubkey": "5017D2A347CD0B088FE0CC3C27C0519369C03849C3ABF9ECFEE6CCD018656666",
+            "name": "Hilltop Room",
+            "type": 3,
+            "last_seen": 1797963780,
+            "last_advert": 1797963680,
+            "out_path": "CC DD",
+            "out_path_len": 2,
+            "out_hops": 1,
+            "path_hash_size": 1
+          }
+        ],
+        "neighbors": [
+          {
+            "pubkey": "C9235BF4F56CD86930725A382DE307E862D4A5D1088664938BC886B5B3C50AAC",
+            "name": "Ridge Repeater",
+            "snr": 6.5,
+            "heard_timestamp": 1797964170,
+            "advert_timestamp": 1797964110,
+            "latitude": 47.7,
+            "longitude": -122.2
+          }
+        ],
+        "acl_clients": [
+          {
+            "pubkey": "EB1396577C0FD12E0FB34A3B9BF1740799182FCA076F4D76CD2C2BE35287BA9B",
+            "name": "Field Laptop",
+            "permissions": 3,
+            "shared_login": false,
+            "last_activity": 1797963900,
+            "last_timestamp": 1797963900,
+            "out_path_len": 255
+          }
+        ]
+      },
+      {
+        "id": "c1",
+        "kind": "companion",
+        "config_name": "companion1",
+        "name": "Gateway Companion",
+        "pubkey": "468BCBAE2145C47C21647FAC19AF742F7C213ED8C8408A3AC8D8147CD108A119",
+        "live": true,
+        "pending": false,
+        "position": null,
+        "latitude": 0,
+        "longitude": 0,
+        "port": 5000,
+        "ble": true,
+        "ble_name": "MeshCore-Gateway Companion",
+        "ble_pin": 123456,
+        "admin": true,
+        "read_only": false,
+        "allow_secrets": true,
+        "role": "admin",
+        "idle_timeout_s": 28800,
+        "heartbeat_s": 15,
+        "adv_type": 1,
+        "tls": false,
+        "status": "listening",
+        "stats": {
+          "rx_total": 1284,
+          "rx_forwarded": 0,
+          "tx_total": 96
+        },
+        "errors": [],
+        "pending_inbox": 2,
+        "channels": [
+          {
+            "name": "#weather",
+            "hash": 165
+          },
+          {
+            "name": "#test",
+            "hash": 93
+          }
+        ],
+        "regions": [
+          {
+            "name": "#pnw"
+          }
+        ],
+        "contacts": [
+          {
+            "pubkey": "60DE1AAB0B0B77563B2F461BF0C143C99D5305D2950464295C00119548F66618",
+            "name": "Weather Station",
+            "type": 4,
+            "last_seen": 1797964080,
+            "last_advert": 1797964020,
+            "out_path": "AA BB",
+            "out_path_len": 2,
+            "out_hops": 1,
+            "path_hash_size": 1
+          }
+        ],
+        "neighbors": [],
+        "acl_clients": []
+      },
+      {
+        "id": "c2",
+        "kind": "companion",
+        "config_name": "companion2",
+        "name": "Edge Sensor",
+        "pubkey": "27C132CBF80850228767C93CCC128B6B3FCE919EA0352A30A30F2AF435886F06",
+        "live": true,
+        "pending": false,
+        "position": null,
+        "latitude": 0,
+        "longitude": 0,
+        "port": null,
+        "ble": false,
+        "ble_name": "",
+        "ble_pin": 0,
+        "admin": true,
+        "read_only": false,
+        "allow_secrets": true,
+        "role": "admin",
+        "idle_timeout_s": 28800,
+        "heartbeat_s": 15,
+        "adv_type": 4,
+        "tls": false,
+        "status": "headless",
+        "stats": {
+          "rx_total": 1284,
+          "rx_forwarded": 0,
+          "tx_total": 14
+        },
+        "errors": [],
+        "pending_inbox": 0,
+        "channels": [
+          {
+            "name": "#test",
+            "hash": 93
+          }
+        ],
+        "regions": [
+          {
+            "name": "#pnw"
+          }
+        ],
+        "contacts": [],
+        "neighbors": [],
+        "acl_clients": []
+      }
+    ],
+    "ble_id": "c1",
+    "counts": {
+      "messages": 8,
+      "packets": 12
+    },
+    "history": [
+      {
+        "rx_total": 80,
+        "tx_total": 32,
+        "rx_forwarded": 42
+      },
+      {
+        "rx_total": 192,
+        "tx_total": 75,
+        "rx_forwarded": 93
+      },
+      {
+        "rx_total": 304,
+        "tx_total": 118,
+        "rx_forwarded": 144
+      },
+      {
+        "rx_total": 416,
+        "tx_total": 161,
+        "rx_forwarded": 195
+      },
+      {
+        "rx_total": 528,
+        "tx_total": 204,
+        "rx_forwarded": 246
+      },
+      {
+        "rx_total": 640,
+        "tx_total": 247,
+        "rx_forwarded": 297
+      },
+      {
+        "rx_total": 752,
+        "tx_total": 290,
+        "rx_forwarded": 348
+      },
+      {
+        "rx_total": 864,
+        "tx_total": 333,
+        "rx_forwarded": 399
+      },
+      {
+        "rx_total": 976,
+        "tx_total": 376,
+        "rx_forwarded": 450
+      },
+      {
+        "rx_total": 1088,
+        "tx_total": 419,
+        "rx_forwarded": 501
+      },
+      {
+        "rx_total": 1200,
+        "tx_total": 462,
+        "rx_forwarded": 552
+      },
+      {
+        "rx_total": 1312,
+        "tx_total": 505,
+        "rx_forwarded": 603
+      }
+    ],
+    "adverts": [
+      {
+        "pubkey": "60DE1AAB0B0B77563B2F461BF0C143C99D5305D2950464295C00119548F66618",
+        "name": "Weather Station",
+        "adv_type": 4,
+        "snr": -4.5,
+        "timestamp": 1797964020,
+        "verified": true
+      },
+      {
+        "pubkey": "C9235BF4F56CD86930725A382DE307E862D4A5D1088664938BC886B5B3C50AAC",
+        "name": "Ridge Repeater",
+        "adv_type": 2,
+        "snr": 6.5,
+        "timestamp": 1797964110,
+        "verified": true
+      }
+    ],
+    "traces": [
+      {
+        "node_id": "c1",
+        "tag": 7,
+        "path_hashes_hex": "A1B2 C3D4",
+        "path_snrs": [
+          7.2,
+          5.8
+        ],
+        "final_snr": 1.8
+      }
+    ],
+    "path_discoveries": [
+      {
+        "node_id": "c1",
+        "peer": "60DE1AAB0B0B77563B2F461BF0C143C99D5305D2950464295C00119548F66618",
+        "tag": 3,
+        "in_path": "AA BB",
+        "out_path": "AA BB"
+      }
+    ],
+    "device_errors": [],
+    "features": {
+      "sse": true,
+      "polling": true,
+      "local_nodes": true
+    }
+  },
+  "messages": [
+    {
+      "node_id": "repeater",
+      "direction": "in",
+      "kind": "channel",
+      "channel_name": "#weather",
+      "sender": "Weather Station",
+      "text": "Light rain moving in from the west. Wind 12 mph.",
+      "timestamp": 1797963780,
+      "timestamp_ms": 1797963780000,
+      "is_flood": true,
+      "hops": 1,
+      "path": "AA BB",
+      "snr": 7.2,
+      "rssi": -78,
+      "seq": 1
+    },
+    {
+      "node_id": "repeater",
+      "direction": "out",
+      "kind": "channel",
+      "channel_name": "#weather",
+      "sender": "Gateway Companion",
+      "text": "Thanks. I will close the greenhouse vent.",
+      "timestamp": 1797963840,
+      "timestamp_ms": 1797963840000,
+      "is_flood": true,
+      "hops": 1,
+      "status": "acked",
+      "ack": "AB12",
+      "trip_ms": 412,
+      "seq": 2
+    },
+    {
+      "node_id": "repeater",
+      "direction": "in",
+      "kind": "channel",
+      "channel_name": "#weather",
+      "sender": "Weather Station",
+      "text": "Battery at 3.95 V, solar charging. Temperature 8.4 C.",
+      "timestamp": 1797964080,
+      "timestamp_ms": 1797964080000,
+      "is_flood": true,
+      "hops": 1,
+      "path": "AA BB",
+      "snr": 6.8,
+      "rssi": -80,
+      "seq": 3
+    },
+    {
+      "node_id": "repeater",
+      "direction": "in",
+      "kind": "contact",
+      "pubkey": "60DE1AAB0B0B77563B2F461BF0C143C99D5305D2950464295C00119548F66618",
+      "contact_name": "Weather Station",
+      "sender": "Weather Station",
+      "text": "Direct check: sensors nominal.",
+      "timestamp": 1797964140,
+      "timestamp_ms": 1797964140000,
+      "is_flood": false,
+      "hops": 1,
+      "path": "AA BB",
+      "snr": 7.5,
+      "rssi": -76,
+      "seq": 4
+    },
+    {
+      "node_id": "repeater",
+      "direction": "out",
+      "kind": "contact",
+      "pubkey": "60DE1AAB0B0B77563B2F461BF0C143C99D5305D2950464295C00119548F66618",
+      "contact_name": "Weather Station",
+      "sender": "Gateway Companion",
+      "text": "Read you loud and clear.",
+      "timestamp": 1797964155,
+      "timestamp_ms": 1797964155000,
+      "is_flood": false,
+      "hops": 1,
+      "status": "acked",
+      "ack": "CD34",
+      "trip_ms": 318,
+      "seq": 5
+    },
+    {
+      "node_id": "repeater",
+      "direction": "in",
+      "kind": "channel",
+      "channel_name": "#test",
+      "sender": "Ridge Repeater",
+      "text": "Hello from #test. Signal report?",
+      "timestamp": 1797963900,
+      "timestamp_ms": 1797963900000,
+      "is_flood": true,
+      "hops": 2,
+      "path": "AA BB CC",
+      "snr": 4.1,
+      "rssi": -91,
+      "seq": 6
+    },
+    {
+      "node_id": "repeater",
+      "direction": "out",
+      "kind": "channel",
+      "channel_name": "#test",
+      "sender": "Gateway Companion",
+      "text": "Loud and clear at Hilltop.",
+      "timestamp": 1797963920,
+      "timestamp_ms": 1797963920000,
+      "is_flood": true,
+      "hops": 1,
+      "status": "acked",
+      "ack": "EF56",
+      "trip_ms": 476,
+      "seq": 7
+    }
+  ],
+  "packets": [
+    {
+      "seq": 1,
+      "direction": "rx",
+      "payload_type_name": "Advert",
+      "route_name": "Flood",
+      "hops": 1,
+      "snr": 6.5,
+      "rssi": -80,
+      "path": "AA",
+      "packet_hash": "4A7F2C8B1D09E625",
+      "payload_hex": "04A1B2C3D4",
+      "raw_hex": "010204A1B2C3D4"
+    },
+    {
+      "seq": 2,
+      "direction": "rx",
+      "payload_type_name": "TxtMsg",
+      "route_name": "Flood",
+      "hops": 1,
+      "snr": 7.2,
+      "rssi": -78,
+      "path": "AA BB",
+      "packet_hash": "9C31D2A04E7B1180",
+      "payload_hex": "02FFAA1188",
+      "raw_hex": "010202FFAA1188"
+    },
+    {
+      "seq": 3,
+      "direction": "tx",
+      "payload_type_name": "Ack",
+      "route_name": "Direct",
+      "hops": 1,
+      "snr": 7.4,
+      "rssi": -76,
+      "path": "AA",
+      "packet_hash": "11F0A9C3B45D7E21",
+      "payload_hex": "0300AB12",
+      "raw_hex": "01030300AB12"
+    },
+    {
+      "seq": 4,
+      "direction": "rx",
+      "payload_type_name": "TxtMsg",
+      "route_name": "Direct",
+      "hops": 1,
+      "snr": 6.8,
+      "rssi": -80,
+      "path": "AA BB",
+      "packet_hash": "75B6E1C90D3A4F22",
+      "payload_hex": "02EEAA1203",
+      "raw_hex": "010202EEAA1203"
+    },
+    {
+      "seq": 5,
+      "direction": "rx",
+      "payload_type_name": "Req",
+      "route_name": "Flood",
+      "hops": 2,
+      "snr": 4.1,
+      "rssi": -91,
+      "path": "AA BB CC",
+      "packet_hash": "D2E9F04A1B6C3380",
+      "payload_hex": "0401AAF0",
+      "raw_hex": "01020401AAF0"
+    },
+    {
+      "seq": 6,
+      "direction": "tx",
+      "payload_type_name": "Path",
+      "route_name": "Flood",
+      "hops": 1,
+      "snr": 7.0,
+      "rssi": -77,
+      "path": "AA",
+      "packet_hash": "E84C7A12F0D95611",
+      "payload_hex": "05001122",
+      "raw_hex": "010305001122"
+    },
+    {
+      "seq": 7,
+      "direction": "rx",
+      "payload_type_name": "Ack",
+      "route_name": "Direct",
+      "hops": 1,
+      "snr": 7.1,
+      "rssi": -75,
+      "path": "AA",
+      "packet_hash": "3B9A0C5D7E2F4812",
+      "payload_hex": "0300CD34",
+      "raw_hex": "01030300CD34"
+    },
+    {
+      "seq": 8,
+      "direction": "tx",
+      "payload_type_name": "Advert",
+      "route_name": "Flood",
+      "hops": 0,
+      "snr": 0.0,
+      "rssi": 0,
+      "path": "",
+      "packet_hash": "6F0D2E4C8A1B7933",
+      "payload_hex": "04FF",
+      "raw_hex": "010304FF"
+    },
+    {
+      "seq": 9,
+      "direction": "rx",
+      "payload_type_name": "TxtMsg",
+      "route_name": "Flood",
+      "hops": 2,
+      "snr": 3.8,
+      "rssi": -93,
+      "path": "AA BB CC",
+      "packet_hash": "88C1D5A2E9F04714",
+      "payload_hex": "02DDBB77",
+      "raw_hex": "010202DDBB77"
+    },
+    {
+      "seq": 10,
+      "direction": "rx",
+      "payload_type_name": "Response",
+      "route_name": "Direct",
+      "hops": 1,
+      "snr": 6.2,
+      "rssi": -82,
+      "path": "AA",
+      "packet_hash": "A4E7B0C3D8F12215",
+      "payload_hex": "0601AA44",
+      "raw_hex": "01030601AA44"
+    },
+    {
+      "seq": 11,
+      "direction": "rx",
+      "payload_type_name": "Advert",
+      "route_name": "Flood",
+      "hops": 1,
+      "snr": 5.4,
+      "rssi": -86,
+      "path": "AA",
+      "packet_hash": "5C9D1F2A0E7B3616",
+      "payload_hex": "04CC",
+      "raw_hex": "010204CC"
+    },
+    {
+      "seq": 12,
+      "direction": "tx",
+      "payload_type_name": "TxtMsg",
+      "route_name": "Flood",
+      "hops": 1,
+      "snr": 6.9,
+      "rssi": -78,
+      "path": "AA",
+      "packet_hash": "7E2A4C9B6D1F0817",
+      "payload_hex": "02FF5512",
+      "raw_hex": "010302FF5512"
+    }
+  ],
+  "pending_inbox": {
+    "repeater": 0,
+    "c1": 2,
+    "c2": 0
+  }
+}

@@ -10,12 +10,14 @@
 #     pubkey prefix and acknowledged by the client
 #
 # The last 32 posts live in RAM (same ring size as MeshCore's room server).
-# Identity/config live in /config/room/config.json. The node is a Companion, so it
+# Identity/config live under /config/apps/room_server/room/ because the app
+# runs with its own config scope. The node is a Companion, so it
 # does not auto-advertise: call room.send_advert() (or the built-in "advert"
 # CLI command) when you want it to announce itself, or add your own @mesh.every
 # advert timer. Change the passwords before deploying.
 #
-# Copy to /main.py (or deploy with tools/deploy.sh <board> --main examples/room_server.py).
+# Runs as the "room_server" app (app.json + this main.py). Developers can
+# still copy main.py to /main.py for a quick legacy deploy.
 import os
 import struct
 

@@ -86,7 +86,7 @@ def _on_config_changed(cfg, name, value):
 
 def _ensure_config():
     global _radio_config
-    path = _config_mod._default_path("radio")
+    path = _config_mod._default_path("radio", True)
     if _radio_config is None or _radio_config.path != path:
         cfg = RadioConfig("radio")
         cfg.add_listener(_on_config_changed)

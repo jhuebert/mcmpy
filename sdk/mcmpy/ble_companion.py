@@ -29,11 +29,11 @@ from .util import _sleep_ms
 SERVICE_UUID_STR = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 RX_CHAR_UUID_STR = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
 TX_CHAR_UUID_STR = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
-# BLE 128-bit advertising fields carry UUID bytes least-significant first.
-_SERVICE_UUID_LE = bytes(
-    (0x9E, 0xCA, 0xDC, 0x24, 0x0E, 0xE5, 0xA9, 0xE0,
-     0x93, 0xF3, 0xA3, 0xB5, 0x01, 0x00, 0x40, 0x6E)
-)
+def uuid_le_bytes(uuid_str):
+    """Convert a standard 128-bit UUID string to least-significant-first bytes."""
+    raw = uuid_str.replace("-", "")
+    data = bytes.fromhex(raw)
+    return bytes(reversed(data))
 
 DEFAULT_MTU = 23
 MAX_RX_BUFFER = 1024
@@ -239,7 +239,20 @@ def _load_bt_module():
 class BleByteTransport:
     """Byte transport over a MeshCore/NUS-style BLE GATT service."""
 
-    def __init__(self, ble=None, name="mcmpy", uuid_cls=None, bt_module=None, passkey=0, secrets_path=None):
+    def __init__(
+        self,
+        ble=None,
+        name="mcmpy",
+        uuid_cls=None,
+        bt_module=None,
+        passkey=0,
+        secrets_path=None,
+        service_uuid=SERVICE_UUID_STR,
+        rx_uuid=RX_CHAR_UUID_STR,
+        tx_uuid=TX_CHAR_UUID_STR,
+        framing=True,
+        secure=True,
+    ):
         self._bt = bt_module
         if self._bt is None and (ble is None or uuid_cls is None):
             self._bt = _load_bt_module()
@@ -252,9 +265,12 @@ class BleByteTransport:
             uuid_cls = self._bt.UUID
         self._uuid_cls = uuid_cls
         self.name = name
-        self.service_uuid = uuid_cls(SERVICE_UUID_STR)
-        self.rx_uuid = uuid_cls(RX_CHAR_UUID_STR)
-        self.tx_uuid = uuid_cls(TX_CHAR_UUID_STR)
+        self.service_uuid_str = service_uuid
+        self.service_uuid = uuid_cls(service_uuid)
+        self.rx_uuid = uuid_cls(rx_uuid)
+        self.tx_uuid = uuid_cls(tx_uuid)
+        self._framing = bool(framing)
+        self._secure = bool(secure)
         self._bt = bt_module if bt_module is not None else getattr(self, "_bt", None)
 
         self._irq_connect = getattr(self._bt, "_IRQ_CENTRAL_CONNECT", 1) if self._bt else 1
@@ -306,8 +322,11 @@ class BleByteTransport:
     def _register(self):
         if self._registered:
             return
-        rx_flags = self._flag_write | self._flag_write_nr | self._flag_write_secure
-        tx_flags = self._flag_read | self._flag_notify | self._flag_read_secure
+        rx_flags = self._flag_write | self._flag_write_nr
+        tx_flags = self._flag_read | self._flag_notify
+        if self._secure:
+            rx_flags |= self._flag_write_secure
+            tx_flags |= self._flag_read_secure
         services = (
             (
                 self.service_uuid,
@@ -347,7 +366,7 @@ class BleByteTransport:
                 return adv_fn(name=short_name, services=[self.service_uuid])
             except Exception:
                 pass
-        service_ad = bytes((0x11, 0x07)) + _SERVICE_UUID_LE
+        service_ad = bytes((0x11, 0x07)) + uuid_le_bytes(self.service_uuid_str)
         if short_name:
             return bytes((0x02, 0x01, 0x06, len(short_name) + 1, 0x09)) + short_name + service_ad
         return bytes((0x02, 0x01, 0x06)) + service_ad
@@ -368,6 +387,8 @@ class BleByteTransport:
             self.ble.config(gap_name=self.name.encode("utf-8"))
         except Exception:
             pass
+        if not self._secure:
+            return
         try:
             self.ble.config(
                 io=0,  # _IO_CAPABILITY_DISPLAY_ONLY
@@ -568,15 +589,19 @@ class BleByteTransport:
                 # upstream BLE interfaces drop frames over the max.
                 self.dropped_writes += 1
                 return
-            # BLE writes carry a raw payload with no stream header.
-            # Synthesize the framed stream the session layer reads.
-            framed = bytes((_STREAM_IN_PREFIX, len(chunk) & 0xFF, len(chunk) >> 8)) + chunk
-            if len(self._rx) + len(framed) > self.max_rx_buffer:
+            # BLE writes carry raw bytes.  MeshCore companion frames are
+            # synthesized back into the stream framing the session reads;
+            # manager transport keeps raw stream bytes for line framing.
+            if self._framing:
+                incoming = bytes((_STREAM_IN_PREFIX, len(chunk) & 0xFF, len(chunk) >> 8)) + chunk
+            else:
+                incoming = chunk
+            if len(self._rx) + len(incoming) > self.max_rx_buffer:
                 # Malformed/runaway client: drop the connection.
                 self._rx = bytearray()
                 self._disconnect(conn_handle)
                 return
-            self._rx.extend(framed)
+            self._rx.extend(incoming)
             self.rx_bytes += len(chunk)
             if self.on_write is not None:
                 try:
@@ -649,7 +674,7 @@ class BleByteTransport:
         # length + payload); BLE notifications carry the raw payload only,
         # one frame per notification when it fits the negotiated MTU.
         payload = data
-        if len(data) >= 3 and data[0] == _STREAM_OUT_PREFIX:
+        if self._framing and len(data) >= 3 and data[0] == _STREAM_OUT_PREFIX:
             if (data[1] | (data[2] << 8)) == len(data) - 3:
                 payload = data[3:]
         chunk_size = self.mtu - 3
@@ -674,6 +699,23 @@ class BleByteTransport:
                         raise
                     await _sleep_ms(20)
             self.tx_bytes += len(chunk)
+
+    async def read_line(self, delimiter=b"\n", max_len=None):
+        """Read one delimiter-terminated line from the raw RX buffer."""
+        if max_len is None:
+            max_len = self.max_rx_buffer
+        while True:
+            idx = self._rx.find(delimiter)
+            if idx >= 0:
+                line = bytes(self._rx[:idx])
+                del self._rx[: idx + len(delimiter)]
+                return line
+            if len(self._rx) >= max_len:
+                self._rx = bytearray()
+                raise ValueError("BLE line exceeds buffer limit")
+            if self._closing or self._stopped:
+                return None
+            await _sleep_ms(5)
 
     def close(self):
         self._closing = True

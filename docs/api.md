@@ -66,6 +66,11 @@ filters, handles and (for a repeater) forwards independently.
     `net.stop_wifi()` stops both. `net.scan_wifi()` returns nearby networks
   as `{ssid, bssid, channel, rssi, authmode}` dicts sorted by signal (best
   effort; raises RuntimeError where the port has no STA scan support).
+  - Shared device config: `net.config()` returns the global fixed-schema
+    `NetworkConfig` stored at `/config/network/config.json` (`sta_ssid`,
+    `sta_password`, `sta_hostname`, `ap_ssid`, `ap_password`); manager mode and
+    apps share it. `net.saved_config()` returns the keyword dict for
+    `net.configure(**net.saved_config())`.
   - `await net.sync_time(host=..., port=123)` (SNTP -> shared clock);
     `net.hostname(name)`. Raises RuntimeError for WiFi on ports without
     `network`. NTP sync starts automatically in the background when STA
@@ -132,7 +137,12 @@ wrapper or metadata header:
   saved. Fixed node configs still carry a `version` field like any other key.
 - Autosave defaults on: field changes write atomically; explicit `.save()` is
   only needed for immediate durability or standalone configs without a loop.
-- `cfg.config_name`, `cfg.path` (always `<root>/<name>/`, default `/config/<name>/`); duplicate config field names/methods rejected.
+- `cfg.config_name`, `cfg.path` (always `<root>/<name>/`, default
+  `/config/<name>/` outside an app; when started by the app launcher the root
+  is `/config/apps/<app-id>/`, so standalones land in
+  `/config/apps/<app-id>/<name>/`); duplicate config field names/methods
+  rejected. Device-global configs (`RadioConfig`, `net.config()`, manager
+  settings) stay directly under `/config/`.
 - `cfg` standalone does not require any node. A node's CLI/companion `get`/
   `set` config commands only see configs explicitly registered on the low-level
   runtime (for example `rpt.runtime.register_config(SETTINGS)`); device-level
@@ -173,8 +183,9 @@ cfg = bot.config()                      # fixed-schema config object
 ```
 
 - `Repeater("name")` and `Companion("name")` take the config name string;
-  configs live under `/config/<name>/`. Construction does not write flash by
-  itself.
+  configs live under `/config/<name>/` for legacy `/main.py` boots, or
+  `/config/apps/<app-id>/<name>/` when launched as an app. Construction does
+  not write flash by itself.
 - `Companion` defaults to **`admin=True, port=None, ble=False`**, so
   `Companion("bot")` is an admin-capable headless bot/sensor with no network
   endpoint. Pass `admin=False` for client-only sessions. Set `port=5000` for TCP
@@ -377,13 +388,46 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   the same channel/contact (channel replies preserve flood semantics and sender
   name).
 
+### Apps and manager mode
+
+Connected firmware images run apps from `/apps/<id>/` (one active app at a
+time, selected by `/apps/active`) through a frozen boot hook; legacy
+`/main.py` still boots normally when no app is active. An app directory has
+`app.json` (`id`, `name`, `version`, `description`, `api_version`, `entry`,
+`features` such as `wifi`/`ble`) and its entry script. Configs created while an
+app runs are scoped under `/config/apps/<id>/`; radio, network and manager
+configs remain device-global. `mesh.reboot_to_manager()` sets the boot flag and
+resets into manager mode, which handles files, app install/activate/rollback/
+uninstall and shared WiFi settings over device-served HTTP (WiFi boards) or a
+separate BLE GATT service plus a local HTML page (BLE-only boards). Manager
+mode requires a setup password stored in `/config/manager/config.json`.
+Shared WiFi credentials are provisioned in manager mode; apps read them
+through `net.config()`/`net.saved_config()` and starter apps do not duplicate
+WiFi setup UI.
+`tools/package_app.py` builds installable zips from app directories. See
+`docs/user-guide.md` for the user flow and `apps/webui/README.md` for the
+WebUI app.
+
+Apps with a browser UI, terminal/CLI or other user-facing control surface
+should provide a clear **Return to manager** action that confirms and calls
+`mesh.reboot_to_manager()`; the WebUI does this from its Device card. That call
+only sets the boot flag and resets: manager mode is not an app and never starts
+in-process. Headless apps should document the recovery button gesture during
+boot or the boot flag path. Ordinary restarts of a healthy app stay in the
+active app; the automatic manager fallback applies to missing or invalid active
+apps and repeated failed boots. See `apps/README.md` for app authoring
+guidance.
+
 ### Persistence & memory model
 
 - Node config directories hold an atomic flat JSON key/value document at
   `<config-dir>/config.json` (`.tmp` → rename with `.bak` fallback via
-  `mcmpy.storage`). Radio tuning lives in its own fixed `RadioConfig` at
-  `/config/radio/config.json`; node configs no longer carry radio `sys.*` KV
-  entries. Autosave is default; snapshot state includes identity
+  `mcmpy.storage`). Under an app, `<config-dir>` is
+  `/config/apps/<app-id>/<name>/`. Radio tuning lives in its own fixed
+  `RadioConfig` at `/config/radio/config.json`; node configs no longer carry
+  radio `sys.*` KV entries. Device-global network settings live at
+  `/config/network/config.json` and manager settings at
+  `/config/manager/config.json`. Autosave is default; snapshot state includes identity
   seed/pubkey, name, contacts + learned paths/meta, channels/PSKs,
   KV/regions/admin verifier. Own position is stored in config fields and
   re-applied on load. Contact advert blobs for companion export/share are
@@ -408,9 +452,11 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   without companion transports (`meshcore_companion`, `ble_companion`) or
   network extras; `connected` ESP32 images freeze the full SDK plus
   `umqtt.simple`, `umqtt.robust`, `ntptime`, `webrepl` and `requests`.
-  Connected nRF52840/T1000-E images are BLE-only and omit socket/network
-  modules. The legacy `supervisor`, `bundle`, `distribution`, legacy
-  `companion` app helpers and `sim` modules have been removed.
+  Connected nRF52840/T1000-E images are BLE-only, omit socket/network modules
+  and the manager HTTP UI asset (they use the local HTML page over BLE).
+  Connected images freeze the boot hook and manager mode. The legacy
+  `supervisor`, signed `bundle`/`distribution`, legacy `companion` app helpers
+  and `sim` modules have been removed.
 
 ## Internal runtime engine
 
@@ -418,8 +464,9 @@ The low-level `mcmpy._runtime.Runtime` engine wraps one C kernel handle and
 backs `node.runtime` and the CPython ctypes/virtual-mesh tests; it is not part
 of the public SDK exported by `mcmpy.__init__`. The supported public surface
 is the device/node API above. The CPython virtual-mesh test helper lives in
-`tests/virtual_mesh.py`. There is no Supervisor/app-bundle layer, signed app
-bundle distribution, or legacy JSON-lines companion session.
+`tests/virtual_mesh.py`. There is no Supervisor or signed app-bundle
+distribution layer, and no legacy JSON-lines companion session; apps and
+manager mode are plain filesystem/app-scoped-config features described above.
 
 ### Companion protocol
 

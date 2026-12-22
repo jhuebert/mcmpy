@@ -26,7 +26,9 @@ On ports without WiFi these raise RuntimeError; NTP sync only needs an IP
 route and works on CPython too.
 """
 
+from . import _config as _config_mod
 from . import clock as _clock
+from ._config import NetworkConfig
 from .util import _elapsed, _mono_ms, _sleep_ms, _spawn
 
 _sta_iface = None
@@ -34,6 +36,31 @@ _ap_iface = None
 _configured = None
 _auto_registered = False
 _ntp_task = None
+_net_config = None
+
+
+def config():
+    """Return the device-global fixed-schema NetworkConfig.
+
+    Manager mode and apps share this document at /config/network/config.json.
+    """
+    global _net_config
+    path = _config_mod._default_path("network", True)
+    if _net_config is None or _net_config.path != path:
+        _net_config = NetworkConfig("network")
+    return _net_config
+
+
+def saved_config():
+    """Return a configure() keyword dict from the shared NetworkConfig."""
+    cfg = config()
+    return {
+        "sta_ssid": cfg.sta_ssid.get() or None,
+        "sta_password": cfg.sta_password.get() or None,
+        "sta_hostname": cfg.sta_hostname.get() or None,
+        "ap_ssid": cfg.ap_ssid.get() or None,
+        "ap_password": cfg.ap_password.get() or None,
+    }
 
 
 def _import_network():

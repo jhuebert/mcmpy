@@ -4,7 +4,7 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ /main.py + user helper files on LittleFS (ordinary Python apps)      │
+│ /apps/<id>/ installed apps (or legacy /main.py for kernel/dev)       │
 │   decorators · async handlers · Config · commands · sensors · net    │
 ├──────────────────────────────────────────────────────────────────────┤
 │ mcmpy  (frozen Python SDK)                                           │
@@ -105,15 +105,19 @@ Measured from the current build:
   has no fixed count cap by default. Packets are immutable; device RX packets
   are shared across device-level consumers and messages carry per-node
   decrypted views over the raw frame.
-- Connected image measurements with pinned MicroPython `v1.29.0`:
-  - `xiao_s3_wio`: app 1,958,336 B of 3 MiB (1,187,392 B free); DIRAM
-    148,635 B used / 193,125 B free of 341,760 B.
+- Connected image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
+  `v5.4.2`, Arm GCC 14.2.1 for nRF52840):
+  - `xiao_s3_wio`: app 2,090,608 B of 3 MiB (1,055,120 B free); DIRAM
+    147,459 B used / 194,301 B free of 341,760 B; IRAM 16,383 / 1 B.
   - `heltec_v42`: app 1,948,032 B of 4 MiB (2,246,272 B free); DIRAM
-    145,367 B used / 196,393 B free of 341,760 B.
-  - `t1000e`: app 498,716 B of 708,608 B (209,892 B free); static RAM
-    data+bss 6,276 B of 204,800 B app RAM (8 KiB stack + 190,332 B GC heap).
-  See the [README](../README.md#hardware-images-and-measured-footprints) for
-  the full table.
+    145,367 B used / 196,393 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `t1000e`: app 578,064 B of 708,608 B (130,544 B free); static RAM
+    data+bss 6,444 B of 204,800 B app RAM (198,356 B free; 8 KiB stack +
+    190,164 B GC heap).
+  The `xiao_s3_wio` and `t1000e` rows include manager mode and the frozen boot
+  hook; the Heltec row predates manager mode. See
+  [docs/radio.md](radio.md#measured-connected-image-footprints) for the full
+  table.
 - Frozen modules execute from flash and use little heap; user apps live as
   Python/`.mpy` files on LittleFS so they can be updated without reflashing.
 

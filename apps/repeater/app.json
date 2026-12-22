@@ -1,0 +1,9 @@
+{
+  "id": "repeater",
+  "name": "Repeater",
+  "version": "1.0.0",
+  "description": "Basic MeshCore repeater starter.",
+  "api_version": 1,
+  "entry": "main.py",
+  "features": []
+}

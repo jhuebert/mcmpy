@@ -27,7 +27,7 @@
   </header>
 
   <div id="rebootBar" class="reboot hidden" role="status">
-    <span><b>Saved.</b> Companion, BLE, or WiFi changes apply on reboot.</span>
+    <span><b>Saved.</b> Companion or BLE changes apply on reboot.</span>
     <button class="btn primary" id="rebootBtn" type="button">Reboot device now</button>
     <button class="btn" id="rebootLater" type="button">Later</button>
   </div>
@@ -58,7 +58,7 @@
       </div>
       <div class="card" id="setupCard">
         <h2>Getting started</h2>
-        <p class="sub">Set the repeater name and position, configure radio settings for your region, join WiFi, and set a WebUI password. The browser can mirror message and packet history locally so it survives device reboots.</p>
+        <p class="sub">Set the repeater name and position, configure radio settings for your region, and set a WebUI password. Shared WiFi is configured in manager mode. The browser can mirror message and packet history locally so it survives device reboots.</p>
         <ul class="checklist" id="setupList"></ul>
         <div class="actions">
           <button class="btn primary" id="openWizardBtn" type="button">Open setup wizard</button>
@@ -72,6 +72,7 @@
         <div class="actions">
           <button class="btn" id="advRptBtn" type="button">Send repeater advert</button>
           <button class="btn" id="clockSyncBtn" type="button">Sync clock (NTP)</button>
+          <button class="btn" id="managerBtn2" type="button">Return to manager</button>
           <button class="btn danger" id="rebootBtn2" type="button">Reboot device</button>
         </div>
       </div>
@@ -334,13 +335,8 @@
     <!-- Network -->
     <section class="pane" data-pane="network">
       <div class="card">
-        <h2>WiFi (station)</h2>
-        <p class="sub">Saved to /config/webui/state.json and applied on reboot. Leave the password blank only for open networks. The device IP after reboot is shown in the header pills.</p>
-        <form id="wifiForm"><div class="cols">
-          <div><label class="f" for="w_ssid">SSID</label><input id="w_ssid" maxlength="32"></div>
-          <div><label class="f" for="w_pwd">Password</label><input id="w_pwd" type="password" autocomplete="new-password" placeholder="new WiFi password"></div>
-        </div><div class="actions"><button class="btn primary" type="submit">Save WiFi (then reboot)</button><button class="btn" id="wifiScanBtn" type="button">Scan networks</button></div></form>
-        <div id="wifiScanList" class="mini-list">No scan yet.</div>
+        <h2>WiFi status</h2>
+        <p class="sub">Shared WiFi is configured in manager mode under Device -> WiFi; this app uses the saved settings. Return to manager to change networks. The active IP is shown in the header pills.</p>
         <dl class="kv" id="wifiKv"></dl>
       </div>
       <div class="card">
@@ -360,9 +356,9 @@
         <div class="hint" id="backupHint"></div>
       </div>
       <div class="card">
-        <h2>Device power</h2>
-        <p class="sub">Rebooting applies saved companion, BLE, and WiFi changes. Node identities and configs persist in /config.</p>
-        <div class="actions"><button class="btn danger" id="rebootBtn3" type="button">Reboot device now</button></div>
+        <h2>Device power and manager mode</h2>
+        <p class="sub">Rebooting applies saved companion and BLE changes. Return to manager restarts into the built-in manager to switch apps, change WiFi, install updates, or back up files. Node identities and configs persist in /config.</p>
+        <div class="actions"><button class="btn" id="managerBtn3" type="button">Return to manager</button><button class="btn danger" id="rebootBtn3" type="button">Reboot device now</button></div>
       </div>
     </section>
   </main>
@@ -379,8 +375,6 @@
         <div><label class="f" for="wz_lat">Latitude</label><input id="wz_lat" type="number" step="0.000001" min="-90" max="90"></div>
         <div><label class="f" for="wz_lon">Longitude</label><input id="wz_lon" type="number" step="0.000001" min="-180" max="180"></div>
         <div><label class="f" for="wz_admin">Repeater admin password</label><input id="wz_admin" type="password" autocomplete="new-password" placeholder="blank = keep current"></div>
-        <div><label class="f" for="wz_ssid">WiFi SSID</label><input id="wz_ssid" maxlength="32"></div>
-        <div><label class="f" for="wz_pwd">WiFi password</label><input id="wz_pwd" type="password" autocomplete="new-password"></div>
         <div><label class="f" for="wz_webpw">WebUI password (8+ chars)</label><input id="wz_webpw" type="password" autocomplete="new-password"></div>
       </div>
       <div class="actions modal-actions">

@@ -43,12 +43,32 @@ def config_file_path(path, filename=CONFIG_FILENAME):
 
 
 _CONFIG_ROOT = "/config"
+_APP_ID = None
 
 
-def _default_path(name):
+def _set_app_id(app_id):
+    """Scope subsequent non-global configs under /config/apps/<app_id>."""
+    global _APP_ID
+    _APP_ID = app_id or None
+
+
+def _get_app_id():
+    return _APP_ID
+
+
+def _app_root():
+    """Return the active app's config root, or the global config root."""
+    root = _CONFIG_ROOT.rstrip("/")
+    app_id = _APP_ID
+    if not app_id:
+        return root or "/"
+    return (root or "") + "/apps/" + app_id
+
+
+def _default_path(name, global_root=False):
     if not name:
         return None
-    root = _CONFIG_ROOT
+    root = (_CONFIG_ROOT if global_root or not _APP_ID else _CONFIG_ROOT.rstrip("/") + "/apps/" + _APP_ID)
     if root.endswith("/"):
         return root + name + "/"
     return root + "/" + name + "/"
@@ -386,7 +406,9 @@ class Config:
                 definitions[key] = definition
 
         object.__setattr__(self, "config_name", config_name)
-        object.__setattr__(self, "_path", _default_path(config_name))
+        object.__setattr__(
+            self, "_path", _default_path(config_name, getattr(type(self), "_GLOBAL", False))
+        )
         object.__setattr__(self, "_autosave", bool(autosave))
 
         # Bind fields and defaults.
@@ -626,4 +648,34 @@ _RADIO_FIELDS = {
 class RadioConfig(Config):
     """Fixed-schema configuration for the device-global radio."""
 
+    _GLOBAL = True
     _FIXED_FIELDS = _RADIO_FIELDS
+
+
+_NETWORK_FIELDS = {
+    "sta_ssid": Str("", max_len=64, help="saved WiFi station SSID"),
+    "sta_password": Str("", max_len=64, secret=True, help="saved WiFi station password"),
+    "sta_hostname": Str("mcmpy-manager", max_len=63, help="DHCP/mDNS hostname"),
+    "ap_ssid": Str("mcmpy-manager", max_len=31, help="manager setup AP SSID"),
+    "ap_password": Str("mcmpy-setup", max_len=64, secret=True, help="manager setup AP password"),
+}
+
+
+class NetworkConfig(Config):
+    """Fixed-schema device-global WiFi/AP provisioning settings."""
+
+    _GLOBAL = True
+    _FIXED_FIELDS = _NETWORK_FIELDS
+
+
+_MANAGER_FIELDS = {
+    "password": Str("", max_len=64, secret=True, help="manager web/BLE setup password"),
+    "ble_pin": Int(123456, min=0, max=999999, help="manager BLE pairing PIN"),
+}
+
+
+class ManagerConfig(Config):
+    """Fixed-schema device-global manager-mode settings."""
+
+    _GLOBAL = True
+    _FIXED_FIELDS = _MANAGER_FIELDS

@@ -1,0 +1,9 @@
+{
+  "id": "webui",
+  "name": "WebUI",
+  "version": "1.0.0",
+  "description": "Offline MeshCore repeater, radio, mesh and companion configuration with chat, packet monitor and diagnostics.",
+  "api_version": 1,
+  "entry": "main.py",
+  "features": ["wifi"]
+}

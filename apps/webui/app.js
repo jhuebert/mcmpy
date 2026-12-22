@@ -293,7 +293,6 @@
     var checks = [
       ["Repeater enabled and named", !!(r.enabled && r.name && r.name !== "repeater")],
       ["Repeater position set", !!(r.latitude || r.longitude)],
-      ["WiFi station configured", !!S.wifi_configured_ssid],
       ["WebUI password set", !!S.device.webui_auth]
     ];
     $("setupList").innerHTML = checks.map(function (c) {
@@ -335,12 +334,11 @@
         kv("CAD busy count", rad.cad_busy_count) +
         kv("Effective preamble", rad.preamble + (rad.preamble_auto ? " (auto)" : ""));
 
-      $("w_ssid").value = S.wifi_configured_ssid || "";
       $("wifiKv").innerHTML =
         kv("Mode", S.wifi.mode || "off") +
         kv("Station IP", (S.wifi.sta || {}).ip || "none") +
         kv("AP IP", (S.wifi.ap || {}).ip || "none") +
-        kv("Configured SSID", S.wifi_configured_ssid || "(fallback AP)");
+        kv("Saved SSID", S.wifi_configured_ssid || "(not configured)");
     }
   }
   function kv(k, v) { return "<dt>" + esc(k) + "</dt><dd>" + esc(v == null ? "" : v) + "</dd>"; }
@@ -883,6 +881,14 @@
   function doReboot() {
     api("/api/reboot", {}, "POST").then(function () { pollBack(); }).catch(function (e) { toast(e.message, true); });
   }
+  function doManagerReboot() {
+    if (!confirm("Return to manager mode? The device will restart and this WebUI will stop serving until you activate an app again.")) return;
+    api("/api/manager", {}, "POST").then(function () {
+      if (sse) { try { sse.close(); } catch (e) {} sse = null; }
+      clearInterval(pollTimer);
+      toast("Restarting into manager mode. Connect to the device setup AP and open http://192.168.4.1/, or use the local manager page over Bluetooth.");
+    }).catch(function (e) { toast(e.message, true); });
+  }
   function refreshAfter(resp, msg) {
     maybeReboot(resp);
     toast(msg || "Saved");
@@ -905,7 +911,6 @@
     $("wz_name").value = (rep.enabled ? rep.name : "") || "";
     $("wz_lat").value = rep.latitude != null ? rep.latitude : "";
     $("wz_lon").value = rep.longitude != null ? rep.longitude : "";
-    $("wz_ssid").value = S.wifi_configured_ssid || "";
     $("wizardModal").classList.remove("hidden");
   }
   function closeWizard(dismiss) {
@@ -1178,25 +1183,6 @@
       }).catch(function (err) { $("termOut").textContent = "> " + line + "\nerror: " + err.message; });
     }
 
-    $("wifiForm").addEventListener("submit", function (e) {
-      e.preventDefault();
-      api("/api/wifi", { ssid: $("w_ssid").value, password: $("w_pwd").value }).then(function (d) {
-        $("w_pwd").value = "";
-        refreshAfter(d, "WiFi saved. Reboot required.");
-      }).catch(function (err) { toast(err.message, true); });
-    });
-    $("wifiScanBtn").addEventListener("click", function () {
-      $("wifiScanList").textContent = "Scanning...";
-      api("/api/wifi/scan", {}).then(function (d) {
-        var nets = d.networks || [];
-        $("wifiScanList").innerHTML = nets.length ? nets.map(function (n) {
-          return "<button class=\"mini-item\" type=\"button\" data-wifi-ssid=\"" + esc(n.ssid) + "\"><b>" + esc(n.ssid || "(hidden)") + "</b> " + esc(n.rssi) + " dBm ch " + esc(n.channel || "?") + " <span class=\"mono\">" + esc(n.bssid || "") + "</span></button>";
-        }).join("") : "<div class=\"hint\">No networks found.</div>";
-        $("wifiScanList").querySelectorAll("[data-wifi-ssid]").forEach(function (b) {
-          b.addEventListener("click", function () { $("w_ssid").value = b.getAttribute("data-wifi-ssid"); toast("SSID filled"); });
-        });
-      }).catch(function (err) { $("wifiScanList").textContent = err.message; });
-    });
     $("secSave").addEventListener("click", function () {
       api("/api/security", { webui_password: $("s_pwd").value }).then(function () { $("s_pwd").value = ""; toast("WebUI password set"); loadState().catch(function () {}); }).catch(function (err) { toast(err.message, true); });
     });
@@ -1208,7 +1194,7 @@
       api("/api/backup", null, "GET").then(function (d) { downloadJson(d, "mcmpy-webui-backup.json"); $("backupHint").textContent = "Redacted backup downloaded."; }).catch(function (err) { toast(err.message, true); });
     });
     $("backupSecretsBtn").addEventListener("click", function () {
-      if (!confirm("Download a backup containing WiFi and WebUI secrets in plaintext?")) return;
+      if (!confirm("Download a backup containing WebUI secrets in plaintext?")) return;
       api("/api/backup?include_secrets=1", null, "GET").then(function (d) { downloadJson(d, "mcmpy-webui-backup-secrets.json"); $("backupHint").textContent = "Full backup downloaded. Treat it as a secret."; }).catch(function (err) { toast(err.message, true); });
     });
     $("backupFile").addEventListener("change", function () {
@@ -1228,6 +1214,10 @@
       var el = $(id);
       if (el) el.addEventListener("click", doReboot);
     });
+    ["managerBtn2", "managerBtn3"].forEach(function (id) {
+      var el = $(id);
+      if (el) el.addEventListener("click", doManagerReboot);
+    });
     $("rebootLater").addEventListener("click", function () {
       $("rebootBar").classList.add("hidden");
       toast("Reboot later from the Overview or Network tab");
@@ -1239,8 +1229,7 @@
     $("wizardForm").addEventListener("submit", function (e) {
       e.preventDefault();
       var body = {
-        name: $("wz_name").value, latitude: num("wz_lat", 0), longitude: num("wz_lon", 0),
-        ssid: $("wz_ssid").value, password: $("wz_pwd").value
+        name: $("wz_name").value, latitude: num("wz_lat", 0), longitude: num("wz_lon", 0)
       };
       var admin = $("wz_admin").value;
       if (admin) body.admin_password = admin;
