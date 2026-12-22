@@ -98,9 +98,9 @@ jobs:
       - name: Apply version bump
         run: tools/bump_version.sh "${{ inputs.version }}"
       - name: Install Arm toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi
+        uses: carlosperate/arm-none-eabi-gcc-action@v1
+        with:
+          release: '14.2.Rel1'
       - name: Build RP2040 kernel image
         run: tools/build_image.sh waveshare_rp2040_lora
       - name: Upload board image
@@ -125,9 +125,9 @@ jobs:
       - name: Apply version bump
         run: tools/bump_version.sh "${{ inputs.version }}"
       - name: Install Arm toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi unzip
+        uses: carlosperate/arm-none-eabi-gcc-action@v1
+        with:
+          release: '14.2.Rel1'
       - name: Build T1000-E connected image
         run: tools/build_image.sh t1000e --image connected
       - name: Upload board image

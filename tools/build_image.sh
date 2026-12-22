@@ -143,7 +143,7 @@ find_arm_toolchain() {
 
 case "$MCU" in
     rp2040|rp2350)
-        ensure_mpy_submodules "$MPY_DIR" lib/pico-sdk lib/tinyusb
+        ensure_mpy_submodules "$MPY_DIR" lib/pico-sdk lib/tinyusb lib/micropython-lib
         find_arm_toolchain
         echo "==> building $BOARD_ID ($IMAGE) for $MCU with MicroPython $MPY_DIR"
         port_make rp2 "${COMMON_MAKE_ARGS[@]}"
@@ -151,7 +151,7 @@ case "$MCU" in
         EXT="uf2"
         ;;
     nrf52840)
-        ensure_mpy_submodules "$MPY_DIR" lib/CMSIS_6 lib/nrfx lib/tinyusb
+        ensure_mpy_submodules "$MPY_DIR" lib/CMSIS_6 lib/nrfx lib/tinyusb lib/micropython-lib
         find_arm_toolchain
         if [ ! -f "$MPY_DIR/ports/nrf/drivers/bluetooth/s140_nrf52_7.3.0/s140_nrf52_7.3.0_softdevice.hex" ]; then
             echo "==> downloading S140 7.3.0 SoftDevice"
