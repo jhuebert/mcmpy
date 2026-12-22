@@ -58,7 +58,7 @@
       </div>
       <div class="card" id="setupCard">
         <h2>Getting started</h2>
-        <p class="sub">Set the repeater name and position, choose a radio preset for your region, join WiFi, and set a WebUI password. The browser can mirror message and packet history locally so it survives device reboots.</p>
+        <p class="sub">Set the repeater name and position, configure radio settings for your region, join WiFi, and set a WebUI password. The browser can mirror message and packet history locally so it survives device reboots.</p>
         <ul class="checklist" id="setupList"></ul>
         <div class="actions">
           <button class="btn primary" id="openWizardBtn" type="button">Open setup wizard</button>
@@ -95,8 +95,8 @@
             <div><label class="f" for="r_guest">Guest password</label><input id="r_guest" maxlength="15"></div>
             <div><label class="f" for="r_ropw">Read-only password</label><input id="r_ropw" maxlength="15"></div>
             <div><label class="f" for="r_locpol">Advert location policy</label><select id="r_locpol"><option value="0">0: share none</option><option value="1">1: share</option><option value="2">2: share per prefs</option></select></div>
-            <div><label class="f" for="r_advint">Zero-hop advert (sec, 0=off)</label><input id="r_advint" type="number" min="0" step="1"></div>
-            <div><label class="f" for="r_floodint">Flood advert (sec, 0=off)</label><input id="r_floodint" type="number" min="0" step="1"></div>
+            <div><label class="f" for="r_advint">Zero-hop advert (hours, 0=off)</label><input id="r_advint" type="number" min="0" step="any"></div>
+            <div><label class="f" for="r_floodint">Flood advert (hours, 0=off)</label><input id="r_floodint" type="number" min="0" step="any"></div>
             <div><label class="f" for="r_phm">Path hash mode</label><select id="r_phm"><option value="0">0: 1-byte hops</option><option value="1">1: 2-byte hops</option><option value="2">2: 3-byte hops</option></select></div>
             <div><label class="f" for="r_adminpw">New admin password</label><input id="r_adminpw" type="password" placeholder="blank = keep current" autocomplete="new-password"></div>
             <div><label class="f check"><input type="checkbox" id="r_repeat">Repeat / forward packets</label></div>
@@ -127,21 +127,16 @@
     <section class="pane" data-pane="radio">
       <div class="card">
         <h2>Radio settings</h2>
-        <p class="sub">Device-wide LoRa settings. Saved values apply to the hardware immediately. Defaults follow MeshCore: 869.618 MHz, BW 62.5 kHz, SF8, CR5, 22 dBm. Choose a preset valid in your region.</p>
-        <div class="cols">
-          <div><label class="f" for="radioPreset">Preset</label><select id="radioPreset"></select></div>
-          <div><label class="f">Preset action</label><button class="btn" id="applyPresetBtn" type="button">Apply preset</button><div class="hint">Fills the form below; save to apply.</div></div>
-        </div>
+        <p class="sub">Device-wide LoRa settings. Saved values apply to the hardware immediately. Defaults follow MeshCore: 869.618 MHz, BW 62.5 kHz, SF8, CR5, 22 dBm. Set values valid in your region.</p>
         <form id="radioForm">
           <div class="cols">
             <div><label class="f" for="rad_freq">Frequency (MHz)</label><input id="rad_freq" type="number" step="0.001" min="150" max="2500"></div>
-            <div><label class="f" for="rad_bw">Bandwidth (Hz)</label><input id="rad_bw" type="number" step="100" min="7000" max="500000"><div class="hint">62,500 = 62.5 kHz preset; 125,000 and 250,000 are common.</div></div>
+            <div><label class="f" for="rad_bw">Bandwidth (Hz)</label><input id="rad_bw" type="number" step="100" min="7000" max="500000"><div class="hint">62,500 = 62.5 kHz; 125,000 and 250,000 are common.</div></div>
             <div><label class="f" for="rad_sf">Spreading factor</label><select id="rad_sf"><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></div>
             <div><label class="f" for="rad_cr">Coding rate (4/x)</label><select id="rad_cr"><option>5</option><option>6</option><option>7</option><option>8</option></select></div>
             <div><label class="f" for="rad_tx">TX power (dBm)</label><input id="rad_tx" type="number" min="-9" max="22" step="1"></div>
             <div><label class="f" for="rad_pre">Preamble symbols (0 = auto)</label><input id="rad_pre" type="number" min="0" max="65535" step="1"><div class="hint" id="radPreHint"></div></div>
-            <div><label class="f" for="duty_rx">RX duty cycle on (ms)</label><input id="duty_rx" type="number" min="0" step="100"></div>
-            <div><label class="f" for="duty_sleep">RX duty cycle sleep (ms)</label><input id="duty_sleep" type="number" min="0" step="100"><div class="hint">Both 0 = continuous RX. Duty cycling trades latency and missed packets for power.</div></div>
+            <div><label class="f" for="rad_duty">TX duty cycle (%)</label><input id="rad_duty" type="number" min="1" max="100" step="1"><div class="hint">Default 50%. Lower it for EU 868 MHz limits (for example 10% or 1%).</div></div>
           </div>
           <div class="actions"><button class="btn primary" type="submit">Save radio settings</button></div>
         </form>
@@ -159,7 +154,7 @@
         <p class="sub">Channels, regions, contacts, neighbours and repeater ACL for one node at a time. Changes apply live and persist in that node config.</p>
         <div class="cols">
           <div><label class="f" for="meshNodeSel">Node</label><select id="meshNodeSel"></select></div>
-          <div><label class="f">Node summary</label><div class="hint" id="meshNodeInfo">Loading...</div></div>
+          <div><label class="f">Node summary</label><div class="readout" id="meshNodeInfo">Loading...</div></div>
         </div>
       </div>
       <div class="grid two-col">
@@ -268,20 +263,12 @@
 
     <!-- Diagnostics -->
     <section class="pane" data-pane="diagnostics">
-      <div class="card">
-        <h2>Topology (offline)</h2>
-        <p class="sub">Drawn from known contact locations, neighbours and learned direct paths. No map tiles or internet.</p>
-        <div class="cols">
-          <div><label class="f" for="diagNodeSel">Node</label><select id="diagNodeSel"></select></div>
-          <div><label class="f">Graph source</label><div class="hint" id="topologyHint">Contacts with locations are placed by relative lon/lat; others ring the selected node.</div></div>
-        </div>
-        <svg id="topologySvg" class="topology" viewBox="0 0 900 420" role="img" aria-label="Offline topology graph"></svg>
-      </div>
       <div class="grid two-col">
         <div class="card">
           <h2>Path discovery</h2>
           <p class="sub">Sends a flood probe to a contact. The return path appears here and in the contact route table.</p>
           <div class="cols">
+            <div><label class="f" for="diagNodeSel">Node</label><select id="diagNodeSel"></select></div>
             <div><label class="f" for="pdContactSel">Contact</label><select id="pdContactSel"></select></div>
             <div><label class="f">Action</label><button class="btn" id="pdBtn" type="button">Run path discovery</button></div>
           </div>
@@ -289,7 +276,7 @@
         </div>
         <div class="card">
           <h2>Trace</h2>
-          <p class="sub">Comma-separated repeater pubkeys or 1-byte prefixes routed through in order. Lowercase hex is accepted.</p>
+          <p class="sub">Comma-separated repeater pubkeys or 1-byte prefixes routed through in order on the selected node. Lowercase hex is accepted.</p>
           <div class="cols">
             <div><label class="f" for="traceHops">Hops</label><input id="traceHops" placeholder="AA11..., BB22..."></div>
             <div><label class="f" for="traceHashSel">Hop width</label><select id="traceHashSel"><option value="1">1 byte</option><option value="2">2 bytes</option><option value="4">4 bytes</option></select></div>
@@ -391,7 +378,6 @@
         <div><label class="f" for="wz_name">Repeater name</label><input id="wz_name" maxlength="31"></div>
         <div><label class="f" for="wz_lat">Latitude</label><input id="wz_lat" type="number" step="0.000001" min="-90" max="90"></div>
         <div><label class="f" for="wz_lon">Longitude</label><input id="wz_lon" type="number" step="0.000001" min="-180" max="180"></div>
-        <div><label class="f" for="wz_preset">Radio preset</label><select id="wz_preset"></select></div>
         <div><label class="f" for="wz_admin">Repeater admin password</label><input id="wz_admin" type="password" autocomplete="new-password" placeholder="blank = keep current"></div>
         <div><label class="f" for="wz_ssid">WiFi SSID</label><input id="wz_ssid" maxlength="32"></div>
         <div><label class="f" for="wz_pwd">WiFi password</label><input id="wz_pwd" type="password" autocomplete="new-password"></div>

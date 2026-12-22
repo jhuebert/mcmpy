@@ -118,8 +118,8 @@ use these defaults until changed through a MeshCore client, repeater CLI
 `/config/radio/config.json`; change the frequency there or through a client
 for your region instead of redeclaring it in `/main.py`.
 
-The **Repeater core** owns its periodic advert schedule: zero-hop adverts
-every 120 s and flood adverts every 47 h by default, with no advert on boot.
+The **Repeater core** owns its periodic advert schedule: zero-hop adverts off
+by default and flood adverts every 47 h by default, with no advert on boot.
 Configure per repeater via `rpt.advert_interval(seconds)` (0 disables) and
 `rpt.flood_advert_interval(seconds)` (0 disables). **Companions never
 auto-advertise** on boot or periodically. No template/example registers advert
@@ -184,8 +184,8 @@ A `Repeater` is an RF node, not a TCP/BLE server. The path is:
 client -> Companion (TCP/BLE) -> shared radio -> RF mesh -> Repeater
 ```
 
-The Repeater core advertises automatically (default zero-hop every 120 s and
-flood every 47 h; no boot advert; configure with `rpt.advert_interval()` /
+The Repeater core advertises automatically (zero-hop off by default and flood
+every 47 h; no boot advert; configure with `rpt.advert_interval()` /
 `rpt.flood_advert_interval()`). Manual `rpt.send_advert()` calls and custom
 app-level timers using `@mesh.every` / `@mesh.after` remain fully supported
 (including when core intervals are set to 0). Companions never auto-advertise;

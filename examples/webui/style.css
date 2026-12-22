@@ -242,7 +242,7 @@ main {
 .stat .detail {
   font-size: 12.5px;
   color: var(--muted);
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .spark {
@@ -344,6 +344,19 @@ input[type="checkbox"] {
   font-size: 12px;
   color: var(--muted);
   margin-top: 6px;
+}
+
+.readout {
+  min-height: 39px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--input);
+  color: var(--muted);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  overflow-wrap: anywhere;
 }
 
 .btn {
@@ -566,6 +579,24 @@ tr.clickable:hover td {
   min-height: 260px;
 }
 
+.conv-section + .conv-section {
+  margin-top: 14px;
+}
+
+.conv-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 4px 10px 6px;
+}
+
+.conv-section .hint {
+  padding: 0 10px;
+  margin-top: 0;
+}
+
 .conv-item {
   width: 100%;
   text-align: left;
@@ -755,41 +786,6 @@ tr.clickable:hover td {
   word-break: break-word;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;
-}
-
-.topology {
-  width: 100%;
-  min-height: 320px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--input);
-  margin-top: 12px;
-}
-
-.topology .edge {
-  stroke: var(--muted);
-  stroke-width: 1.4;
-  opacity: 0.75;
-}
-
-.topology .edge.neighbor {
-  stroke: var(--teal);
-  stroke-width: 2;
-}
-
-.topology .node-circle {
-  fill: var(--panel2);
-  stroke: var(--accent);
-  stroke-width: 2;
-}
-
-.topology .node-circle.small {
-  stroke: var(--teal);
-}
-
-.topology text {
-  fill: var(--text);
-  font-size: 11px;
 }
 
 #toast {

@@ -51,7 +51,7 @@ That is a working MeshCore repeater. Identity is generated and persisted on
 first boot if you do not supply a private key. Radio tuning is device-wide and
 persisted in `RadioConfig` (`radio.config()`, `/config/radio/config.json`) with
 upstream MeshCore defaults. The repeater core owns its advert schedule:
-zero-hop adverts every 120 seconds, flood adverts every 47 hours and none on
+zero-hop adverts off by default, flood adverts every 47 hours and none on
 boot. Change the region and admin password for your deployment.
 
 ## A companion adds a network endpoint

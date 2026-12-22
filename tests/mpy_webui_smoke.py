@@ -51,12 +51,21 @@ assert status == 200 and b"EventSource" in body and b"localStorage" in body
 status, ctype, body = mgr.dispatch("GET", "/api/state")
 assert status == 200
 doc = json.loads(body)
-assert doc["repeater"]["enabled"]
+repeater = doc["nodes"][0]
+assert repeater["enabled"]
 assert doc["ble_id"] == "c1"
 assert [n["id"] for n in doc["nodes"]] == ["repeater", "c1", "c2"]
-assert doc["companions"][0]["port"] == 5000 and doc["companions"][0]["ble"]
-assert doc["companions"][1]["port"] is None
+assert doc["nodes"][1]["port"] == 5000 and doc["nodes"][1]["ble"]
+assert doc["nodes"][2]["port"] is None
 assert doc["nodes"][1]["channels"]
+assert doc["radio"]["tx_duty_cycle"] == 50.0
+assert repeater["advert_interval_s"] == 0
+assert repeater["flood_advert_interval_s"] == 47 * 3600
+
+status, ctype, body = mgr.dispatch("GET", "/api/state?compact=1")
+assert status == 200
+compact = json.loads(body)
+assert compact["compact"] and "contacts" not in compact["nodes"][1]
 
 status, ctype, body = mgr.dispatch("GET", "/api/messages?node=c1")
 assert status == 200 and json.loads(body)["messages"] == []
@@ -83,9 +92,10 @@ status, ctype, body = mgr.dispatch(
 assert status == 400
 
 status, ctype, body = mgr.dispatch(
-    "POST", "/api/radio", json.dumps({"sf": 9}).encode()
+    "POST", "/api/radio", json.dumps({"sf": 9, "tx_duty_cycle": 10}).encode()
 )
 assert status == 200 and json.loads(body)["ok"]
+assert json.loads(mgr.dispatch("GET", "/api/state")[2])["radio"]["tx_duty_cycle"] == 10.0
 
 status, ctype, body = mgr.dispatch("POST", "/api/nodes/c1/command", json.dumps({"line": "help"}).encode())
 assert status == 200 and b"commands:" in body

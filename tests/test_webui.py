@@ -63,6 +63,15 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(payload)
 
+    def node(self, doc, node_id):
+        for item in doc["nodes"]:
+            if item["id"] == node_id:
+                return item
+        raise KeyError(node_id)
+
+    def companions(self, doc):
+        return [n for n in doc["nodes"] if n["kind"] == "companion"]
+
     def test_page_assets_and_initial_state(self):
         status, ctype, payload = self.dispatch("GET", "/")
         self.assertEqual(status, 200)
@@ -72,16 +81,31 @@ class WebUITests(unittest.TestCase):
         self.assertIn(b'src="/app.js"', payload)
         self.assertIn(b"Conversations", payload)
         self.assertIn(b"BLE companion", payload)
+        self.assertIn(b"TX duty cycle", payload)
+        self.assertIn(b"Zero-hop advert (hours", payload)
+        self.assertIn(b"Flood advert (hours", payload)
+        self.assertNotIn(b"Radio preset", payload)
+        self.assertNotIn(b"radioPreset", payload)
+        self.assertNotIn(b"topologySvg", payload)
+        self.assertNotIn(b"RX duty cycle", payload)
 
         status, ctype, payload = self.dispatch("GET", "/style.css")
         self.assertEqual((status, ctype), (200, "text/css"))
         self.assertIn(b".conv-layout", payload)
+        self.assertIn(b".conv-section-title", payload)
+        self.assertNotIn(b".topology", payload)
 
         status, ctype, payload = self.dispatch("GET", "/app.js")
         self.assertEqual((status, ctype), (200, "application/javascript"))
         self.assertIn(b"EventSource", payload)
         self.assertIn(b"localStorage", payload)
-        self.assertIn(b"topologySvg", payload)
+        self.assertNotIn(b"topologySvg", payload)
+        self.assertNotIn(b"PRESETS", payload)
+        self.assertNotIn(b"radioPreset", payload)
+        self.assertNotIn(b"radio-duty", payload)
+        self.assertNotIn(b"duty_rx", payload)
+        self.assertIn(b"Channels", payload)
+        self.assertIn(b"Contacts", payload)
         lowered = payload.lower()
         self.assertNotIn(b"cdn", lowered)
         self.assertNotIn(b"googleapis", lowered)
@@ -92,17 +116,37 @@ class WebUITests(unittest.TestCase):
         self.assertIn(status, (404, 500))
 
         doc = self.state()
-        self.assertTrue(doc["repeater"]["enabled"])
-        self.assertEqual(len(doc["repeater"]["pubkey"]), 64)
+        repeater = self.node(doc, "repeater")
+        self.assertTrue(repeater["enabled"])
+        self.assertEqual(len(repeater["pubkey"]), 64)
         self.assertEqual([n["id"] for n in doc["nodes"]], ["repeater", "c1", "c2"])
-        companions = {c["id"]: c for c in doc["companions"]}
+        self.assertNotIn("repeater", doc)
+        self.assertNotIn("companions", doc)
+        self.assertFalse(doc["compact"])
+        companions = {c["id"]: c for c in self.companions(doc)}
         self.assertEqual(companions["c1"]["port"], 5000)
         self.assertTrue(companions["c1"]["ble"])
         self.assertIsNone(companions["c2"]["port"])
         self.assertEqual(doc["ble_id"], "c1")
         self.assertEqual(doc["radio"]["sf"], 8)
         self.assertEqual(doc["radio"]["freq_khz"], 869618)
+        self.assertEqual(doc["radio"]["tx_duty_cycle"], 50.0)
+        self.assertNotIn("rx_duty", doc["radio"])
+        self.assertEqual(repeater["advert_interval_s"], 0)
+        self.assertEqual(repeater["flood_advert_interval_s"], 47 * 3600)
         self.assertTrue(doc["features"]["sse"])
+
+        # Compact state omits the large per-node collections used by the
+        # periodic poll; the full endpoint still carries them.
+        status, _ctype, compact_payload = self.dispatch("GET", "/api/state?compact=1")
+        self.assertEqual(status, 200)
+        compact = json.loads(compact_payload)
+        self.assertTrue(compact["compact"])
+        self.assertEqual([n["id"] for n in compact["nodes"]], ["repeater", "c1", "c2"])
+        for item in compact["nodes"]:
+            for key in ("contacts", "channels", "regions", "neighbors", "acl_clients"):
+                self.assertNotIn(key, item)
+        self.assertLess(len(compact_payload), len(payload))
 
     def test_repeater_and_radio_apply_live(self):
         status, _ctype, payload = self.dispatch(
@@ -126,19 +170,34 @@ class WebUITests(unittest.TestCase):
         status, _ctype, payload = self.dispatch(
             "POST",
             "/api/radio",
-            {"freq_mhz": 926.0, "bw_hz": 500000, "sf": 7, "cr": 5, "tx_power": 22},
+            {
+                "freq_mhz": 926.0,
+                "bw_hz": 500000,
+                "sf": 7,
+                "cr": 5,
+                "tx_power": 22,
+                "tx_duty_cycle": 10,
+            },
         )
         self.assertEqual(status, 200, payload)
         cfg = mesh.radio.config()
         self.assertEqual(cfg.freq_khz.get(), 926000)
         self.assertEqual(cfg.sf.get(), 7)
-        self.assertEqual(self.state()["radio"]["freq_khz"], 926000)
+        doc = self.state()
+        self.assertEqual(doc["radio"]["freq_khz"], 926000)
+        self.assertEqual(doc["radio"]["tx_duty_cycle"], 10.0)
+        for _nid, node, _kind, _entry in self.mgr._all_nodes():
+            self.assertAlmostEqual(node.runtime.airtime_factor, 9.0, places=3)
+            self.assertAlmostEqual(node.config().airtime_factor.get(), 9.0, places=3)
 
-        status, _ctype, payload = self.dispatch(
+        status, _ctype, _payload = self.dispatch(
             "POST", "/api/radio-duty", {"rx_ms": 1000, "sleep_ms": 200}
         )
-        self.assertEqual(status, 200, payload)
-        self.assertEqual(self.state()["radio"]["rx_duty"]["rx_ms"], 1000)
+        self.assertEqual(status, 404)
+        status, _ctype, _payload = self.dispatch(
+            "POST", "/api/radio", {"tx_duty_cycle": 0}
+        )
+        self.assertEqual(status, 400)
 
     def test_mesh_channels_regions_contacts_neighbors_acl_terminal(self):
         # Channels: hashtag derivation, private PSK, duplicate rejection, remove.
@@ -187,7 +246,7 @@ class WebUITests(unittest.TestCase):
         }
         status, _ctype, payload = self.dispatch("GET", "/api/state")
         doc = json.loads(payload)
-        heard = [n for n in doc["repeater"]["neighbors"] if n["pubkey"] == fake_pub.hex().upper()]
+        heard = [n for n in self.node(doc, "repeater")["neighbors"] if n["pubkey"] == fake_pub.hex().upper()]
         self.assertEqual(len(heard), 1)
         self.assertEqual(heard[0]["snr"], -5.0)
         status, _ctype, _payload = self.dispatch(
@@ -280,6 +339,31 @@ class WebUITests(unittest.TestCase):
         self.assertEqual([m["text"] for m in outgoing], ["reply webui", "dm reply"])
         self.assertEqual(outgoing[-1]["status"], "acked")
 
+        # channel_data does not require a text field.
+        status, _ctype, payload = self.dispatch(
+            "POST",
+            "/api/messages/send",
+            {
+                "node_id": "c1",
+                "kind": "channel_data",
+                "channel": "home",
+                "data_type": 7,
+                "data_hex": "0102A0",
+            },
+        )
+        self.assertEqual(status, 200, payload)
+        item = json.loads(payload)["message"]
+        self.assertEqual(item["kind"], "channel_data")
+        self.assertEqual(item["text"], "")
+        self.assertEqual(item["data_type"], 7)
+        self.assertEqual(item["data_hex"], "0102A0")
+        dev.run_for(1000, step_ms=20)
+        data_msg = peer.runtime.next_message()
+        self.assertIsNotNone(data_msg)
+        self.assertEqual(data_msg.kind, "channel_data")
+        self.assertEqual(data_msg.data_type, 7)
+        self.assertEqual(data_msg.data, b"\x01\x02\xa0")
+
     def test_companion_add_ble_edit_remove_persist_for_reboot(self):
         status, _ctype, payload = self.dispatch(
             "POST", "/api/companions", {"name": "Bot 1", "port": 5001, "admin": True}
@@ -326,7 +410,7 @@ class WebUITests(unittest.TestCase):
         status, _ctype, payload = self.dispatch("POST", "/api/companions/c3/delete", {})
         self.assertEqual(status, 200, payload)
         doc = self.state()
-        self.assertEqual([c["id"] for c in doc["companions"]], ["c1", "c2"])
+        self.assertEqual([c["id"] for c in self.companions(doc)], ["c1", "c2"])
         self.assertIsNone(doc["ble_id"])
 
     def test_wifi_backup_setup_and_auth(self):
@@ -361,6 +445,20 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(status, 200, payload)
         self.assertFalse(self.state()["device"]["needs_setup"])
 
+        # Nested wifi applies and requires a reboot.
+        status, _ctype, payload = self.dispatch(
+            "POST",
+            "/api/setup",
+            {
+                "repeater": {"name": "Nested Hill"},
+                "wifi": {"ssid": "TestNet", "password": "secret123"},
+            },
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(json.loads(payload)["reboot_required"])
+        self.assertEqual(self.mgr.repeater.name(), "Nested Hill")
+        self.assertEqual(self.state()["wifi_configured_ssid"], "TestNet")
+
         status, _ctype, payload = self.dispatch(
             "POST", "/api/security", {"webui_password": "webui-test-pw"}
         )
@@ -382,6 +480,13 @@ class WebUITests(unittest.TestCase):
         status, _ctype, _payload = self.dispatch("GET", "/api/state")
         self.assertEqual(status, 200)
 
+        # An empty companion list is a valid state and is not replaced by defaults.
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/backup/import", {"companions": []}
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertEqual([n["id"] for n in self.state()["nodes"]], ["repeater"])
+
     def test_validation_and_reboot_hook(self):
         status, _ctype, _payload = self.dispatch(
             "POST", "/api/repeater", {"latitude": 999.0}
@@ -397,6 +502,30 @@ class WebUITests(unittest.TestCase):
             "POST", "/api/messages/send", {"node_id": "c1", "kind": "contact", "text": "x"}
         )
         self.assertEqual(status, 400)
+        for path, body in (
+            ("/api/nodes/c1/channels", {"action": "add"}),
+            ("/api/nodes/c1/channels", {"action": "add", "name": None}),
+            ("/api/nodes/c1/channels", {"action": "remove"}),
+            ("/api/nodes/c1/contacts", {"action": "add", "pubkey": "00" * 32}),
+            ("/api/nodes/c1/contacts", {"action": "add", "name": "x"}),
+            ("/api/nodes/c1/command", {}),
+            ("/api/nodes/c1/command", {"line": None}),
+            ("/api/wifi", {}),
+            ("/api/wifi", {"ssid": None, "password": "x"}),
+            ("/api/wifi", {"ssid": "ok", "password": None}),
+            ("/api/backup/import", {"companions": "nope"}),
+            ("/api/messages/send", {"node_id": "c1", "kind": "channel_data", "channel": "x"}),
+        ):
+            status, _ctype, payload = self.dispatch("POST", path, body)
+            self.assertEqual(status, 400, (path, body, payload))
+
+        # A rejected companion edit must not mutate the stored entry.
+        before = [n["name"] for n in self.state()["nodes"] if n["id"] == "c1"][0]
+        status, _ctype, _payload = self.dispatch("POST", "/api/companions/c1", {"name": None})
+        self.assertEqual(status, 400)
+        self.assertEqual(
+            [n["name"] for n in self.state()["nodes"] if n["id"] == "c1"][0], before
+        )
 
         status, _ctype, payload = self.dispatch("POST", "/api/reboot", {})
         self.assertEqual(status, 200, payload)
@@ -421,6 +550,7 @@ class WebUITests(unittest.TestCase):
                 writer.close()
                 self.assertIn(b"200 OK", data)
                 self.assertIn(b'"ble_id": "c1"', data)
+                self.assertIn(b'"compact": false', data)
 
                 reader, writer = await asyncio.open_connection("127.0.0.1", port)
                 body = json.dumps({"id": "missing"}).encode()

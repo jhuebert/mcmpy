@@ -621,8 +621,8 @@ async def sync_clock():
 message handler on a repeater: a client connected to another device's companion
 adds the repeater contact and sends `"<password> status"`. Built-in encrypted
 status/telemetry/path-discovery requests work without app code. Repeater core
-auto-adverts are built in (zero-hop every 120 s, flood every 47 h by default;
-no boot advert), so the example does not register advert timers. Manual
+auto-adverts are built in (zero-hop off by default, flood every 47 h; no boot
+advert), so the example does not register advert timers. Manual
 `send_advert()` calls and custom `@mesh.every` / `@mesh.after` advert timers
 remain available if you want a different schedule.
 
@@ -752,12 +752,15 @@ the one radio, and is a deliberate stress test of the framework:
   one-click advert, NTP sync and reboot.
 - **Repeater**: name, position (with browser geolocation fill), owner info,
   guest/read-only passwords, allow-read-only, repeat, advert location
-  policy, zero-hop and flood advert intervals, path hash mode, multi-ACK,
-  new admin password, enabled switch, zero-hop/flood advert now, and
-  neighbour discovery. Field changes apply immediately.
-- **Radio**: MeshCore presets, frequency, bandwidth, SF, CR, TX power,
-  preamble (0 = auto) and RX duty cycle, saved through `radio.config()`
-  and applied to hardware immediately, plus noise-floor/CAD diagnostics.
+  policy, zero-hop and flood advert intervals in hours (zero-hop off, flood
+  47 h by default), path hash mode, multi-ACK, new admin password, enabled
+  switch, zero-hop/flood advert now, and neighbour discovery. Field changes
+  apply immediately.
+- **Radio**: frequency, bandwidth, SF, CR, TX power, preamble (0 = auto) and
+  TX duty cycle percentage (default 50%, matching upstream MeshCore). Radio
+  fields are saved through `radio.config()` and applied to hardware
+  immediately; TX duty cycle applies to all live nodes through the runtime
+  duty-cycle setting. Also shows noise-floor/CAD diagnostics.
 - **Mesh**: per-node channels (hashtag derivation and private PSKs),
   regions/flood scopes, contacts with learned routes, zero-hop neighbours
   (`node.neighbors()`) and repeater ACL clients (`node.acl_clients()`),
@@ -773,10 +776,9 @@ the one radio, and is a deliberate stress test of the framework:
 - **Monitor**: live packet ring (RX/TX, type, route, hops, SNR/RSSI, path,
   payload and raw hex inspector), session type/route/signal statistics,
   recent adverts and a combined activity/error list.
-- **Diagnostics**: offline SVG topology graph from contact locations,
-  neighbours and learned paths (no map tiles), flood path discovery
-  (`node.send_path_discovery()`) with forward/return paths, and direct
-  traces (`node.send_trace()`) with per-hop SNR.
+- **Diagnostics**: flood path discovery (`node.send_path_discovery()`) with
+  forward/return paths, and direct traces (`node.send_trace()`) with per-hop
+  SNR.
 - **Companions**: table (name, pubkey, TCP/headless endpoint, BLE badge,
   role, queued inbox count), add-companion form (name, TCP port with
   0 = headless, admin/read-only/allow-secrets, advert type), advert and
@@ -792,7 +794,7 @@ the one radio, and is a deliberate stress test of the framework:
 
 Desired topology is persisted in `/config/webui/state.json` (repeater
 enabled, companion list with config names/ports/roles, `ble_id`, WiFi
-credentials, WebUI password, RX duty cycle, setup flag) and nodes are built from it on every
+credentials, WebUI password, setup flag) and nodes are built from it on every
 boot. The C kernel owns a fixed pool of node slots and cannot free them
 live, so adding/removing companions, changing a companion port, picking
 a different BLE companion, toggling the repeater, and changing WiFi are
@@ -818,15 +820,19 @@ tools/deploy.sh xiao_s3_wio --main examples/webui/main.py \
 
 The JSON API (static `/`, `/style.css`, `/app.js`; `GET /api/state`,
 `/api/messages`, `/api/packets`, `/api/events` SSE, `/api/backup`;
-`POST /api/repeater`, `/api/radio`, `/api/radio-duty`, `/api/companions`,
+`POST /api/repeater`, `/api/radio`, `/api/companions`,
 `/api/companions/<id>[/delete]`, `/api/ble`, `/api/wifi`, `/api/wifi/scan`,
 `/api/security`, `/api/setup`, `/api/clock/sync`, `/api/advert`,
 `/api/messages/send`, `/api/backup/import`, `/api/reboot`, and per-node
 `/api/nodes/<id>/channels|regions|contacts|command|advert|discover|ble-pin|path-discovery|trace`
 plus `neighbors/remove` and `acl/remove`) is pure request dispatch on
 `WebUIManager`, covered by `tests/test_webui.py` and
-`tests/mpy_webui_smoke.py`. Packet and message history on the device is
-bounded RAM only; the browser mirror is the durable copy, per browser.
+`tests/mpy_webui_smoke.py`. `GET /api/state` returns the repeater and
+companions once under `nodes`; `GET /api/state?compact=1` omits the large
+per-node collections (`contacts`, `channels`, `regions`, `neighbors`,
+`acl_clients`) for periodic UI polling. Packet and message history on the
+device is bounded RAM only; the browser mirror is the durable copy, per
+browser.
 
 ## MicroPython networking notes
 

@@ -966,15 +966,16 @@ class Repeater(BaseNode):
 
     The repeater core owns its periodic advert schedule (separate from any
     companion nodes): a zero-hop/local advert every ``advert_interval``
-    seconds (default 120) and a flood advert every ``flood_advert_interval``
-    seconds (default 47 hours). No advert is sent on boot; set either interval
-    to 0 to disable it. Intervals are persisted in the repeater's state.
+    seconds (default 0, off) and a flood advert every
+    ``flood_advert_interval`` seconds (default 47 hours). No advert is sent on
+    boot; set either interval to 0 to disable it. Intervals are persisted in
+    the repeater's state.
     """
 
     _config_type = RepeaterConfig
     _adv_type = 2  # MeshCore ADV_TYPE_REPEATER
     _default_admin_password = "password"
-    DEFAULT_ADVERT_INTERVAL_S = 120
+    DEFAULT_ADVERT_INTERVAL_S = 0
     DEFAULT_FLOOD_ADVERT_INTERVAL_S = 47 * 60 * 60
     _KV_ADVERT_INTERVAL = "sys.advert_interval"
     _KV_FLOOD_ADVERT_INTERVAL = "sys.advert_flood"

@@ -336,7 +336,7 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   `@mesh.after` and close over the node(s) you need. The Repeater core owns
   its advert schedule internally:
   - `rpt.advert_interval(seconds=_UNSET)` gets/sets the zero-hop/local advert
-    interval (default 120 s; 0 disables).
+    interval (default 0 s, off; 0 disables).
   - `rpt.flood_advert_interval(seconds=_UNSET)` gets/sets the flood advert
     interval (default 47 hours; 0 disables).
   - No advert is sent on boot; intervals persist in the repeater state.

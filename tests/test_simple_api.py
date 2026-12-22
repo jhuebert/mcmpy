@@ -586,7 +586,7 @@ class NodeApiTests(unittest.TestCase):
         )
         rpt.private_key(SEED)
         comp.private_key(SEED2)
-        self.assertEqual(rpt.advert_interval(), 120)
+        self.assertEqual(rpt.advert_interval(), 0)
         self.assertEqual(rpt.flood_advert_interval(), 47 * 3600)
         rpt.advert_interval(10)
         rpt.flood_advert_interval(20)

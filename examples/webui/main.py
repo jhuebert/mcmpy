@@ -131,7 +131,6 @@ def _default_state():
         "ble_id": "c1",
         "wifi": {"ssid": "", "password": ""},
         "webui_password": "",
-        "rx_duty": {"rx_ms": 0, "sleep_ms": 0},
     }
 
 
@@ -151,13 +150,6 @@ def _normalize_state(doc):
         for key in ("ssid", "password"):
             if key in doc["wifi"]:
                 state["wifi"][key] = doc["wifi"][key] or ""
-    if isinstance(doc.get("rx_duty"), dict):
-        for key in ("rx_ms", "sleep_ms"):
-            if key in doc["rx_duty"]:
-                try:
-                    state["rx_duty"][key] = int(doc["rx_duty"][key])
-                except Exception:
-                    pass
     if isinstance(doc.get("companions"), list):
         companions = []
         for entry in doc["companions"]:
@@ -177,8 +169,7 @@ def _normalize_state(doc):
                 if key == "allow_secrets":
                     clean[key] = bool(entry.get(key, default))
             companions.append(clean)
-        if companions:
-            state["companions"] = companions
+        state["companions"] = companions
     return state
 
 
@@ -788,23 +779,18 @@ class WebUIManager:
             "pubkey": _hex(contact.pubkey),
             "name": contact.name or "",
             "type": int(getattr(contact, "type", 0) or 0),
-            "flags": int(getattr(contact, "flags", 0) or 0),
             "last_seen": int(getattr(contact, "last_seen", 0) or 0),
             "last_advert": int(getattr(contact, "last_advert", 0) or 0),
-            "latitude": float(getattr(contact, "latitude", 0) or 0) / 1000000.0,
-            "longitude": float(getattr(contact, "longitude", 0) or 0) / 1000000.0,
             "out_path": _path_text(contact.out_path, hash_size),
-            "out_path_hex": _hex(contact.out_path),
             "out_path_len": out_len,
             "out_hops": hops,
             "path_hash_size": hash_size,
-            "sync_since": int(getattr(contact, "sync_since", 0) or 0),
         }
 
-    def _node_snapshot(self, node_id, node, kind, entry):
+    def _node_snapshot(self, node_id, node, kind, entry, compact=False):
         entry = entry or {}
         if node is None:
-            return {
+            snap = {
                 "id": node_id,
                 "kind": kind,
                 "config_name": entry.get("config_name") or node_id,
@@ -818,49 +804,58 @@ class WebUIManager:
                 "read_only": bool(entry.get("read_only", False)),
                 "allow_secrets": bool(entry.get("allow_secrets", True)),
                 "adv_type": int(entry.get("adv_type", 1) or 1),
-                "channels": [],
-                "regions": [],
-                "contacts": [],
-                "neighbors": [],
-                "acl_clients": [],
                 "stats": {},
                 "errors": [],
                 "pending_inbox": 0,
                 "status": "pending reboot",
             }
-        try:
-            contacts = [self._contact_dict(c) for c in node.contacts()][:MAX_CONTACTS_SHOWN]
-        except Exception:
-            contacts = []
-        contact_by_pub = {c["pubkey"]: c for c in contacts}
+            if not compact:
+                snap.update({
+                    "channels": [],
+                    "regions": [],
+                    "contacts": [],
+                    "neighbors": [],
+                    "acl_clients": [],
+                })
+            return snap
+        contacts = []
+        contact_by_pub = {}
+        if not compact:
+            try:
+                raw_contacts = list(node.contacts())[:MAX_CONTACTS_SHOWN]
+                contacts = [self._contact_dict(c) for c in raw_contacts]
+                contact_by_pub = {_hex(c.pubkey): c for c in raw_contacts}
+            except Exception:
+                contacts = []
         neighbors = []
-        try:
-            for info in node.neighbors():
-                pub = _hex(info.get("pubkey"))
-                known = contact_by_pub.get(pub) or {}
-                neighbors.append(
-                    {
-                        "pubkey": pub,
-                        "name": info.get("name") or known.get("name", ""),
-                        "snr": float(info.get("snr", 0.0) or 0.0),
-                        "heard_timestamp": int(info.get("heard_timestamp", 0) or 0),
-                        "advert_timestamp": int(info.get("advert_timestamp", 0) or 0),
-                        "latitude": known.get("latitude", 0.0),
-                        "longitude": known.get("longitude", 0.0),
-                    }
-                )
-        except Exception:
-            neighbors = []
+        if not compact:
+            try:
+                for info in node.neighbors():
+                    pub = _hex(info.get("pubkey"))
+                    known = contact_by_pub.get(pub)
+                    neighbors.append(
+                        {
+                            "pubkey": pub,
+                            "name": info.get("name") or (known.name if known else ""),
+                            "snr": float(info.get("snr", 0.0) or 0.0),
+                            "heard_timestamp": int(info.get("heard_timestamp", 0) or 0),
+                            "advert_timestamp": int(info.get("advert_timestamp", 0) or 0),
+                            "latitude": float(getattr(known, "latitude", 0) or 0) / 1000000.0 if known else 0.0,
+                            "longitude": float(getattr(known, "longitude", 0) or 0) / 1000000.0 if known else 0.0,
+                        }
+                    )
+            except Exception:
+                neighbors = []
         acl = []
-        if kind == "repeater":
+        if kind == "repeater" and not compact:
             try:
                 for client in node.acl_clients():
                     pub = _hex(client.get("pubkey"))
-                    known = contact_by_pub.get(pub) or {}
+                    known = contact_by_pub.get(pub)
                     acl.append(
                         {
                             "pubkey": pub,
-                            "name": known.get("name", ""),
+                            "name": known.name if known else "",
                             "permissions": int(client.get("permissions", 0) or 0),
                             "shared_login": bool(client.get("shared_login", False)),
                             "last_activity": int(client.get("last_activity", 0) or 0),
@@ -870,17 +865,21 @@ class WebUIManager:
                     )
             except Exception:
                 acl = []
-        try:
-            channels = [
-                {"name": c.name, "hash": int(c.hash) if c.hash is not None else None}
-                for c in node.channels()
-            ]
-        except Exception:
-            channels = []
-        try:
-            regions = [{"name": r[0]} for r in node.regions_list]
-        except Exception:
-            regions = []
+        channels = []
+        if not compact:
+            try:
+                channels = [
+                    {"name": c.name, "hash": int(c.hash) if c.hash is not None else None}
+                    for c in node.channels()
+                ]
+            except Exception:
+                channels = []
+        regions = []
+        if not compact:
+            try:
+                regions = [{"name": r[0]} for r in node.regions_list]
+            except Exception:
+                regions = []
         ble_pin = 0
         try:
             ble_pin = int(getattr(node.runtime, "ble_pin", 0) or 0)
@@ -911,11 +910,6 @@ class WebUIManager:
             "adv_type": int(getattr(node, "_adv_type", 1) or 1),
             "tls": bool(getattr(node, "tls_cert", "") or getattr(node, "tls_key", "")),
             "status": node.status() if kind == "companion" else "repeater core",
-            "channels": channels,
-            "regions": regions,
-            "contacts": contacts,
-            "neighbors": neighbors,
-            "acl_clients": acl,
             "stats": self._stats_dict(node),
             "errors": _error_dicts(node.errors()),
             "pending_inbox": int(node.pending_messages()),
@@ -928,6 +922,12 @@ class WebUIManager:
             "path_hash_mode": int(node.path_hash_mode()) if hasattr(node, "path_hash_mode") else 0,
             "multi_acks": bool(node.multi_acks()) if hasattr(node, "multi_acks") else False,
         }
+        if not compact:
+            snap["channels"] = channels
+            snap["regions"] = regions
+            snap["contacts"] = contacts
+            snap["neighbors"] = neighbors
+            snap["acl_clients"] = acl
         if kind == "repeater":
             try:
                 snap["advert_interval_s"] = int(node.advert_interval())
@@ -938,7 +938,15 @@ class WebUIManager:
             snap["enabled"] = True
         return snap
 
-    def snapshot(self):
+    def _tx_duty_cycle_percent(self):
+        for _nid, node, _kind, _entry in self._all_nodes():
+            rt = getattr(node, "runtime", None)
+            if rt is not None:
+                af = float(getattr(rt, "airtime_factor", 1.0) or 0.0)
+                return round(100.0 / (af + 1.0), 2)
+        return 50.0
+
+    def snapshot(self, compact=False):
         if not self.history:
             self.sample_history()
         st = radio.status()
@@ -963,19 +971,17 @@ class WebUIManager:
         repeater_snap = None
         rpt_entry = self.state.get("repeater") or {}
         if self.repeater is not None or rpt_entry.get("enabled"):
-            repeater_snap = self._node_snapshot("repeater", self.repeater, "repeater", rpt_entry)
+            repeater_snap = self._node_snapshot("repeater", self.repeater, "repeater", rpt_entry, compact)
             repeater_snap["enabled"] = self.repeater is not None
             nodes.append(repeater_snap)
         else:
-            repeater_snap = self._node_snapshot("repeater", None, "repeater", rpt_entry)
+            repeater_snap = self._node_snapshot("repeater", None, "repeater", rpt_entry, compact)
             repeater_snap["enabled"] = False
             nodes.append(repeater_snap)
-        companions = []
         ble_id = self.state.get("ble_id")
         for entry in self.state.get("companions", []):
-            snap = self._node_snapshot(entry["id"], self.nodes.get(entry["id"]), "companion", entry)
+            snap = self._node_snapshot(entry["id"], self.nodes.get(entry["id"]), "companion", entry, compact)
             snap["ble"] = bool(ble_id and entry["id"] == ble_id and snap["live"])
-            companions.append(snap)
             nodes.append(snap)
         try:
             device_errors = _error_dicts(mesh.get_device().errors())
@@ -1017,10 +1023,9 @@ class WebUIManager:
                 "initialized": bool(st["initialized"]),
                 "noise_floor_dbm": int(st.get("noise_floor_dbm", 0) or 0),
                 "cad_busy_count": int(st.get("cad_busy_count", 0) or 0),
-                "rx_duty": dict(self.state.get("rx_duty") or {"rx_ms": 0, "sleep_ms": 0}),
+                "tx_duty_cycle": self._tx_duty_cycle_percent(),
             },
-            "repeater": repeater_snap,
-            "companions": companions,
+            "compact": bool(compact),
             "nodes": nodes,
             "ble_id": self.state.get("ble_id"),
             "counts": {
@@ -1115,20 +1120,13 @@ class WebUIManager:
             value = _want_int(data, key, lo=lo, hi=hi)
             if value is not None:
                 field.set(value)
+        duty = _want_float(data, "tx_duty_cycle", lo=1.0, hi=100.0)
+        if duty is not None:
+            for _nid, node, _kind, _entry in self._all_nodes():
+                reply = node.run_command("set dutycycle %s" % duty, role="owner")
+                if isinstance(reply, str) and reply.startswith("ERROR"):
+                    raise ValueError(reply)
         return {"ok": True, "reboot_required": False}
-
-    def apply_radio_duty(self, data):
-        rx_ms = _want_int(data, "rx_ms", default=0, lo=0, hi=600000)
-        sleep_ms = _want_int(data, "sleep_ms", default=0, lo=0, hi=600000)
-        if (rx_ms == 0) != (sleep_ms == 0):
-            raise ValueError("rx_ms and sleep_ms must both be 0 (continuous) or both be positive")
-        # Persist as desired state and apply best effort now: without
-        # hardware (tests) or before radio init the call returns False, and
-        # start_web reapplies the saved duty cycle once the radio is up.
-        applied = bool(radio.set_rx_duty_cycle(rx_ms, sleep_ms))
-        self.state["rx_duty"] = {"rx_ms": int(rx_ms), "sleep_ms": int(sleep_ms)}
-        self.save()
-        return {"ok": True, "reboot_required": False, "applied": applied, "rx_duty": self.state["rx_duty"]}
 
     # -- mutations: companions ---------------------------------------------------------
 
@@ -1178,7 +1176,10 @@ class WebUIManager:
         reboot_required = False
         clean = {}
         if "name" in data:
-            clean["name"] = _want_str(data, "name", max_len=31, allow_empty=False)
+            name = _want_str(data, "name", max_len=31, allow_empty=False)
+            if name is None:
+                raise ValueError("name is required")
+            clean["name"] = name
         if "port" in data:
             clean["port"] = _check_port(
                 _want_int(data, "port", default=0), self.state.get("companions", []),
@@ -1192,18 +1193,22 @@ class WebUIManager:
             value = _want_int(data, key, lo=lo, hi=hi)
             if value is not None:
                 clean[key] = value
+        ble_pin = None
+        if "ble_pin" in data:
+            ble_pin = _want_int(data, "ble_pin", lo=0, hi=999999)
+            if ble_pin is None:
+                raise ValueError("ble_pin is required")
+        node = self.nodes.get(comp_id)
         for key, value in clean.items():
             if entry.get(key) != value:
                 entry[key] = value
                 if key != "name":
                     reboot_required = True
-        node = self.nodes.get(comp_id)
         if node is not None:
             if "name" in clean and clean["name"] != node.name():
                 node.name(clean["name"])
-            if "ble_pin" in data:
-                pin = _want_int(data, "ble_pin", lo=0, hi=999999)
-                node.set_ble_pin(pin)
+            if ble_pin is not None:
+                node.set_ble_pin(ble_pin)
                 try:
                     node.save()
                 except Exception:
@@ -1254,8 +1259,14 @@ class WebUIManager:
     # -- mutations: wifi / security / backup / setup -------------------------------------
 
     def set_wifi(self, data):
-        ssid = _want_str(data, "ssid", default="", max_len=32) or ""
-        password = _want_str(data, "password", default="", max_len=64) or ""
+        if "ssid" not in data:
+            raise ValueError("ssid is required")
+        ssid = _want_str(data, "ssid", max_len=32)
+        if ssid is None:
+            raise ValueError("ssid must be a string")
+        if "password" in data and data["password"] is None:
+            raise ValueError("password must be a string")
+        password = _want_str(data, "password", default="", max_len=64)
         self.state["wifi"] = {"ssid": ssid, "password": password}
         self.save()
         return {"ok": True, "reboot_required": True}
@@ -1307,7 +1318,7 @@ class WebUIManager:
 
     def backup_import(self, data):
         doc = data.get("state") if isinstance(data.get("state"), dict) else data
-        if not isinstance(doc, dict) or "companions" not in doc:
+        if not isinstance(doc, dict) or not isinstance(doc.get("companions"), list):
             raise ValueError("backup must be a WebUI state object")
         wifi = doc.get("wifi") or {}
         if wifi.get("password") == "***" or doc.get("webui_password") == "***":
@@ -1324,8 +1335,9 @@ class WebUIManager:
             result = self.apply_repeater(dict(repeater_data))
         if any(k in data for k in ("freq_mhz", "freq_khz", "bw_hz", "sf", "cr", "tx_power", "preamble")):
             self.apply_radio(data)
-        if "ssid" in data or "password" in data:
-            wifi = self.set_wifi(data.get("wifi") if isinstance(data.get("wifi"), dict) else data)
+        wifi_data = data.get("wifi") if isinstance(data.get("wifi"), dict) else data
+        if "ssid" in wifi_data or "password" in wifi_data:
+            wifi = self.set_wifi(wifi_data)
             result["reboot_required"] = bool(result.get("reboot_required") or wifi["reboot_required"])
         if "webui_password" in data:
             self.set_security(data)
@@ -1340,6 +1352,8 @@ class WebUIManager:
         _nid, node, _k, _e = self.node_by_id(node_id)
         action = str(data.get("action") or "add").lower()
         name = _want_str(data, "name", max_len=63, allow_empty=False)
+        if name is None:
+            raise ValueError("name is required")
         if action == "add":
             if node.channel(name) is not None:
                 raise ValueError("channel %r already exists on this node" % name)
@@ -1364,6 +1378,8 @@ class WebUIManager:
         _nid, node, _k, _e = self.node_by_id(node_id)
         action = str(data.get("action") or "add").lower()
         name = _want_str(data, "name", max_len=31, allow_empty=False)
+        if name is None:
+            raise ValueError("name is required")
         if action == "add":
             psk_hex = data.get("psk_hex")
             if psk_hex:
@@ -1399,7 +1415,11 @@ class WebUIManager:
         if action != "add":
             raise ValueError("action must be add or remove")
         name = _want_str(data, "name", max_len=31, allow_empty=False)
+        if name is None:
+            raise ValueError("name is required")
         pubkey_hex = _want_str(data, "pubkey", max_len=128, allow_empty=False)
+        if pubkey_hex is None:
+            raise ValueError("pubkey must be 64 hex characters")
         try:
             pubkey = bytes.fromhex(pubkey_hex.strip())
         except Exception:
@@ -1449,6 +1469,8 @@ class WebUIManager:
     def _node_command(self, node_id, data):
         _nid, node, _k, _e = self.node_by_id(node_id)
         line = _want_str(data, "line", max_len=512, allow_empty=False)
+        if line is None:
+            raise ValueError("line is required")
         out = node.run_command(line, role="owner")
         if isinstance(out, bytes):
             out = out.decode("utf-8", "replace")
@@ -1546,18 +1568,24 @@ class WebUIManager:
         node_id = data.get("node_id") or data.get("node") or "repeater"
         _nid, node, _k, _e = self.node_by_id(node_id)
         kind = str(data.get("kind") or "contact").lower()
-        text = _want_str(data, "text", max_len=1024, allow_empty=False)
+        if kind == "channel_data":
+            text = _want_str(data, "text", max_len=1024) or ""
+        else:
+            text = _want_str(data, "text", max_len=1024, allow_empty=False)
         status = "sent"
         ack = 0
         result = None
         pubkey = b""
         channel_name = ""
+        data_type = 0
         if kind == "channel":
             channel_name = _want_str(data, "channel", max_len=63, allow_empty=False)
             result = node.send_channel_message(channel_name, text)
         elif kind == "channel_data":
             channel_name = _want_str(data, "channel", max_len=63, allow_empty=False)
             data_type = _want_int(data, "data_type", lo=1, hi=65535)
+            if data_type is None:
+                raise ValueError("data_type is required")
             data_hex = _want_str(data, "data_hex", max_len=512) or ""
             try:
                 payload = bytes.fromhex(data_hex.strip()) if data_hex.strip() else b""
@@ -1595,7 +1623,7 @@ class WebUIManager:
             "text": text,
             "raw_text": text,
             "txt_type": 0,
-            "data_type": int(data.get("data_type", 0) or 0) if kind == "channel_data" else 0,
+            "data_type": int(data_type) if kind == "channel_data" else 0,
             "data_hex": str(data.get("data_hex", "") or "").upper(),
             "attempt": 0,
             "timestamp": int(clock.now_seconds()),
@@ -1646,7 +1674,8 @@ class WebUIManager:
             if method == "GET" and path_only == "/favicon.ico":
                 return 204, "image/x-icon", b""
             if method == "GET" and path_only == "/api/state":
-                return _json_response(200, self.snapshot())
+                compact = query.get("compact") in ("1", "true", "yes")
+                return _json_response(200, self.snapshot(compact))
             if method == "GET" and path_only == "/api/messages":
                 return _json_response(200, self._list_messages(query))
             if method == "GET" and path_only == "/api/packets":
@@ -1735,7 +1764,6 @@ class WebUIManager:
         routes = {
             "/api/repeater": self.apply_repeater,
             "/api/radio": self.apply_radio,
-            "/api/radio-duty": self.apply_radio_duty,
             "/api/companions": self.add_companion,
             "/api/ble": self.set_ble,
             "/api/wifi": self.set_wifi,
@@ -1850,6 +1878,20 @@ async def _stream_events(manager, writer, query):
         await asyncio.sleep(0.5)
 
 
+def _close_writer(writer):
+    try:
+        writer.close()
+    except Exception:
+        pass
+    # MicroPython's Stream.close() is a no-op; the socket lives on .s.
+    sock = getattr(writer, "s", None)
+    if sock is not None:
+        try:
+            sock.close()
+        except Exception:
+            pass
+
+
 async def handle_client(manager, reader, writer):
     try:
         line = await reader.readline()
@@ -1907,10 +1949,7 @@ async def handle_client(manager, reader, writer):
     except Exception:
         pass
     finally:
-        try:
-            writer.close()
-        except Exception:
-            pass
+        _close_writer(writer)
         if manager.pending_reboot:
             try:
                 await asyncio.sleep(1)
@@ -1920,12 +1959,6 @@ async def handle_client(manager, reader, writer):
 
 
 async def start_web(manager):
-    try:
-        duty = manager.state.get("rx_duty") or {}
-        if duty.get("rx_ms") or duty.get("sleep_ms"):
-            radio.set_rx_duty_cycle(int(duty.get("rx_ms", 0)), int(duty.get("sleep_ms", 0)))
-    except Exception:
-        pass
     ssid, password = manager.effective_wifi()
     ip = ""
     if ssid:

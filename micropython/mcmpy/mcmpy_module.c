@@ -1477,8 +1477,43 @@ static mp_obj_t mpy_crypto_ed25519_shared_secret(mp_obj_t seed_obj, mp_obj_t pee
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_ed25519_shared_secret_obj, mpy_crypto_ed25519_shared_secret);
 
+extern const mp_obj_module_t mpy_mcmpy_module;
+
+static mp_obj_t mpy_module_init(void) {
+#ifdef MCMPY_TRACKED_ALLOC
+    /* Soft reset reinitialises the GC heap; drop the stale tracked list. */
+    MP_STATE_VM(m_tracked_head) = NULL;
+#else
+    for (int i = 0; i < MCMPY_MAX_KERNELS; i++) {
+        if (g_kernels[i] != NULL) {
+            mcmpy_kernel_destroy(g_kernels[i]);
+        }
+    }
+#endif
+    memset(g_kernels, 0, sizeof(g_kernels));
+    g_kernel = NULL;
+    g_active_handle = -1;
+    memset(&g_sx_radio, 0, sizeof(g_sx_radio));
+    memset(&g_lr_radio, 0, sizeof(g_lr_radio));
+    memset(&g_radio_loop, 0, sizeof(g_radio_loop));
+    g_radio_ops = NULL;
+    g_radio_ctx = NULL;
+    g_radio_ready = 0;
+    g_hal_error = 0;
+    radio_clear_refs();
+    MP_STATE_VM(mpy_cb_table) = MP_OBJ_NULL;
+    /* Built-in modules are not cached by import automatically; cache this
+     * module so __init__ runs once per VM, not on every `import _mcmpy`. */
+    mp_obj_dict_store(MP_OBJ_FROM_PTR(&MP_STATE_VM(mp_loaded_modules_dict)),
+                      MP_OBJ_NEW_QSTR(MP_QSTR__mcmpy),
+                      MP_OBJ_FROM_PTR(&mpy_mcmpy_module));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpy_module_init_obj, mpy_module_init);
+
 static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR__mcmpy) },
+    { MP_ROM_QSTR(MP_QSTR___init__), MP_ROM_PTR(&mpy_module_init_obj) },
     { MP_ROM_QSTR(MP_QSTR_init), MP_ROM_PTR(&mpy_init_obj) },
     { MP_ROM_QSTR(MP_QSTR_init_seed), MP_ROM_PTR(&mpy_init_seed_obj) },
     { MP_ROM_QSTR(MP_QSTR_kernel_select), MP_ROM_PTR(&mpy_kernel_select_obj) },
