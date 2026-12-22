@@ -1,5 +1,6 @@
 # MicroPython unix-port smoke test for manager mode, app install and app-scoped configs.
 import binascii
+import hashlib
 import json
 import os
 import sys
@@ -52,17 +53,23 @@ assert status == 401
 status, _ = call("POST", "/api/setup", {"password": "smoke123"})
 assert status == 200
 auth = {"x-mcmpy-password": "smoke123"}
+status, payload = call("GET", "/api/info", None, auth)
+info = json.loads(payload)
+assert status == 200 and info["authenticated"] is True and "sta_ssid" in info["network"], payload
 
 status, payload = call("POST", "/api/files/mkdir", {"path": "/notes"}, auth)
 assert status == 200, payload
 data = b"hello micro manager\n"
+digest = binascii.hexlify(hashlib.sha256(data).digest()).decode()
 status, payload = call("POST", "/api/files/write", {
     "path": "/notes/a.txt",
     "offset": 0,
     "total_size": len(data),
     "data_b64": binascii.b2a_base64(data).decode().strip(),
+    "sha256": digest,
 }, auth)
-assert status == 200 and json.loads(payload)["final"]
+result = json.loads(payload)
+assert status == 200 and result["final"] and result["sha256"] == digest, payload
 status, payload = call("GET", "/api/files/read?path=/notes/a.txt&offset=0&length=64", None, auth)
 assert status == 200
 assert binascii.a2b_base64(json.loads(payload)["data_b64"]) == data

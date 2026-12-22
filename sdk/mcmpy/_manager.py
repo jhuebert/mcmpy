@@ -62,7 +62,7 @@ def _sha256_file(path):
                 if not chunk:
                     break
                 h.update(chunk)
-        return h.hexdigest()
+        return h.digest().hex()
     except Exception:
         return ""
 
@@ -635,7 +635,8 @@ class ManagerService:
                 return 200, ctype, b"" if method == "HEAD" else _MISSING_MANAGER_HTML
             return 404, "text/plain", b"manager UI missing"
         if method in ("GET", "HEAD") and path_only == "/api/info":
-            return http.json_response(200, self.info(authenticated=False))
+            authenticated = self.initialized() and self._authorized(headers)
+            return http.json_response(200, self.info(authenticated=authenticated))
         try:
             if method == "POST" and path_only == "/api/setup":
                 if self.initialized():
@@ -652,8 +653,6 @@ class ManagerService:
                 return http.json_response(401, {"error": "setup required", "initialized": False})
             if not self._authorized(headers):
                 return http.json_response(401, {"error": "unauthorized", "authenticated": False})
-            if method in ("GET", "HEAD") and path_only == "/api/info":
-                return http.json_response(200, self.info(authenticated=True))
             if method in ("GET", "HEAD") and path_only == "/api/state":
                 return http.json_response(200, self.info(authenticated=True))
             if method in ("GET", "HEAD") and path_only == "/api/apps":

@@ -145,7 +145,7 @@ input::placeholder,textarea::placeholder{color:#5f7487}
 .file-row .icon-btn svg{width:15px;height:15px}
 .file-foot{padding:8px 12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
 /* editor sheet */
-.backdrop{position:fixed;inset:0;background:rgba(0,0,0,.56);z-index:50;display:flex;align-items:center;justify-content:center;padding:18px;backdrop-filter:blur(3px)}
+.backdrop{position:fixed;inset:0;background:rgba(0,0,0,.56);z-index:65;display:flex;align-items:center;justify-content:center;padding:18px;backdrop-filter:blur(3px)}
 .modal{width:min(480px,100%);max-height:min(86dvh,700px);overflow:auto;background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:0 24px 70px rgba(0,0,0,.5)}
 .modal h2{font-size:18px;margin-bottom:7px}
 .modal .modal-body{font-size:13.5px;color:var(--muted);margin-bottom:18px}

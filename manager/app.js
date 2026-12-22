@@ -947,7 +947,7 @@ async function goFiles(path,opts){
     }
     renderFiles();
   }catch(err){
-    if(err.status===404&&p!=="/"){toast("Folder not found: "+p,"err");return;}
+    if(err.status===404&&p!=="/"){toast("Folder not found: "+p,"err");$("#pathInput").value=state.files.path||"/";return;}
     throw err;
   }
 }

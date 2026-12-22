@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -190,11 +191,15 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertIn(b".editor-body:focus-within::after", css)
         self.assertIn(b".file-row:hover .name-rename", css)
         self.assertIn(b".editor textarea:focus", css)
+        backdrop_z = int(re.search(rb"\.backdrop\{[^}]*z-index:(\d+)", css).group(1))
+        editor_z = int(re.search(rb"\.editor\{[^}]*z-index:(\d+)", css).group(1))
+        self.assertGreater(backdrop_z, editor_z)
         status, ctype, js = self.call("GET", "/app.js", auth=False)
         self.assertEqual((status, ctype), (200, "application/javascript"))
         for marker in (b"Web Bluetooth", b"readZipFile", b"backupApp", b"rebootDevice",
                        b"fmtCapacityKb", b"heapText", b"sideVersion",
-                       b"async function newFile", b"name-rename", b'icon("rename")'):
+                       b"async function newFile", b"name-rename", b'icon("rename")',
+                       b'value=state.files.path||"/"'):
             self.assertIn(marker, js)
         lowered = (html + css + js).lower()
         for marker in (b"cdn.", b"googleapis", b"unpkg", b"jsdelivr", b"https://"):
@@ -259,6 +264,13 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertTrue(state["authenticated"])
         self.assertEqual(state["active_app"], "")
         self.assertIn("sta_ssid", state["network"])
+        info_public = self.json_call("GET", "/api/info", auth=False)
+        self.assertFalse(info_public["authenticated"])
+        self.assertNotIn("sta_ssid", info_public["network"])
+        info_auth = self.json_call("GET", "/api/info")
+        self.assertTrue(info_auth["authenticated"])
+        self.assertIn("sta_ssid", info_auth["network"])
+        self.assertEqual(info_auth["active_app"], "")
         self.json_call("POST", "/api/security", {"current": "no", "new_password": "newsecret"}, expect=400)
         self.json_call("POST", "/api/security", {"current": self.password, "new_password": "newsecret"})
         status, _ct, _p = self.svc.dispatch(
@@ -308,7 +320,9 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertFalse(doc["eof"])
         self.assertEqual(doc["size"], len(data))
         # Empty file.
-        self.write_chunk("/notes/empty.txt", b"", offset=0, total=0)
+        empty = self.write_chunk("/notes/empty.txt", b"", offset=0, total=0)
+        self.assertTrue(empty["final"])
+        self.assertEqual(empty["sha256"], hashlib.sha256(b"").hexdigest())
         self.assertEqual(self.json_call("GET", "/api/files/stat?path=/notes/empty.txt")["entry"]["size"], 0)
         # Rename, copy, recursive delete.
         self.json_call("POST", "/api/files/rename", {"from": "/notes", "to": "/docs"})
