@@ -215,8 +215,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           tools/bump_version.sh "$VERSION"
           git add include/mcmpy.h sdk/mcmpy/_constants.py
-          git commit -m "Release v$VERSION"
-          git push origin main
+          if ! git diff --cached --quiet; then
+            git commit -m "Release v$VERSION"
+            git push origin main
+          fi
           git tag -a "v$VERSION" -m "mcmpy $VERSION"
           git push origin "v$VERSION"
       - name: Create GitHub Release
