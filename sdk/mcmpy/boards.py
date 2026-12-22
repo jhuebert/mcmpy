@@ -63,8 +63,12 @@ def validate_profile(profile):
         raise ValueError("image must be 'kernel' or 'connected'")
     if "flash_mb" in profile and (not _is_int(profile["flash_mb"]) or profile["flash_mb"] < 1):
         raise ValueError("flash_mb must be a positive integer")
+    if "ram_kb" in profile and (not _is_int(profile["ram_kb"]) or profile["ram_kb"] < 1):
+        raise ValueError("ram_kb must be a positive integer")
     if "psram" in profile and not isinstance(profile["psram"], bool):
         raise ValueError("psram must be a boolean")
+    if "psram_mb" in profile and (not _is_int(profile["psram_mb"]) or profile["psram_mb"] < 0):
+        raise ValueError("psram_mb must be a non-negative integer")
     if "mpy_board" in profile and (not isinstance(profile["mpy_board"], str) or not profile["mpy_board"]):
         raise ValueError("mpy_board must be a non-empty string")
     radio = profile["radio"]

@@ -248,8 +248,9 @@ def make_manager_handler(fixture):
                 payload = read_text(os.path.join(MANAGER_DIR, "app.js")).encode()
                 _http_send(self, 200, "application/javascript", payload, head_only)
                 return
-            if path == "/favicon.ico":
-                _http_send(self, 204, "image/x-icon", b"", head_only)
+            if path in ("/favicon.svg", "/favicon.ico"):
+                payload = read_text(os.path.join(MANAGER_DIR, "favicon.svg")).encode()
+                _http_send(self, 200, "image/svg+xml", payload, head_only)
                 return
             if path in ("/api/info", "/api/state"):
                 _http_send(self, 200, "application/json", _json_payload(state), head_only)
@@ -314,8 +315,9 @@ def make_webui_handler(fixture):
                 payload = read_text(os.path.join(WEBUI_DIR, "app.js")).encode()
                 _http_send(self, 200, "application/javascript", payload, head_only)
                 return
-            if path == "/favicon.ico":
-                _http_send(self, 204, "image/x-icon", b"", head_only)
+            if path in ("/favicon.svg", "/favicon.ico"):
+                payload = read_text(os.path.join(WEBUI_DIR, "favicon.svg")).encode()
+                _http_send(self, 200, "image/svg+xml", payload, head_only)
                 return
             if path == "/api/state":
                 _http_send(self, 200, "application/json", _json_payload(state), head_only)

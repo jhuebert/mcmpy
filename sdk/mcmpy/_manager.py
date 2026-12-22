@@ -167,27 +167,61 @@ def _default_reset():
 
 def _board_info():
     board = ""
+    profile = None
     try:
         from . import radio
 
         board = radio.status().get("board") or ""
     except Exception:
         pass
-    if not board:
-        try:
-            from . import boards
+    try:
+        from . import boards
 
-            profile = boards.embedded_profile()
-            if profile:
-                board = profile.get("id", "")
-        except Exception:
-            pass
+        profile = boards.embedded_profile()
+        if profile and not board:
+            board = profile.get("id", "")
+    except Exception:
+        pass
     machine_name = ""
     try:
         machine_name = os.uname().machine  # noqa: B018 - MicroPython uname
     except Exception:
         pass
-    return {"board": board, "machine": machine_name, "version": VERSION, "api_version": API_VERSION}
+    flash_mb = int(profile.get("flash_mb") or 0) if profile else 0
+    ram_kb = int(profile.get("ram_kb") or 0) if profile else 0
+    psram_mb = int(profile.get("psram_mb") or 0) if profile else 0
+    try:
+        import esp
+
+        detected_mb = int(esp.flash_size()) // (1024 * 1024)
+        if detected_mb > 0:
+            flash_mb = detected_mb
+    except Exception:
+        pass
+    return {
+        "board": board,
+        "machine": machine_name,
+        "version": VERSION,
+        "api_version": API_VERSION,
+        "flash_mb": flash_mb,
+        "ram_kb": ram_kb,
+        "psram_mb": psram_mb,
+    }
+
+
+def _memory_info():
+    free = None
+    used = None
+    try:
+        import gc
+
+        free = int(gc.mem_free())
+        if hasattr(gc, "mem_alloc"):
+            used = int(gc.mem_alloc())
+    except Exception:
+        pass
+    total = free + used if free is not None and used is not None else None
+    return {"free_bytes": free, "used_bytes": used, "total_bytes": total}
 
 
 def _load_assets():
@@ -201,6 +235,7 @@ def _load_assets():
             "index": _manager_assets.INDEX,
             "css": _manager_assets.CSS,
             "js": _manager_assets.JS,
+            "favicon": _manager_assets.FAVICON,
         }
         return _MANAGER_ASSETS
     except Exception:
@@ -219,6 +254,7 @@ def _load_assets():
             "index": _storage.read_file(_join(manager_dir, "index.html")).decode(),
             "css": _storage.read_file(_join(manager_dir, "style.css")).decode(),
             "js": _storage.read_file(_join(manager_dir, "app.js")).decode(),
+            "favicon": _storage.read_file(_join(manager_dir, "favicon.svg")).decode(),
         }
         _MANAGER_ASSETS = assets
         return assets
@@ -587,6 +623,7 @@ class ManagerService:
             "device": board,
             "features": dict(self.features),
             "storage": {"used_kb": used_kb, "total_kb": total_kb},
+            "memory": _memory_info(),
             "network": {"status": self._network_status()},
             "manager_port": self.manager_port,
         }
@@ -732,8 +769,12 @@ class ManagerService:
             if not assets:
                 return 404, "text/plain", b"manager UI missing"
             return 200, "application/javascript", b"" if method == "HEAD" else assets["js"].encode()
-        if method in ("GET", "HEAD") and path_only == "/favicon.ico":
-            return 204, "image/x-icon", b""
+        if method in ("GET", "HEAD") and path_only in ("/favicon.svg", "/favicon.ico"):
+            assets = _load_assets()
+            if not assets:
+                return 404, "text/plain", b"manager UI missing"
+            payload = assets["favicon"].encode()
+            return 200, "image/svg+xml", b"" if method == "HEAD" else payload
         if method in ("GET", "HEAD") and path_only == "/api/info":
             return _json_response(200, self.info(authenticated=False))
         try:

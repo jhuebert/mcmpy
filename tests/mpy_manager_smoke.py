@@ -41,6 +41,8 @@ status, payload = call("GET", "/")
 assert status == 200 and b"mcmpy Manager" in payload and b"style.css" in payload
 status, payload = call("GET", "/style.css")
 assert status == 200 and b".file-shell" in payload
+status, payload = call("GET", "/favicon.svg")
+assert status == 200 and b"<svg" in payload
 status, payload = call("GET", "/app.js")
 assert status == 200 and b"Web Bluetooth" in payload
 status, payload = call("GET", "/api/info")

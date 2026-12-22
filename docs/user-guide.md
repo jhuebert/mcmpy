@@ -18,8 +18,8 @@ The manager has three sections:
 - **Files**: browse the device filesystem starting at `/`. Installed apps live
   under `/apps/<id>/`, app configs under `/config/apps/<id>/`, and shared
   device settings under `/config/`.
-- **Device**: board and software details, storage usage, manager password,
-  shared WiFi settings and reboot.
+- **Device**: board, flash and RAM specs, software details, storage and heap
+  usage, manager password, shared WiFi settings and reboot.
 
 <p align="center">
   <img src="images/manager/apps.png" alt="mcmpy manager Apps page with installed apps" width="760">
@@ -154,7 +154,9 @@ or uninstall apps.
 3. Click **Activate** on the app you want to run, then click **Reboot device
    now** in the banner that appears.
 4. The device boots into the active app. To switch apps or manage files, use
-   the app's **Return to manager** action if it has one.
+   the app's **Return to manager** action if it has one. From the manager,
+   click **Reboot into app** on the Apps page or **Reboot device** on the
+   Device page to boot back into the active app.
 
 The WebUI app includes **Return to manager** in its Device card. If an app has
 no in-app manager action, restart the board and hold the boot button during
@@ -201,7 +203,9 @@ You can:
 
 - Open folders by clicking their names.
 - Upload one or more files, or upload a whole folder.
-- Create folders and extract uploaded zip archives.
+- Create new files with **New file**, which creates the file and opens it in the
+  editor, or create folders and extract uploaded zip archives.
+- Rename items with the rename button beside the filename.
 - Download individual files, bulk-download selected items as a zip, or extract
   an uploaded zip into the current folder.
 - Edit text files in the built-in editor and save them directly to the device.

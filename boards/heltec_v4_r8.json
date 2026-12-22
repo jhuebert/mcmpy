@@ -4,7 +4,9 @@
   "mcu": "esp32s3",
   "image": "connected",
   "flash_mb": 16,
+  "ram_kb": 512,
   "psram": true,
+  "psram_mb": 8,
   "radio": {
     "chip": "sx1262",
     "spi": {

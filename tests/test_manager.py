@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
@@ -15,6 +16,7 @@ import mcmpy as mesh  # noqa: E402
 from mcmpy import _apps  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy import _manager as manager_mod  # noqa: E402
+from mcmpy import boards as boards_mod  # noqa: E402
 
 
 def b64(data):
@@ -158,19 +160,25 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertEqual(ctype, "text/html; charset=utf-8")
         self.assertIn(b'<link rel="stylesheet" href="style.css">', html)
         self.assertIn(b'<script src="app.js"></script>', html)
+        self.assertIn(b'<link rel="icon" type="image/svg+xml" href="/favicon.svg">', html)
         for marker in (b"Apps", b"Files", b"Device", b"mcmpy Manager",
-                       b"Restore backup", b"Extract zip"):
+                       b"Restore backup", b"Extract zip", b'id="sideVersion"',
+                       b'id="memoryText"', b"Storage and memory", b'id="newFileBtn"',
+                       b'id="i-rename"', b'id="i-file-plus"'):
             self.assertIn(marker, html)
         self.assertNotIn(b'data-nav="configs"', html)
         self.assertNotIn(b"<style>", html)
         status, ctype, css = self.call("GET", "/style.css", auth=False)
         self.assertEqual((status, ctype), (200, "text/css"))
         self.assertIn(b".file-shell", css)
-        self.assertIn(b".editor-body:focus-within", css)
+        self.assertIn(b".editor-body:focus-within::after", css)
+        self.assertIn(b".file-row:hover .name-rename", css)
         self.assertIn(b".editor textarea:focus", css)
         status, ctype, js = self.call("GET", "/app.js", auth=False)
         self.assertEqual((status, ctype), (200, "application/javascript"))
-        for marker in (b"Web Bluetooth", b"readZipFile", b"backupApp", b"rebootDevice"):
+        for marker in (b"Web Bluetooth", b"readZipFile", b"backupApp", b"rebootDevice",
+                       b"fmtCapacityKb", b"heapText", b"sideVersion",
+                       b"async function newFile", b"name-rename", b'icon("rename")'):
             self.assertIn(marker, js)
         lowered = (html + css + js).lower()
         for marker in (b"cdn.", b"googleapis", b"unpkg", b"jsdelivr", b"https://"):
@@ -179,11 +187,42 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertFalse(info["initialized"])
         self.assertEqual(info["features"], {"wifi": True, "ble": True})
         self.assertEqual(info["device"]["api_version"], mesh.API_VERSION)
+        self.assertIn("flash_mb", info["device"])
+        self.assertIn("ram_kb", info["device"])
+        self.assertIn("psram_mb", info["device"])
+        self.assertIn("free_bytes", info["memory"])
         self.assertNotIn("sta_ssid", info["network"])
         self.assertNotIn("ap_ssid", info["network"])
         self.assertNotIn("sta_password_set", info["network"])
-        status, _ct, _p = self.call("GET", "/favicon.ico", auth=False)
-        self.assertEqual(status, 204)
+        status, ctype, payload = self.call("GET", "/favicon.svg", auth=False)
+        self.assertEqual((status, ctype), (200, "image/svg+xml"))
+        self.assertIn(b"<svg", payload)
+        status, ctype, payload = self.call("GET", "/favicon.ico", auth=False)
+        self.assertEqual((status, ctype), (200, "image/svg+xml"))
+        self.assertIn(b"<svg", payload)
+
+    def test_device_specs_and_memory_info(self):
+        profile = {"id": "xiao_s3_wio", "flash_mb": 8, "ram_kb": 512, "psram_mb": 8}
+
+        class FakeGc:
+            @staticmethod
+            def mem_free():
+                return 120000
+
+            @staticmethod
+            def mem_alloc():
+                return 30000
+
+        with mock.patch.object(boards_mod, "embedded_profile", return_value=profile), \
+                mock.patch.dict(sys.modules, {"gc": FakeGc}):
+            info = self.json_call("GET", "/api/info", auth=False)
+        self.assertEqual(info["device"]["flash_mb"], 8)
+        self.assertEqual(info["device"]["ram_kb"], 512)
+        self.assertEqual(info["device"]["psram_mb"], 8)
+        self.assertEqual(
+            info["memory"],
+            {"free_bytes": 120000, "used_bytes": 30000, "total_bytes": 150000},
+        )
 
     def test_setup_auth_and_password_change(self):
         doc = self.json_call("GET", "/api/files/list?path=/", auth=False, expect=401)
@@ -532,12 +571,14 @@ class ManagerHttpTests(ManagerBase):
                 status, body = await request("GET", "/")
                 self.assertEqual(status, 200)
                 self.assertIn(b"mcmpy Manager", body)
+                self.assertIn(b'id="appsRebootBtn"', body)
                 status, body = await request("GET", "/style.css")
                 self.assertEqual(status, 200)
                 self.assertIn(b".file-shell", body)
                 status, body = await request("GET", "/app.js")
                 self.assertEqual(status, 200)
                 self.assertIn(b"Web Bluetooth", body)
+                self.assertIn(b'$("#appsRebootBtn").onclick', body)
                 status, body = await request("GET", "/api/info")
                 self.assertEqual(status, 200)
                 self.assertFalse(json.loads(body)["initialized"])

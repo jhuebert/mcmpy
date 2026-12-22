@@ -394,7 +394,12 @@ Connected firmware images run apps from `/apps/<id>/` (one active app at a
 time, selected by `/apps/active`) through a frozen boot hook; legacy
 `/main.py` still boots normally when no app is active. An app directory has
 `app.json` (`id`, `name`, `version`, `description`, `api_version`, `entry`,
-`features` such as `wifi`/`ble`) and its entry script. Configs created while an
+`features` such as `wifi`/`ble`) and its entry script. `api_version` is the
+minimum SDK API level the app requires; manager validation rejects manifests
+newer than the platform `mesh.API_VERSION` but accepts older values, so a
+version 1 app is allowed on a platform at API version 2. That is a one-sided
+gate, not a compatibility guarantee: during active development mcmpy's own
+backwards compatibility is not a contract. Configs created while an
 app runs are scoped under `/config/apps/<id>/`; radio, network and manager
 configs remain device-global. `mesh.reboot_to_manager()` sets the boot flag and
 resets into manager mode, which handles files, app install/activate/rollback/

@@ -69,11 +69,14 @@ STATIC_FILES = {
     "/index.html": "index.html",
     "/style.css": "style.css",
     "/app.js": "app.js",
+    "/favicon.svg": "favicon.svg",
+    "/favicon.ico": "favicon.svg",
 }
 CONTENT_TYPES = {
     "index.html": "text/html",
     "style.css": "text/css",
     "app.js": "application/javascript",
+    "favicon.svg": "image/svg+xml",
 }
 REASONS = {
     200: "OK",
@@ -1641,8 +1644,6 @@ class WebUIManager:
             if method == "GET" and path_only in STATIC_FILES:
                 name = STATIC_FILES[path_only]
                 return 200, CONTENT_TYPES[name], self.read_asset(name)
-            if method == "GET" and path_only == "/favicon.ico":
-                return 204, "image/x-icon", b""
             if method == "GET" and path_only == "/api/state":
                 compact = query.get("compact") in ("1", "true", "yes")
                 return _json_response(200, self.snapshot(compact))

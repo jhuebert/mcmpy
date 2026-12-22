@@ -30,6 +30,19 @@ function fmtBytes(n){
   if(n<1024*1024)return (n/1024).toFixed(n<10240?1:0)+" KB";
   return (n/(1024*1024)).toFixed(2)+" MB";
 }
+function fmtCapacityKb(kb){
+  kb=Number(kb||0);
+  if(!kb)return "";
+  return kb>=1024?((kb/1024).toFixed(kb%1024?1:0)+" MB"):(kb+" KB");
+}
+function heapText(mem,compact){
+  mem=mem||{};
+  const free=mem.free_bytes;
+  if(free==null)return "n/a";
+  if(compact)return fmtBytes(free)+" free";
+  if(mem.total_bytes!=null)return fmtBytes(free)+" free of "+fmtBytes(mem.total_bytes);
+  return fmtBytes(free)+" free";
+}
 function icon(name,cls){
   return '<svg'+(cls?' class="'+cls+'"':'')+' aria-hidden="true"><use href="#i-'+name+'"/></svg>';
 }
@@ -351,12 +364,17 @@ function updateHeader(){
   $("#connText").textContent=conn;
   $("#sideConn").textContent=conn;
   $("#deviceText").textContent=dev.board||dev.machine||"mcmpy";
+  $("#sideVersion").textContent=dev.version?("v"+dev.version):"-";
   const usedText=total>0?(fmtBytes(used*1024)+" / "+fmtBytes(total*1024)):fmtBytes(used*1024);
   $("#storageText").textContent=usedText;
   $("#sideStorage").textContent=usedText;
   $("#sideStorageBar").style.width=pct+"%";
   $("#deviceStorageBar").style.width=pct+"%";
   $("#deviceStorageText").textContent=usedText+(total>0?" ("+pct+"% used)":"");
+  const heapShort=heapText(info.memory,true);
+  $("#memoryText").textContent="Heap "+heapShort;
+  $("#sideMemory").textContent=heapShort;
+  $("#deviceMemoryText").textContent="Heap: "+heapText(info.memory,false);
 }
 
 function switchView(name){
@@ -365,7 +383,7 @@ function switchView(name){
   showSection(name);
   if(name==="apps")setViewTitle("Apps","Install, update and switch device apps.");
   else if(name==="files")setViewTitle("Files","Browse, upload, download and edit device files.");
-  else setViewTitle("Device","Storage, security and shared network settings.");
+  else setViewTitle("Device","Board, flash, RAM, storage and device settings.");
   if(name==="apps")loadApps().catch(fail);
   else if(name==="files")goFiles(state.files.path||"/",{push:false}).catch(fail);
   else if(name==="device")populateDevice();
@@ -473,6 +491,9 @@ function renderApps(){
   const apps=(state.apps&&state.apps.apps)||[];
   const active=state.apps.active||"";
   $("#appsActiveBadge").textContent="Active: "+(active||"none");
+  const rebootBtn=$("#appsRebootBtn");
+  rebootBtn.classList.toggle("hidden",!active);
+  rebootBtn.title=active?("Reboot into "+active):"";
   if(!apps.length){
     grid.className="";
     grid.innerHTML='<div class="empty">'+icon("apps")+'<h3>No apps installed</h3><p>Install a zip app bundle to get started. The device boots into manager mode until an app is activated.</p></div>';
@@ -528,6 +549,7 @@ $("#appsGrid").addEventListener("click",function(ev){
   else if(action==="details")showAppDetails(id);
 });
 $("#refreshAppsBtn").onclick=function(){loadApps().catch(fail);};
+$("#appsRebootBtn").onclick=function(){rebootDevice();};
 $("#installAppBtn").onclick=function(){$("#appZipInput").click();};
 $("#restoreBackupBtn").onclick=function(){$("#appZipInput").click();};
 
@@ -887,6 +909,7 @@ $("#fileBackBtn").onclick=function(){
 };
 $("#uploadFilesBtn").onclick=function(){$("#filesInput").click();};
 $("#uploadFolderBtn").onclick=function(){$("#folderInput").click();};
+$("#newFileBtn").onclick=function(){newFile();};
 $("#newFolderBtn").onclick=function(){newFolder();};
 $("#extractZipBtn").onclick=function(){$("#extractInput").click();};
 $("#filesInput").addEventListener("change",function(ev){
@@ -936,7 +959,7 @@ function renderFiles(){
   $("#fileFootInfo").textContent=(state.info&&state.info.storage)?(fmtBytes((state.info.storage.used_kb||0)*1024)+" used"):"";
   const list=$("#fileList");
   if(!f.entries.length){
-    list.innerHTML='<div class="empty" style="border:0;border-radius:0">'+icon("folder")+'<h3>This folder is empty</h3><p>Upload files, create a folder, or extract a zip here.</p></div>';
+    list.innerHTML='<div class="empty" style="border:0;border-radius:0">'+icon("folder")+'<h3>This folder is empty</h3><p>Upload files, create a file or folder, or extract a zip here.</p></div>';
     updateBulk();
     return;
   }
@@ -956,12 +979,12 @@ function renderFiles(){
     }else{
       actions.push('<button class="icon-btn" data-row-action="download" data-path="'+esc(e.path)+'" type="button" title="Download">'+icon("download")+'</button>');
     }
-    actions.push('<button class="icon-btn" data-row-action="rename" data-path="'+esc(e.path)+'" type="button" title="Rename">'+icon("edit")+'</button>');
     actions.push('<button class="icon-btn" data-row-action="delete" data-path="'+esc(e.path)+'" type="button" title="Delete">'+icon("trash")+'</button>');
     html+='<div class="file-row'+(selected?" selected":"")+'" data-entry-path="'+esc(e.path)+'">'+
       '<div class="sel"><input type="checkbox" data-select-entry="'+esc(e.path)+'"'+(selected?" checked":"")+' aria-label="Select '+esc(e.name)+'"></div>'+
       '<div class="file-name"><span class="icon'+(isDir?" dir":"")+extraCls+'">'+icon(iconName)+'</span>'+
-      '<button class="name-btn" data-open-entry="'+esc(e.path)+'" type="button" title="'+esc(e.path)+'">'+esc(e.name)+'</button></div>'+
+      '<button class="name-btn" data-open-entry="'+esc(e.path)+'" type="button" title="'+esc(e.path)+'">'+esc(e.name)+'</button>'+
+      '<button class="icon-btn name-rename" data-row-action="rename" data-path="'+esc(e.path)+'" type="button" title="Rename" aria-label="Rename '+esc(e.name)+'">'+icon("rename")+'</button></div>'+
       '<div class="file-size">'+(isDir?"Folder":fmtBytes(e.size))+'</div>'+
       '<div class="file-actions">'+actions.join("")+'</div></div>';
   });
@@ -1093,6 +1116,19 @@ function promptValue(title,lead,value,placeholder){
       el.querySelector("#promptInput").addEventListener("keydown",function(ev){if(ev.key==="Enter"){ev.preventDefault();el.querySelector('[data-mbtn="1"]').click();}});
     }
   }).then(function(v){return v?captured:null;});
+}
+async function newFile(){
+  const name=await promptValue("New file","Name for the new file inside "+state.files.path+".","","notes.txt");
+  if(!name)return;
+  if(name.indexOf("/")>=0||name.indexOf("\\")>=0){toast("File name cannot contain slashes","err");return;}
+  const path=joinPath(state.files.path,name);
+  if(entryByPath(path)){toast("File already exists: "+name,"err");return;}
+  try{
+    await writeBytes(path,new Uint8Array(0));
+    await goFiles(state.files.path,{push:false});
+    toast("File created","ok");
+    await openEditor(path);
+  }catch(err){fail(err);}
 }
 async function newFolder(){
   const name=await promptValue("New folder","Name for the new folder inside "+state.files.path+".","","folder-name");
@@ -1311,10 +1347,15 @@ function populateDevice(){
   const feats=info.features||{};
   const net=info.network||{};
   const appId=info.active_app||state.apps.active||"";
+  const ramParts=[];
+  if(dev.ram_kb)ramParts.push(fmtCapacityKb(dev.ram_kb)+" SRAM");
+  if(dev.psram_mb)ramParts.push(dev.psram_mb+" MB PSRAM");
   const kv=$("#deviceKv");
   kv.innerHTML=
     '<dt>Board</dt><dd>'+esc(dev.board||"unknown")+'</dd>'+
     '<dt>Machine</dt><dd>'+esc(dev.machine||"unknown")+'</dd>'+
+    '<dt>Flash</dt><dd>'+(dev.flash_mb?esc(dev.flash_mb+" MB"):"unknown")+'</dd>'+
+    '<dt>RAM</dt><dd>'+esc(ramParts.join(" + ")||"unknown")+'</dd>'+
     '<dt>mcmpy version</dt><dd>'+esc(dev.version||"?")+'</dd>'+
     '<dt>SDK API</dt><dd>'+esc(dev.api_version||"?")+'</dd>'+
     '<dt>Active app</dt><dd>'+(appId?esc(appId):"none")+'</dd>'+
@@ -1381,12 +1422,14 @@ $("#rebootNowBtn").onclick=function(){rebootDevice();};
 $("#rebootLaterBtn").onclick=function(){hideRebootBar();};
 $("#deviceRebootBtn").onclick=function(){rebootDevice();};
 async function rebootDevice(){
-  const ok=await openModal({title:"Reboot device",body:"<p>Reboot now? The device will restart into its active app, or back into manager mode when no app is active.</p>",buttons:[{label:"Cancel",value:null},{label:"Reboot",kind:"primary",value:true}]});
+  const active=(state.info&&state.info.active_app)||state.apps.active||"";
+  const title=active?"Reboot into "+active:"Reboot device";
+  const body=active?("<p>Reboot now? The device will leave manager mode and start <b>"+esc(active)+"</b>.</p>"):"<p>Reboot now? The device will restart into manager mode when no app is active.</p>";
+  const ok=await openModal({title:title,body:body,buttons:[{label:"Cancel",value:null},{label:"Reboot",kind:"primary",value:true}]});
   if(!ok)return;
   state.rebooting=true;
   try{await api("POST","/api/reboot",{});}catch(err){state.rebooting=false;fail(err);return;}
   hideRebootBar();
-  const active=(state.info&&state.info.active_app)||state.apps.active||"";
   const host=$("#modalHost");
   if(active){
     host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Rebooting into '+esc(active)+'</h2><div class="modal-body"><p>The device is restarting into the active app. This manager page will stop responding unless the app serves its own UI; to manage files again, use the app\'s Return to manager action, hold the boot button during startup, or call mesh.reboot_to_manager().</p></div></div></div>';

@@ -4,7 +4,9 @@
   "mcu": "rp2040",
   "image": "kernel",
   "flash_mb": 2,
+  "ram_kb": 264,
   "psram": false,
+  "psram_mb": 0,
   "radio": {
     "chip": "sx1262",
     "spi": {

@@ -33,7 +33,9 @@ STM32WL can be added behind the radio HAL later.
   "mcu": "esp32s3 | esp32c6 | esp32c3 | rp2040 | rp2350 | ...",
   "image": "kernel | connected",
   "flash_mb": 8,
+  "ram_kb": 512,
   "psram": false,
+  "psram_mb": 0,
   "radio": {
     "chip": "sx1262",
     "spi": {"sck": 9, "mosi": 10, "miso": 11, "cs": 8},
@@ -64,6 +66,10 @@ STM32WL can be added behind the radio HAL later.
   "defaults": {"freq_mhz": 869.525, "bw_khz": 62.5, "sf": 8, "cr": 5}
 }
 ```
+
+`flash_mb` is the board's flash capacity, `ram_kb` is internal SRAM/RAM and
+`psram_mb` is external PSRAM (0 when absent). Manager mode shows these specs
+and the live free heap on the Device page.
 
 Pin numbers in the example profiles are taken from the MeshCore variant
 definitions in this workspace (`variants/heltec_v3`, `variants/xiao_s3_wio`,

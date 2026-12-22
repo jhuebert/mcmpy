@@ -45,6 +45,9 @@ assert b"/style.css" in body and b"/app.js" in body and b"Conversations" in body
 status, ctype, body = mgr.dispatch("GET", "/style.css")
 assert status == 200 and ctype == "text/css" and b".conv-layout" in body
 
+status, ctype, body = mgr.dispatch("GET", "/favicon.svg")
+assert status == 200 and ctype == "image/svg+xml" and b"<svg" in body
+
 status, ctype, body = mgr.dispatch("GET", "/app.js")
 assert status == 200 and b"EventSource" in body and b"localStorage" in body
 

@@ -4,7 +4,9 @@
   "mcu": "nrf52840",
   "image": "connected",
   "flash_mb": 1,
+  "ram_kb": 256,
   "psram": false,
+  "psram_mb": 0,
   "radio": {
     "chip": "lr1110",
     "spi": {

@@ -79,6 +79,7 @@ class WebUITests(unittest.TestCase):
         self.assertIn(b"<title>mcmpy WebUI", payload)
         self.assertIn(b'href="/style.css"', payload)
         self.assertIn(b'src="/app.js"', payload)
+        self.assertIn(b'<link rel="icon" type="image/svg+xml" href="/favicon.svg">', payload)
         self.assertIn(b"Conversations", payload)
         self.assertIn(b"Return to manager", payload)
         self.assertIn(b"WiFi status", payload)
@@ -117,6 +118,10 @@ class WebUITests(unittest.TestCase):
         self.assertNotIn(b"cdn", lowered)
         self.assertNotIn(b"googleapis", lowered)
         self.assertNotIn(b"unpkg", lowered)
+
+        status, ctype, favicon = self.dispatch("GET", "/favicon.svg")
+        self.assertEqual((status, ctype), (200, "image/svg+xml"))
+        self.assertIn(b"<svg", favicon)
 
         # Static serving is a whitelist: traversal and unknown files are 404/500-safe.
         status, _ctype, _payload = self.dispatch("GET", "/../main.py")

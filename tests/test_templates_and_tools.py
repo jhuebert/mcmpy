@@ -93,7 +93,9 @@ class AppTemplateTests(unittest.TestCase):
             self.assertIn("<script>", single)
             self.assertNotIn('href="style.css"', single)
             self.assertNotIn('src="app.js"', single)
-            for name in ("index.html", "style.css", "app.js"):
+            self.assertNotIn('href="/favicon.svg"', single)
+            self.assertIn("data:image/svg+xml;base64,", single)
+            for name in ("index.html", "style.css", "app.js", "favicon.svg"):
                 self.assertTrue(os.path.exists(os.path.join(ROOT, "manager", name)))
 
 

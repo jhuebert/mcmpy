@@ -9,7 +9,10 @@
       "board": "xiao_s3_wio",
       "machine": "Seeed XIAO ESP32S3 + Wio-SX1262 with ESP32-S3",
       "version": "0.3.0",
-      "api_version": 1
+      "api_version": 1,
+      "flash_mb": 8,
+      "ram_kb": 512,
+      "psram_mb": 8
     },
     "features": {
       "wifi": true,
@@ -18,6 +21,11 @@
     "storage": {
       "used_kb": 248,
       "total_kb": 5056
+    },
+    "memory": {
+      "free_bytes": 174208,
+      "used_bytes": 46240,
+      "total_bytes": 220448
     },
     "network": {
       "status": {

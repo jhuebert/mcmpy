@@ -136,6 +136,9 @@ input::placeholder,textarea::placeholder{color:#5f7487}
 .file-name .icon.app-dir{color:var(--teal);border-color:rgba(45,212,191,.3);background:rgba(45,212,191,.1)}
 .file-name button.name-btn{border:0;background:transparent;padding:0;text-align:left;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550;color:var(--text)}
 .file-name button.name-btn:hover{color:var(--accent);text-decoration:underline}
+.file-name .name-rename{width:26px;height:26px;margin-left:-5px;flex:none;opacity:0;transition:opacity .12s}
+.file-name .name-rename svg{width:15px;height:15px}
+.file-row:hover .name-rename,.file-row:focus-within .name-rename,.name-rename:focus-visible{opacity:1}
 .file-size{font-size:12px;color:var(--muted);text-align:right;padding-right:6px;white-space:nowrap}
 .file-actions{display:flex;gap:4px;justify-content:flex-end}
 .file-row .icon-btn{width:29px;height:29px}
@@ -153,8 +156,8 @@ input::placeholder,textarea::placeholder{color:#5f7487}
 .editor-head .title{flex:1;min-width:0}
 .editor-head .title h3{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .editor-head .title p{font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.editor-body{flex:1;display:grid;grid-template-columns:auto minmax(0,1fr);min-height:0}
-.editor-body:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
+.editor-body{flex:1;display:grid;grid-template-columns:auto minmax(0,1fr);min-height:0;position:relative}
+.editor-body:focus-within::after{content:"";position:absolute;inset:0;border:2px solid var(--accent);pointer-events:none;z-index:2}
 .editor-lines{padding:14px 8px 14px 12px;text-align:right;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.55;background:var(--panel);border-right:1px solid var(--line);overflow:hidden;user-select:none;white-space:pre}
 .editor textarea{border:0;border-radius:0;resize:none;width:100%;height:100%;padding:14px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.55;background:var(--input);white-space:pre;overflow:auto;box-shadow:none!important;min-height:0}
 .editor textarea:focus,.editor textarea:focus-visible{outline:none;border-color:transparent}
@@ -198,6 +201,7 @@ input::placeholder,textarea::placeholder{color:#5f7487}
   .file-row .file-size{display:none}
   .file-row .file-actions .btn-label{display:none}
   .file-row .icon-btn{width:32px;height:32px}
+  .file-name .name-rename{opacity:.65}
   .apps-grid{grid-template-columns:1fr}
   .modal{width:100%;max-height:92dvh;border-radius:16px 16px 0 0;position:fixed;bottom:0;left:0;right:0;max-width:none}
   .backdrop{padding:0;align-items:flex-end}
@@ -206,4 +210,5 @@ input::placeholder,textarea::placeholder{color:#5f7487}
   .editor-lines{padding-left:6px;padding-right:5px;font-size:11.5px}
   #toasts{bottom:72px}
 }
+@media (hover:none){.file-row .name-rename{opacity:.65}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
