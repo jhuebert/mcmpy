@@ -143,7 +143,7 @@ find_arm_toolchain() {
 
 case "$MCU" in
     rp2040|rp2350)
-        ensure_mpy_submodules "$MPY_DIR" lib/pico-sdk lib/tinyusb lib/micropython-lib
+        ensure_mpy_submodules "$MPY_DIR" lib/pico-sdk lib/tinyusb lib/mbedtls lib/micropython-lib
         find_arm_toolchain
         echo "==> building $BOARD_ID ($IMAGE) for $MCU with MicroPython $MPY_DIR"
         port_make rp2 "${COMMON_MAKE_ARGS[@]}"
