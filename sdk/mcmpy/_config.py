@@ -87,10 +87,6 @@ def app_config_dir(name=None):
     return root if root.endswith("/") else root + "/"
 
 
-def _is_name_char(ch):
-    return ch.isalnum() or ch in ("_", "-", ".", "#")
-
-
 class Field:
     """Base field definition (schema + validation)."""
 

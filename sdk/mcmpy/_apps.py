@@ -24,13 +24,10 @@ MAX_BOOT_FAILURES = 3
 
 _REQUIRED_MANIFEST = ("id", "name", "version", "api_version")
 
-
-def _join(a, b):
-    if not a:
-        return b
-    if a.endswith("/"):
-        return a + b
-    return a + "/" + b
+_join = _storage._join
+_exists = _storage._exists
+_ensure_dir = _storage.ensure_dir
+_read_json = _storage.load_json
 
 
 def _is_dir(path):
@@ -41,18 +38,6 @@ def _is_dir(path):
         return False
     except Exception:
         return False
-
-
-def _exists(path):
-    return _storage._exists(path)
-
-
-def _ensure_dir(path):
-    return _storage.ensure_dir(path)
-
-
-def _read_json(path, default=None):
-    return _storage.load_json(path, default)
 
 
 def _remove_tree(path):
@@ -584,12 +569,7 @@ def run_app_manifest(app_id, apps_dir=APPS_DIR):
         source = f.read()
     code = compile(source, entry_path, "exec")
     env = {"__name__": "__main__", "__file__": entry_path}
-    try:
-        exec(code, env)
-    finally:
-        # The app normally owns the rest of this boot.  Clearing the context
-        # avoids leaking it if a launcher/test returns to manager mode.
-        pass
+    exec(code, env)
     mark_app_healthy()
 
 

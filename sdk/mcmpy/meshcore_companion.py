@@ -50,7 +50,14 @@ from ._config import (
     config_file_path,
 )
 from ._constants import RX_FLAG_DUPLICATE, VERSION
-from ._model import Packet, build_packet, parse_packet
+from ._model import (
+    OUT_PATH_UNKNOWN,
+    Packet,
+    build_packet,
+    decode_path_len,
+    encode_path_len,
+    parse_packet,
+)
 from .util import _elapsed, _mono_ms, _sleep_ms, _spawn
 from . import radio as _radio
 
@@ -188,7 +195,6 @@ MAX_CHANNEL_DATA_LENGTH = 167
 MAX_GROUP_DATA_LENGTH = 165
 MAX_TEXT_LEN = 160
 MAX_SIGN_DATA_LEN = 8192
-OUT_PATH_UNKNOWN = 0xFF
 STATS_TYPE_CORE = 0
 STATS_TYPE_RADIO = 1
 STATS_TYPE_PACKETS = 2
@@ -528,8 +534,7 @@ class MeshCoreCompanionSession:
                     contact = self.runtime.contact_find(obj.get("peer", b""))
                     if contact is not None and contact.out_path_len != OUT_PATH_UNKNOWN:
                         out_enc = contact.out_path_len & 0xFF
-                        hs = (out_enc >> 6) + 1
-                        cnt = out_enc & 0x3F
+                        hs, cnt = decode_path_len(out_enc)
                         out_path = bytes(contact.out_path)[: hs * cnt]
                     else:
                         out_enc = 0
@@ -706,8 +711,7 @@ class MeshCoreCompanionSession:
             opl_byte = 0xFF
         else:
             opl_byte = out_path_len & 0xFF
-            hash_size = (out_path_len >> 6) + 1
-            count = out_path_len & 0x3F
+            hash_size, count = decode_path_len(out_path_len)
             out_path = out_path[: hash_size * count]
         frame = bytearray((RESP_CODE_CONTACT,))
         frame.extend(_pad(c.pubkey, 32))
@@ -884,15 +888,7 @@ class MeshCoreCompanionSession:
         if self._time_offset >= 0x80000000:
             self._time_offset -= 0x100000000
         try:
-            from . import clock
-
-            clock.set_unix(secs)
-        except Exception:
-            pass
-        try:
-            self.runtime.time_offset = (
-                int(self.runtime.time_offset) + secs - int(self.runtime.now_seconds())
-            )
+            self.runtime.set_clock(secs)
         except Exception:
             pass
         return [self._ok()]
@@ -931,8 +927,7 @@ class MeshCoreCompanionSession:
         opl = data[34]
         out_path = b""
         if opl != OUT_PATH_UNKNOWN and opl < 0xC0:
-            hash_size = (opl >> 6) + 1
-            count = opl & 0x3F
+            hash_size, count = decode_path_len(opl)
             nbytes = hash_size * count
             if 35 + 64 <= len(data):
                 out_path = bytes(data[35 : 35 + nbytes])
@@ -1203,7 +1198,7 @@ class MeshCoreCompanionSession:
             # normal flood-advert receive path (loopback).
             if parsed["route"] != 1:
                 header = (1 & 0x03) | ((0x04 & 0x0F) << 2) | ((parsed["payload_version"] & 0x03) << 6)
-                enc = ((parsed["path_hash_size"] - 1) << 6) | (parsed["path_hash_count"] & 0x3F)
+                enc = encode_path_len(parsed["path_hash_size"], parsed["path_hash_count"])
                 raw = (
                     bytes((header, enc))
                     + bytes(parsed["path"])
@@ -1293,10 +1288,10 @@ class MeshCoreCompanionSession:
         if len(data) < 5:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         path_len_enc = data[0]
-        if path_len_enc == OUT_PATH_UNKNOWN or path_len_enc >= 0xC0:
+        decoded = decode_path_len(path_len_enc)
+        if decoded is None:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
-        hash_size = (path_len_enc >> 6) + 1
-        count = path_len_enc & 0x3F
+        hash_size, count = decoded
         nbytes = hash_size * count
         if nbytes > 64:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
@@ -1804,10 +1799,10 @@ class MeshCoreCompanionSession:
         path = None
         hash_size = 1
         if path_len_enc != OUT_PATH_UNKNOWN:
-            if path_len_enc >= 0xC0:
+            decoded = decode_path_len(path_len_enc)
+            if decoded is None:
                 return [self._err(ERR_CODE_ILLEGAL_ARG)]
-            hash_size = (path_len_enc >> 6) + 1
-            count = path_len_enc & 0x3F
+            hash_size, count = decoded
             nbytes = hash_size * count
             if nbytes > 64 or len(data) < offset + nbytes + 2:
                 return [self._err(ERR_CODE_ILLEGAL_ARG)]

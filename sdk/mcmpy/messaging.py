@@ -39,7 +39,17 @@ from ._constants import (
     ROUTE_TRANSPORT_FLOOD,
     TXT,
 )
-from ._model import Advert, Packet, build_packet, format_path, split_channel_text
+from ._model import (
+    OUT_PATH_UNKNOWN,
+    Advert,
+    Packet,
+    build_packet,
+    decode_path_len,
+    encode_path_len,
+    format_path,
+    path_byte_len,
+    split_channel_text,
+)
 from .util import _add_listener, _mono_ms as _now_ms
 from .util import _remove_listener, _sleep_ms
 
@@ -61,7 +71,6 @@ ADV_NAME_MASK = 0x80
 MAX_ADVERT_DATA_SIZE = 32
 MAX_TEXT_LEN = 160
 MAX_GROUP_DATA_LENGTH = 165
-OUT_PATH_UNKNOWN = 0xFF
 
 REQ_TYPE_GET_STATUS = 0x01
 REQ_TYPE_KEEP_ALIVE = 0x02
@@ -85,28 +94,6 @@ def _channel_secret32(psk):
     if len(psk) >= 32:
         return psk[:32]
     return psk + b"\x00" * (32 - len(psk))
-
-
-def _path_byte_len(encoded):
-    if encoded == OUT_PATH_UNKNOWN or encoded >= 0xC0:
-        return 0
-    hash_size = (encoded >> 6) + 1
-    count = encoded & 0x3F
-    return hash_size * count
-
-
-def _encoded_path_len(path, hash_size):
-    count = len(path) // hash_size
-    return ((hash_size - 1) << 6) | (count & 0x3F)
-
-
-def _snr_byte(snr):
-    v = int(round(snr * 4))
-    if v < -128:
-        v = -128
-    elif v > 127:
-        v = 127
-    return v & 0xFF
 
 
 class Message:
@@ -282,14 +269,6 @@ class AckFuture:
     def resolve(self, ack_bytes=None):
         self.done = True
         self.result = ack_bytes
-
-    async def wait(self, timeout_ms=10000):
-        start = _now_ms()
-        while not self.done:
-            if _now_ms() - start >= timeout_ms:
-                return None
-            await _sleep_ms(10)
-        return self.result
 
 
 class RequestFuture(AckFuture):
@@ -494,25 +473,6 @@ class Messenger:
         fut = RequestFuture(tag, _now_ms(), kind)
         self._pending_requests[tag] = fut
         return fut
-
-    def expire_pending(self, now_ms=None):
-        now = _now_ms() if now_ms is None else now_ms
-        for table in (self._pending_acks, self._pending_requests):
-            for key in list(table.keys()):
-                fut = table[key]
-                if fut.done or now - fut.created_ms > 60000:
-                    table.pop(key, None)
-        for key in list(self._pending_anon.keys()):
-            fut = self._pending_anon[key]["fut"]
-            if fut.done or now - fut.created_ms > 60000:
-                self._pending_anon.pop(key, None)
-                self._pending_requests.pop(key, None)
-        for pubkey, entry in list(self._pending_logins.items()):
-            fut = entry["fut"]
-            if fut.done or now - fut.created_ms > 60000:
-                self._pending_logins.pop(pubkey, None)
-                self._pending_requests.pop(entry["tag"], None)
-                self._pending_anon.pop(entry["tag"], None)
 
     # -- adverts ----------------------------------------------------------
 
@@ -762,7 +722,7 @@ class Messenger:
                 hs = int(getattr(pkt, "path_hash_size", 1) or 1)
                 cnt = int(getattr(pkt, "path_hash_count", 0) or 0)
                 if 1 <= hs <= 3 and cnt * hs <= 64:
-                    enc = ((hs - 1) << 6) | (cnt & 0x3F)
+                    enc = encode_path_len(hs, cnt)
                     table = getattr(rt, "advert_paths", None)
                     if table is None:
                         table = {}
@@ -808,7 +768,7 @@ class Messenger:
 
     def _contact_route(self, contact):
         if contact is not None and contact.out_path_len != OUT_PATH_UNKNOWN:
-            hash_size = (contact.out_path_len >> 6) + 1
+            hash_size = decode_path_len(contact.out_path_len)[0]
             return False, contact.out_path, hash_size
         return True, b"", 1
 
@@ -925,7 +885,7 @@ class Messenger:
         except Exception:
             return SendResult(False)
         timeout_ms = DEFAULT_FLOOD_TIMEOUT_MS if is_flood else DEFAULT_DIRECT_TIMEOUT_MS + (
-            _path_byte_len(contact.out_path_len) * 250
+            path_byte_len(contact.out_path_len) * 250
         )
         if ack_int and track_ack:
             self._register_ack(ack_int)
@@ -1048,7 +1008,7 @@ class Messenger:
         if rc != 0:
             return None
         fut = self._register_request(tag, kind)
-        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + _path_byte_len(contact.out_path_len) * 250)
+        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + path_byte_len(contact.out_path_len) * 250)
         return SendResult(
             True,
             is_flood=is_flood,
@@ -1066,7 +1026,7 @@ class Messenger:
         if enc is None:
             return False
         payload = bytes((peer.pubkey[0], rt.pubkey[0])) + enc
-        hash_size = (path_enc >> 6) + 1
+        hash_size = decode_path_len(path_enc)[0]
         route = ROUTE_DIRECT
         return rt.send(
             payload,
@@ -1243,7 +1203,7 @@ class Messenger:
         if contact is not None and not force_flood and contact.out_path_len != OUT_PATH_UNKNOWN:
             is_flood = False
             path = contact.out_path
-            hash_size = (contact.out_path_len >> 6) + 1
+            hash_size = decode_path_len(contact.out_path_len)[0]
         elif zero_hop and not force_flood:
             is_flood = False
             path = b""
@@ -1262,7 +1222,7 @@ class Messenger:
         fut = self._register_request(tag, kind)
         self._pending_anon[tag] = {"pubkey": pubkey, "secret": secret, "fut": fut}
         path_enc = contact.out_path_len if contact is not None else 0
-        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + _path_byte_len(path_enc) * 250)
+        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + path_byte_len(path_enc) * 250)
         return SendResult(
             True,
             is_flood=is_flood,
@@ -1516,12 +1476,6 @@ class Messenger:
             await _sleep_ms(10)
         return fut.result
 
-    async def wait_ack(self, ack_int, timeout_ms=10000):
-        fut = self._pending_acks.get(ack_int)
-        if fut is None:
-            return None
-        return await fut.wait(timeout_ms)
-
     # -- receiving --------------------------------------------------------
 
     def on_rx_packet(self, pkt):
@@ -1557,7 +1511,7 @@ class Messenger:
                 or (pkt.payload[0] & 0x80) == 0
             ):
                 return
-            path_len = ((pkt.path_hash_size - 1) << 6) | (pkt.path_hash_count & 0x3F)
+            path_len = encode_path_len(pkt.path_hash_size, pkt.path_hash_count)
             req = {
                 "data": bytes(pkt.payload),
                 "snr": pkt.snr,
@@ -1657,7 +1611,7 @@ class Messenger:
 
     def _send_path_return(self, pkt, contact, secret, extra_type, extra, delay_ms=ACK_DELAY_MS):
         rt = self.runtime
-        path_len_enc = ((pkt.path_hash_size - 1) << 6) | (pkt.path_hash_count & 0x3F)
+        path_len_enc = encode_path_len(pkt.path_hash_size, pkt.path_hash_count)
         data = bytes((path_len_enc,)) + bytes(pkt.path) + bytes((extra_type & 0x0F,)) + bytes(extra)
         enc = rt.backend.encrypt_then_mac(secret, data)
         if enc is None:
@@ -1692,16 +1646,20 @@ class Messenger:
         contact, secret, dec = result
         ptype = pkt.payload_type
         is_flood = pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD)
-        path_len = ((pkt.path_hash_size - 1) << 6) | (pkt.path_hash_count & 0x3F) if is_flood else OUT_PATH_UNKNOWN
+        path_len = (
+            encode_path_len(pkt.path_hash_size, pkt.path_hash_count)
+            if is_flood
+            else OUT_PATH_UNKNOWN
+        )
 
         if ptype == PATH:
             if len(dec) < 2:
                 return
             path_len_enc = dec[0]
-            if path_len_enc >= 0xC0:
+            decoded = decode_path_len(path_len_enc)
+            if decoded is None:
                 return
-            hash_size = (path_len_enc >> 6) + 1
-            count = path_len_enc & 0x3F
+            hash_size, count = decoded
             nbytes = hash_size * count
             if 1 + nbytes > len(dec):
                 return
@@ -1731,7 +1689,7 @@ class Messenger:
                 ack_int = struct.unpack_from("<I", extra, 0)[0]
                 self._resolve_ack(ack_int, extra[:4], contact.pubkey)
             elif extra_type == RESPONSE and len(extra) >= 4:
-                in_path_enc = ((pkt.path_hash_size - 1) << 6) | (pkt.path_hash_count & 0x3F)
+                in_path_enc = encode_path_len(pkt.path_hash_size, pkt.path_hash_count)
                 self._handle_response(
                     contact, extra, in_path=bytes(pkt.path), in_path_len_enc=in_path_enc
                 )
@@ -1935,9 +1893,9 @@ class Messenger:
         reply_path = b""
         if req_data and req_data[0] in (1, 2, 3) and len(req_data) >= 2:
             enc = req_data[1]
-            if enc < 0xC0:
-                hs = (enc >> 6) + 1
-                cnt = enc & 0x3F
+            decoded = decode_path_len(enc)
+            if decoded is not None:
+                hs, cnt = decoded
                 nbytes = hs * cnt
                 if nbytes <= 64 and len(req_data) >= 2 + nbytes:
                     reply_path_enc = enc
@@ -1993,7 +1951,11 @@ class Messenger:
             return
         idx, name, h, psk, dec = matched
         is_flood = pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD)
-        path_len = ((pkt.path_hash_size - 1) << 6) | (pkt.path_hash_count & 0x3F) if is_flood else OUT_PATH_UNKNOWN
+        path_len = (
+            encode_path_len(pkt.path_hash_size, pkt.path_hash_count)
+            if is_flood
+            else OUT_PATH_UNKNOWN
+        )
         if pkt.payload_type == GRP_TXT:
             if len(dec) < 5:
                 return

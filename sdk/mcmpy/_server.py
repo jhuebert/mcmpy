@@ -11,9 +11,9 @@ import os
 import struct
 
 from . import clock as _clock
-from . import radio as _radio
 from . import storage as _storage
 from ._config import ACL_FILENAME, config_file_path
+from ._model import decode_path_len
 from ._constants import (
     PAYLOAD_CONTROL,
     VERSION,
@@ -238,10 +238,10 @@ class RepeaterServer:
         if len(data) < 2:
             return None
         enc = data[1]
-        if enc >= 0xC0:
+        decoded = decode_path_len(enc)
+        if decoded is None:
             return None
-        hs = (enc >> 6) + 1
-        cnt = enc & 0x3F
+        hs, cnt = decoded
         nbytes = hs * cnt
         if nbytes > 64 or len(data) < 2 + nbytes:
             return None
@@ -677,48 +677,6 @@ class RepeaterServer:
 
     # -- CLI implementation ------------------------------------------------
 
-    @staticmethod
-    def _ftoa(value):
-        text = ("%.6f" % float(value)).rstrip("0")
-        if text.endswith("."):
-            text += "0"
-        return text
-
-    @staticmethod
-    def _ftoa3(value):
-        text = ("%.3f" % float(value)).rstrip("0").rstrip(".")
-        return text or "0"
-
-    @staticmethod
-    def _parse_float(text, default=0.0):
-        try:
-            return float(text)
-        except Exception:
-            return default
-
-    @staticmethod
-    def _parse_int(text, default=0):
-        try:
-            return int(str(text).strip(), 0)
-        except Exception:
-            return default
-
-    @staticmethod
-    def _parse_bool(text):
-        return str(text).strip().lower() in ("on", "1", "true", "yes")
-
-    def _get_radio_text(self):
-        return self.runtime._fw_radio_text()
-
-    def _set_radio(self, text):
-        return self.runtime._fw_set_radio(text)
-
-    def _get_value(self, key):
-        return self.runtime._fw_get(key)
-
-    def _set_value(self, key, value):
-        return self.runtime._fw_set(key, value)
-
     def _format_region_tree(self):
         denied = self._denied_regions()
         home = self._region_home()
@@ -885,68 +843,21 @@ class RepeaterServer:
             return prefix + (reply or "")
         return reply
 
-    def _set_clock(self, epoch):
-        epoch = int(epoch) & 0xFFFFFFFF
-        _clock.set_unix(epoch)
-        try:
-            self.runtime.time_offset = (
-                int(self.runtime.time_offset)
-                + epoch
-                - int(self.runtime.now_seconds())
-            )
-        except Exception:
-            pass
-
     def _execute_cli(self, command, sender_timestamp):
         rt = self.runtime
-        if command == "ver":
-            return "mcmpy %s" % VERSION
-        if command == "board":
-            return _radio.board or "mcmpy"
-        if command == "role":
-            return "repeater"
-        if command == "reboot":
-            rt.reboot()
-            return ""
-        if command in ("poweroff", "shutdown"):
-            rt.reboot()
-            return ""
-        if command == "clear stats":
-            self.node.reset_stats()
-            return "(OK - stats reset)"
+        if command == "advert":
+            rt.after(1.5, lambda: self.node.send_advert(flood=True))
+            return "OK - Advert sent"
         if command.startswith("clock"):
             if command == "clock sync":
                 if sender_timestamp > int(_clock.now_seconds()):
-                    self._set_clock(sender_timestamp + 1)
+                    rt.set_clock(sender_timestamp + 1)
                     return "OK - clock set: %s - %s UTC" % (
                         _clock.hms()[:5],
                         _clock.dmy(),
                     )
                 return "ERR: clock cannot go backwards"
-            return "%s - %s UTC" % (_clock.hms()[:5], _clock.dmy())
-        if command.startswith("time "):
-            secs = self._parse_int(command[5:], 0)
-            if secs > int(_clock.now_seconds()):
-                self._set_clock(secs)
-                return "OK - clock set: %s - %s UTC" % (
-                    _clock.hms()[:5],
-                    _clock.dmy(),
-                )
-            return "(ERR: clock cannot go backwards)"
-        if command == "advert":
-            rt.after(1.5, lambda: self.node.send_advert(flood=True))
-            return "OK - Advert sent"
-        if command == "advert.zerohop":
-            rt.after(1.5, lambda: self.node.send_advert(flood=False))
-            return "OK - zerohop advert sent"
-        if command.startswith("password "):
-            pw = command[9:].strip()[:15]
-            if not pw:
-                return "Error, empty password"
-            if (rt.guest_password and pw == rt.guest_password) or (rt.read_only_password and pw == rt.read_only_password):
-                return "Error, must differ from guest and ro passwords"
-            self.node.admin_password(pw)
-            return "password now: " + pw
+            return rt._firmware_cli("clock")
         if command.startswith("setperm "):
             parts = command[8:].split()
             if len(parts) < 2:
@@ -1015,46 +926,17 @@ class RepeaterServer:
         if command == "discover.neighbors":
             self.send_discover_request()
             return "OK - Discover sent"
-        if command.startswith("stats-core"):
-            st = rt.stats()
-            return '{"battery_mv":%d,"uptime_secs":%d,"errors":%d,"queue_len":%d}' % (
-                int(rt.battery_mv),
-                (rt.now_ms // 1000) & 0xFFFFFFFF,
-                min(len(rt.errors()), 0xFFFF),
-                0,
-            )
         if command.startswith("stats-radio"):
-            st = rt.stats()
-            return '{"noise_floor":0,"last_rssi":%d,"last_snr":%.2f,"tx_air_secs":%d,"rx_air_secs":0}' % (
-                int(rt.messaging.last_rssi),
-                rt.messaging.last_snr,
-                (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,
-            )
-        if command.startswith("stats-packets"):
-            st = rt.stats()
-            return '{"recv":%d,"sent":%d,"flood_tx":%d,"direct_tx":0,"flood_rx":%d,"direct_rx":%d,"recv_errors":0}' % (
-                st["rx_total"],
-                st["tx_total"],
-                st["tx_total"],
-                st["rx_valid"],
-                st["rx_direct_forwarded"],
-            )
+            return rt._stats_radio_text(noise_floor=0)
         if command.startswith("log "):
             return "   ok"
         if command.startswith("tempradio "):
             return "Error, invalid params"
-        if command.startswith("get "):
-            return self._get_value(command[4:].strip())
-        if command.startswith("set "):
-            rest = command[4:].strip()
-            if not rest:
-                return "Error, missing value"
-            parts = rest.split(None, 1)
-            key = parts[0]
-            value = parts[1] if len(parts) > 1 else ""
-            return self._set_value(key, value)
         if command in ("help", "?"):
             return "get/set/region/neighbors/advert/password/ver/board/role/clock/reboot"
+        out = rt._firmware_cli(command)
+        if out is not None:
+            return out
         # Allow user-registered @node.command handlers and runtime CLI.
         out = self.node.run_command(command, admin=True, role="admin")
         if out and not out.startswith("error: unknown command"):

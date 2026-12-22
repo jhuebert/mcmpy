@@ -14,13 +14,7 @@ except ImportError:  # older MicroPython builds
 
 from . import storage as _storage
 
-
-def _join(a, b):
-    if not a:
-        return b
-    if a.endswith("/"):
-        return a + b
-    return a + "/" + b
+_join = _storage._join
 
 
 def preamble_for_sf(sf):

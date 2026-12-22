@@ -10,13 +10,6 @@ try:
 except ImportError:  # pragma: no cover - minimal ports
     asyncio = None
 
-try:
-    import contextvars
-
-    _active_var = contextvars.ContextVar("mcmpy_runtime", default=None)
-except ImportError:  # MicroPython: single active runtime is enough
-    _active_var = None
-
 from ._backend import make_backend
 from . import clock as _clock
 from . import radio as _radio
@@ -43,7 +36,7 @@ from ._constants import (
     STAT_NAMES,
     VERSION,
 )
-from ._model import Channel, Contact, Packet
+from ._model import OUT_PATH_UNKNOWN, Channel, Contact, Packet, decode_path_len, encode_path_len
 from .messaging import Messenger, TXT_TYPE_PLAIN, _channel_secret32
 from . import storage as _storage
 from .util import _elapsed as _elapsed_ms
@@ -218,99 +211,9 @@ class Runtime:
         self._tx_hook = None
         self._companion_session = None
         self._listeners = []
-        self._current_app = None
-        self._owned = {}
         self.messaging = Messenger(self)
 
-    def __enter__(self):
-        global _active_runtime
-        stack = getattr(self, "_ctx_stack", None)
-        if stack is None:
-            stack = []
-            self._ctx_stack = stack
-        prev_global = _active_runtime
-        token = _active_var.set(self) if _active_var is not None else None
-        stack.append((prev_global, token))
-        _active_runtime = self
-        self._in_context = True
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        global _active_runtime
-        stack = getattr(self, "_ctx_stack", None)
-        if not stack:
-            return False
-        prev_global, token = stack.pop()
-        if _active_var is not None and token is not None:
-            try:
-                _active_var.reset(token)
-            except Exception:
-                pass
-        _active_runtime = prev_global
-        self._in_context = bool(stack)
-        return False
-
     # -- registration -----------------------------------------------------
-
-    def _track(self, kind, obj):
-        if self._current_app is not None:
-            self._owned.setdefault(self._current_app, []).append((kind, obj))
-
-    def begin_app(self, name):
-        prev = self._current_app
-        self._current_app = name
-        return prev
-
-    def end_app(self, prev=None):
-        self._current_app = prev
-
-    def unload_app(self, name):
-        entries = self._owned.pop(name, [])
-        if not entries:
-            return 0
-        removed = 0
-        gates_changed = False
-        handlers_changed = False
-        for kind, obj in entries:
-            if kind == "handler":
-                for i, h in enumerate(self._handlers):
-                    if h is obj:
-                        del self._handlers[i]
-                        handlers_changed = True
-                        removed += 1
-                        break
-            elif kind == "gate":
-                for i, g in enumerate(self._gates):
-                    if g is obj:
-                        del self._gates[i]
-                        gates_changed = True
-                        removed += 1
-                        break
-            elif kind == "timer_spec":
-                for i, spec in enumerate(self._timer_specs):
-                    if spec is obj:
-                        del self._timer_specs[i]
-                        removed += 1
-                        break
-                fn = obj[0]
-                for tid in list(self._timers.keys()):
-                    if self._timers[tid][0] is fn:
-                        self.backend.timer_cancel(tid)
-                        del self._timers[tid]
-                        removed += 1
-            elif kind == "command":
-                if obj in self._commands:
-                    del self._commands[obj]
-                    removed += 1
-            elif kind == "config":
-                if obj in self._configs:
-                    del self._configs[obj]
-                    removed += 1
-        if gates_changed:
-            self._sync_gate_callback()
-        if handlers_changed:
-            self._sync_event_mask()
-        return removed
 
     def on(self, event, fn=None, types=None, channel=None):
         if fn is None:
@@ -322,12 +225,10 @@ class Runtime:
             raise ValueError("unknown event %r" % (event,))
         entry = (event, fn, _normalize_types(types), channel)
         self._handlers.append(entry)
-        self._track("handler", entry)
         if event in ("rx", "tx"):
             self._sync_event_mask()
         if event == "boot" and self.started:
-            with self:
-                self._invoke(fn)
+            self._invoke(fn)
         return fn
 
     def remove_handler(self, fn, event=None):
@@ -357,7 +258,6 @@ class Runtime:
             self._gates.append(entry)
         else:
             self._forward_gates.append(entry)
-        self._track("gate", entry)
         if self.started:
             self._sync_gate_callback()
         return fn
@@ -367,7 +267,6 @@ class Runtime:
             return lambda f: self.every(seconds, f)
         spec = (fn, seconds, True)
         self._timer_specs.append(spec)
-        self._track("timer_spec", spec)
         if self.started:
             self._register_timer(spec)
         return fn
@@ -377,7 +276,6 @@ class Runtime:
             return lambda f: self.after(seconds, f)
         spec = (fn, seconds, False)
         self._timer_specs.append(spec)
-        self._track("timer_spec", spec)
         if self.started:
             self._register_timer(spec)
         return fn
@@ -416,13 +314,11 @@ class Runtime:
         elif admin:
             required = {"admin"}
         self._commands[name] = (fn, required)
-        self._track("command", name)
         return fn
 
     def register_config(self, config):
         name = getattr(config, "config_name", None) or getattr(config, "app", "")
         self._configs[name] = config
-        self._track("config", name)
         try:
             object.__setattr__(config, "_runtime", self)
         except Exception:
@@ -523,8 +419,7 @@ class Runtime:
             self._register_timer(spec)
         self.started = True
         self._sync_event_mask()
-        with self:
-            self._dispatch_simple("boot", None)
+        self._dispatch_simple("boot", None)
         return self
 
     def set_tx_hook(self, fn):
@@ -638,9 +533,8 @@ class Runtime:
             return
         pending = self._pending_coros
         self._pending_coros = []
-        with self:
-            for coro in pending:
-                _spawn(coro)
+        for coro in pending:
+            _spawn(coro)
 
     def _emit_app_event(self, event, obj):
         handled = False
@@ -706,14 +600,13 @@ class Runtime:
             self.start(now_ms)
         if now_ms is not None:
             self.now_ms = now_ms
-        with self:
-            self._sync_policy_env()
-            self.backend.tick(self.now_ms)
-            while True:
-                ev = self.backend.pop_event()
-                if ev is None:
-                    break
-                self._dispatch_event(ev)
+        self._sync_policy_env()
+        self.backend.tick(self.now_ms)
+        while True:
+            ev = self.backend.pop_event()
+            if ev is None:
+                break
+            self._dispatch_event(ev)
         return self.now_ms
 
     async def run_for(self, duration_ms, step_ms=5):
@@ -1139,7 +1032,7 @@ class Runtime:
                 raw = (
                     bytes((header,))
                     + struct.pack("<HH", code, 0)
-                    + bytes((((hs - 1) << 6) & 0xFF,))
+                    + bytes((encode_path_len(hs, 0),))
                     + payload
                 )
                 return self.backend.send_raw(raw, self.now_ms, delay_ms, 1)
@@ -1220,11 +1113,10 @@ class Runtime:
             sync_since,
             lastmod,
         ) = t
-        if out_path_len == 0xFF:
+        if out_path_len == OUT_PATH_UNKNOWN:
             out_path = b""
         else:
-            hash_size = (out_path_len >> 6) + 1
-            count = out_path_len & 0x3F
+            hash_size, count = decode_path_len(out_path_len)
             out_path = bytes(raw_path[: hash_size * count])
         return Contact(
             pubkey, name, ctype, flags, last_seen, out_path, out_path_len, lat, lon, last_advert,
@@ -1296,10 +1188,10 @@ class Runtime:
         if out_path is None:
             out_path = cur.out_path
         if out_path_len is None:
-            out_path_len = cur.out_path_len if cur.out_path_len != 0xFF else (
-                len(out_path) if out_path else 0xFF
+            out_path_len = cur.out_path_len if cur.out_path_len != OUT_PATH_UNKNOWN else (
+                len(out_path) if out_path else OUT_PATH_UNKNOWN
             )
-        if out_path_len == 0xFF:
+        if out_path_len == OUT_PATH_UNKNOWN:
             out_path = b""
         ok = self.backend.contact_set_meta(
             pubkey,
@@ -1662,9 +1554,7 @@ class Runtime:
         self.apply_radio_settings(_radio.status())
         return "OK"
 
-    def _fw_clock_set(self, epoch):
-        from . import clock as _clock
-
+    def set_clock(self, epoch):
         epoch = int(epoch) & 0xFFFFFFFF
         _clock.set_unix(epoch)
         try:
@@ -2113,6 +2003,17 @@ class Runtime:
             return "OK"
         return "unknown config: " + key
 
+    def _stats_radio_text(self, noise_floor=None):
+        st = self.stats()
+        if noise_floor is None:
+            noise_floor = _radio.status().get("noise_floor_dbm", 0) or 0
+        return '{"noise_floor":%d,"last_rssi":%d,"last_snr":%.2f,"tx_air_secs":%d,"rx_air_secs":0}' % (
+            int(noise_floor),
+            int(getattr(self.messaging, "last_rssi", 0) or 0),
+            float(getattr(self.messaging, "last_snr", 0.0) or 0.0),
+            (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,
+        )
+
     def _firmware_cli(self, line, allow_secrets=False):
         """Firmware-style CLI commands, as on stock companion/repeater
         firmware serial consoles. Returns None if not a firmware command."""
@@ -2136,15 +2037,11 @@ class Runtime:
                 self.reset_stats()
             return "(OK - stats reset)"
         if line == "clock" or line.startswith("clock "):
-            from . import clock as _clock
-
             return "%s - %s UTC" % (_clock.hms()[:5], _clock.dmy())
         if line.startswith("time "):
-            from . import clock as _clock
-
             secs = _fw_parse_int(line[5:], 0)
             if secs > int(_clock.now_seconds()):
-                self._fw_clock_set(secs)
+                self.set_clock(secs)
                 return "OK - clock set: %s - %s UTC" % (
                     _clock.hms()[:5],
                     _clock.dmy(),
@@ -2161,13 +2058,7 @@ class Runtime:
                 0,
             )
         if line.startswith("stats-radio"):
-            st = self.stats()
-            return '{"noise_floor":%d,"last_rssi":%d,"last_snr":%.2f,"tx_air_secs":%d,"rx_air_secs":0}' % (
-                int(_radio.status().get("noise_floor_dbm", 0) or 0),
-                int(getattr(self.messaging, "last_rssi", 0) or 0),
-                float(getattr(self.messaging, "last_snr", 0.0) or 0.0),
-                (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,
-            )
+            return self._stats_radio_text()
         if line.startswith("stats-packets"):
             st = self.stats()
             return '{"recv":%d,"sent":%d,"flood_tx":%d,"direct_tx":0,"flood_rx":%d,"direct_rx":%d,"recv_errors":0}' % (
@@ -2292,8 +2183,7 @@ class Runtime:
                         return "error: admin required"
                     return "error: role required: %s" % ",".join(sorted(required))
             try:
-                with self:
-                    res = fn(rest)
+                res = fn(rest)
             except Exception as exc:
                 self._log_error("command", exc)
                 return "error: %r" % (exc,)
@@ -2302,44 +2192,3 @@ class Runtime:
         if fw is not None:
             return fw
         return "error: unknown command %r" % (name,)
-
-
-# -- active runtime context -------------------------------------------------
-
-_active_runtime = None
-
-
-def get_runtime():
-    global _active_runtime
-    if _active_var is not None:
-        rt = _active_var.get()
-        if rt is not None:
-            return rt
-    if _active_runtime is None:
-        _active_runtime = Runtime()
-    return _active_runtime
-
-
-def set_runtime(rt):
-    global _active_runtime
-    old = _active_runtime
-    _active_runtime = rt
-    if _active_var is not None:
-        _active_var.set(rt)
-    return old
-
-
-class use:
-    """Context manager: register decorators/config on a specific Runtime."""
-
-    def __init__(self, runtime):
-        self.runtime = runtime
-        self._old = None
-        self._token = None
-
-    def __enter__(self):
-        self.runtime.__enter__()
-        return self.runtime
-
-    def __exit__(self, exc_type, exc, tb):
-        return self.runtime.__exit__(exc_type, exc, tb)

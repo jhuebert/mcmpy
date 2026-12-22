@@ -1,5 +1,4 @@
 import glob
-import importlib.util
 import json
 import os
 import shutil
@@ -19,20 +18,7 @@ from mcmpy.meshcore_companion import (  # noqa: E402
     MeshCoreCompanionSession,
 )
 from mcmpy.messaging import Messenger  # noqa: E402
-
-
-def load_example(filename, module_name):
-    path = filename if os.path.isabs(filename) else os.path.join(ROOT, filename)
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    mod = importlib.util.module_from_spec(spec)
-    orig_run = mesh.run
-    mesh.run = lambda *a, **k: None
-    try:
-        spec.loader.exec_module(mod)
-    finally:
-        mesh.run = orig_run
-        mesh.reset()
-    return mod
+from _helpers import load_module  # noqa: E402
 
 
 class ExampleCompileTests(unittest.TestCase):
@@ -78,7 +64,7 @@ class ExampleBehaviourTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_python_cli_example(self):
-        mod = load_example("examples/python_cli.py", "example_python_cli")
+        mod = load_module("examples/python_cli.py", "example_python_cli")
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
         node = mod.make_python_cli(port=None)
@@ -105,7 +91,7 @@ class ExampleBehaviourTests(unittest.TestCase):
         self.assertEqual(reply[1:], b"5")
 
     def test_bbs_example_dm_commands_and_persistence(self):
-        mod = load_example("apps/bbs/main.py", "example_bbs")
+        mod = load_module("apps/bbs/main.py", "example_bbs")
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
         posts_path = os.path.join(self.tmp, "bbs", "posts.json")
@@ -140,7 +126,7 @@ class ExampleBehaviourTests(unittest.TestCase):
             self.assertEqual(json.load(f), [])
 
     def test_room_server_example_login_post_push_and_cli(self):
-        mod = load_example("apps/room_server/main.py", "example_room_server")
+        mod = load_module("apps/room_server/main.py", "example_room_server")
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
         room = mod.make_room()

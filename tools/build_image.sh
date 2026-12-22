@@ -13,6 +13,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck disable=SC1091
+source "$ROOT/tools/_board_profile.sh"
 MPY_DIR="${MICROPYTHON_DIR:-$ROOT/build/micropython-src}"
 BOARD_ID=""
 IMAGE=""
@@ -65,17 +67,9 @@ if [ ! -f "$PROFILE" ]; then
     exit 2
 fi
 
-meta() {
-    python3 - "$PROFILE" "$1" <<'PY'
-import json, sys
-p = json.load(open(sys.argv[1]))
-print(p.get(sys.argv[2], ""))
-PY
-}
-
-MCU="$(meta mcu)"
-IMAGE_DEFAULT="$(meta image)"
-MPY_BOARD="$(meta mpy_board)"
+MCU="$(board_meta "$PROFILE" mcu)"
+IMAGE_DEFAULT="$(board_meta "$PROFILE" image)"
+MPY_BOARD="$(board_meta "$PROFILE" mpy_board)"
 [ -n "$IMAGE" ] || IMAGE="$IMAGE_DEFAULT"
 [ -n "$IMAGE" ] || IMAGE="kernel"
 

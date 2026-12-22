@@ -22,6 +22,14 @@ def _exists(path):
         return False
 
 
+def _join(a, b):
+    if not a:
+        return b
+    if a.endswith("/"):
+        return a + b
+    return a + "/" + b
+
+
 def exists(path):
     """Return True when ``path`` exists."""
     return _exists(path)
@@ -144,14 +152,6 @@ def load_snapshot(runtime, path):
         if runtime.restore(data):
             return True
     return False
-
-
-def save_snapshot(runtime, path):
-    data = runtime.snapshot()
-    if data is None:
-        return False
-    atomic_write(path, data)
-    return True
 
 
 def statvfs_kb(path="."):

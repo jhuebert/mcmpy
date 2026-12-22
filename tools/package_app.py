@@ -11,7 +11,6 @@ caches and editor files.
 """
 
 import argparse
-import json
 import os
 import sys
 import zipfile

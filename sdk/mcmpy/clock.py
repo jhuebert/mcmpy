@@ -2,11 +2,6 @@
 
 import time
 
-try:
-    import time as _time
-except ImportError:  # pragma: no cover
-    _time = None
-
 _offset_s = 0
 _now_ms_override = None
 _boot_now_ms = None

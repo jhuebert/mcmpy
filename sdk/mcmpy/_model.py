@@ -21,6 +21,8 @@ from ._constants import (
     ROUTE_TRANSPORT_FLOOD,
 )
 
+OUT_PATH_UNKNOWN = 0xFF
+
 _PAYLOAD_TYPE_NAMES = {
     PAYLOAD_REQ: "REQ",
     PAYLOAD_RESPONSE: "RESPONSE",
@@ -36,6 +38,26 @@ _PAYLOAD_TYPE_NAMES = {
     PAYLOAD_CONTROL: "CONTROL",
     PAYLOAD_RAW_CUSTOM: "RAW_CUSTOM",
 }
+
+
+def decode_path_len(encoded):
+    """Return ``(hash_size, count)`` for an encoded path length, or None."""
+    if encoded == OUT_PATH_UNKNOWN or encoded >= 0xC0:
+        return None
+    return (encoded >> 6) + 1, encoded & 0x3F
+
+
+def encode_path_len(hash_size, count):
+    """Encode a path hash size (1..3) and hash count into the wire byte."""
+    return ((hash_size - 1) << 6) | (count & 0x3F)
+
+
+def path_byte_len(encoded):
+    """Return the path byte count for an encoded path length, or 0."""
+    decoded = decode_path_len(encoded)
+    if decoded is None:
+        return 0
+    return decoded[0] * decoded[1]
 
 
 def parse_packet(raw):
@@ -62,10 +84,10 @@ def parse_packet(raw):
         raise ValueError("missing path_len")
     path_len_enc = raw[i]
     i += 1
-    hash_size = (path_len_enc >> 6) + 1
-    count = path_len_enc & 0x3F
-    if hash_size == 4:
+    decoded = decode_path_len(path_len_enc)
+    if decoded is None:
         raise ValueError("reserved path hash size")
+    hash_size, count = decoded
     path_bytes = count * hash_size
     if i + path_bytes >= n:
         raise ValueError("truncated path or payload")
@@ -106,7 +128,7 @@ def build_packet(route, payload_type, payload=b"", path=b"", path_hash_size=1, p
     header = (route & 0x03) | ((payload_type & 0x0F) << 2) | ((payload_version & 0x03) << 6)
     out = bytearray()
     out.append(header)
-    out.append(((path_hash_size - 1) << 6) | count)
+    out.append(encode_path_len(path_hash_size, count))
     out.extend(path)
     out.extend(payload)
     return bytes(out)
@@ -395,10 +417,6 @@ class Contact:
         self.last_advert = last_advert
         self.sync_since = sync_since
         self.lastmod = lastmod
-
-    @property
-    def pubkey_prefix(self):
-        return self.pubkey[:8]
 
     def __repr__(self):
         return "<Contact %s %s>" % (self.name, self.pubkey[:4].hex() if hasattr(self.pubkey, "hex") else "")

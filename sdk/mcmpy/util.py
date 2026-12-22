@@ -137,6 +137,12 @@ def _record_error(errors, where, exc, limit=16, prefix="mcmpy error"):
             pass
 
 
+def _b64e(data):
+    import binascii
+
+    return binascii.b2a_base64(bytes(data)).decode().strip()
+
+
 class RateLimiter:
     """Allow at most one event per ``interval_s``.
 

@@ -1,6 +1,5 @@
 import asyncio
 import base64
-import importlib.util
 import json
 import os
 import shutil
@@ -13,22 +12,9 @@ sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
+from _helpers import load_module  # noqa: E402
 
 WEBUI_DIR = os.path.join(ROOT, "apps", "webui")
-
-
-def load_webui():
-    path = os.path.join(WEBUI_DIR, "main.py")
-    spec = importlib.util.spec_from_file_location("example_webui_main", path)
-    mod = importlib.util.module_from_spec(spec)
-    orig_run = mesh.run
-    mesh.run = lambda *a, **k: None
-    try:
-        spec.loader.exec_module(mod)
-    finally:
-        mesh.run = orig_run
-        mesh.reset()
-    return mod
 
 
 class WebUITests(unittest.TestCase):
@@ -40,7 +26,9 @@ class WebUITests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="mcmpy-webui-")
         config_mod._CONFIG_ROOT = self.tmp
         self.reset_calls = []
-        self.mod = load_webui()
+        self.mod = load_module(
+            os.path.join(WEBUI_DIR, "main.py"), "example_webui_main"
+        )
         mesh.reset()
         self.mgr = self.mod.make_webui(
             state_path=os.path.join(self.tmp, "webui", "state.json"),

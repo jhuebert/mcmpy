@@ -220,6 +220,26 @@ def _json_payload(doc):
     return json.dumps(doc).encode()
 
 
+def _route_static(handler, root, path, query, head_only, page):
+    if path in ("/", "/index.html"):
+        html = page(read_text(os.path.join(root, "index.html")), query).encode()
+        _http_send(handler, 200, "text/html; charset=utf-8", html, head_only)
+        return True
+    for route, filename, ctype in (
+        ("/style.css", "style.css", "text/css"),
+        ("/app.js", "app.js", "application/javascript"),
+    ):
+        if path == route:
+            payload = read_text(os.path.join(root, filename)).encode()
+            _http_send(handler, 200, ctype, payload, head_only)
+            return True
+    if path in ("/favicon.svg", "/favicon.ico"):
+        payload = read_text(os.path.join(root, "favicon.svg")).encode()
+        _http_send(handler, 200, "image/svg+xml", payload, head_only)
+        return True
+    return False
+
+
 def make_manager_handler(fixture):
     state = fixture["state"]
     apps = fixture["apps"]
@@ -234,23 +254,7 @@ def make_manager_handler(fixture):
             parsed = urlparse(self.path)
             path = parsed.path
             query = parse_qs(parsed.query)
-            if path in ("/", "/index.html"):
-                html = manager_page(
-                    read_text(os.path.join(MANAGER_DIR, "index.html")), query
-                ).encode()
-                _http_send(self, 200, "text/html; charset=utf-8", html, head_only)
-                return
-            if path == "/style.css":
-                payload = read_text(os.path.join(MANAGER_DIR, "style.css")).encode()
-                _http_send(self, 200, "text/css", payload, head_only)
-                return
-            if path == "/app.js":
-                payload = read_text(os.path.join(MANAGER_DIR, "app.js")).encode()
-                _http_send(self, 200, "application/javascript", payload, head_only)
-                return
-            if path in ("/favicon.svg", "/favicon.ico"):
-                payload = read_text(os.path.join(MANAGER_DIR, "favicon.svg")).encode()
-                _http_send(self, 200, "image/svg+xml", payload, head_only)
+            if _route_static(self, MANAGER_DIR, path, query, head_only, manager_page):
                 return
             if path in ("/api/info", "/api/state"):
                 _http_send(self, 200, "application/json", _json_payload(state), head_only)
@@ -301,23 +305,7 @@ def make_webui_handler(fixture):
             parsed = urlparse(self.path)
             path = parsed.path
             query = parse_qs(parsed.query)
-            if path in ("/", "/index.html"):
-                html = webui_page(
-                    read_text(os.path.join(WEBUI_DIR, "index.html")), query
-                ).encode()
-                _http_send(self, 200, "text/html; charset=utf-8", html, head_only)
-                return
-            if path == "/style.css":
-                payload = read_text(os.path.join(WEBUI_DIR, "style.css")).encode()
-                _http_send(self, 200, "text/css", payload, head_only)
-                return
-            if path == "/app.js":
-                payload = read_text(os.path.join(WEBUI_DIR, "app.js")).encode()
-                _http_send(self, 200, "application/javascript", payload, head_only)
-                return
-            if path in ("/favicon.svg", "/favicon.ico"):
-                payload = read_text(os.path.join(WEBUI_DIR, "favicon.svg")).encode()
-                _http_send(self, 200, "image/svg+xml", payload, head_only)
+            if _route_static(self, WEBUI_DIR, path, query, head_only, webui_page):
                 return
             if path == "/api/state":
                 _http_send(self, 200, "application/json", _json_payload(state), head_only)

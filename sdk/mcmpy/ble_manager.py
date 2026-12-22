@@ -11,8 +11,6 @@ The service is intentionally simple and host-testable with the same fake
 ``bluetooth`` / ``ubluepy`` objects used by ``tests/test_ble_companion.py``.
 """
 
-import binascii
-
 try:
     import json
 except ImportError:  # pragma: no cover - older MicroPython builds
@@ -20,17 +18,13 @@ except ImportError:  # pragma: no cover - older MicroPython builds
 
 from . import _config
 from .ble_companion import BleByteTransport
-from .util import _sleep_ms
+from .util import _b64e, _sleep_ms
 
 SERVICE_UUID_STR = "6D630001-B5A3-F393-E0A9-E50E24DCCA9E"
 RX_CHAR_UUID_STR = "6D630002-B5A3-F393-E0A9-E50E24DCCA9E"
 TX_CHAR_UUID_STR = "6D630003-B5A3-F393-E0A9-E50E24DCCA9E"
 DEFAULT_BLE_PIN = 123456
 MAX_LINE = 32768
-
-
-def _b64e(data):
-    return binascii.b2a_base64(bytes(data)).decode().strip()
 
 
 def _json_response(request_id, status, ctype, payload):

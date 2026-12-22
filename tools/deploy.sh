@@ -15,6 +15,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck disable=SC1091
+source "$ROOT/tools/_board_profile.sh"
 
 usage() {
     sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
@@ -66,19 +68,9 @@ if [ ! -f "$PROFILE" ]; then
     exit 2
 fi
 
-meta() {
-    python3 - "$PROFILE" "$1" <<'PY'
-import json
-import sys
-
-with open(sys.argv[1], "r") as f:
-    print(json.load(f).get(sys.argv[2], ""))
-PY
-}
-
-MCU="$(meta mcu)"
+MCU="$(board_meta "$PROFILE" mcu)"
 if [ -z "$IMAGE" ]; then
-    IMAGE="$(meta image)"
+    IMAGE="$(board_meta "$PROFILE" image)"
 fi
 [ -n "$IMAGE" ] || IMAGE="kernel"
 

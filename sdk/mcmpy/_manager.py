@@ -17,7 +17,7 @@ from . import http
 from . import storage as _storage
 from ._config import ManagerConfig
 from ._constants import API_VERSION, VERSION
-from .util import _run_until_complete, _sleep_ms, _spawn
+from .util import _b64e, _run_until_complete, _sleep_ms, _spawn
 
 MANAGER_PORT = 80
 MAX_CHUNK = 16384
@@ -41,17 +41,7 @@ _MANAGER_ASSETS = None
 
 # -- small helpers -------------------------------------------------------------
 
-
-def _join(a, b):
-    if not a:
-        return b
-    if a.endswith("/"):
-        return a + b
-    return a + "/" + b
-
-
-def _b64e(data):
-    return binascii.b2a_base64(bytes(data)).decode().strip()
+_join = _storage._join
 
 
 def _b64d(text):
@@ -577,14 +567,8 @@ class ManagerService:
             updates["sta_ssid"] = value or ""
         if "sta_password" in data:
             value = http.want_str(data, "sta_password", max_len=64)
-            if value == "***":
-                pass
-            elif value == "":
-                updates["sta_password"] = ""
-            elif value:
-                updates["sta_password"] = value
-            else:
-                updates["sta_password"] = ""
+            if value != "***":
+                updates["sta_password"] = value or ""
         if "sta_hostname" in data:
             updates["sta_hostname"] = http.want_str(
                 data, "sta_hostname", max_len=63, allow_empty=False
