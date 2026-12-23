@@ -16,7 +16,8 @@
       "webui_port": 8080,
       "webui_auth": true,
       "needs_setup": false,
-      "event_seq": 42
+      "event_seq": 42,
+      "reboot_required": false
     },
     "wifi": {
       "mode": "sta",

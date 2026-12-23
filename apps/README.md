@@ -44,7 +44,8 @@ Apps with a browser UI or other user-facing control surface should include an
 obvious **Return to manager** action that confirms and then calls
 `mesh.reboot_to_manager()`. That sets `/config/manager/manager.flag` and resets
 the board; the frozen boot hook starts manager mode on the next boot instead
-of the active app. The `webui` starter does this from its Device card.
+of the active app. The `webui` starter does this from its sidebar, account
+menu and Configure -> Power and manager section.
 
 Headless apps have no in-app surface. Document how users get back to manager:
 holding the board recovery button during startup, setting the boot flag with

@@ -34,16 +34,34 @@ class ExampleCompileTests(unittest.TestCase):
 
     def test_webui_directory_assets_exist_and_are_offline(self):
         webui = os.path.join(ROOT, "apps", "webui")
-        for name in ("main.py", "index.html", "style.css", "app.js"):
+        for name in (
+            "main.py",
+            "index.html",
+            "style.css",
+            "app.js",
+            "favicon.svg",
+            "fonts/instrument-sans.woff2",
+            "fonts/plex-mono-400.woff2",
+            "fonts/plex-mono-500.woff2",
+            "fonts/LICENSE-instrument-sans.txt",
+            "fonts/LICENSE-ibm-plex-mono.txt",
+        ):
             self.assertTrue(os.path.exists(os.path.join(webui, name)), name)
         self.assertTrue(os.path.exists(os.path.join(webui, "app.json")))
         with open(os.path.join(webui, "index.html")) as f:
             html = f.read()
         self.assertIn('href="/style.css"', html)
         self.assertIn('src="/app.js"', html)
+        self.assertIn('/fonts/instrument-sans.woff2', html)
         lowered = html.lower()
         for marker in ("cdn", "googleapis", "unpkg", "jsdelivr"):
             self.assertNotIn(marker, lowered)
+        with open(os.path.join(webui, "style.css")) as f:
+            css = f.read()
+        self.assertIn('url("/fonts/instrument-sans.woff2")', css)
+        self.assertIn('url("/fonts/plex-mono-400.woff2")', css)
+        self.assertNotIn("http://", css)
+        self.assertNotIn("https://", css)
 
 
 class ExampleBehaviourTests(unittest.TestCase):

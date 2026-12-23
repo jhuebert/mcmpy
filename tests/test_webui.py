@@ -68,14 +68,15 @@ class WebUITests(unittest.TestCase):
         self.assertIn(b'href="/style.css"', payload)
         self.assertIn(b'src="/app.js"', payload)
         self.assertIn(b'<link rel="icon" type="image/svg+xml" href="/favicon.svg">', payload)
-        self.assertIn(b"Conversations", payload)
+        self.assertIn(b"/fonts/instrument-sans.woff2", payload)
+        self.assertIn(b"Sign in to continue", payload)
         self.assertIn(b"Return to manager", payload)
-        self.assertIn(b"WiFi status", payload)
+        self.assertIn(b"Home", payload)
+        self.assertIn(b"Network", payload)
+        self.assertIn(b"Messages", payload)
+        self.assertIn(b"Traffic", payload)
+        self.assertIn(b"Configure", payload)
         self.assertNotIn(b'id="wifiForm"', payload)
-        self.assertIn(b"BLE companion", payload)
-        self.assertIn(b"TX duty cycle", payload)
-        self.assertIn(b"Zero-hop advert (hours", payload)
-        self.assertIn(b"Flood advert (hours", payload)
         self.assertNotIn(b"Radio preset", payload)
         self.assertNotIn(b"radioPreset", payload)
         self.assertNotIn(b"topologySvg", payload)
@@ -83,17 +84,28 @@ class WebUITests(unittest.TestCase):
 
         status, ctype, payload = self.dispatch("GET", "/style.css")
         self.assertEqual((status, ctype), (200, "text/css"))
-        self.assertIn(b".conv-layout", payload)
-        self.assertIn(b".conv-section-title", payload)
+        for marker in (b"@font-face", b".login-screen", b".messenger", b".pulse-panel", b".settings-layout", b".change-bar"):
+            self.assertIn(marker, payload)
+        self.assertNotIn(b".conv-layout", payload)
         self.assertNotIn(b".topology", payload)
 
         status, ctype, payload = self.dispatch("GET", "/app.js")
         self.assertEqual((status, ctype), (200, "application/javascript"))
-        self.assertIn(b"EventSource", payload)
-        self.assertIn(b"localStorage", payload)
-        self.assertIn(b"/api/manager", payload)
-        self.assertIn(b"doManagerReboot", payload)
-        self.assertIn(b"renderedConvKey", payload)
+        for marker in (
+            b"X-Mcmpy-Session",
+            b"/api/session",
+            b"localStorage",
+            b"sessionStorage",
+            b"fetch(\"/api/events",
+            b"fetch(\"/api/state",
+            b"/api/manager",
+            b"doManagerReboot",
+            b"Channels",
+            b"Contacts",
+        ):
+            self.assertIn(marker, payload)
+        self.assertNotIn(b"EventSource", payload)
+        self.assertNotIn(b"renderedConvKey", payload)
         self.assertNotIn(b"/api/wifi", payload)
         self.assertNotIn(b"wifiForm", payload)
         self.assertNotIn(b"topologySvg", payload)
@@ -101,8 +113,6 @@ class WebUITests(unittest.TestCase):
         self.assertNotIn(b"radioPreset", payload)
         self.assertNotIn(b"radio-duty", payload)
         self.assertNotIn(b"duty_rx", payload)
-        self.assertIn(b"Channels", payload)
-        self.assertIn(b"Contacts", payload)
         lowered = payload.lower()
         self.assertNotIn(b"cdn", lowered)
         self.assertNotIn(b"googleapis", lowered)
@@ -112,13 +122,21 @@ class WebUITests(unittest.TestCase):
         self.assertEqual((status, ctype), (200, "image/svg+xml"))
         self.assertIn(b"<svg", favicon)
 
+        for font in ("instrument-sans.woff2", "plex-mono-400.woff2", "plex-mono-500.woff2"):
+            status, ctype, data = self.dispatch("GET", "/fonts/" + font)
+            self.assertEqual((status, ctype), (200, "font/woff2"))
+            self.assertTrue(data.startswith(b"wOF2"), font)
+
         # Static serving is a whitelist: traversal and unknown files are 404/500-safe.
-        status, _ctype, _payload = self.dispatch("GET", "/../main.py")
-        self.assertIn(status, (404, 500))
+        for path in ("/../main.py", "/fonts/../main.py", "/fonts/unknown.woff2"):
+            status, _ctype, _payload = self.dispatch("GET", path)
+            self.assertIn(status, (404, 500))
 
         doc = self.state()
         repeater = self.node(doc, "repeater")
         self.assertTrue(repeater["enabled"])
+        self.assertTrue(repeater["live"])
+        self.assertFalse(doc["device"]["reboot_required"])
         self.assertEqual(len(repeater["pubkey"]), 64)
         self.assertEqual([n["id"] for n in doc["nodes"]], ["repeater", "c1", "c2"])
         self.assertNotIn("repeater", doc)
@@ -128,6 +146,8 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(companions["c1"]["port"], 5000)
         self.assertTrue(companions["c1"]["ble"])
         self.assertIsNone(companions["c2"]["port"])
+        self.assertEqual(companions["c1"]["idle_timeout_s"], 28800)
+        self.assertEqual(companions["c1"]["heartbeat_s"], 15)
         self.assertEqual(doc["ble_id"], "c1")
         self.assertEqual(doc["radio"]["sf"], 8)
         self.assertEqual(doc["radio"]["freq_khz"], 869618)
@@ -199,6 +219,21 @@ class WebUITests(unittest.TestCase):
             "POST", "/api/radio", {"tx_duty_cycle": 0}
         )
         self.assertEqual(status, 400)
+
+        # Disabling the repeater is a topology change: config flips, the
+        # node keeps running until restart, and the snapshot tracks both.
+        status, _ctype, payload = self.dispatch("POST", "/api/repeater", {"enabled": False})
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(json.loads(payload)["reboot_required"])
+        doc = self.state()
+        rep = self.node(doc, "repeater")
+        self.assertFalse(rep["enabled"])
+        self.assertTrue(rep["live"])
+        self.assertTrue(doc["device"]["reboot_required"])
+        status, _ctype, payload = self.dispatch("POST", "/api/repeater", {"enabled": True})
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(json.loads(payload)["reboot_required"])
+        self.assertTrue(self.node(self.state(), "repeater")["enabled"])
 
     def test_mesh_channels_regions_contacts_neighbors_acl_terminal(self):
         # Channels: hashtag derivation, private PSK, duplicate rejection, remove.
@@ -374,6 +409,9 @@ class WebUITests(unittest.TestCase):
         self.assertTrue(added["reboot_required"])
         self.assertEqual(added["companion"]["id"], "c3")
         self.assertEqual(added["companion"]["config_name"], "companion3")
+        self.assertTrue(self.state()["device"]["reboot_required"])
+        self.assertEqual(self.state()["nodes"][-1]["idle_timeout_s"], 28800)
+        self.assertEqual(self.state()["nodes"][-1]["role"], "admin")
 
         status, _ctype, _payload = self.dispatch(
             "POST", "/api/companions", {"name": "Dup", "port": 5001}
@@ -438,6 +476,7 @@ class WebUITests(unittest.TestCase):
         status, _ctype, payload = self.dispatch("POST", "/api/backup/import", backup)
         self.assertEqual(status, 200, payload)
         self.assertTrue(json.loads(payload)["reboot_required"])
+        self.assertTrue(self.state()["device"]["reboot_required"])
         status, _ctype, payload = self.dispatch("GET", "/api/backup?include_secrets=1")
         full = json.loads(payload)
         self.assertNotIn("wifi", full["state"])
@@ -464,26 +503,104 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(self.state()["wifi_configured_ssid"], "TestNet")
         self.assertEqual(cfg.sta_ssid.get(), "TestNet")
 
+        # Setting a WebUI password returns a session token and locks the API.
         status, _ctype, payload = self.dispatch(
             "POST", "/api/security", {"webui_password": "webui-test-pw"}
         )
         self.assertEqual(status, 200, payload)
+        first = json.loads(payload)
+        self.assertTrue(first["password_set"])
+        token = first["token"]
+        self.assertTrue(token)
         status, _ctype, _payload = self.dispatch("GET", "/api/state")
         self.assertEqual(status, 401)
-        token = base64.b64encode(b"admin:webui-test-pw").decode()
         status, _ctype, _payload = self.dispatch(
-            "GET", "/api/state", headers={"authorization": "Basic " + token}
+            "GET", "/api/state", headers={"authorization": "Basic " + base64.b64encode(b"admin:webui-test-pw").decode()}
+        )
+        self.assertEqual(status, 401)
+
+        # Static assets and the session endpoint stay reachable without a token.
+        status, _ctype, _payload = self.dispatch("GET", "/")
+        self.assertEqual(status, 200)
+        status, _ctype, _payload = self.dispatch("GET", "/api/session")
+        self.assertEqual(status, 200)
+        doc = json.loads(_payload)
+        self.assertTrue(doc["auth_required"])
+        self.assertFalse(doc["authenticated"])
+        self.assertEqual(doc["expires_in_s"], 12 * 60 * 60)
+        doc = json.loads(self.dispatch("GET", "/api/state", headers={"x-mcmpy-session": token})[2])
+        self.assertTrue(doc["device"]["webui_auth"])
+
+        # Wrong password is rejected; correct password creates a new token.
+        status, _ctype, payload = self.dispatch("POST", "/api/session", {"password": "wrong-password"})
+        self.assertEqual(status, 401)
+        self.assertIn("Incorrect password", json.loads(payload)["error"])
+        status, _ctype, payload = self.dispatch("POST", "/api/session", {"password": "webui-test-pw"})
+        self.assertEqual(status, 200, payload)
+        login = json.loads(payload)
+        self.assertEqual(login["expires_in_s"], 12 * 60 * 60)
+        login_token = login["token"]
+        status, _ctype, _payload = self.dispatch(
+            "GET", "/api/state", headers={"X-Mcmpy-Session": login_token}
         )
         self.assertEqual(status, 200)
-        status, _ctype, _payload = self.dispatch(
-            "POST",
-            "/api/security",
-            {"webui_password": ""},
-            headers={"authorization": "Basic " + token},
+
+        # Authenticated SSE is enforced per token.
+        status, _ctype, _payload = self.dispatch("GET", "/api/events?since=0")
+        self.assertEqual(status, 401)
+        status, ctype, _payload = self.dispatch(
+            "GET", "/api/events?since=0", headers={"X-Mcmpy-Session": token}
         )
+        self.assertEqual((status, ctype), (200, "text/event-stream"))
+
+        # A redacted backup cannot restore secrets.
+        redacted = json.loads(self.dispatch("GET", "/api/backup", headers={"X-Mcmpy-Session": token})[2])
+        self.assertEqual(redacted["state"]["webui_password"], "***")
+        status, _ctype, payload = self.dispatch("POST", "/api/backup/import", redacted, headers={"X-Mcmpy-Session": token})
+        self.assertEqual(status, 400)
+        self.assertIn("redacted", json.loads(payload)["error"])
+
+        # Rotating the password invalidates every existing session and returns
+        # a fresh token for the current browser.
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/security", {"webui_password": "webui-test-pw-2"}, headers={"X-Mcmpy-Session": token}
+        )
+        self.assertEqual(status, 200, payload)
+        rotated = json.loads(payload)
+        self.assertTrue(rotated["password_set"])
+        new_token = rotated["token"]
+        self.assertNotEqual(new_token, token)
+        self.assertEqual(self.dispatch("GET", "/api/state", headers={"X-Mcmpy-Session": token})[0], 401)
+        self.assertEqual(self.dispatch("GET", "/api/state", headers={"X-Mcmpy-Session": login_token})[0], 401)
+        self.assertEqual(self.dispatch("GET", "/api/state", headers={"X-Mcmpy-Session": new_token})[0], 200)
+
+        # Logout invalidates only the presented token.
+        status, _ctype, payload = self.dispatch("DELETE", "/api/session", headers={"X-Mcmpy-Session": new_token})
         self.assertEqual(status, 200)
-        status, _ctype, _payload = self.dispatch("GET", "/api/state")
+        self.assertEqual(self.dispatch("GET", "/api/state", headers={"X-Mcmpy-Session": new_token})[0], 401)
+        status, _ctype, payload = self.dispatch("POST", "/api/session", {"password": "webui-test-pw-2"})
         self.assertEqual(status, 200)
+        new_token = json.loads(payload)["token"]
+
+        # Setup can set the WebUI password and returns the active session token.
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/setup", {"webui_password": "setup-webui-pw"}, headers={"X-Mcmpy-Session": new_token}
+        )
+        self.assertEqual(status, 200, payload)
+        setup = json.loads(payload)
+        self.assertTrue(setup["password_set"])
+        self.assertTrue(setup["token"])
+        setup_token = setup["token"]
+        self.assertEqual(self.dispatch("GET", "/api/state", headers={"X-Mcmpy-Session": setup_token})[0], 200)
+
+        # Clearing the password restores passwordless open access.
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/security", {"webui_password": ""}, headers={"X-Mcmpy-Session": setup_token}
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertFalse(json.loads(payload)["password_set"])
+        self.assertEqual(self.dispatch("GET", "/api/state")[0], 200)
+        self.assertFalse(self.state()["device"]["webui_auth"])
 
         # An empty companion list is a valid state and is not replaced by defaults.
         status, _ctype, payload = self.dispatch(
@@ -491,6 +608,32 @@ class WebUITests(unittest.TestCase):
         )
         self.assertEqual(status, 200, payload)
         self.assertEqual([n["id"] for n in self.state()["nodes"]], ["repeater"])
+
+    def test_session_rate_limit_and_expiry(self):
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/security", {"webui_password": "session-secret"}
+        )
+        self.assertEqual(status, 200)
+        token = json.loads(payload)["token"]
+        for _ in range(5):
+            status, _ctype, _payload = self.dispatch("POST", "/api/session", {"password": "bad"})
+            self.assertEqual(status, 401)
+        status, _ctype, payload = self.dispatch("POST", "/api/session", {"password": "session-secret"})
+        self.assertEqual(status, 401)
+        self.assertIn("Too many attempts", json.loads(payload)["error"])
+        # The original token remains valid while login attempts are throttled.
+        self.assertEqual(self.dispatch("GET", "/api/state", headers={"X-Mcmpy-Session": token})[0], 200)
+        mesh.clock._set_now_ms(30001)
+        status, _ctype, payload = self.dispatch("POST", "/api/session", {"password": "session-secret"})
+        self.assertEqual(status, 200)
+        fresh = json.loads(payload)["token"]
+        self.assertEqual(self.dispatch("GET", "/api/state", headers={"X-Mcmpy-Session": fresh})[0], 200)
+        # Using a session slides its expiry; exceeding the TTL expires it.
+        mesh.clock._set_now_ms(30001 + self.mod.SESSION_TTL_MS + 1)
+        self.assertEqual(self.dispatch("GET", "/api/state", headers={"X-Mcmpy-Session": fresh})[0], 401)
+        status, _ctype, payload = self.dispatch("GET", "/api/session", headers={"X-Mcmpy-Session": fresh})
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(payload)["authenticated"])
 
     def test_validation_and_reboot_hook(self):
         status, _ctype, _payload = self.dispatch(
@@ -609,6 +752,84 @@ class WebUITests(unittest.TestCase):
                 except Exception:
                     # The SSE handler may still notice the disconnect on its
                     # next loop; asyncio.run() cancels it at shutdown.
+                    pass
+
+        asyncio.run(run())
+
+
+    def test_http_server_session_auth_and_sse(self):
+        mgr = self.mgr
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/security", {"webui_password": "http-secret"}
+        )
+        self.assertEqual(status, 200)
+        token = json.loads(payload)["token"]
+
+        async def run():
+            server = await asyncio.start_server(
+                lambda r, w: self.mod.handle_client(mgr, r, w), "127.0.0.1", 0
+            )
+            port = server.sockets[0].getsockname()[1]
+
+            async def request(raw):
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                writer.write(raw)
+                await writer.drain()
+                data = await reader.read()
+                writer.close()
+                return data
+
+            try:
+                # Static page remains reachable while API calls require a token.
+                data = await request(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+                self.assertIn(b"200 OK", data)
+                self.assertIn(b"Sign in to continue", data)
+                data = await request(b"GET /api/state HTTP/1.1\r\nHost: x\r\n\r\n")
+                self.assertIn(b"401 Unauthorized", data)
+                data = await request(
+                    b"GET /api/state HTTP/1.1\r\nHost: x\r\nX-Mcmpy-Session: "
+                    + token.encode() + b"\r\n\r\n"
+                )
+                self.assertIn(b"200 OK", data)
+                self.assertIn(b'"webui_auth": true', data)
+                body = json.dumps({"password": "http-secret"}).encode()
+                data = await request(
+                    b"POST /api/session HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                    b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+                )
+                self.assertIn(b"200 OK", data)
+                self.assertIn(b'"token":', data)
+
+                # Authenticated SSE stream.
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                mgr._emit_event("packet", {"seq": 999, "direction": "rx"})
+                writer.write(
+                    b"GET /api/events?since=0 HTTP/1.1\r\nHost: x\r\nX-Mcmpy-Session: "
+                    + token.encode() + b"\r\n\r\n"
+                )
+                await writer.drain()
+                first = await asyncio.wait_for(reader.readline(), 3)
+                self.assertIn(b"200 OK", first)
+                headers = b""
+                while True:
+                    hline = await asyncio.wait_for(reader.readline(), 3)
+                    if hline in (b"\r\n", b"\n", b""):
+                        break
+                    headers += hline
+                self.assertIn(b"text/event-stream", headers)
+                saw_event = False
+                for _ in range(12):
+                    line = await asyncio.wait_for(reader.readline(), 3)
+                    if line.startswith(b"event: packet"):
+                        saw_event = True
+                        break
+                self.assertTrue(saw_event)
+                writer.close()
+            finally:
+                server.close()
+                try:
+                    await asyncio.wait_for(server.wait_closed(), 3)
+                except Exception:
                     pass
 
         asyncio.run(run())

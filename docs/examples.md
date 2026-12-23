@@ -730,56 +730,81 @@ behind TLS/ACL controls. For a MeshCore-style RF remote CLI, combine
 `apps/webui/` (app id `webui`) is the full offline WebUI app for connected
 boards with WiFi, such as the XIAO S3 WIO. It is a directory with `app.json`,
 `main.py` (state, JSON API, HTTP and Server-Sent Events server),
-`index.html`, `style.css` and `app.js`, installed under `/apps/webui/`. It
-needs no internet, CDN or external asset: every byte is served from the
-device flash. It boots one repeater (optional) plus a list of companions
-sharing the one radio, and is a deliberate stress test of the framework:
+`index.html`, `style.css`, `app.js`, `favicon.svg` and locally bundled
+`fonts/` (Instrument Sans and IBM Plex Mono under the SIL Open Font License),
+installed under `/apps/webui/`. It needs no internet, CDN or third-party
+runtime asset: every byte is served from the device flash. It boots one
+repeater (optional) plus a list of companions sharing the one radio, and is a
+deliberate stress test of the framework.
 
-- **Overview**: board, storage, heap, battery, clock, WiFi status, setup
-  checklist, traffic history sparkline, RF health (noise floor, CAD busy),
-  one-click advert, NTP sync and reboot.
-- **Repeater**: name, position (with browser geolocation fill), owner info,
-  guest/read-only passwords, allow-read-only, repeat, advert location
-  policy, zero-hop and flood advert intervals in hours (zero-hop off, flood
-  47 h by default), path hash mode, multi-ACK, new admin password, enabled
-  switch, zero-hop/flood advert now, and neighbour discovery. Field changes
-  apply immediately.
-- **Radio**: frequency, bandwidth, SF, CR, TX power, preamble (0 = auto) and
-  TX duty cycle percentage (default 50%, matching upstream MeshCore). Radio
-  fields are saved through `radio.config()` and applied to hardware
-  immediately; TX duty cycle applies to all live nodes through the runtime
-  duty-cycle setting. Also shows noise-floor/CAD diagnostics.
-- **Mesh**: per-node channels (hashtag derivation and private PSKs),
-  regions/flood scopes, contacts with learned routes, zero-hop neighbours
-  (`node.neighbors()`) and repeater ACL clients (`node.acl_clients()`),
-  all applied live.
-- **Conversations**: browser chat per node (channels and DMs) with unread
-  badges, search, byte-aware composer limits, mentions, hop/path/SNR
-  metadata, and ACK tracking for outgoing DMs. The WebUI registers
+Version `2.0.0` is a ground-up UI/UX redesign as a calm field instrument,
+phone-first for daily operation with complete desktop layouts, a light-first
+palette and a full night mode. The frontend is a single shell with five
+destinations and one persistent node scope instead of ten tabs with separate
+node selectors:
+
+- **Home**: station attention items (pending restart, first-run setup, open
+  access, errors, pending nodes), RX/TX history chart and counters, device
+  radio specs and RF health (battery, noise floor, CAD busy, effective
+  preamble, TX duty), nodes on the radio with per-node stats and inbox counts,
+  companion inbox summary, storage/heap/browser mirror/device ring counts, and
+  quick actions for advert, neighbour discovery, clock sync, advanced console
+  and setup.
+- **Network**: per-node Contacts (searchable list with detail split view:
+  public key copy, route chain, hash width, last seen, chat, path discovery and
+  remove), Neighbours (SNR, heard/advert times, path and forget), Channels
+  (hashtag and private PSK add/remove), Regions/flood scopes, Repeater ACL
+  clients, and Routes and traces (flood path discovery with forward/return
+  paths, and direct traces with per-hop SNR).
+- **Messages**: browser chat per node (channels and DMs) with favorites, mute,
+  search, unread badges and mobile list-to-chat navigation; searchable message
+  pane, per-conversation drafts, byte-aware composer limits, click-to-mention
+  sender names, hop/path/SNR and ACK metadata, outgoing ACK tracking, browser
+  notifications, mark read and clear browser history. The WebUI registers
   `on("message")` observers only: it never drains companion inboxes, so
   messages remain queued for an eventual TCP/BLE client, and headless
-  companions are still visible in the browser. Recent history is mirrored
-  in browser `localStorage` (scoped per device pubkey), so chat survives
-  page reloads and device reboots without storing messages on the device.
-- **Monitor**: live packet ring (RX/TX, type, route, hops, SNR/RSSI, path,
-  payload and raw hex inspector), session type/route/signal statistics,
-  recent adverts and a combined activity/error list.
-- **Diagnostics**: flood path discovery (`node.send_path_discovery()`) with
-  forward/return paths, and direct traces (`node.send_trace()`) with per-hop
-  SNR.
-- **Companions**: table (name, pubkey, TCP/headless endpoint, BLE badge,
-  role, queued inbox count), add-companion form (name, TCP port with
-  0 = headless, admin/read-only/allow-secrets, advert type), advert and
-  live BLE PIN actions, and a **BLE picker**: choose exactly one companion
-  (or none) to expose over BLE; its BLE name is `MeshCore-<name>`.
-- **Terminal**: per-node CLI (`node.run_command`) with quick commands.
-- **Network**: read-only WiFi status from the shared device network config
-  (`/config/network/config.json`, provisioned in manager mode), NTP clock
-  sync, topology backup export/import (secrets redacted by default), an
-  optional WebUI password (HTTP Basic, user name ignored), and reboot. With
-  no WebUI password set, anyone on the LAN can change settings, so set one on
-  untrusted networks. Live updates use SSE (`GET /api/events`) with automatic
-  polling fallback.
+  companions are still visible in the browser. Recent history is mirrored in
+  browser `localStorage` (scoped per station), so chat survives page reloads
+  and device reboots without storing messages on the device.
+- **Traffic**: live packet ring (RX/TX, type, route, hops, SNR/RSSI, path,
+  payload and raw hex inspector) with search, type/route filters and stream
+  pause; metric band (packet count, payload types, routes, signal), RF context
+  pulse chart, recent adverts and combined activity/error list.
+- **Configure**: focused settings sections: Radio (frequency, bandwidth, SF,
+  CR, TX power, preamble 0 = auto, TX duty cycle percentage default 50%
+  matching upstream MeshCore, applied through `radio.config()` and the runtime
+  duty-cycle setting, with RF health); Repeater (name, position with browser
+  geolocation fill, owner info, guest/read-only/admin passwords,
+  allow-read-only, repeat, advert location policy, zero-hop and flood advert
+  intervals in hours, path hash mode, multi-ACK, enabled switch, zero-hop or
+  flood advert now, neighbour discovery); Companions (cards with role,
+  endpoint, BLE state, inbox and pending badges; add/edit/remove, advert,
+  live BLE PIN, and the single-companion BLE picker with BLE name
+  `MeshCore-<name>`); Mesh settings (channels and regions for the selected
+  node); Advanced console (per-node CLI via `node.run_command` with quick
+  commands); WiFi status (read-only shared network view, provisioned in
+  manager mode); Security (shared WebUI password, session state, open-access
+  warning); Backup (topology export/import, secrets redacted by default); and
+  Power and manager (restart with pending-change summary, return to manager,
+  boot and hardware details).
+
+Radio and repeater forms stage edits behind a sticky change bar with unsaved
+count, **Discard** and **Apply changes**; leaving with unsaved changes asks
+before discarding. Structural changes set a global `device.reboot_required`
+state and a **Restart needed** chip whose summary lists what changed before
+restarting. A command palette (`Ctrl+K`/`Cmd+K`) jumps between destinations,
+settings sections, nodes and actions.
+
+One shared WebUI password protects the console through a designed sign-in
+screen and `X-Mcmpy-Session` token sessions instead of HTTP Basic Auth. Static
+assets remain public; API and SSE routes require a valid token when a password
+is set. Sessions live in `sessionStorage`, slide on use, expire after 12 hours
+of inactivity (up to 12 active), end on sign-out, restart, password change or
+backup import, and five failed sign-ins lock sign-in for 30 seconds. Password
+setup returns a fresh token for the current browser. Passwordless open access
+remains supported and is clearly marked on Home and in Configure -> Security.
+Live updates use authenticated SSE (`GET /api/events`) streamed with `fetch()`
+and the session header, with automatic polling fallback.
 
 Desired topology is persisted in `/config/apps/webui/state.json` (repeater
 enabled, companion list with config names/ports/roles, `ble_id`, WebUI
@@ -790,9 +815,9 @@ with manager mode through `/config/network/config.json`; the WebUI only reads
 them and leaves provisioning to manager mode. The C kernel owns a fixed pool
 of node slots and cannot free them live, so adding/removing companions,
 changing a companion port, picking a different BLE companion, and toggling the
-repeater are saved and apply **on reboot**: the page shows a reboot banner
-after such a change and polls the device back online. Removing a companion
-clears `ble_id` if it pointed at it and keeps its saved
+repeater are saved and apply **on reboot**: the page shows a global restart
+state after such a change and polls the device back online. Removing a
+companion clears `ble_id` if it pointed at it and keeps its saved
 `/config/apps/webui/<name>/` identity on flash. WiFi passwords are never
 returned by the API.
 
@@ -805,17 +830,24 @@ Install the app from manager mode:
 
 ```bash
 tools/package_app.py apps/webui
-# upload dist/mcmpy-app-webui-1.0.0.zip in manager mode: Apps -> Install app
+# upload dist/mcmpy-app-webui-2.0.0.zip in manager mode: Apps -> Install app
 # then open http://<device-IP>:8080/  (or http://mcmpy-webui.local:8080/
 # on mDNS-capable networks)
 ```
 
-The JSON API (static `/`, `/style.css`, `/app.js`; `GET /api/state`,
-`/api/messages`, `/api/packets`, `/api/events` SSE, `/api/backup`;
-`POST /api/repeater`, `/api/radio`, `/api/companions`,
+Version `2.0.0` is a breaking frontend and API change; existing device data
+(identities, keys, contacts, channels, node configs and the configured WebUI
+password) stays intact. Browser-local mirror keys moved to `mcmpy-webui:v2:*`
+so old browser history may be cleared. HTTP Basic Auth is removed.
+
+The JSON API (static `/`, `/style.css`, `/app.js`, `/favicon.svg`,
+`/fonts/instrument-sans.woff2`, `/fonts/plex-mono-400.woff2`,
+`/fonts/plex-mono-500.woff2`; `GET/POST/DELETE /api/session`;
+`GET /api/state`, `/api/messages`, `/api/packets`, `/api/events` SSE,
+`/api/backup`; `POST /api/repeater`, `/api/radio`, `/api/companions`,
 `/api/companions/<id>[/delete]`, `/api/ble`, `/api/security`, `/api/setup`,
-`/api/clock/sync`, `/api/advert`,
-`/api/messages/send`, `/api/backup/import`, `/api/reboot`, and per-node
+`/api/clock/sync`, `/api/advert`, `/api/messages/send`, `/api/backup/import`,
+`/api/reboot`, `/api/manager`, and per-node
 `/api/nodes/<id>/channels|regions|contacts|command|advert|discover|ble-pin|path-discovery|trace`
 plus `neighbors/remove` and `acl/remove`) is pure request dispatch on
 `WebUIManager`, covered by `tests/test_webui.py` and

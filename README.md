@@ -17,7 +17,7 @@ MeshCore clients and other nodes can join the same mesh.
 
 <p align="center">
   <img src="docs/images/manager/apps.png" alt="mcmpy manager showing installed apps" width="360">
-  <img src="docs/images/webui/overview.png" alt="mcmpy WebUI overview dashboard" width="360">
+  <img src="docs/images/webui/home.png" alt="mcmpy WebUI home dashboard" width="360">
 </p>
 
 ## What you can do
@@ -84,7 +84,7 @@ authoring guidance.
 
 | App | Features | What it does |
 |---|---|---|
-| [`apps/webui/`](apps/webui/README.md) | `wifi` | Offline WebUI for repeater, radio, mesh, chat, packet monitor, diagnostics and companions |
+| [`apps/webui/`](apps/webui/README.md) | `wifi` | Offline station console with Home, Network, Messages, Traffic and Configure |
 | [`apps/room_server/`](apps/room_server/) | none | MeshCore-compatible room server with login, posts, signed pushes and CLI |
 | [`apps/bbs/`](apps/bbs/) | none | Persistent direct-message BBS bot |
 | [`apps/repeater/`](apps/repeater/) | none | Starter MeshCore repeater |

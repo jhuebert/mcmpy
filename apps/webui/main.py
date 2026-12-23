@@ -51,10 +51,12 @@ from mcmpy import battery, clock, http, net, radio, storage
 
 HOSTNAME = "mcmpy-webui"
 WEBUI_PORT = 8080
-WEBUI_PASSWORD = ""  # optional HTTP Basic password (user "admin"); "" = open
+WEBUI_PASSWORD = ""  # optional shared password; "" = open access
 MAX_BODY = 65536
-AUTH_REALM = "mcmpy WebUI"
-UNAUTHORIZED_BODY = b'{"error":"unauthorized","auth":"required"}'
+UNAUTHORIZED_BODY = b'{"error":"Sign in required","auth":"required"}'
+SESSION_TTL_MS = 12 * 60 * 60 * 1000
+MAX_SESSIONS = 12
+AUTH_RETRY_MS = 30000
 
 MAX_COMPANIONS = 6  # device has 8 kernel slots; keep headroom for a repeater
 STATE_VERSION = 1
@@ -74,7 +76,16 @@ STATIC_FILES = {
     "/app.js": ("app.js", "application/javascript"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
     "/favicon.ico": ("favicon.svg", "image/svg+xml"),
+    "/fonts/instrument-sans.woff2": ("fonts/instrument-sans.woff2", "font/woff2"),
+    "/fonts/plex-mono-400.woff2": ("fonts/plex-mono-400.woff2", "font/woff2"),
+    "/fonts/plex-mono-500.woff2": ("fonts/plex-mono-500.woff2", "font/woff2"),
 }
+
+
+class _AuthError(Exception):
+    """Sign-in or session failure that maps to HTTP 401."""
+
+
 COMPANION_DEFAULTS = {
     "adv_type": 1,
     "allow_secrets": True,
@@ -263,6 +274,10 @@ class WebUIManager:
         self._pkt_seq = 0
         self._pending_acks = {}
         self._observers_registered = False
+        self._sessions = {}
+        self._auth_failures = 0
+        self._auth_blocked_until = 0
+        self.reboot_required = False
 
     # -- persistence / boot ----------------------------------------------------
 
@@ -338,6 +353,8 @@ class WebUIManager:
         to_manager = self.pending_manager
         self.pending_reboot = False
         self.pending_manager = False
+        self.reboot_required = False
+        self._sessions = {}
         if to_manager:
             from mcmpy import _apps
 
@@ -690,6 +707,10 @@ class WebUIManager:
                 "read_only": bool(entry.get("read_only", False)),
                 "allow_secrets": bool(entry.get("allow_secrets", True)),
                 "adv_type": int(entry.get("adv_type", 1) or 1),
+                "idle_timeout_s": int(entry.get("idle_timeout_s", 28800) or 0),
+                "heartbeat_s": int(entry.get("heartbeat_s", 15) or 0),
+                "role": "admin" if entry.get("admin", True) else "client",
+                "tls": False,
                 "stats": {},
                 "errors": [],
                 "pending_inbox": 0,
@@ -821,7 +842,7 @@ class WebUIManager:
             except Exception:
                 snap["advert_interval_s"] = 0
                 snap["flood_advert_interval_s"] = 0
-            snap["enabled"] = True
+            snap["enabled"] = bool(entry.get("enabled", True))
         return snap
 
     def _tx_duty_cycle_percent(self):
@@ -858,7 +879,7 @@ class WebUIManager:
         rpt_entry = self.state.get("repeater") or {}
         if self.repeater is not None or rpt_entry.get("enabled"):
             repeater_snap = self._node_snapshot("repeater", self.repeater, "repeater", rpt_entry, compact)
-            repeater_snap["enabled"] = self.repeater is not None
+            repeater_snap["enabled"] = bool(rpt_entry.get("enabled"))
             nodes.append(repeater_snap)
         else:
             repeater_snap = self._node_snapshot("repeater", None, "repeater", rpt_entry, compact)
@@ -891,6 +912,7 @@ class WebUIManager:
                 "boot_id": self.boot_id,
                 "webui_port": self.webui_port,
                 "webui_auth": bool(self.webui_password()),
+                "reboot_required": bool(self.reboot_required or self.pending_reboot),
                 "needs_setup": bool(needs_setup),
                 "event_seq": self._event_seq,
             },
@@ -946,10 +968,13 @@ class WebUIManager:
             rpt_cfg["enabled"] = bool(enabled)
             self.save()
             reboot_required = True
+            self.reboot_required = True
         if self.repeater is None:
-            if enabled is None or not enabled:
-                return {"ok": True, "reboot_required": reboot_required}
-            raise ValueError("repeater is disabled; reboot to enable it first")
+            if rpt_cfg.get("enabled"):
+                return {"ok": True, "reboot_required": True}
+            if any(k in data for k in ("name", "latitude", "longitude", "admin_password")):
+                raise ValueError("repeater is disabled; reboot to enable it first")
+            return {"ok": True, "reboot_required": reboot_required}
         node = self.repeater
         name = http.want_str(data, "name", max_len=31, allow_empty=False)
         if name is not None:
@@ -1052,6 +1077,7 @@ class WebUIManager:
         entry["config_name"] = config_name
         companions.append(entry)
         self.save()
+        self.reboot_required = True
         return {"ok": True, "reboot_required": True, "companion": entry}
 
     def edit_companion(self, comp_id, data):
@@ -1099,6 +1125,8 @@ class WebUIManager:
                 except Exception:
                     pass
         self.save()
+        if reboot_required:
+            self.reboot_required = True
         return {"ok": True, "reboot_required": reboot_required, "companion": entry}
 
     def remove_companion(self, comp_id):
@@ -1109,6 +1137,7 @@ class WebUIManager:
         if self.state.get("ble_id") == comp_id:
             self.state["ble_id"] = None
         self.save()
+        self.reboot_required = True
         return {"ok": True, "reboot_required": True, "removed": comp_id}
 
     def set_ble(self, data):
@@ -1123,6 +1152,8 @@ class WebUIManager:
         changed = comp_id != self.state.get("ble_id")
         self.state["ble_id"] = comp_id
         self.save()
+        if changed:
+            self.reboot_required = True
         return {"ok": True, "ble_id": comp_id, "reboot_required": bool(changed)}
 
     def set_ble_pin(self, comp_id, data):
@@ -1151,7 +1182,11 @@ class WebUIManager:
             raise ValueError("webui_password must be at least 8 characters (or blank to clear)")
         self.state["webui_password"] = password
         self.save()
-        return {"ok": True, "reboot_required": False}
+        self._invalidate_sessions()
+        result = {"ok": True, "reboot_required": False, "password_set": bool(password)}
+        if password:
+            result["token"] = self._new_session()
+        return result
 
     def sync_clock(self):
         if asyncio is None:
@@ -1188,6 +1223,8 @@ class WebUIManager:
         self.state = _normalize_state(doc)
         self.state["setup_done"] = bool(doc.get("setup_done", True))
         self.save()
+        self.reboot_required = True
+        self._invalidate_sessions()
         return {"ok": True, "reboot_required": True}
 
     def apply_setup(self, data):
@@ -1198,7 +1235,10 @@ class WebUIManager:
         if any(k in data for k in ("freq_mhz", "freq_khz", "bw_hz", "sf", "cr", "tx_power", "preamble")):
             self.apply_radio(data)
         if "webui_password" in data:
-            self.set_security(data)
+            security = self.set_security(data)
+            if security.get("token"):
+                result["token"] = security["token"]
+            result["password_set"] = bool(security.get("password_set"))
         self.state["setup_done"] = True
         self.save()
         result["ok"] = True
@@ -1505,22 +1545,112 @@ class WebUIManager:
 
     # -- HTTP dispatch ------------------------------------------------------------
 
+    def _header(self, headers, name):
+        want = name.lower()
+        for key, value in (headers or {}).items():
+            if str(key).lower() == want:
+                return str(value or "")
+        return ""
+
+    def _prune_sessions(self, now):
+        for token in list(self._sessions.keys()):
+            if self._sessions[token] <= now:
+                del self._sessions[token]
+
+    def _new_session(self):
+        now = int(clock.now_ms())
+        self._prune_sessions(now)
+        while len(self._sessions) >= MAX_SESSIONS:
+            oldest = None
+            for token, expiry in self._sessions.items():
+                if oldest is None or expiry < self._sessions[oldest]:
+                    oldest = token
+            if oldest is None:
+                break
+            del self._sessions[oldest]
+        try:
+            token = bytes(os.urandom(18)).hex()
+        except Exception:
+            token = "%s%08x" % (self.boot_id, now)
+        self._sessions[token] = now + SESSION_TTL_MS
+        return token
+
+    def _invalidate_sessions(self):
+        self._sessions = {}
+
     def _authorized(self, headers):
         password = self.webui_password()
         if not password:
             return True
-        return http.check_auth(headers, password)
+        token = self._header(headers, "x-mcmpy-session")
+        if not token:
+            return False
+        now = int(clock.now_ms())
+        expiry = self._sessions.get(token)
+        if expiry is None or expiry <= now:
+            if expiry is not None:
+                del self._sessions[token]
+            return False
+        self._sessions[token] = now + SESSION_TTL_MS
+        return True
+
+    def session_status(self, headers=None):
+        required = bool(self.webui_password())
+        return {
+            "ok": True,
+            "auth_required": required,
+            "authenticated": (not required) or self._authorized(headers),
+            "expires_in_s": SESSION_TTL_MS // 1000 if required else 0,
+        }
+
+    def session_login(self, data):
+        password = self.webui_password()
+        if not password:
+            return {"ok": True, "token": None, "expires_in_s": 0}
+        now = int(clock.now_ms())
+        if now < self._auth_blocked_until:
+            raise _AuthError("Too many attempts. Try again in %d seconds." % ((self._auth_blocked_until - now + 999) // 1000))
+        supplied = data.get("password") if isinstance(data, dict) else None
+        if not isinstance(supplied, str) or supplied != password:
+            self._auth_failures += 1
+            if self._auth_failures >= 5:
+                self._auth_failures = 0
+                self._auth_blocked_until = now + AUTH_RETRY_MS
+                raise _AuthError("Too many attempts. Try again in 30 seconds.")
+            raise _AuthError("Incorrect password")
+        self._auth_failures = 0
+        self._auth_blocked_until = 0
+        return {
+            "ok": True,
+            "token": self._new_session(),
+            "expires_in_s": SESSION_TTL_MS // 1000,
+        }
+
+    def session_logout(self, headers):
+        token = self._header(headers, "x-mcmpy-session")
+        if token and token in self._sessions:
+            del self._sessions[token]
+        return {"ok": True}
 
     def dispatch(self, method, path, body=b"", headers=None):
         """Route one request. Returns (status, content_type, body_bytes)."""
         method = (method or "GET").upper()
         path_only, query = http.split_path(path)
-        if not self._authorized(headers):
-            return 401, "application/json", UNAUTHORIZED_BODY
+        response = self._static.response(method, path_only)
+        if response is not None:
+            return response
         try:
-            response = self._static.response(method, path_only)
-            if response is not None:
-                return response
+            if path_only == "/api/session":
+                if method == "GET":
+                    return http.json_response(200, self.session_status(headers))
+                if method == "POST":
+                    data = http.parse_json_body(body)
+                    return http.json_response(200, self.session_login(data))
+                if method == "DELETE":
+                    return http.json_response(200, self.session_logout(headers))
+                return http.json_response(405, {"error": "method not allowed"})
+            if not self._authorized(headers):
+                return 401, "application/json", UNAUTHORIZED_BODY
             if method == "GET" and path_only == "/api/state":
                 compact = query.get("compact") in ("1", "true", "yes")
                 return http.json_response(200, self.snapshot(compact))
@@ -1541,6 +1671,8 @@ class WebUIManager:
             return http.json_response(404, {"error": "not found: " + path_only})
         except KeyError as exc:
             return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
+        except _AuthError as exc:
+            return http.json_response(401, {"error": str(exc), "auth": "required"})
         except ValueError as exc:
             return http.json_response(400, {"error": str(exc)})
         except Exception as exc:
@@ -1643,7 +1775,6 @@ def _sse_events(manager, method, path, headers, writer):
                 401,
                 "application/json",
                 UNAUTHORIZED_BODY,
-                auth_realm=AUTH_REALM,
             )
         try:
             since = int(query.get("since", 0) or 0)
@@ -1686,7 +1817,6 @@ async def handle_client(manager, reader, writer):
         writer,
         max_body=MAX_BODY,
         stream=_stream,
-        auth_realm=AUTH_REALM,
         on_close=_on_close,
     )
 

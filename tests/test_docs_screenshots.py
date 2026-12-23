@@ -34,6 +34,7 @@ class ScreenshotFixtureTests(unittest.TestCase):
             ["repeater", "c1", "c2"],
         )
         self.assertEqual(webui["state"]["ble_id"], "c1")
+        self.assertFalse(webui["state"]["device"]["reboot_required"])
         self.assertGreater(len(webui["messages"]), 0)
         self.assertGreater(len(webui["packets"]), 0)
 
@@ -55,12 +56,19 @@ class ScreenshotFixtureTests(unittest.TestCase):
         with shots.FixtureServer("webui", webui) as server:
             html = self._get_text(server.url)
             self.assertIn("mcmpy WebUI", html)
+            self.assertIn("Sign in to continue", html)
+            session = self._get_json(server.url + "api/session")
+            self.assertTrue(session["auth_required"])
+            self.assertTrue(session["authenticated"])
             state = self._get_json(server.url + "api/state")
             self.assertEqual(state["device"]["board"], "xiao_s3_wio")
             messages = self._get_json(server.url + "api/messages?limit=128")
             self.assertGreater(len(messages["messages"]), 0)
             packets = self._get_json(server.url + "api/packets?limit=128")
             self.assertGreater(len(packets["packets"]), 0)
+            with urllib.request.urlopen(server.url + "fonts/instrument-sans.woff2", timeout=5) as resp:
+                self.assertEqual(resp.headers.get_content_type(), "font/woff2")
+                self.assertTrue(resp.read().startswith(b"wOF2"))
 
     def test_doc_image_references_and_generated_files_exist(self):
         rel_pages = ("README.md", "docs/user-guide.md", "apps/webui/README.md")

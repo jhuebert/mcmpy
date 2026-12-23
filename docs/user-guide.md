@@ -175,14 +175,19 @@ or uninstall apps.
    click **Reboot into app** on the Apps page or **Reboot device** on the
    Device page to boot back into the active app.
 
-The WebUI app includes **Return to manager** in its Device card. If an app has
-no in-app manager action, restart the board and hold the boot button during
-startup to select manager mode. Manager mode also takes over automatically
-when an app fails to start or hits repeated failed boots.
+The WebUI app includes **Return to manager** in its sidebar, account menu and
+Configure -> Power and manager section. If an app has no in-app manager
+action, restart the board and hold the boot button during startup to select
+manager mode. Manager mode also takes over automatically when an app fails to
+start or hits repeated failed boots.
 
 The WebUI app serves on port `8080`: open `http://<device-ip>:8080/` after
-activating it. Other apps have their own interfaces or run headless, such as
-the room server, DM BBS and companion starters.
+activating it. When a WebUI password is configured, sign in on the formatted
+sign-in screen; the session lasts 12 hours of inactivity and ends on sign-out
+or restart. With no password set, the console opens directly and marks open
+access on Home and in Configure -> Security. Other apps have their own
+interfaces or run headless, such as the room server, DM BBS and companion
+starters.
 
 ## Manage apps and backups
 

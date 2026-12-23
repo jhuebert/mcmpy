@@ -9,7 +9,7 @@ Requires Chrome or Chromium. Set CHROME_BIN to choose a browser binary.
 
 Usage:
     tools/build_docs_screenshots.py
-    tools/build_docs_screenshots.py --only manager/apps webui/overview
+    tools/build_docs_screenshots.py --only manager/apps webui/home
     tools/build_docs_screenshots.py --list
 """
 
@@ -52,59 +52,68 @@ SHOTS = (
         "height": 900,
     },
     {
-        "name": "webui/overview",
+        "name": "webui/home",
         "kind": "webui",
-        "query": {"tab": "overview"},
+        "query": {"view": "home"},
         "width": 1440,
         "height": 960,
         "budget": 16000,
     },
     {
-        "name": "webui/repeater",
+        "name": "webui/network",
         "kind": "webui",
-        "query": {"tab": "repeater"},
+        "query": {"view": "network"},
         "width": 1440,
         "height": 960,
     },
     {
-        "name": "webui/conversations",
+        "name": "webui/messages",
         "kind": "webui",
-        "query": {"tab": "conversations", "click": "weather-channel"},
+        "query": {"view": "messages", "click": "weather-channel"},
         "width": 1440,
         "height": 900,
     },
     {
-        "name": "webui/monitor",
+        "name": "webui/traffic",
         "kind": "webui",
-        "query": {"tab": "monitor", "click": "packet-row"},
+        "query": {"view": "traffic", "click": "packet-row"},
         "width": 1440,
         "height": 960,
     },
     {
-        "name": "webui/companions",
+        "name": "webui/configure",
         "kind": "webui",
-        "query": {"tab": "companions"},
+        "query": {"view": "configure-repeater"},
         "width": 1440,
-        "height": 900,
+        "height": 960,
     },
 )
 
 MANAGER_VIEWS = ("apps", "files", "device")
-WEBUI_TABS = (
-    "overview",
-    "repeater",
-    "radio",
-    "mesh",
-    "conversations",
-    "monitor",
-    "diagnostics",
-    "companions",
-    "terminal",
-    "network",
-)
+WEBUI_VIEWS = {
+    "home": "#/home",
+    "network": "#/network/contacts",
+    "network-neighbors": "#/network/neighbors",
+    "network-channels": "#/network/channels",
+    "network-regions": "#/network/regions",
+    "network-acl": "#/network/acl",
+    "network-routes": "#/network/routes",
+    "messages": "#/messages",
+    "traffic": "#/traffic",
+    "configure": "#/configure/radio",
+    "configure-radio": "#/configure/radio",
+    "configure-repeater": "#/configure/repeater",
+    "configure-companions": "#/configure/companions",
+    "configure-mesh": "#/configure/mesh",
+    "configure-console": "#/configure/console",
+    "configure-wifi": "#/configure/wifi",
+    "configure-security": "#/configure/security",
+    "configure-backup": "#/configure/backup",
+    "configure-power": "#/configure/power",
+}
 WEBUI_CLICK_TARGETS = {
-    "packet-row": "#pktBody tr[data-packet-seq]",
-    "weather-channel": '.conv-item[data-conv="repeater|channel:#weather"]',
+    "packet-row": ".packet-row[data-packet-seq]",
+    "weather-channel": '.conv-row[data-conv="repeater|channel:#weather"]',
 }
 
 
@@ -164,44 +173,42 @@ def manager_page(index_html, query):
     return index_html.replace(marker, bootstrap + marker, 1)
 
 
-def _webui_bootstrap(tab, click):
-    if tab not in WEBUI_TABS:
-        tab = "overview"
+def _webui_bootstrap(view, click):
+    target_hash = WEBUI_VIEWS.get(view, "#/home")
     click_selector = WEBUI_CLICK_TARGETS.get(click, "")
     return """
 <script>
 (function(){
-  var tab = %s;
+  var targetHash = %s;
   var clickSelector = %s;
-  var tabClicked = false;
-  var targetClicked = false;
+  var routeSent = false;
   var timer = setInterval(function(){
-    if (!tabClicked) {
-      var btn = document.querySelector('.tab[data-tab="' + tab + '"]');
-      if (!btn) return;
-      if (btn.click) btn.click();
-      tabClicked = true;
+    var app = document.getElementById("app");
+    if (!app || app.hidden) return;
+    if (!routeSent) {
+      if (location.hash !== targetHash) location.hash = targetHash;
+      routeSent = true;
+      return;
     }
-    if (clickSelector && !targetClicked) {
+    if (clickSelector) {
       var target = document.querySelector(clickSelector);
       if (!target) return;
       target.click();
-      targetClicked = true;
     }
     clearInterval(timer);
   }, 60);
 })();
 </script>
-""" % (json.dumps(tab), json.dumps(click_selector))
+""" % (json.dumps(target_hash), json.dumps(click_selector))
 
 
 def webui_page(index_html, query):
-    tab = (query.get("tab") or ["overview"])[0]
+    view = (query.get("view") or ["home"])[0]
     click = (query.get("click") or [""])[0]
     marker = '<script src="/app.js"></script>'
     if marker not in index_html:
         raise RuntimeError("apps/webui/index.html is missing app.js script tag")
-    bootstrap = _webui_bootstrap(tab, click)
+    bootstrap = _webui_bootstrap(view, click)
     return index_html.replace(marker, bootstrap + marker, 1)
 
 
@@ -237,6 +244,15 @@ def _route_static(handler, root, path, query, head_only, page):
         payload = read_text(os.path.join(root, "favicon.svg")).encode()
         _http_send(handler, 200, "image/svg+xml", payload, head_only)
         return True
+    if path.startswith("/fonts/"):
+        fonts_dir = os.path.join(root, "fonts")
+        full = os.path.normpath(os.path.join(fonts_dir, path[len("/fonts/"):]))
+        if full.startswith(fonts_dir + os.sep) and os.path.isfile(full):
+            with open(full, "rb") as f:
+                payload = f.read()
+            ctype = "font/woff2" if full.endswith(".woff2") else "text/plain"
+            _http_send(handler, 200, ctype, payload, head_only)
+            return True
     return False
 
 
@@ -322,8 +338,35 @@ def make_webui_handler(fixture):
                 doc = {"ok": True, "packets": packets}
                 _http_send(self, 200, "application/json", _json_payload(doc), head_only)
                 return
+            if path == "/api/session":
+                doc = {
+                    "ok": True,
+                    "auth_required": True,
+                    "authenticated": True,
+                    "expires_in_s": 43200,
+                }
+                _http_send(self, 200, "application/json", _json_payload(doc), head_only)
+                return
             if path == "/api/events":
-                _http_send(self, 200, "text/event-stream", b": fixture\n\n", head_only)
+                if head_only:
+                    _http_send(self, 200, "text/event-stream", b": fixture\n\n", True)
+                    return
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    import time
+
+                    self.wfile.write(b": fixture\n\n")
+                    self.wfile.flush()
+                    for _ in range(80):
+                        time.sleep(0.5)
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+                except Exception:
+                    pass
                 return
             _http_send(
                 self,

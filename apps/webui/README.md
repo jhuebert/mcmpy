@@ -1,80 +1,132 @@
 # WebUI app
 
-The WebUI app turns a connected mcmpy board into an offline MeshCore control
-panel for a repeater, its radio settings, companions, messaging and live packet
-activity. It runs a small HTTP server on port `8080` and is installed from
+The WebUI app turns a connected mcmpy board into an offline MeshCore station
+console for a repeater, its radio settings, companions, messaging, traffic and
+configuration. It runs a small HTTP server on port `8080` and is installed from
 manager mode.
+
+Version `2.0.0` is a ground-up redesign as a calm field instrument. It is
+phone-first for daily operation and complete on desktop, with a light-first
+canvas and a dedicated night palette. Instrument Sans and IBM Plex Mono are
+bundled locally under `fonts/` (SIL Open Font License); every asset is served
+from the device and the page makes no external or CDN requests.
 
 Shared WiFi mode and credentials are configured in manager mode under
 **Device -> WiFi**. The WebUI uses those saved network settings, including
 STA-only fallback AP and reconnect behavior, and does not duplicate WiFi
-provisioning.
+provisioning. Its **WiFi status** section is read-only.
 
 ## Screenshots
 
-### Overview
+### Home
 
 <p align="center">
-  <img src="../../docs/images/webui/overview.png" alt="WebUI Overview dashboard and device status" width="760">
+  <img src="../../docs/images/webui/home.png" alt="WebUI Home dashboard with radio activity, device radio summary, nodes and companion inboxes" width="760">
 </p>
 
-Shows the repeater identity and stats, effective radio settings and RF health,
-companions and BLE state, traffic history, storage, free heap, WiFi status and
-quick device actions including **Return to manager**.
+The Home destination shows station attention items (pending restart, first-run
+setup, open access, recorded errors, pending nodes), RX/TX history, device
+radio settings and RF health, nodes on the shared radio with stats and inbox
+counts, storage and browser mirror counts, plus quick actions for advert,
+neighbour discovery, clock sync, advanced console and setup.
 
-### Repeater
+### Network
 
 <p align="center">
-  <img src="../../docs/images/webui/repeater.png" alt="WebUI Repeater settings and advert controls" width="760">
+  <img src="../../docs/images/webui/network.png" alt="WebUI Network contacts split view with contact route and actions" width="760">
 </p>
 
-Edit the repeater name, position, owner info, guest and read-only passwords,
-advert intervals, path hash mode and admin password. Field changes apply
-immediately. The repeater core owns periodic adverts; buttons here send
-zero-hop or flood adverts and run neighbour discovery.
+Network carries every per-node mesh collection under one global node scope:
+Contacts with a mobile-friendly list and detail split view (public key, route
+chain, hash width, last seen and actions), Neighbours, Channels, Regions,
+Repeater ACL clients, and Routes and traces for path discovery and direct
+traces with per-hop SNR.
 
-### Conversations
+### Messages
 
 <p align="center">
-  <img src="../../docs/images/webui/conversations.png" alt="WebUI Conversations view with channel and direct messages" width="760">
+  <img src="../../docs/images/webui/messages.png" alt="WebUI Messages conversation list and channel chat with metadata" width="760">
 </p>
 
 Chat over channels and direct contacts from the browser. The WebUI observes
 messages without draining companion inboxes, so TCP and BLE companion clients
-still receive them. Browser history is mirrored in local storage per device and
-survives page reloads without storing messages on the device.
+still receive them. Conversation list with favorites, mute, search and unread
+badges; searchable message pane; drafts per conversation; byte-aware composer;
+click a sender name to insert a mention; hop, path, SNR and ACK metadata;
+browser notifications; mark read and clear browser history. History is
+mirrored in browser `localStorage` per station so it survives page reloads and
+device reboots without storing messages or packets on the device.
 
-### Monitor
-
-<p align="center">
-  <img src="../../docs/images/webui/monitor.png" alt="WebUI packet monitor with live packet table" width="760">
-</p>
-
-Inspect the bounded RX/TX packet ring with payload type, route, hops, SNR,
-RSSI, path and packet hash. Click a packet to see decoded payload and raw hex.
-The page also summarizes recent adverts and device errors.
-
-### Companions
+### Traffic
 
 <p align="center">
-  <img src="../../docs/images/webui/companions.png" alt="WebUI Companions view with TCP and BLE endpoints" width="760">
+  <img src="../../docs/images/webui/traffic.png" alt="WebUI Traffic view with RF context, live packet stream and packet inspector" width="760">
 </p>
 
-Manage companion nodes sharing the one radio: add or remove companions, change
-their TCP port or advert type, send adverts, update a BLE PIN and choose which
-single companion is exposed over BLE. Topology changes save and apply on
-reboot.
+Traffic combines the live packet stream (RX/TX, type, route, hops, SNR/RSSI,
+path, hash), type and route filters, stream pause, and a packet inspector with
+payload and raw hex. The metric band, RF context pulse chart, recent adverts
+and recorded device/node errors complete the diagnostics view.
 
-## Other sections
+### Configure
+
+<p align="center">
+  <img src="../../docs/images/webui/configure.png" alt="WebUI Configure repeater identity and forwarding settings" width="760">
+</p>
+
+Configure groups station setup into focused sections:
 
 - **Radio**: device-wide frequency, bandwidth, spreading factor, coding rate,
-  TX power, preamble and TX duty cycle, with RF health diagnostics.
-- **Mesh**: per-node channels, regions, contacts with learned routes,
-  zero-hop neighbours and repeater ACL clients.
-- **Diagnostics**: flood path discovery and direct traces with per-hop SNR.
-- **Terminal**: run the selected node CLI commands from the browser.
-- **Network**: read-only WiFi status, NTP clock sync, topology backup
-  export/import, optional WebUI HTTP Basic password and device power controls.
+  TX power, preamble (0 = automatic) and TX duty cycle (default 50%, matching
+  upstream MeshCore), with RF health diagnostics. Saved values apply to the
+  hardware immediately.
+- **Repeater**: identity and position with browser geolocation fill, advert
+  location policy, zero-hop and flood advert intervals in hours, path hash
+  mode, forwarding and login switches, multi-ACK, passwords, plus zero-hop or
+  flood advert now and neighbour discovery.
+- **Companions**: configured companion cards with role, endpoint, BLE state,
+  pending inbox and pending-restart badges; add/edit/remove, per-companion
+  flood advert, live BLE PIN, and the single companion BLE picker.
+- **Mesh settings**: channels and regions for the selected node.
+- **Advanced console**: the selected node CLI (`node.run_command`) with quick
+  commands, now demoted to an advanced console under Configure.
+- **WiFi status**: read-only shared network view with a **Return to manager**
+  path for provisioning.
+- **Security**: the shared WebUI password, session behaviour and open-access
+  state.
+- **Backup**: redacted or with-secrets topology export and import.
+- **Power and manager**: station restart with pending-change summary, return
+  to manager, and boot/hardware details.
+
+Radio and repeater forms stage edits with a sticky change bar showing the
+unsaved count, **Discard** and **Apply changes**. Structural changes
+(companion add/edit/remove of endpoint, role or timing, BLE selection,
+repeater enable state, backup import) set a global **Restart needed** state
+with a restart summary listing what will change. Leaving a dirty form asks
+before discarding edits.
+
+A command palette (`Ctrl+K` or `Cmd+K`) jumps between pages, sections, node
+scopes and actions.
+
+## Access and sign-in
+
+One shared WebUI password protects the console. When a password is set, the
+browser shows a formatted sign-in screen and stores a temporary session token
+in `sessionStorage`; the token is sent on every API and SSE request as
+`X-Mcmpy-Session`. Sessions slide forward on use and expire after 12 hours of
+inactivity, when the station restarts, when you sign out, when the password
+changes, or when a backup is imported. Up to 12 sessions are kept; five failed
+sign-in attempts lock sign-in for 30 seconds. Static assets stay public so the
+sign-in page can load.
+
+With no password set, the console opens directly and identifies open access
+with a warning on Home and in Configure -> Security. Setting a password returns
+a fresh token for the current browser and signs out other sessions. Clearing
+the password restores open access. First-run setup can set the WebUI password
+and returns the active session token.
+
+HTTP Basic Auth from version `1.0.0` is removed. API and SSE requests require
+`X-Mcmpy-Session` when a password is set.
 
 ## Configuration and storage
 
@@ -86,8 +138,11 @@ app runs in its own config scope. Shared network settings live in the global
 
 The C kernel owns a fixed pool of node slots, so adding or removing companions,
 changing a companion port or BLE selection, toggling the repeater and changing
-the WebUI password or setup state apply as described in the page. Topology
-changes show a reboot banner and require a reboot.
+topology apply on restart. The page shows the global restart state and summary
+after such a change, and polls the device back online after a restart. Removing
+a companion clears `ble_id` if it pointed at it and keeps its saved
+`/config/apps/webui/<name>/` identity on flash. WiFi passwords are never
+returned by the API.
 
 The app applies the shared WiFi mode and credentials through
 `net.start_saved()`. STA modes join with hostname `mcmpy-webui`; STA-only keeps
@@ -96,12 +151,33 @@ available while the home network is unavailable and turns it off after
 joining. AP modes run the setup access point, so the UI stays reachable at
 `http://192.168.4.1:8080/` when the AP is active.
 
+## Breaking changes in 2.0.0
+
+This release is a deliberate breaking change for the frontend and API. Device
+data is preserved: repeater and companion identities, keys, contacts,
+channels, node configs and the configured WebUI password are left intact.
+
+- The ten tab layout is replaced by five destinations: Home, Network, Messages,
+  Traffic and Configure. Every previous capability remains, including the
+  advanced node console and all diagnostics.
+- Browser-local mirror keys move from the version 1 layout to `mcmpy-webui:v2:*`
+  and the prior token/theme keys are replaced by the sign-in session storage.
+  Old browser-local mirror data is intentionally not migrated; it may be
+  cleared. Device state is not affected.
+- HTTP Basic Auth is removed. API and SSE routes require a session token in
+  `X-Mcmpy-Session` when the shared password is set. New `/api/session` GET,
+  POST and DELETE routes handle sign-in status, login and sign-out.
+- `POST /api/security` and `POST /api/setup` now return the active `token` when
+  they set a password and invalidate previous sessions. Backup import
+  invalidates sessions. `device.reboot_required` reports pending structural
+  changes.
+
 ## Install
 
 From manager mode, open **Apps**, choose **Install app** and select
-`mcmpy-app-webui-<version>.zip`. Activate it, reboot, then open
-`http://<device-ip>:8080/`. Use the Device card's **Return to manager** action
-to switch apps or manage files.
+`mcmpy-app-webui-2.0.0.zip`. Activate it, restart, then open
+`http://<device-ip>:8080/`. Use **Return to manager** from the sidebar, account
+menu or Configure -> Power and manager to switch apps or manage files.
 
 Package a local checkout with:
 

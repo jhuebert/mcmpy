@@ -1,386 +1,167 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>mcmpy WebUI: MeshCore repeater setup</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3f1eb">
+  <title>mcmpy WebUI</title>
+  <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script>
+    (function () {
+      var pref = "system";
+      try { pref = localStorage.getItem("mcmpy-webui:v2:theme") || "system"; } catch (e) {}
+      var dark = pref === "dark" || (pref === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      document.documentElement.setAttribute("data-theme-pref", pref);
+    })();
+  </script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="dot" aria-hidden="true"></span>
-      <div>
-        <h1>mcmpy <span>WebUI</span></h1>
-        <p>MeshCore repeater and companion setup, all on the device.</p>
-      </div>
-    </div>
-    <div class="pills">
-      <span class="pill" id="pillIp">WiFi <b>...</b></span>
-      <span class="pill" id="pillBatt">Battery <b>...</b></span>
-      <span class="pill" id="pillUp">Uptime <b>...</b></span>
-      <span class="pill" id="pillAuth">Auth <b>...</b></span>
-      <span class="pill" id="pillLive">Live <b>polling</b></span>
-      <button class="pill pill-btn" id="themeBtn" type="button">Theme</button>
-    </div>
-  </header>
-
-  <div id="rebootBar" class="reboot hidden" role="status">
-    <span><b>Saved.</b> Companion or BLE changes apply on reboot.</span>
-    <button class="btn primary" id="rebootBtn" type="button">Reboot device now</button>
-    <button class="btn" id="rebootLater" type="button">Later</button>
+  <div id="boot" class="boot-screen" role="status" aria-live="polite">
+    <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+    <p>Connecting to station</p>
   </div>
 
-  <nav class="tabs" id="tabs" aria-label="WebUI sections">
-    <button class="tab active" data-tab="overview" type="button">Overview</button>
-    <button class="tab" data-tab="repeater" type="button">Repeater</button>
-    <button class="tab" data-tab="radio" type="button">Radio</button>
-    <button class="tab" data-tab="mesh" type="button">Mesh</button>
-    <button class="tab" data-tab="conversations" type="button">Conversations <span class="tab-badge hidden" id="convBadge">0</span></button>
-    <button class="tab" data-tab="monitor" type="button">Monitor</button>
-    <button class="tab" data-tab="diagnostics" type="button">Diagnostics</button>
-    <button class="tab" data-tab="companions" type="button">Companions</button>
-    <button class="tab" data-tab="terminal" type="button">Terminal</button>
-    <button class="tab" data-tab="network" type="button">Network</button>
-  </nav>
-
-  <main>
-    <!-- Overview -->
-    <section class="pane active" data-pane="overview">
-      <div class="grid stats-grid">
-        <div class="card stat"><div class="label">Repeater</div><div class="value" id="ovRptName">...</div><div class="detail mono" id="ovRptKey"></div><div class="detail" id="ovRptStats"></div></div>
-        <div class="card stat"><div class="label">Radio / RF health</div><div class="value" id="ovRadio">...</div><div class="detail" id="ovRadio2"></div><div class="detail" id="ovRf"></div></div>
-        <div class="card stat"><div class="label">Companions / BLE</div><div class="value" id="ovComp">...</div><div class="detail" id="ovBle"></div><div class="detail" id="ovInbox"></div></div>
-        <div class="card stat"><div class="label">Traffic</div><div class="value" id="ovTraffic">...</div><div class="detail" id="ovTraffic2"></div><svg class="spark" id="ovSpark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"></svg></div>
-        <div class="card stat"><div class="label">Storage</div><div class="value" id="ovStore">...</div><div class="bar"><i id="ovStoreBar"></i></div><div class="detail" id="ovStore2"></div></div>
-        <div class="card stat"><div class="label">Messages / packets</div><div class="value" id="ovMsgs">...</div><div class="detail" id="ovMsgs2"></div></div>
+  <section id="login" class="login-screen" hidden aria-labelledby="loginTitle">
+    <div class="login-frame">
+      <div class="login-brand">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="brand-word">mcmpy <b>WebUI</b></span>
       </div>
-      <div class="card" id="setupCard">
-        <h2>Getting started</h2>
-        <p class="sub">Set the repeater name and position, configure radio settings for your region, and set a WebUI password. Shared WiFi is configured in manager mode. The browser can mirror message and packet history locally so it survives device reboots.</p>
-        <ul class="checklist" id="setupList"></ul>
-        <div class="actions">
-          <button class="btn primary" id="openWizardBtn" type="button">Open setup wizard</button>
-          <button class="btn" id="dismissWizardBtn" type="button">Dismiss</button>
-        </div>
+      <div class="login-copy">
+        <span class="eyebrow">Protected station</span>
+        <h1 id="loginTitle">Sign in to continue</h1>
+        <p>Enter the shared WebUI password configured on this device.</p>
       </div>
-      <div class="card">
-        <h2>Device</h2>
-        <p class="sub">Live status from the device. Repeater and radio changes apply immediately. Companion topology changes need a reboot. The WebUI observes messages without draining companion inboxes.</p>
-        <dl class="kv" id="devKv"></dl>
-        <div class="actions">
-          <button class="btn" id="advRptBtn" type="button">Send repeater advert</button>
-          <button class="btn" id="clockSyncBtn" type="button">Sync clock (NTP)</button>
-          <button class="btn" id="managerBtn2" type="button">Return to manager</button>
-          <button class="btn danger" id="rebootBtn2" type="button">Reboot device</button>
-        </div>
-      </div>
-      <div class="card" id="authWarnCard">
-        <h2>Trusted network only</h2>
-        <p class="sub">No WebUI password is set, so anyone who can reach this device on the LAN can change settings. Set one in the Network tab on shared networks. This interface is plain HTTP and works fully offline.</p>
-      </div>
-    </section>
-
-    <!-- Repeater -->
-    <section class="pane" data-pane="repeater">
-      <div class="card">
-        <h2>Repeater identity</h2>
-        <p class="sub" id="rptInfo">Loading...</p>
-        <form id="rptForm">
-          <div class="cols">
-            <div><label class="f" for="r_name">Node name</label><input id="r_name" maxlength="31"></div>
-            <div><label class="f" for="r_lat">Latitude</label><input id="r_lat" type="number" step="0.000001" min="-90" max="90"></div>
-            <div><label class="f" for="r_lon">Longitude</label><input id="r_lon" type="number" step="0.000001" min="-180" max="180"></div>
-            <div><label class="f" for="r_owner">Owner info</label><input id="r_owner" maxlength="120"></div>
-            <div><label class="f" for="r_guest">Guest password</label><input id="r_guest" maxlength="15"></div>
-            <div><label class="f" for="r_ropw">Read-only password</label><input id="r_ropw" maxlength="15"></div>
-            <div><label class="f" for="r_locpol">Advert location policy</label><select id="r_locpol"><option value="0">0: share none</option><option value="1">1: share</option><option value="2">2: share per prefs</option></select></div>
-            <div><label class="f" for="r_advint">Zero-hop advert (hours, 0=off)</label><input id="r_advint" type="number" min="0" step="any"></div>
-            <div><label class="f" for="r_floodint">Flood advert (hours, 0=off)</label><input id="r_floodint" type="number" min="0" step="any"></div>
-            <div><label class="f" for="r_phm">Path hash mode</label><select id="r_phm"><option value="0">0: 1-byte hops</option><option value="1">1: 2-byte hops</option><option value="2">2: 3-byte hops</option></select></div>
-            <div><label class="f" for="r_adminpw">New admin password</label><input id="r_adminpw" type="password" placeholder="blank = keep current" autocomplete="new-password"></div>
-            <div><label class="f check"><input type="checkbox" id="r_repeat">Repeat / forward packets</label></div>
-            <div><label class="f check"><input type="checkbox" id="r_allowro">Allow read-only logins</label></div>
-            <div><label class="f check"><input type="checkbox" id="r_multi">Multi-ACK direct messages</label></div>
-            <div><label class="f check"><input type="checkbox" id="r_enabled">Repeater enabled (reboot to apply)</label></div>
+      <form id="loginForm" class="login-form" novalidate>
+        <div class="field">
+          <label for="loginPassword">WebUI password</label>
+          <div class="input-with-action">
+            <input id="loginPassword" name="password" type="password" autocomplete="current-password" autofocus required>
+            <button type="button" class="input-action" id="loginReveal" aria-label="Show password" aria-pressed="false"></button>
           </div>
-          <div class="actions">
-            <button class="btn primary" type="submit">Save repeater settings</button>
-            <button class="btn" id="geoBtn" type="button">Use browser location</button>
-            <button class="btn" id="copyRptKeyBtn" type="button">Copy pubkey</button>
+        </div>
+        <p id="loginError" class="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn primary wide" id="loginSubmit">Sign in</button>
+      </form>
+      <p class="login-foot">Sessions end when you sign out, after 12 hours of inactivity, or when the device restarts.</p>
+    </div>
+    <div class="login-decoration" aria-hidden="true">
+      <div class="horizon-line"></div>
+      <div class="login-note">
+        <span class="mono">FIELD CONSOLE</span>
+        <span>Radio, mesh and messages. Served entirely by the device.</span>
+      </div>
+    </div>
+  </section>
+
+  <div id="app" class="app-shell" hidden>
+    <aside class="sidebar" aria-label="Primary navigation">
+      <a class="brand" href="#/home" aria-label="mcmpy WebUI home">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="brand-text">
+          <span class="brand-word">mcmpy <b>WebUI</b></span>
+          <span class="brand-sub">Station console</span>
+        </span>
+      </a>
+
+      <nav class="nav" id="sideNav">
+        <a class="nav-item" data-nav="home" href="#/home"><span class="nav-icon" data-icon="home"></span><span>Home</span></a>
+        <a class="nav-item" data-nav="network" href="#/network/contacts"><span class="nav-icon" data-icon="network"></span><span>Network</span></a>
+        <a class="nav-item" data-nav="messages" href="#/messages"><span class="nav-icon" data-icon="message"></span><span>Messages</span><span class="nav-badge" id="msgBadge" hidden>0</span></a>
+        <a class="nav-item" data-nav="traffic" href="#/traffic"><span class="nav-icon" data-icon="activity"></span><span>Traffic</span></a>
+        <div class="nav-rule" aria-hidden="true"></div>
+        <a class="nav-item" data-nav="configure" href="#/configure/radio"><span class="nav-icon" data-icon="sliders"></span><span>Configure</span></a>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="side-status">
+          <span class="connection-dot" id="sideConnDot"></span>
+          <div>
+            <strong id="sideConnLabel">Connecting</strong>
+            <span id="sideStationLabel">Station console</span>
           </div>
-        </form>
-      </div>
-      <div class="card">
-        <h2>Adverts and discovery</h2>
-        <p class="sub">Send a zero-hop (local) or flood advert now, or ask nearby repeaters to answer discovery. Periodic adverts are owned by the repeater core.</p>
-        <div class="actions">
-          <button class="btn" data-node-advert="zero" type="button">Zero-hop advert</button>
-          <button class="btn" data-node-advert="flood" type="button">Flood advert</button>
-          <button class="btn" id="discoverBtn" type="button">Discover neighbours</button>
         </div>
-        <p class="hint" id="discoverHint">Discovery replies appear in the Mesh and Monitor tabs.</p>
+        <button type="button" class="side-link" data-action="manager"><span data-icon="exit"></span><span>Return to manager</span></button>
       </div>
-    </section>
+    </aside>
 
-    <!-- Radio -->
-    <section class="pane" data-pane="radio">
-      <div class="card">
-        <h2>Radio settings</h2>
-        <p class="sub">Device-wide LoRa settings. Saved values apply to the hardware immediately. Defaults follow MeshCore: 869.618 MHz, BW 62.5 kHz, SF8, CR5, 22 dBm. Set values valid in your region.</p>
-        <form id="radioForm">
-          <div class="cols">
-            <div><label class="f" for="rad_freq">Frequency (MHz)</label><input id="rad_freq" type="number" step="0.001" min="150" max="2500"></div>
-            <div><label class="f" for="rad_bw">Bandwidth (Hz)</label><input id="rad_bw" type="number" step="100" min="7000" max="500000"><div class="hint">62,500 = 62.5 kHz; 125,000 and 250,000 are common.</div></div>
-            <div><label class="f" for="rad_sf">Spreading factor</label><select id="rad_sf"><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></div>
-            <div><label class="f" for="rad_cr">Coding rate (4/x)</label><select id="rad_cr"><option>5</option><option>6</option><option>7</option><option>8</option></select></div>
-            <div><label class="f" for="rad_tx">TX power (dBm)</label><input id="rad_tx" type="number" min="-9" max="22" step="1"></div>
-            <div><label class="f" for="rad_pre">Preamble symbols (0 = auto)</label><input id="rad_pre" type="number" min="0" max="65535" step="1"><div class="hint" id="radPreHint"></div></div>
-            <div><label class="f" for="rad_duty">TX duty cycle (%)</label><input id="rad_duty" type="number" min="1" max="100" step="1"><div class="hint">Default 50%. Lower it for EU 868 MHz limits (for example 10% or 1%).</div></div>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="topbar-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+          <span class="topbar-crumb" id="topbarCrumb">Overview</span>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="search-trigger" id="commandBtn" aria-label="Search and run commands">
+            <span data-icon="search"></span>
+            <span class="search-label">Jump to or run</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <button type="button" class="restart-chip" id="restartChip" hidden>
+            <span class="restart-dot"></span>
+            <span>Restart needed</span>
+          </button>
+          <div class="connection-pill" id="connectionPill" data-state="connecting" title="Live connection status">
+            <span class="connection-dot"></span>
+            <span id="connectionLabel">Connecting</span>
           </div>
-          <div class="actions"><button class="btn primary" type="submit">Save radio settings</button></div>
-        </form>
-      </div>
-      <div class="card">
-        <h2>RF health</h2>
-        <dl class="kv" id="rfKv"></dl>
-      </div>
-    </section>
-
-    <!-- Mesh -->
-    <section class="pane" data-pane="mesh">
-      <div class="card">
-        <h2>Node mesh</h2>
-        <p class="sub">Channels, regions, contacts, neighbours and repeater ACL for one node at a time. Changes apply live and persist in that node config.</p>
-        <div class="cols">
-          <div><label class="f" for="meshNodeSel">Node</label><select id="meshNodeSel"></select></div>
-          <div><label class="f">Node summary</label><div class="readout" id="meshNodeInfo">Loading...</div></div>
-        </div>
-      </div>
-      <div class="grid two-col">
-        <div class="card">
-          <h2>Channels</h2>
-          <p class="sub">Hashtag channels (starting with #) derive their key. Private channels need a PSK as hex.</p>
-          <div class="table-wrap"><table><thead><tr><th>Name</th><th>Hash</th><th></th></tr></thead><tbody id="chanBody"></tbody></table></div>
-          <form id="addChanForm"><div class="cols">
-            <div><label class="f" for="chan_name">Channel name</label><input id="chan_name" maxlength="63" placeholder="#test or home" required></div>
-            <div><label class="f" for="chan_psk">PSK hex (private only)</label><input id="chan_psk" maxlength="128" placeholder="optional"></div>
-          </div><div class="actions"><button class="btn primary" type="submit">Add channel</button></div></form>
-        </div>
-        <div class="card">
-          <h2>Regions / flood scopes</h2>
-          <p class="sub">Region names are canonicalised with a leading #. The first region becomes the default flood scope.</p>
-          <div class="table-wrap"><table><thead><tr><th>Name</th><th></th></tr></thead><tbody id="regionBody"></tbody></table></div>
-          <form id="addRegionForm"><div class="cols">
-            <div><label class="f" for="region_name">Region name</label><input id="region_name" maxlength="31" placeholder="#oma" required></div>
-            <div><label class="f" for="region_psk">Key hex (16 bytes, optional)</label><input id="region_psk" maxlength="32"></div>
-          </div><div class="actions"><button class="btn primary" type="submit">Add region</button></div></form>
-        </div>
-      </div>
-      <div class="card">
-        <h2>Contacts</h2>
-        <p class="sub">Type 1 = client, 2 = repeater, 3 = room, 4 = sensor. Route shows the learned direct path (hops and hash width).</p>
-        <input id="contactSearch" type="search" placeholder="Search contacts...">
-        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Pubkey</th><th>Type</th><th>Route</th><th>Last seen</th><th></th></tr></thead><tbody id="contactBody"></tbody></table></div>
-        <form id="addContactForm"><div class="cols">
-          <div><label class="f" for="contact_name">Name</label><input id="contact_name" maxlength="31" required></div>
-          <div><label class="f" for="contact_pub">Pubkey (64 hex)</label><input id="contact_pub" maxlength="64" required></div>
-          <div><label class="f" for="contact_type">Type</label><select id="contact_type"><option value="1">1 client</option><option value="2">2 repeater</option><option value="3">3 room</option><option value="4">4 sensor</option><option value="0">0 unknown</option></select></div>
-        </div><div class="actions"><button class="btn primary" type="submit">Add contact</button></div></form>
-      </div>
-      <div class="grid two-col">
-        <div class="card">
-          <h2>Neighbours</h2>
-          <p class="sub">Zero-hop repeaters heard directly by this node.</p>
-          <div class="table-wrap"><table><thead><tr><th>Name</th><th>Pubkey</th><th>SNR</th><th>Heard</th><th></th></tr></thead><tbody id="neighborBody"></tbody></table></div>
-        </div>
-        <div class="card" id="aclCard">
-          <h2>Repeater ACL clients</h2>
-          <p class="sub">Logged-in repeater clients with a persisted permission. 0 guest, 1 read-only, 2 read/write, 3 admin.</p>
-          <div class="table-wrap"><table><thead><tr><th>Name</th><th>Pubkey</th><th>Perm</th><th>Last activity</th><th></th></tr></thead><tbody id="aclBody"></tbody></table></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Conversations -->
-    <section class="pane" data-pane="conversations">
-      <div class="card conv-card">
-        <h2>Conversations</h2>
-        <p class="sub">Browser chat for every local node. The WebUI observes messages and never drains companion inboxes, so TCP/BLE clients still receive them. History is mirrored in this browser only.</p>
-        <div class="cols">
-          <div><label class="f" for="convNodeSel">Node</label><select id="convNodeSel"></select></div>
-          <div><label class="f" for="convSearch">Search message text</label><input id="convSearch" type="search" placeholder="Filter loaded messages..."></div>
-        </div>
-        <div class="conv-layout">
-          <aside class="conv-list-wrap">
-            <input id="convListSearch" type="search" placeholder="Search channels and contacts...">
-            <div id="convList" class="conv-list"></div>
-            <div class="conv-tools">
-              <button class="btn small" id="notifBtn" type="button">Enable notifications</button>
-              <button class="btn small danger" id="clearLocalBtn" type="button">Clear browser history</button>
-            </div>
-          </aside>
-          <div class="conv-main">
-            <div class="conv-head"><strong id="convTitle">No conversation selected</strong><span class="hint" id="convMeta"></span></div>
-            <div id="msgList" class="msg-list" aria-live="polite"></div>
-            <form id="sendForm" class="composer">
-              <textarea id="msgText" rows="2" maxlength="1024" placeholder="Type a message. Enter sends on desktop forms too; use Shift+Enter for a new line."></textarea>
-              <div class="composer-side">
-                <div class="hint" id="byteCount">0 bytes</div>
-                <button class="btn primary" type="submit">Send</button>
+          <details class="account" id="accountMenu">
+            <summary aria-label="Open menu"><span data-icon="user"></span></summary>
+            <div class="menu-panel">
+              <div class="menu-heading">Appearance</div>
+              <div class="theme-switch" role="group" aria-label="Color theme">
+                <button type="button" data-theme-choice="system">Auto</button>
+                <button type="button" data-theme-choice="light">Day</button>
+                <button type="button" data-theme-choice="dark">Night</button>
               </div>
-            </form>
-          </div>
+              <div class="menu-rule"></div>
+              <a class="menu-item" href="#/configure/security"><span data-icon="shield"></span>Access &amp; sign-in</a>
+              <button type="button" class="menu-item" data-action="manager"><span data-icon="exit"></span>Return to manager</button>
+              <button type="button" class="menu-item" data-action="logout" id="logoutMenu" hidden><span data-icon="logout"></span>Sign out</button>
+            </div>
+          </details>
         </div>
-      </div>
-    </section>
+      </header>
 
-    <!-- Monitor -->
-    <section class="pane" data-pane="monitor">
-      <div class="grid stats-grid">
-        <div class="card stat"><div class="label">Packets</div><div class="value" id="monPackets">0</div><div class="detail" id="monPackets2"></div></div>
-        <div class="card stat"><div class="label">Payload types</div><div class="value small-value" id="monTypes">-</div><div class="detail" id="monTypes2"></div></div>
-        <div class="card stat"><div class="label">Routes</div><div class="value small-value" id="monRoutes">-</div><div class="detail" id="monRoutes2"></div></div>
-        <div class="card stat"><div class="label">Signal</div><div class="value small-value" id="monSignal">-</div><div class="detail" id="monSignal2"></div></div>
-      </div>
-      <div class="card">
-        <h2>Live packets</h2>
-        <p class="sub">Bounded RAM ring on the device, mirrored in the browser. Click a packet for payload and raw hex.</p>
-        <div class="cols filter-cols">
-          <div><label class="f" for="pktSearch">Search</label><input id="pktSearch" type="search" placeholder="hash, type, path..."></div>
-          <div><label class="f" for="pktTypeSel">Type</label><select id="pktTypeSel"><option value="">All types</option></select></div>
-          <div><label class="f" for="pktRouteSel">Route</label><select id="pktRouteSel"><option value="">All routes</option><option>Flood</option><option>Direct</option></select></div>
-          <div><label class="f check"><input type="checkbox" id="pktPause">Pause live updates</label></div>
-        </div>
-        <div class="table-wrap"><table><thead><tr><th>Dir</th><th>Type</th><th>Route</th><th>Hops</th><th>SNR/RSSI</th><th>Path</th><th>Hash</th></tr></thead><tbody id="pktBody"></tbody></table></div>
-        <div class="hint" id="pktDetail">No packet selected.</div>
-      </div>
-      <div class="grid two-col">
-        <div class="card"><h2>Recent adverts</h2><div id="advertList" class="mini-list">Loading...</div></div>
-        <div class="card"><h2>Activity and errors</h2><div id="errorList" class="mini-list">Loading...</div></div>
-      </div>
-    </section>
+      <main id="view" class="view" tabindex="-1"></main>
 
-    <!-- Diagnostics -->
-    <section class="pane" data-pane="diagnostics">
-      <div class="grid two-col">
-        <div class="card">
-          <h2>Path discovery</h2>
-          <p class="sub">Sends a flood probe to a contact. The return path appears here and in the contact route table.</p>
-          <div class="cols">
-            <div><label class="f" for="diagNodeSel">Node</label><select id="diagNodeSel"></select></div>
-            <div><label class="f" for="pdContactSel">Contact</label><select id="pdContactSel"></select></div>
-            <div><label class="f">Action</label><button class="btn" id="pdBtn" type="button">Run path discovery</button></div>
-          </div>
-          <div id="pdResults" class="mini-list">No results yet.</div>
-        </div>
-        <div class="card">
-          <h2>Trace</h2>
-          <p class="sub">Comma-separated repeater pubkeys or 1-byte prefixes routed through in order on the selected node. Lowercase hex is accepted.</p>
-          <div class="cols">
-            <div><label class="f" for="traceHops">Hops</label><input id="traceHops" placeholder="AA11..., BB22..."></div>
-            <div><label class="f" for="traceHashSel">Hop width</label><select id="traceHashSel"><option value="1">1 byte</option><option value="2">2 bytes</option><option value="4">4 bytes</option></select></div>
-          </div>
-          <div class="actions"><button class="btn" id="traceBtn" type="button">Send trace</button></div>
-          <div id="traceResults" class="mini-list">No traces yet.</div>
-        </div>
-      </div>
-    </section>
+      <nav class="mobile-nav" id="mobileNav" aria-label="Primary navigation">
+        <a class="mobile-nav-item" data-nav="home" href="#/home"><span data-icon="home"></span><span>Home</span></a>
+        <a class="mobile-nav-item" data-nav="network" href="#/network/contacts"><span data-icon="network"></span><span>Network</span></a>
+        <a class="mobile-nav-item" data-nav="messages" href="#/messages"><span data-icon="message"></span><span>Messages</span><span class="nav-badge" id="msgBadgeMobile" hidden>0</span></a>
+        <a class="mobile-nav-item" data-nav="traffic" href="#/traffic"><span data-icon="activity"></span><span>Traffic</span></a>
+        <a class="mobile-nav-item" data-nav="configure" href="#/configure/radio"><span data-icon="sliders"></span><span>Configure</span></a>
+      </nav>
+    </div>
+  </div>
 
-    <!-- Companions -->
-    <section class="pane" data-pane="companions">
-      <div class="card">
-        <h2>Companions</h2>
-        <p class="sub">Logical nodes sharing the one radio. TCP companions serve the MeshCore companion protocol on their port; headless companions have no endpoint. Add, remove, port and role changes are saved and applied on reboot. BLE PIN applies live.</p>
-        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Public key</th><th>Endpoint</th><th>BLE</th><th>Role</th><th>Pending inbox</th><th>Actions</th></tr></thead><tbody id="compBody"></tbody></table></div>
-      </div>
-      <div class="card">
-        <h2>BLE companion</h2>
-        <p class="sub">Exactly one companion can be exposed over BLE (or none). The BLE name is MeshCore-&lt;node name&gt;. Picking a different companion saves the choice; reboot to apply.</p>
-        <div class="cols"><div><label class="f" for="bleSel">Companion exposed via BLE</label><select id="bleSel"></select></div></div>
-        <div class="actions"><button class="btn primary" id="bleSave" type="button">Save BLE selection</button></div>
-      </div>
-      <div class="card">
-        <h2>Add companion</h2>
-        <p class="sub">A new identity and config are created on first boot. Use port 0 for a headless bot or sensor.</p>
-        <form id="addForm"><div class="cols">
-          <div><label class="f" for="c_name">Name</label><input id="c_name" maxlength="31" placeholder="My companion" required></div>
-          <div><label class="f" for="c_port">TCP port (0 = headless)</label><input id="c_port" type="number" min="0" max="65535" value="5000"></div>
-          <div><label class="f" for="c_advtype">Advert type</label><select id="c_advtype"><option value="1">1 chat</option><option value="3">3 room server</option><option value="4">4 sensor</option></select></div>
-          <div><label class="f check"><input type="checkbox" id="c_admin" checked>Admin session</label></div>
-          <div><label class="f check"><input type="checkbox" id="c_ro">Read-only session</label></div>
-          <div><label class="f check"><input type="checkbox" id="c_secrets" checked>Allow secrets</label></div>
-        </div><div class="actions"><button class="btn primary" type="submit">Add companion (then reboot)</button></div></form>
-      </div>
-    </section>
+  <dialog id="appDialog" class="dialog"></dialog>
 
-    <!-- Terminal -->
-    <section class="pane" data-pane="terminal">
-      <div class="card">
-        <h2>Node terminal</h2>
-        <p class="sub">Runs the selected node CLI as owner. Try help, stats, contacts, channels, advert zero, neighbors, or get/set commands.</p>
-        <div class="cols">
-          <div><label class="f" for="termNodeSel">Node</label><select id="termNodeSel"></select></div>
-          <div><label class="f">Quick commands</label><div class="rowbtns"><button class="btn small" data-cmd="help" type="button">help</button><button class="btn small" data-cmd="stats" type="button">stats</button><button class="btn small" data-cmd="advert zero" type="button">advert zero</button><button class="btn small" data-cmd="neighbors" type="button">neighbors</button></div></div>
-        </div>
-        <form id="termForm"><div class="cols term-cols">
-          <div><label class="f" for="termInput">Command</label><input id="termInput" maxlength="512" placeholder="help" autocomplete="off"></div>
-          <div><label class="f">Run</label><button class="btn primary" type="submit">Run command</button></div>
-        </div></form>
-        <pre id="termOut" class="terminal-out">Output appears here.</pre>
+  <dialog id="commandDialog" class="dialog command-dialog" aria-label="Command palette">
+    <div class="command-box">
+      <div class="command-search">
+        <span data-icon="search"></span>
+        <input id="commandInput" type="text" placeholder="Search pages, nodes and actions" autocomplete="off" spellcheck="false" aria-label="Search commands">
+        <kbd>Esc</kbd>
       </div>
-    </section>
+      <div id="commandResults" class="command-results"></div>
+      <div class="command-foot"><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+    </div>
+  </dialog>
 
-    <!-- Network -->
-    <section class="pane" data-pane="network">
-      <div class="card">
-        <h2>WiFi status</h2>
-        <p class="sub">Shared WiFi is configured in manager mode under Device -> WiFi; this app uses the saved settings. Return to manager to change networks. The active IP is shown in the header pills.</p>
-        <dl class="kv" id="wifiKv"></dl>
-      </div>
-      <div class="card">
-        <h2>WebUI security</h2>
-        <p class="sub">Optional HTTP Basic password for this page (user name is ignored, use admin). With no password set, anyone on the LAN can change settings: use only on a trusted network.</p>
-        <div class="cols"><div><label class="f" for="s_pwd">New WebUI password (8+ chars)</label><input id="s_pwd" type="password" autocomplete="new-password"></div></div>
-        <div class="actions"><button class="btn" id="secSave" type="button">Set WebUI password</button><button class="btn danger" id="secClear" type="button">Clear password (open access)</button></div>
-      </div>
-      <div class="card">
-        <h2>Backup and browser history</h2>
-        <p class="sub">Export the desired topology state. Secrets are redacted unless you explicitly include them. Browser message history stays in this browser profile and can be exported by clearing data only on this device; use the device backup for topology.</p>
-        <div class="actions">
-          <button class="btn" id="backupBtn" type="button">Download backup (redacted)</button>
-          <button class="btn" id="backupSecretsBtn" type="button">Download backup (with secrets)</button>
-          <label class="btn file-btn">Import backup<input id="backupFile" type="file" accept="application/json,.json" hidden></label>
-        </div>
-        <div class="hint" id="backupHint"></div>
-      </div>
-      <div class="card">
-        <h2>Device power and manager mode</h2>
-        <p class="sub">Rebooting applies saved companion and BLE changes. Return to manager restarts into the built-in manager to switch apps, change WiFi, install updates, or back up files. Node identities and configs persist in /config.</p>
-        <div class="actions"><button class="btn" id="managerBtn3" type="button">Return to manager</button><button class="btn danger" id="rebootBtn3" type="button">Reboot device now</button></div>
-      </div>
-    </section>
-  </main>
+  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
 
-  <div class="foot">mcmpy WebUI: changes are saved on the device. Companion and BLE topology applies after reboot. Browser history stays on this browser.</div>
-  <div id="toast" role="status"></div>
-
-  <div id="wizardModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="wizardTitle">
-    <div class="modal-card">
-      <h2 id="wizardTitle">Set up this repeater</h2>
-      <p class="sub">This runs entirely on the device and works offline. You can skip and finish later.</p>
-      <form id="wizardForm"><div class="cols">
-        <div><label class="f" for="wz_name">Repeater name</label><input id="wz_name" maxlength="31"></div>
-        <div><label class="f" for="wz_lat">Latitude</label><input id="wz_lat" type="number" step="0.000001" min="-90" max="90"></div>
-        <div><label class="f" for="wz_lon">Longitude</label><input id="wz_lon" type="number" step="0.000001" min="-180" max="180"></div>
-        <div><label class="f" for="wz_admin">Repeater admin password</label><input id="wz_admin" type="password" autocomplete="new-password" placeholder="blank = keep current"></div>
-        <div><label class="f" for="wz_webpw">WebUI password (8+ chars)</label><input id="wz_webpw" type="password" autocomplete="new-password"></div>
-      </div>
-      <div class="actions modal-actions">
-        <button class="btn" id="wizardSkip" type="button">Skip for now</button>
-        <button class="btn primary" type="submit">Complete setup</button>
-      </div></form>
+  <div id="rebootOverlay" class="reboot-overlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="rebootTitle">
+    <div class="reboot-card">
+      <div class="reboot-radar" aria-hidden="true"><span></span><i></i></div>
+      <span class="eyebrow" id="rebootEyebrow">Station restart</span>
+      <h2 id="rebootTitle">Restarting the station</h2>
+      <p id="rebootMessage">Waiting for the device to come back online. Keep this page open.</p>
+      <div class="reboot-progress"><i></i></div>
     </div>
   </div>
 
