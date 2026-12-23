@@ -100,8 +100,9 @@ Board flashing notes:
 
 After flashing a connected image, open manager mode as described in the
 [user guide](user-guide.md): connect to the `mcmpy-manager` setup AP at
-`http://192.168.4.1/` on WiFi boards, or use the local `mcmpy-manager.html`
-page over BLE on T1000-E.
+`http://192.168.4.1/` on WiFi boards (in STA-only mode the setup AP returns
+automatically while the saved home network is unreachable), or use the local
+`mcmpy-manager.html` page over BLE on T1000-E.
 
 ## Develop and package apps
 
@@ -124,8 +125,8 @@ features, SDK API version and entry file before installing. App configs created
 through `mesh.Config` or node persistence are scoped under
 `/config/apps/<app-id>/`; device-wide radio, network and manager settings stay
 under `/config/radio/`, `/config/network/` and `/config/manager/`. Shared WiFi
-is provisioned in manager mode, and apps can consume it with
-`net.configure(**net.saved_config())`.
+mode and credentials are provisioned in manager mode, and apps can consume
+them with `net.configure(**net.saved_config())` or `await net.start_saved()`.
 
 For kernel RP2040 images or legacy development without an active app, copy an
 entry to `/main.py`:

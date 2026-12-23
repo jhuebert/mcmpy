@@ -662,6 +662,7 @@ class RadioConfig(Config):
 
 
 _NETWORK_FIELDS = {
+    "mode": Str("sta_ap", max_len=8, help="WiFi mode: ap, sta, or sta_ap"),
     "sta_ssid": Str("", max_len=64, help="saved WiFi station SSID"),
     "sta_password": Str("", max_len=64, secret=True, help="saved WiFi station password"),
     "sta_hostname": Str("mcmpy-manager", max_len=63, help="DHCP/mDNS hostname"),

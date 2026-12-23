@@ -51,30 +51,42 @@ filters, handles and (for a repeater) forwards independently.
   machine=None)` for an ADC divider; board profiles can declare
   `battery: {adc_pin, multiplier, offset_mv, vref_mv}` and `radio.init()`
   configures it automatically.
-- **`net`** — optional WiFi/NTP helpers for connected images:
+- **`net`**: optional WiFi/NTP helpers for connected images:
+  - Modes: `ap` (AP only), `sta` (STA only with fallback AP while
+    disconnected), or `sta_ap` (AP and STA together, default).
+    `net.normalize_mode(value)` validates these names. In `sta` mode the setup
+    AP stays available while the home network is unavailable and turns off
+    after STA connects; if the link drops or the device moves, the fallback AP
+    returns while the supervisor retries the saved network.
   - STA: `await net.start_sta(ssid, password=None, hostname=None,
     timeout_ms=15000)` (alias `connect_wifi(...)`), `net.stop_sta()`
   - AP: `net.start_ap(ssid, password=None, channel=None)` (open when password
     omitted), `net.stop_ap()`
-  - Both simultaneously (ESP32 STA+AP coexistence): call `start_ap` +
-    `start_sta` in either order, or use declarative `net.configure(sta_ssid=...,
-    sta_password=..., sta_hostname=..., ap_ssid=..., ap_password=...,
-    ap_channel=...)`, which starts automatically with `mesh.run()` (no boot
-    handler needed; empty/None SSIDs disable that mode). `await
-    net.apply_configured()` applies it immediately; `net.wifi_status()` returns
-    `{'mode': 'off'|'sta'|'ap'|'sta+ap', 'sta': ..., 'ap': ...}`;
-    `net.stop_wifi()` stops both. `net.scan_wifi()` returns nearby networks
-  as `{ssid, bssid, channel, rssi, authmode}` dicts sorted by signal (best
-  effort; raises RuntimeError where the port has no STA scan support).
+  - Declarative: `net.configure(..., mode="sta")` applies the mode and starts
+    the reconnect/fallback supervisor automatically with `mesh.run()` (no boot
+    handler needed; empty/None SSIDs disable that interface). Each mode can
+    also be driven manually with `start_ap` + `start_sta` (ESP32 STA+AP
+    coexistence). `await net.apply_configured()` applies it immediately and
+    starts supervision; `net.stop_wifi()` cancels supervision and stops both
+    interfaces. `net.wifi_status()` returns `{'mode': 'off'|'sta'|'ap'|'sta+ap',
+    'sta': ..., 'ap': ..., 'configured_mode': ..., 'fallback': bool}`.
+    `net.scan_wifi()` returns nearby networks as `{ssid, bssid, channel, rssi,
+    authmode}` dicts sorted by signal (best effort; restores STA activation
+    state after scanning; raises RuntimeError where the port has no STA scan
+    support).
   - Shared device config: `net.config()` returns the global fixed-schema
-    `NetworkConfig` stored at `/config/network/config.json` (`sta_ssid`,
-    `sta_password`, `sta_hostname`, `ap_ssid`, `ap_password`); manager mode and
-    apps share it. `net.saved_config()` returns the keyword dict for
-    `net.configure(**net.saved_config())`. `await net.connect_saved(hostname=None,
-    timeout_ms=15000, sync_ntp=True)` connects the saved STA settings (using the
-    saved hostname unless overridden) and returns the IP or `""` when no STA
-    SSID is configured. `net.start_saved_ap(channel=None)` starts the saved
-    setup AP, falling back to `net.DEFAULT_AP_SSID` / `net.DEFAULT_AP_PASSWORD`.
+    `NetworkConfig` stored at `/config/network/config.json` (`mode`,
+    `sta_ssid`, `sta_password`, `sta_hostname`, `ap_ssid`, `ap_password`);
+    manager mode and apps share it. `net.saved_config()` returns the keyword
+    dict for `net.configure(**net.saved_config())`. `await
+    net.start_saved(hostname=None, timeout_ms=15000, sync_ntp=True)` starts the
+    saved mode immediately, including STA-only fallback AP and background
+    reconnect supervision. `await net.connect_saved(hostname=None,
+    timeout_ms=15000, sync_ntp=True)` connects the saved STA settings only
+    (using the saved hostname unless overridden) and returns the IP or `""`
+    when no STA SSID is configured. `net.start_saved_ap(channel=None)` starts
+    the saved setup AP, falling back to `net.DEFAULT_AP_SSID` /
+    `net.DEFAULT_AP_PASSWORD`.
   - `await net.sync_time(host=..., port=123)` (SNTP -> shared clock);
     `net.hostname(name)`. Raises RuntimeError for WiFi on ports without
     `network`. NTP sync starts automatically in the background when STA
@@ -446,9 +458,9 @@ resets into manager mode, which handles files, app install/activate/rollback/
 uninstall and shared WiFi settings over device-served HTTP (WiFi boards) or a
 separate BLE GATT service plus a local HTML page (BLE-only boards). Manager
 mode requires a setup password stored in `/config/manager/config.json`.
-Shared WiFi credentials are provisioned in manager mode; apps read them
-through `net.config()`/`net.saved_config()` and starter apps do not duplicate
-WiFi setup UI.
+Shared WiFi mode and credentials are provisioned in manager mode; apps read
+them through `net.config()`/`net.saved_config()` and starter apps do not
+duplicate WiFi setup UI.
 `tools/package_app.py` builds installable zips from app directories. See
 `docs/user-guide.md` for the user flow and `apps/webui/README.md` for the
 WebUI app.

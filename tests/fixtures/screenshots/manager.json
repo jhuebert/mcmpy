@@ -30,6 +30,8 @@
     "network": {
       "status": {
         "mode": "sta+ap",
+        "configured_mode": "sta_ap",
+        "fallback": false,
         "sta": {
           "present": true,
           "active": true,
@@ -48,6 +50,7 @@
           "dns": "0.0.0.0"
         }
       },
+      "mode": "sta_ap",
       "ap_ssid": "mcmpy-manager",
       "sta_ssid": "HomeMesh",
       "sta_hostname": "mcmpy-manager",

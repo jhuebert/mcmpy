@@ -796,11 +796,12 @@ clears `ble_id` if it pointed at it and keeps its saved
 `/config/apps/webui/<name>/` identity on flash. WiFi passwords are never
 returned by the API.
 
-The app joins STA with hostname `mcmpy-webui` using the shared network
-settings configured in manager mode. If no STA SSID is configured or the join
-fails, it starts the configured setup AP (`mcmpy-manager` / `mcmpy-setup` by
-default) so the UI stays reachable at `http://192.168.4.1:8080/`. Install the
-app from manager mode:
+The app starts WiFi through `net.start_saved()` using the shared network mode:
+STA modes join with hostname `mcmpy-webui` (`sta` keeps the fallback setup AP
+active while the home network is unavailable and turns it off after joining),
+AP modes run the setup AP, and the selected combination is honored. This keeps
+the UI reachable at `http://192.168.4.1:8080/` when the setup AP is active.
+Install the app from manager mode:
 
 ```bash
 tools/package_app.py apps/webui

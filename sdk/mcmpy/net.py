@@ -12,12 +12,14 @@ supported on ESP32::
     net.stop_sta()                                  # AP stays up if started
     net.stop_ap()
 
-    # Declarative: starts automatically with mesh.run() (STA, AP, or both)
+    # Declarative: starts automatically with mesh.run() and applies the
+    # configured mode (AP only, STA only with fallback AP, or AP + STA)
     net.configure(
         sta_ssid="ssid", sta_password="password",
         sta_hostname="mcmpy-node",
         ap_ssid="mcmpy-ap", ap_password="ap-password",
         ap_channel=6,
+        mode="sta",
     )
 
     await net.sync_time()
@@ -37,8 +39,31 @@ _configured = None
 _auto_registered = False
 DEFAULT_AP_SSID = "mcmpy-manager"
 DEFAULT_AP_PASSWORD = "mcmpy-setup"
+MODE_AP = "ap"
+MODE_STA = "sta"
+MODE_STA_AP = "sta_ap"
+DEFAULT_MODE = MODE_STA_AP
+_MODES = (MODE_AP, MODE_STA, MODE_STA_AP)
+_RECONNECT_MS = 15000
+_LINK_POLL_MS = 2000
+_supervisor_task = None
+_supervisor_gen = 0
 _ntp_task = None
 _net_config = None
+
+
+def normalize_mode(value):
+    """Return a valid WiFi mode (``ap``, ``sta`` or ``sta_ap``)."""
+    if value is None:
+        return DEFAULT_MODE
+    text = str(value).strip().lower()
+    if not text:
+        return DEFAULT_MODE
+    if text in ("ap+sta", "sta+ap"):
+        text = MODE_STA_AP
+    if text not in _MODES:
+        raise ValueError("mode must be ap, sta or sta_ap")
+    return text
 
 
 def config():
@@ -57,6 +82,7 @@ def saved_config():
     """Return a configure() keyword dict from the shared NetworkConfig."""
     cfg = config()
     return {
+        "mode": normalize_mode(cfg.mode.get()),
         "sta_ssid": cfg.sta_ssid.get() or None,
         "sta_password": cfg.sta_password.get() or None,
         "sta_hostname": cfg.sta_hostname.get() or None,
@@ -94,6 +120,24 @@ def start_saved_ap(channel=None):
         cfg.ap_password.get() or DEFAULT_AP_PASSWORD,
         channel,
     )
+
+
+async def start_saved(hostname=None, timeout_ms=15000, sync_ntp=True):
+    """Start the shared saved network settings using their configured mode.
+
+    Starts any required AP immediately and supervises STA connection,
+    reconnect, and STA-only fallback/AP shutdown in the background.
+    """
+    cfg = saved_config()
+    if hostname is not None:
+        cfg["sta_hostname"] = hostname
+    cfg["timeout_ms"] = timeout_ms
+    cfg["ntp"] = bool(sync_ntp)
+    _stop_supervisor()
+    _store_configured(cfg)
+    _prepare_config(_configured)
+    _start_supervisor()
+    return wifi_status()
 
 
 def _import_network():
@@ -266,7 +310,8 @@ def stop_ap():
 
 
 def stop_wifi():
-    """Deactivate both STA and AP interfaces."""
+    """Cancel supervised WiFi and deactivate both STA and AP interfaces."""
+    _stop_supervisor()
     stop_sta()
     stop_ap()
     return True
@@ -321,39 +366,62 @@ def scan_wifi():
     scan = getattr(iface, "scan", None)
     if scan is None:
         raise RuntimeError("WiFi scan is not available on this port")
-    if not iface.active():
+    was_active = bool(iface.active())
+    if not was_active:
         iface.active(True)
     out = []
-    for row in scan() or []:
-        try:
-            ssid = _scan_text(row[0]) if len(row) > 0 else ""
-            bssid_raw = bytes(row[1]) if len(row) > 1 else b""
-            channel = int(row[2]) if len(row) > 2 else None
-            rssi = int(row[3]) if len(row) > 3 else None
-            authmode = int(row[4]) if len(row) > 4 else None
-        except Exception:
-            continue
-        bssid = ":".join("%02x" % b for b in bssid_raw)
-        out.append(
-            {
-                "ssid": ssid,
-                "bssid": bssid,
-                "channel": channel,
-                "rssi": rssi,
-                "authmode": authmode,
-            }
-        )
+    try:
+        for row in scan() or []:
+            try:
+                ssid = _scan_text(row[0]) if len(row) > 0 else ""
+                bssid_raw = bytes(row[1]) if len(row) > 1 else b""
+                channel = int(row[2]) if len(row) > 2 else None
+                rssi = int(row[3]) if len(row) > 3 else None
+                authmode = int(row[4]) if len(row) > 4 else None
+            except Exception:
+                continue
+            bssid = ":".join("%02x" % b for b in bssid_raw)
+            out.append(
+                {
+                    "ssid": ssid,
+                    "bssid": bssid,
+                    "channel": channel,
+                    "rssi": rssi,
+                    "authmode": authmode,
+                }
+            )
+    finally:
+        if not was_active:
+            try:
+                iface.active(False)
+            except Exception:
+                pass
     out.sort(key=lambda r: (r["rssi"] is None, -(r["rssi"] or 0), r["ssid"]))
     return out
 
 
+def _configured_mode():
+    if not isinstance(_configured, dict):
+        return None
+    try:
+        return normalize_mode(_configured.get("mode"))
+    except Exception:
+        return None
+
+
 def wifi_status():
-    """Return ``{'mode', 'sta', 'ap'}`` with active/IP state for both ifaces."""
+    """Return ``{'mode', 'sta', 'ap', 'configured_mode', 'fallback'}`` state."""
+    desired = _configured_mode()
     try:
         network = _import_network()
     except RuntimeError:
-        return {"mode": "unavailable", "sta": {"present": False, "active": False, "ip": ""},
-                "ap": {"present": False, "active": False, "ip": ""}}
+        return {
+            "mode": "unavailable",
+            "sta": {"present": False, "active": False, "ip": ""},
+            "ap": {"present": False, "active": False, "ip": ""},
+            "configured_mode": desired,
+            "fallback": False,
+        }
     sta = _iface_status(_get_sta(network) if hasattr(network, "STA_IF") else None, sta=True)
     ap = _iface_status(_get_ap(network) if hasattr(network, "AP_IF") else None)
     if sta["active"] and ap["active"]:
@@ -364,7 +432,176 @@ def wifi_status():
         mode = "ap"
     else:
         mode = "off"
-    return {"mode": mode, "sta": sta, "ap": ap}
+    fallback = bool(
+        desired == MODE_STA and ap.get("active") and not sta.get("connected")
+    )
+    return {
+        "mode": mode,
+        "sta": sta,
+        "ap": ap,
+        "configured_mode": desired,
+        "fallback": fallback,
+    }
+
+
+def _stop_supervisor():
+    global _supervisor_gen, _supervisor_task
+    _supervisor_gen += 1
+    task = _supervisor_task
+    _supervisor_task = None
+    if task is not None:
+        try:
+            task.cancel()
+        except Exception:
+            pass
+
+
+def _store_configured(cfg):
+    global _configured
+    _configured = {
+        "mode": normalize_mode(cfg.get("mode")),
+        "sta_ssid": cfg.get("sta_ssid") or None,
+        "sta_password": cfg.get("sta_password") or None,
+        "sta_hostname": cfg.get("sta_hostname") or None,
+        "ap_ssid": cfg.get("ap_ssid") or None,
+        "ap_password": cfg.get("ap_password") or None,
+        "ap_channel": cfg.get("ap_channel"),
+        "timeout_ms": int(cfg.get("timeout_ms") or 15000),
+        "ntp": bool(cfg.get("ntp", True)),
+    }
+    return _configured
+
+
+def _sta_connected():
+    try:
+        network = _import_network()
+        if not hasattr(network, "STA_IF"):
+            return False
+        return bool(_get_sta(network).isconnected())
+    except Exception:
+        return False
+
+
+def _ap_active():
+    try:
+        network = _import_network()
+        if not hasattr(network, "AP_IF"):
+            return False
+        return bool(_get_ap(network).active())
+    except Exception:
+        return False
+
+
+def _start_cfg_ap(cfg):
+    ssid = cfg.get("ap_ssid")
+    if not ssid:
+        return ""
+    return start_ap(ssid, cfg.get("ap_password") or None, cfg.get("ap_channel"))
+
+
+def _ensure_fallback_ap(cfg):
+    if cfg.get("ap_ssid") and not _ap_active():
+        try:
+            _start_cfg_ap(cfg)
+        except Exception:
+            pass
+
+
+def _prepare_config(cfg):
+    mode = cfg["mode"]
+    if mode == MODE_AP:
+        stop_sta()
+        _start_cfg_ap(cfg)
+        return
+    if mode == MODE_STA and _sta_connected():
+        stop_ap()
+        return
+    _start_cfg_ap(cfg)
+
+
+async def _connect_cfg_sta(cfg):
+    ssid = cfg.get("sta_ssid")
+    if not ssid:
+        return ""
+    return await start_sta(
+        ssid,
+        cfg.get("sta_password"),
+        cfg.get("sta_hostname"),
+        cfg.get("timeout_ms", 15000),
+        sync_ntp=cfg.get("ntp", True),
+    )
+
+
+def _start_supervisor():
+    global _supervisor_task, _supervisor_gen
+    old = _supervisor_task
+    if old is not None:
+        try:
+            old.cancel()
+        except Exception:
+            pass
+    _supervisor_gen += 1
+    gen = _supervisor_gen
+    _supervisor_task = _spawn(_supervisor_loop(gen))
+    return _supervisor_task
+
+
+async def _supervisor_loop(gen):
+    while gen == _supervisor_gen:
+        cfg = _configured
+        if not cfg:
+            return
+        mode = cfg["mode"]
+        if mode == MODE_AP:
+            try:
+                network = _import_network()
+                if hasattr(network, "STA_IF") and _get_sta(network).active():
+                    stop_sta()
+            except Exception:
+                pass
+            if cfg.get("ap_ssid") and not _ap_active():
+                try:
+                    _start_cfg_ap(cfg)
+                except Exception:
+                    pass
+            await _sleep_ms(_LINK_POLL_MS)
+            continue
+        if _sta_connected():
+            if mode == MODE_STA:
+                if _ap_active():
+                    stop_ap()
+            else:
+                if cfg.get("ap_ssid") and not _ap_active():
+                    try:
+                        _start_cfg_ap(cfg)
+                    except Exception:
+                        pass
+            await _sleep_ms(_LINK_POLL_MS)
+            continue
+        if mode == MODE_STA:
+            _ensure_fallback_ap(cfg)
+        elif cfg.get("ap_ssid") and not _ap_active():
+            try:
+                _start_cfg_ap(cfg)
+            except Exception:
+                pass
+        if not cfg.get("sta_ssid"):
+            await _sleep_ms(_LINK_POLL_MS)
+            continue
+        try:
+            await _connect_cfg_sta(cfg)
+        except Exception:
+            pass
+        if gen != _supervisor_gen:
+            return
+        if _sta_connected():
+            if mode == MODE_STA:
+                stop_ap()
+            await _sleep_ms(_LINK_POLL_MS)
+        else:
+            if mode == MODE_STA:
+                _ensure_fallback_ap(cfg)
+            await _sleep_ms(_RECONNECT_MS)
 
 
 def configure(
@@ -376,28 +613,35 @@ def configure(
     ap_channel=None,
     timeout_ms=15000,
     ntp=True,
+    mode=None,
 ):
     """Register WiFi settings to bring up automatically when ``mesh.run()`` starts.
 
-    STA only, AP only, or both simultaneously (ESP32 STA+AP coexistence).
-    Empty/None means disabled.  The first STA connect waits up to
-    ``timeout_ms``; AP is started first so it is available while STA connects.
-    Calling ``configure()`` again replaces the configuration.  Explicit
-    ``start_sta``/``start_ap`` calls remain available for manual control.
-    Once STA connects, NTP sync runs automatically in the background
-    (``ntp=False`` disables it) so the shared clock tracks UTC.
+    ``mode`` is ``ap`` (AP only), ``sta`` (STA only with fallback AP while
+    disconnected), or ``sta_ap`` (both, the default).  Empty/None credentials
+    disable that interface.  The first STA connect waits up to ``timeout_ms``;
+    AP is started first so it is available while STA connects and while a
+    STA-only connection is unavailable.  Calling ``configure()`` again
+    replaces the configuration.  Explicit ``start_sta``/``start_ap`` calls
+    remain available for manual control.  Once STA connects, NTP sync runs
+    automatically in the background (``ntp=False`` disables it) so the
+    shared clock tracks UTC.
     """
-    global _configured, _auto_registered
-    _configured = {
-        "sta_ssid": sta_ssid or None,
-        "sta_password": sta_password or None,
-        "sta_hostname": sta_hostname or None,
-        "ap_ssid": ap_ssid or None,
-        "ap_password": ap_password or None,
-        "ap_channel": ap_channel,
-        "timeout_ms": timeout_ms,
-        "ntp": bool(ntp),
-    }
+    global _auto_registered
+    _stop_supervisor()
+    _store_configured(
+        {
+            "mode": mode,
+            "sta_ssid": sta_ssid,
+            "sta_password": sta_password,
+            "sta_hostname": sta_hostname,
+            "ap_ssid": ap_ssid,
+            "ap_password": ap_password,
+            "ap_channel": ap_channel,
+            "timeout_ms": timeout_ms,
+            "ntp": ntp,
+        }
+    )
     if not _auto_registered:
         from . import _device
 
@@ -411,16 +655,21 @@ async def apply_configured():
     cfg = _configured
     if not cfg:
         return None
-    if cfg["ap_ssid"]:
-        start_ap(cfg["ap_ssid"], cfg["ap_password"], cfg["ap_channel"])
-    if cfg["sta_ssid"]:
-        return await start_sta(
-            cfg["sta_ssid"],
-            cfg["sta_password"],
-            cfg["sta_hostname"],
-            cfg["timeout_ms"],
-            sync_ntp=cfg.get("ntp", True),
-        )
+    _prepare_config(cfg)
+    ip = ""
+    if cfg["mode"] != MODE_AP:
+        try:
+            ip = await _connect_cfg_sta(cfg)
+        except Exception:
+            ip = ""
+        if _sta_connected():
+            if cfg["mode"] == MODE_STA:
+                stop_ap()
+        else:
+            _ensure_fallback_ap(cfg)
+    _start_supervisor()
+    if ip:
+        return ip
     return wifi_status()
 
 

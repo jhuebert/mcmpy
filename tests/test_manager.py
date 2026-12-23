@@ -180,8 +180,10 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertIn(b'<link rel="icon" type="image/svg+xml" href="/favicon.svg">', html)
         for marker in (b"Apps", b"Files", b"Device", b"mcmpy Manager",
                        b"Restore backup", b"Extract zip", b'id="sideVersion"',
-                       b'id="memoryText"', b"Storage and memory", b'id="newFileBtn"',
-                       b'id="i-rename"', b'id="i-file-plus"'):
+                       b'id="memoryText"', b'id="sideMemoryBar"', b'id="deviceMemoryBar"',
+                       b"Storage and memory", b'id="newFileBtn"',
+                       b'id="i-rename"', b'id="i-file-plus"',
+                       b'id="wifiMode"', b"STA only (fallback AP)"):
             self.assertIn(marker, html)
         self.assertNotIn(b'data-nav="configs"', html)
         self.assertNotIn(b"<style>", html)
@@ -197,10 +199,11 @@ class ManagerAuthAndFileTests(ManagerBase):
         status, ctype, js = self.call("GET", "/app.js", auth=False)
         self.assertEqual((status, ctype), (200, "application/javascript"))
         for marker in (b"Web Bluetooth", b"readZipFile", b"backupApp", b"rebootDevice",
-                       b"fmtCapacityKb", b"heapText", b"sideVersion",
+                       b"fmtCapacityKb", b"heapUsage", b"sideVersion",
                        b"async function newFile", b"name-rename", b'icon("rename")',
                        b'value=state.files.path||"/"'):
             self.assertIn(marker, js)
+        self.assertNotIn(b"Manager port", js)
         lowered = (html + css + js).lower()
         for marker in (b"cdn.", b"googleapis", b"unpkg", b"jsdelivr", b"https://"):
             self.assertNotIn(marker, lowered)
@@ -442,9 +445,11 @@ class ManagerAppTests(ManagerBase):
         self.setup_password()
         state = self.json_call("GET", "/api/state")
         self.assertEqual(state["network"]["ap_ssid"], "mcmpy-manager")
+        self.assertEqual(state["network"]["mode"], "sta_ap")
         self.assertTrue(state["network"]["ap_password_set"])
         self.assertEqual(state["network"]["sta_hostname"], "mcmpy-manager")
         res = self.json_call("POST", "/api/wifi", {
+            "mode": "sta",
             "sta_ssid": "TestNet",
             "sta_password": "wifi-secret",
             "sta_hostname": "mcmpy-test",
@@ -453,18 +458,35 @@ class ManagerAppTests(ManagerBase):
         })
         self.assertTrue(res["reboot_required"])
         state = self.json_call("GET", "/api/state")
+        self.assertEqual(state["network"]["mode"], "sta")
         self.assertEqual(state["network"]["sta_ssid"], "TestNet")
         self.assertTrue(state["network"]["sta_password_set"])
         self.assertEqual(state["network"]["ap_ssid"], "my-ap")
         saved = os.path.join(self.root, "config", "network", "config.json")
         with open(saved) as f:
             doc = json.load(f)
+        self.assertEqual(doc["mode"], "sta")
+        self.assertEqual(doc["sta_password"], "wifi-secret")
+        self.assertEqual(doc["ap_password"], "my-ap-secret")
+        # Mode validation and STA-only SSID requirement.
+        self.json_call("POST", "/api/wifi", {"mode": "bogus"}, expect=400)
+        self.json_call("POST", "/api/wifi", {"mode": "sta", "sta_ssid": ""}, expect=400)
+        res = self.json_call("POST", "/api/wifi", {"mode": "ap"})
+        self.assertTrue(res["reboot_required"])
+        state = self.json_call("GET", "/api/state")
+        self.assertEqual(state["network"]["mode"], "ap")
+        with open(saved) as f:
+            doc = json.load(f)
+        self.assertEqual(doc["mode"], "ap")
+        self.assertEqual(doc["sta_ssid"], "TestNet")
         self.assertEqual(doc["sta_password"], "wifi-secret")
         self.assertEqual(doc["ap_password"], "my-ap-secret")
         # Omitted or masked password keeps the saved value.
-        self.json_call("POST", "/api/wifi", {"sta_ssid": "Other", "sta_password": "***"})
+        self.json_call("POST", "/api/wifi", {"sta_ssid": "Other", "sta_password": "***", "mode": "sta_ap"})
         with open(saved) as f:
-            self.assertEqual(json.load(f)["sta_password"], "wifi-secret")
+            doc = json.load(f)
+        self.assertEqual(doc["sta_password"], "wifi-secret")
+        self.assertEqual(doc["mode"], "sta_ap")
         self.json_call("POST", "/api/wifi", {"ap_ssid": "my-ap", "ap_password": "short"}, expect=400)
         self.json_call("POST", "/api/wifi", {"ap_ssid": "my-ap", "ap_password": ""}, expect=400)
         # WiFi scan reports unavailable cleanly on CPython.

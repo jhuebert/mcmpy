@@ -28,8 +28,8 @@ MeshCore clients and other nodes can join the same mesh.
   time, with install, update, backup, restore, rollback and uninstall actions.
 - **Use apps that are ready to run.** The full WebUI, room server, DM BBS and
   starter repeater and companion apps are all installable bundles.
-- **Configure WiFi once.** Manager mode owns shared station and access-point
-  settings, and apps reuse them.
+- **Configure WiFi once.** Manager mode owns shared WiFi settings and mode
+  (AP only, STA only with fallback AP, or AP + STA), and apps reuse them.
 - **Build your own app.** Write Python with the mcmpy SDK, package it as a zip,
   and install it from the manager.
 - **Share one radio across nodes.** Run a repeater next to a companion, keep a
@@ -52,7 +52,8 @@ version:
    - BLE-only boards: open `mcmpy-manager.html` in Chrome or Edge and connect
      over Bluetooth. The default pairing PIN is `123456`.
 4. **Create the manager password**, then open **Device** to save your home
-   WiFi network. Reboot and reach the manager at its new IP address.
+   WiFi network and choose the WiFi mode. Reboot and reach the manager at its
+   new IP address.
 5. **Open Apps**, choose **Install app**, pick a zip, activate it, and reboot.
    The WebUI app serves at `http://<device-ip>:8080/`.
 
@@ -69,7 +70,7 @@ is running, and never runs at the same time as an installed app.
   Upload files or folders, edit text files, create folders, extract or download
   zips, and copy, move or delete items in bulk.
 - **Device**: board and software details, storage usage, manager password,
-  shared WiFi station and access-point settings, and reboot.
+  shared WiFi mode, station and access-point settings, and reboot.
 - **Recovery and return**: apps with a UI should offer a **Return to manager**
   action. Manager mode also wins after an app startup failure, repeated failed
   boots, startup with no active app, or the board recovery button gesture.

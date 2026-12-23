@@ -60,6 +60,7 @@
       <div class="row"><span>Storage</span><b id="sideStorage">-</b></div>
       <div class="bar"><i id="sideStorageBar" style="width:0"></i></div>
       <div class="row"><span>Heap</span><b id="sideMemory">-</b></div>
+      <div class="bar"><i id="sideMemoryBar" style="width:0"></i></div>
       <div class="row"><span>Connection</span><b id="sideConn">-</b></div>
       <div class="row"><span>Version</span><b id="sideVersion">-</b></div>
     </div>
@@ -147,7 +148,8 @@
           <div class="section-head"><div><h2>Storage and memory</h2><p>Filesystem and heap usage on the device.</p></div></div>
           <div class="bar"><i id="deviceStorageBar" style="width:0"></i></div>
           <p class="small" id="deviceStorageText" style="margin-top:9px"></p>
-          <p class="small" id="deviceMemoryText" style="margin-top:4px"></p>
+          <div class="bar" style="margin-top:12px"><i id="deviceMemoryBar" style="width:0"></i></div>
+          <p class="small" id="deviceMemoryText" style="margin-top:9px"></p>
         </div>
         <div class="card">
           <div class="section-head"><div><h2>Manager password</h2><p>Required for every manager session before file or app operations.</p></div></div>
@@ -162,14 +164,19 @@
           </form>
         </div>
         <div class="card" id="wifiCard">
-          <div class="section-head"><div><h2>WiFi</h2><p>Shared device network settings. The setup AP always stays available in manager mode.</p></div></div>
+          <div class="section-head"><div><h2>WiFi</h2><p>Shared device network settings. Choose AP only, STA only, or both. STA only keeps the setup AP available while disconnected and turns it off after joining.</p></div></div>
           <div id="wifiUnavailable" class="msg hidden">WiFi is not available on this device. Use the local manager page over BLE.</div>
           <div id="wifiFormWrap">
             <form id="wifiForm" autocomplete="off">
+              <h3 class="small muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">WiFi mode</h3>
+              <div class="form-grid">
+                <div class="field"><label for="wifiMode">Mode</label><select id="wifiMode"><option value="ap">AP only</option><option value="sta">STA only (fallback AP)</option><option value="sta_ap">AP + STA</option></select><div class="help" id="wifiModeHelp">Runs the setup AP and joins the home network at the same time.</div></div>
+              </div>
+              <div class="divider"></div>
               <h3 class="small muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">Setup access point</h3>
               <div class="form-grid">
                 <div class="field"><label for="apSsid">AP name</label><input id="apSsid" type="text" maxlength="31" required></div>
-                <div class="field"><label for="apPassword">AP password</label><input id="apPassword" type="password" maxlength="64" minlength="8" placeholder="Leave blank to keep current"><div class="help">WPA2 passphrase, at least 8 characters.</div></div>
+                <div class="field"><label for="apPassword">AP password</label><input id="apPassword" type="password" maxlength="64" minlength="8" placeholder="Leave blank to keep current"><div class="help">WPA2 passphrase, at least 8 characters. Used for AP mode and STA-only fallback.</div></div>
               </div>
               <div class="divider"></div>
               <h3 class="small muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">Home network (station)</h3>

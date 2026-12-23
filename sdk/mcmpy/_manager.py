@@ -503,6 +503,8 @@ class ManagerService:
                 "mode": "unavailable",
                 "sta": {"present": False, "active": False, "ip": ""},
                 "ap": {"present": False, "active": False, "ip": ""},
+                "configured_mode": None,
+                "fallback": False,
             }
 
     def info(self, authenticated=False):
@@ -511,10 +513,12 @@ class ManagerService:
             used_kb, total_kb = _storage.statvfs_kb(self.actual("/"))
         except Exception:
             used_kb, total_kb = 0, 0
+        mode = ""
         try:
             from . import net
 
             cfg = net.config()
+            mode = net.normalize_mode(cfg.mode.get())
             sta_ssid = cfg.sta_ssid.get()
             sta_hostname = cfg.sta_hostname.get()
             ap_ssid = cfg.ap_ssid.get()
@@ -542,6 +546,7 @@ class ManagerService:
         }
         if authenticated:
             doc["network"].update({
+                "mode": mode,
                 "ap_ssid": ap_ssid,
                 "sta_ssid": sta_ssid,
                 "sta_hostname": sta_hostname,
@@ -562,6 +567,9 @@ class ManagerService:
             raise ValueError("request body must be a JSON object")
         cfg = net.config()
         updates = {}
+        if "mode" in data:
+            value = http.want_str(data, "mode", max_len=16, allow_empty=False)
+            updates["mode"] = net.normalize_mode(value)
         if "sta_ssid" in data:
             value = http.want_str(data, "sta_ssid", max_len=64)
             updates["sta_ssid"] = value or ""
@@ -583,6 +591,15 @@ class ManagerService:
                 if len(value) < 8:
                     raise ValueError("ap_password must be at least 8 characters")
                 updates["ap_password"] = value
+        final_mode = updates.get("mode", cfg.mode.get())
+        try:
+            final_mode = net.normalize_mode(final_mode)
+        except ValueError:
+            pass
+        if final_mode == net.MODE_STA:
+            final_sta = updates.get("sta_ssid", cfg.sta_ssid.get())
+            if not final_sta:
+                raise ValueError("sta_ssid is required for sta mode")
         for key, value in updates.items():
             getattr(cfg, key).set(value)
         if updates:
@@ -769,39 +786,17 @@ async def start_manager_http(service, host="0.0.0.0", port=None):
     )
 
 
-async def _connect_saved_sta(service):
-    try:
-        from . import net
-
-        ip = await net.connect_saved(timeout_ms=15000, sync_ntp=True)
-        if ip:
-            print("mcmpy manager: WiFi STA connected, IP %s" % (ip or "?"))
-    except Exception as exc:
-        print("mcmpy manager: WiFi STA failed (%s); setup AP remains active" % (exc,))
-
-
-def _setup_ap():
-    try:
-        from . import net
-
-        cfg = net.config()
-        ssid = cfg.ap_ssid.get() or net.DEFAULT_AP_SSID
-        password = cfg.ap_password.get() or net.DEFAULT_AP_PASSWORD
-        ip = net.start_saved_ap()
-        print("mcmpy manager: AP %r ready at http://%s/ (WPA2 password %s)" % (ssid, ip or "192.168.4.1", password))
-        return ip
-    except Exception as exc:
-        print("mcmpy manager: setup AP failed (%s)" % (exc,))
-        return ""
-
-
 async def run_manager(service=None, start_http=True, start_ble=True):
     """Run manager mode until the device reboots (async)."""
     service = service or ManagerService()
     _apps.clear_boot_record()
     if service.features.get("wifi"):
-        _setup_ap()
-        _spawn(_connect_saved_sta(service))
+        try:
+            from . import net
+
+            await net.start_saved()
+        except Exception as exc:
+            print("mcmpy manager: WiFi start failed (%s)" % (exc,))
         if start_http:
             try:
                 await start_manager_http(service)

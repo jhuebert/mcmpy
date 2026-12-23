@@ -63,6 +63,7 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
                 return self.value
 
         cfg = types.SimpleNamespace(
+            mode=Field("sta_ap"),
             sta_ssid=Field("home-ssid"),
             sta_password=Field("homepass"),
             sta_hostname=Field("mcmpy-node"),
@@ -238,6 +239,8 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(st["mode"], "sta+ap")
             self.assertEqual(st["sta"]["ip"], "192.0.2.10")
             self.assertEqual(st["ap"]["ip"], "192.168.4.1")
+            self.assertEqual(st["configured_mode"], "sta_ap")
+            self.assertFalse(st["fallback"])
             net.stop_sta()
             net.stop_ap()
 
@@ -264,9 +267,9 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 dev._running = False
                 await asyncio.wait_for(task, 2)
-                net.stop_sta()
-                net.stop_ap()
+                net.stop_wifi()
         finally:
+            net.stop_wifi()
             net._sta_iface = None
             net._ap_iface = None
             net._configured = None
@@ -276,6 +279,220 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
                 sys.modules.pop("network", None)
             else:
                 sys.modules["network"] = old
+            await asyncio.sleep(0)
+
+    async def test_wifi_modes_supervisor_fallback_and_rejoin(self):
+        class FakeWLAN:
+            def __init__(self, iface):
+                self.iface = iface
+                self._active = False
+                self._connected = False
+                self.configs = []
+                self.connect_calls = []
+
+            def active(self, value=None):
+                if value is None:
+                    return self._active
+                self._active = bool(value)
+                return True
+
+            def connect(self, *args):
+                self.connect_calls.append(args)
+                self._connected = bool(fake.allow_connect)
+
+            def disconnect(self):
+                self._connected = False
+
+            def isconnected(self):
+                return self._connected
+
+            def config(self, **kwargs):
+                if self.iface == 0:
+                    raise TypeError("config not for STA")
+                self.configs.append(kwargs)
+
+            def ifconfig(self):
+                if self.iface == 0:
+                    return ("192.0.2.10", "255.255.255.0", "192.0.2.1", "192.0.2.1")
+                return ("192.168.4.1", "255.255.255.0", "192.168.4.1", "8.8.8.8")
+
+        class Field:
+            def __init__(self, value):
+                self.value = value
+
+            def get(self):
+                return self.value
+
+        cfg = types.SimpleNamespace(
+            mode=Field("ap"),
+            sta_ssid=Field("home-ssid"),
+            sta_password=Field("homepass"),
+            sta_hostname=Field("node"),
+            ap_ssid=Field("mcmpy-ap"),
+            ap_password=Field("secretpass"),
+        )
+        fake = types.SimpleNamespace()
+        fake.STA_IF = 0
+        fake.AP_IF = 1
+        fake.AUTH_WPA_WPA2_PSK = 4
+        fake.AUTH_OPEN = 0
+        fake.hostname = lambda name: None
+        fake.WLAN = FakeWLAN
+        fake.allow_connect = False
+        old_network = sys.modules.get("network")
+        old_config = net.config
+        old_poll = net._LINK_POLL_MS
+        old_retry = net._RECONNECT_MS
+        sys.modules["network"] = fake
+        net.config = lambda: cfg
+        net._sta_iface = None
+        net._ap_iface = None
+        net._configured = None
+        net._supervisor_task = None
+        net._LINK_POLL_MS = 10
+        net._RECONNECT_MS = 20
+        try:
+            # AP only: AP runs and STA is never connected.
+            await net.start_saved(sync_ntp=False)
+            await asyncio.sleep(0.05)
+            st = net.wifi_status()
+            self.assertEqual(st["mode"], "ap")
+            self.assertEqual(st["configured_mode"], "ap")
+            self.assertFalse(st["fallback"])
+            self.assertTrue(st["ap"]["active"])
+            self.assertFalse(st["sta"]["active"])
+            if net._sta_iface is not None:
+                self.assertEqual(net._sta_iface.connect_calls, [])
+            net.stop_wifi()
+            await asyncio.sleep(0)
+
+            # STA only: fallback AP stays up while the home network is down.
+            net._sta_iface = None
+            net._ap_iface = None
+            cfg.mode = Field("sta")
+            fake.allow_connect = False
+            await net.start_saved(timeout_ms=30, sync_ntp=False)
+            await asyncio.sleep(0.03)
+            st = net.wifi_status()
+            self.assertEqual(st["configured_mode"], "sta")
+            self.assertTrue(st["ap"]["active"])
+            self.assertTrue(st["fallback"])
+            self.assertFalse(st["sta"]["connected"])
+            for _ in range(50):
+                if net._sta_iface is not None and net._sta_iface.connect_calls:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertTrue(net._sta_iface.connect_calls)
+
+            # Home network returns: STA joins and fallback AP turns off.
+            fake.allow_connect = True
+            for _ in range(250):
+                st = net.wifi_status()
+                if st["mode"] == "sta" and st["sta"]["connected"] and not st["ap"]["active"]:
+                    break
+                await asyncio.sleep(0.01)
+            st = net.wifi_status()
+            self.assertEqual(st["mode"], "sta")
+            self.assertEqual(st["configured_mode"], "sta")
+            self.assertTrue(st["sta"]["connected"])
+            self.assertFalse(st["ap"]["active"])
+            self.assertFalse(st["fallback"])
+
+            # Link loss with no network brings fallback AP back.
+            fake.allow_connect = False
+            net._sta_iface._connected = False
+            for _ in range(250):
+                st = net.wifi_status()
+                if st["ap"]["active"] and not st["sta"]["connected"]:
+                    break
+                await asyncio.sleep(0.01)
+            st = net.wifi_status()
+            self.assertTrue(st["ap"]["active"])
+            self.assertTrue(st["fallback"])
+            self.assertFalse(st["sta"]["connected"])
+
+            # Rejoining turns fallback AP off again.
+            fake.allow_connect = True
+            for _ in range(250):
+                st = net.wifi_status()
+                if st["sta"]["connected"] and not st["ap"]["active"]:
+                    break
+                await asyncio.sleep(0.01)
+            st = net.wifi_status()
+            self.assertTrue(st["sta"]["connected"])
+            self.assertFalse(st["ap"]["active"])
+            self.assertFalse(st["fallback"])
+            net.stop_wifi()
+            await asyncio.sleep(0)
+
+            # AP + STA keeps AP up and retries STA after link loss.
+            net._sta_iface = None
+            net._ap_iface = None
+            cfg.mode = Field("sta_ap")
+            fake.allow_connect = True
+            await net.start_saved(timeout_ms=30, sync_ntp=False)
+            for _ in range(250):
+                st = net.wifi_status()
+                if st["mode"] == "sta+ap" and st["sta"]["connected"]:
+                    break
+                await asyncio.sleep(0.01)
+            st = net.wifi_status()
+            self.assertEqual(st["mode"], "sta+ap")
+            self.assertEqual(st["configured_mode"], "sta_ap")
+            self.assertTrue(st["ap"]["active"])
+            self.assertFalse(st["fallback"])
+            fake.allow_connect = False
+            net._sta_iface._connected = False
+            calls = len(net._sta_iface.connect_calls)
+            for _ in range(250):
+                if len(net._sta_iface.connect_calls) > calls:
+                    break
+                await asyncio.sleep(0.01)
+            st = net.wifi_status()
+            self.assertTrue(st["ap"]["active"])
+            self.assertFalse(st["sta"]["connected"])
+            fake.allow_connect = True
+            for _ in range(250):
+                if net.wifi_status()["sta"]["connected"]:
+                    break
+                await asyncio.sleep(0.01)
+            st = net.wifi_status()
+            self.assertTrue(st["ap"]["active"])
+            self.assertTrue(st["sta"]["connected"])
+
+            # Switching to AP-only turns STA off and leaves the AP running.
+            cfg.mode = Field("ap")
+            await net.start_saved(timeout_ms=30, sync_ntp=False)
+            st = net.wifi_status()
+            self.assertEqual(st["mode"], "ap")
+            self.assertEqual(st["configured_mode"], "ap")
+            self.assertTrue(st["ap"]["active"])
+            self.assertFalse(st["sta"]["active"])
+            self.assertFalse(st["fallback"])
+
+            # stop_wifi cancels the supervisor and keeps both interfaces off.
+            net.stop_wifi()
+            calls = len(net._sta_iface.connect_calls)
+            await asyncio.sleep(0.06)
+            self.assertEqual(len(net._sta_iface.connect_calls), calls)
+            self.assertEqual(net.wifi_status()["mode"], "off")
+            with self.assertRaises(ValueError):
+                net.normalize_mode("bogus")
+        finally:
+            net.stop_wifi()
+            net._sta_iface = None
+            net._ap_iface = None
+            net._configured = None
+            net._supervisor_task = None
+            net.config = old_config
+            net._LINK_POLL_MS = old_poll
+            net._RECONNECT_MS = old_retry
+            net._ntp_task = None
+            if old_network is None:
+                sys.modules.pop("network", None)
+            else:
+                sys.modules["network"] = old_network
+            await asyncio.sleep(0)
 
     async def test_ntp_sync_against_local_udp_server(self):
         ready = threading.Event()

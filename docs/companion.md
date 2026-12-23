@@ -9,7 +9,9 @@ configures the endpoints and the SDK starts/stops the TCP and BLE servers
 automatically when the node starts/stops — no boot handler, app, or manual
 server setup is needed. `Companion("bot")` defaults to `port=None, ble=False`
 (headless).
-`net.configure(...)` can bring up WiFi STA, AP, or both at `mesh.run()` boot.
+`net.configure(...)` can bring up WiFi STA, AP, or both at `mesh.run()` boot,
+with selectable `ap`, `sta` (fallback AP while disconnected), or `sta_ap`
+modes and background reconnect supervision.
 Companion nodes never auto-advertise.
 
 **Implemented now:** the **MeshCore companion binary protocol** over TCP and

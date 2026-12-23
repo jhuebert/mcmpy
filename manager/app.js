@@ -35,13 +35,16 @@ function fmtCapacityKb(kb){
   if(!kb)return "";
   return kb>=1024?((kb/1024).toFixed(kb%1024?1:0)+" MB"):(kb+" KB");
 }
-function heapText(mem,compact){
+function usage(used,total){
+  used=Number(used||0);total=Number(total||0);
+  const pct=total>0?Math.min(100,Math.max(0,Math.round(used*100/total))):0;
+  return {total:total,pct:pct,text:total>0?(fmtBytes(used)+" / "+fmtBytes(total)):fmtBytes(used)};
+}
+function heapUsage(mem){
   mem=mem||{};
-  const free=mem.free_bytes;
-  if(free==null)return "n/a";
-  if(compact)return fmtBytes(free)+" free";
-  if(mem.total_bytes!=null)return fmtBytes(free)+" free of "+fmtBytes(mem.total_bytes);
-  return fmtBytes(free)+" free";
+  if(mem.used_bytes!=null&&mem.total_bytes!=null)return usage(mem.used_bytes,mem.total_bytes);
+  if(mem.free_bytes!=null)return {total:0,pct:0,text:fmtBytes(mem.free_bytes)+" free"};
+  return {total:0,pct:0,text:"n/a"};
 }
 function icon(name,cls){
   return '<svg'+(cls?' class="'+cls+'"':'')+' aria-hidden="true"><use href="#i-'+name+'"/></svg>';
@@ -358,23 +361,23 @@ function updateHeader(){
   const info=state.info||{};
   const dev=info.device||{};
   const storage=info.storage||{};
-  const used=Number(storage.used_kb||0),total=Number(storage.total_kb||0);
-  const pct=total>0?Math.min(100,Math.round(used*100/total)):0;
+  const storageUsage=usage(Number(storage.used_kb||0)*1024,Number(storage.total_kb||0)*1024);
   const conn=state.transport.kind==="http"?"WiFi":"BLE";
   $("#connText").textContent=conn;
   $("#sideConn").textContent=conn;
   $("#deviceText").textContent=dev.board||dev.machine||"mcmpy";
   $("#sideVersion").textContent=dev.version?("v"+dev.version):"-";
-  const usedText=total>0?(fmtBytes(used*1024)+" / "+fmtBytes(total*1024)):fmtBytes(used*1024);
-  $("#storageText").textContent=usedText;
-  $("#sideStorage").textContent=usedText;
-  $("#sideStorageBar").style.width=pct+"%";
-  $("#deviceStorageBar").style.width=pct+"%";
-  $("#deviceStorageText").textContent=usedText+(total>0?" ("+pct+"% used)":"");
-  const heapShort=heapText(info.memory,true);
-  $("#memoryText").textContent="Heap "+heapShort;
-  $("#sideMemory").textContent=heapShort;
-  $("#deviceMemoryText").textContent="Heap: "+heapText(info.memory,false);
+  $("#storageText").textContent=storageUsage.text;
+  $("#sideStorage").textContent=storageUsage.text;
+  $("#sideStorageBar").style.width=storageUsage.pct+"%";
+  $("#deviceStorageBar").style.width=storageUsage.pct+"%";
+  $("#deviceStorageText").textContent="Storage: "+storageUsage.text+(storageUsage.total>0?" ("+storageUsage.pct+"% used)":"");
+  const heap=heapUsage(info.memory);
+  $("#memoryText").textContent=heap.text;
+  $("#sideMemory").textContent=heap.text;
+  $("#sideMemoryBar").style.width=heap.pct+"%";
+  $("#deviceMemoryBar").style.width=heap.pct+"%";
+  $("#deviceMemoryText").textContent="Heap: "+heap.text+(heap.total>0?" ("+heap.pct+"% used)":"");
 }
 
 function switchView(name){
@@ -1341,6 +1344,18 @@ async function openEditor(path){
 
 /* ---------- device ---------- */
 
+function syncWifiModeHelp(){
+  const mode=$("#wifiMode").value;
+  const help=$("#wifiModeHelp");
+  if(mode==="ap"){
+    help.textContent="Only the setup AP runs. Saved home network credentials are kept but not used.";
+  }else if(mode==="sta"){
+    help.textContent="Joins the home network. The setup AP stays available while disconnected and turns off after joining.";
+  }else{
+    help.textContent="Runs the setup AP and joins the home network at the same time.";
+  }
+}
+
 function populateDevice(){
   const info=state.info||{};
   const dev=info.device||{};
@@ -1359,12 +1374,13 @@ function populateDevice(){
     '<dt>mcmpy version</dt><dd>'+esc(dev.version||"?")+'</dd>'+
     '<dt>SDK API</dt><dd>'+esc(dev.api_version||"?")+'</dd>'+
     '<dt>Active app</dt><dd>'+(appId?esc(appId):"none")+'</dd>'+
-    '<dt>Features</dt><dd>'+esc(Object.keys(feats).filter(function(k){return feats[k];}).join(", ")||"none")+'</dd>'+
-    '<dt>Manager port</dt><dd>'+esc(info.manager_port||80)+'</dd>';
+    '<dt>Features</dt><dd>'+esc(Object.keys(feats).filter(function(k){return feats[k];}).join(", ")||"none")+'</dd>';
   const hasWifi=!!feats.wifi;
   $("#wifiUnavailable").classList.toggle("hidden",hasWifi);
   $("#wifiFormWrap").classList.toggle("hidden",!hasWifi);
   if(hasWifi){
+    $("#wifiMode").value=net.mode||"sta_ap";
+    syncWifiModeHelp();
     $("#apSsid").value=net.ap_ssid||"mcmpy-manager";
     $("#staSsid").value=net.sta_ssid||"";
     $("#staHostname").value=net.sta_hostname||"mcmpy-manager";
@@ -1374,6 +1390,7 @@ function populateDevice(){
     $("#staPassword").placeholder=net.sta_password_set?"Leave blank to keep current":"Optional";
   }
 }
+$("#wifiMode").addEventListener("change",syncWifiModeHelp);
 $("#passwordForm").addEventListener("submit",async function(ev){
   ev.preventDefault();
   const current=$("#pwCurrent").value,newPw=$("#pwNew").value,confirm=$("#pwConfirm").value;
@@ -1388,7 +1405,7 @@ $("#passwordForm").addEventListener("submit",async function(ev){
 });
 $("#wifiForm").addEventListener("submit",async function(ev){
   ev.preventDefault();
-  const body={sta_ssid:$("#staSsid").value||"",sta_hostname:$("#staHostname").value||"mcmpy-manager",ap_ssid:$("#apSsid").value||"mcmpy-manager"};
+  const body={mode:$("#wifiMode").value,sta_ssid:$("#staSsid").value||"",sta_hostname:$("#staHostname").value||"mcmpy-manager",ap_ssid:$("#apSsid").value||"mcmpy-manager"};
   const apPw=$("#apPassword").value,staPw=$("#staPassword").value;
   if(apPw)body.ap_password=apPw;
   if(staPw)body.sta_password=staPw;

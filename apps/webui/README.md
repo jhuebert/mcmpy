@@ -5,8 +5,10 @@ panel for a repeater, its radio settings, companions, messaging and live packet
 activity. It runs a small HTTP server on port `8080` and is installed from
 manager mode.
 
-Shared WiFi is configured in manager mode under **Device -> WiFi**. The WebUI
-uses those saved network settings and does not duplicate WiFi provisioning.
+Shared WiFi mode and credentials are configured in manager mode under
+**Device -> WiFi**. The WebUI uses those saved network settings, including
+STA-only fallback AP and reconnect behavior, and does not duplicate WiFi
+provisioning.
 
 ## Screenshots
 
@@ -87,9 +89,12 @@ changing a companion port or BLE selection, toggling the repeater and changing
 the WebUI password or setup state apply as described in the page. Topology
 changes show a reboot banner and require a reboot.
 
-If no station SSID is configured or the station join fails, the app starts the
-configured setup access point (`mcmpy-manager` / `mcmpy-setup` by default), so
-the UI stays reachable at `http://192.168.4.1:8080/`.
+The app applies the shared WiFi mode and credentials through
+`net.start_saved()`. STA modes join with hostname `mcmpy-webui`; STA-only keeps
+the configured setup access point (`mcmpy-manager` / `mcmpy-setup` by default)
+available while the home network is unavailable and turns it off after
+joining. AP modes run the setup access point, so the UI stays reachable at
+`http://192.168.4.1:8080/` when the AP is active.
 
 ## Install
 

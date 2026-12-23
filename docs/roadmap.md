@@ -40,7 +40,8 @@ Done:
 - Radio defaults match MeshCore: CR 5 and a single preamble setting (0 =
   automatic: 32 symbols for SF<=8, 16 for SF>8; explicit override supported),
   persisted in the device-global `RadioConfig`; RX duty cycle.
-- Connected networking: Wi-Fi STA/AP/STA+AP and NTP helpers (`mcmpy.net`),
+- Connected networking: Wi-Fi STA/AP/STA+AP modes with shared manager config,
+  STA-only fallback AP and reconnect supervision, and NTP helpers (`mcmpy.net`),
   async MQTT client (`mcmpy.mqtt`), frozen micropython-lib networking bundle on
   ESP32 connected images; nRF52840/T1000-E connected images are BLE-only.
 - Hardware profiles and MicroPython board definitions for `waveshare_rp2040_lora`,
@@ -51,7 +52,8 @@ Done:
   active pointer and app-scoped configs under `/config/apps/<id>/`. Connected
   images boot into built-in manager mode (files, app install/switch/backup and
   shared WiFi settings) when no app is active or recovery is needed: device
-  HTTP UI on WiFi boards (setup AP always available), local single-file HTML
+  HTTP UI on WiFi boards (selectable AP-only, STA-only with fallback AP, or
+  AP+STA modes), local single-file HTML
   over a separate BLE GATT service for BLE-only boards. Legacy public
   `Node`/`Bot`/`Runtime`, `mcmpy.sim` and JSON-lines companion sessions remain
   removed. The public SDK is device/node-only; the internal engine lives in
@@ -68,8 +70,8 @@ Done:
   `docs/architecture.md` for `xiao_s3_wio`, `heltec_v42` and `t1000e`.
 - Shared SDK helpers: `mcmpy.http` (HTTP server/dispatch, strict JSON
   field validation, auth, static files, SSE), saved WiFi helpers
-  `net.connect_saved()`/`net.start_saved_ap()`, JSON helpers
-  `storage.exists()`/`load_json()`/`save_json()`, public
+  `net.start_saved()`/`net.connect_saved()`/`net.start_saved_ap()`, JSON
+  helpers `storage.exists()`/`load_json()`/`save_json()`, public
   `mesh.app_config_dir()` and `mesh.format_path`; manager mode and the WebUI
   app use them.
 - Flat JSON key/value config files, MeshCore room login/signed-post sync

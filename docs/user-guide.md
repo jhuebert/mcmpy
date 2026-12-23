@@ -86,7 +86,8 @@ SoftDevice region was erased, restore S140 7.3.0 before flashing the app.
 
 ### WiFi boards
 
-WiFi boards always start a setup access point while manager mode is running:
+WiFi boards start a setup access point by default, and in STA-only mode it
+returns whenever the home network is unavailable:
 
 | Setting | Default |
 |---|---|
@@ -130,18 +131,34 @@ While connected to the setup AP, open the **Device** tab and scroll to
   <img src="images/manager/device-wifi.png" alt="mcmpy manager Device page WiFi settings" width="760">
 </p>
 
-1. Under **Home network (station)**, enter your network name and password. You
-   can leave the hostname as `mcmpy-manager` or choose your own.
-2. Optionally change the **Setup access point** name and passphrase. Use at
-   least 8 characters for the passphrase.
-3. Click **Save network settings**, then click **Reboot device now** when the
+1. Under **WiFi mode**, choose **AP only**, **STA only (fallback AP)**, or
+   **AP + STA**.
+   - **AP only** runs just the setup access point and ignores saved home
+     network settings.
+   - **STA only (fallback AP)** joins the home network and keeps the setup
+     access point available while the home network is disconnected. The setup
+     access point turns off after joining and comes back automatically if the
+     connection is lost.
+   - **AP + STA** runs the setup access point and joins the home network at the
+     same time.
+2. Under **Setup access point**, set the AP name and passphrase. These are
+   used for AP mode and STA-only fallback; use at least 8 characters for the
+   passphrase.
+3. Under **Home network (station)**, enter your network name and password. The
+   network name is required in STA-only mode. You can leave the hostname as
+   `mcmpy-manager` or choose your own.
+4. Click **Save network settings**, then click **Reboot device now** when the
    reboot banner appears.
 
-After reboot, the device joins your home network and keeps the setup access
-point available as well. Find the device IP address in your router's client
+After reboot, the device applies the selected WiFi mode. Saved station and AP
+credentials are retained when you switch modes, so changing modes does not
+require re-entering them. Find the device IP address in your router's client
 list or on the manager Device page. Open `http://<device-ip>/` from any device
-on the same network. If the station connection fails, the setup AP remains
-available at `http://192.168.4.1/`.
+on the same network. In STA-only mode, if the home network is unavailable
+(including after moving the device to another location), the setup access
+point comes back automatically at `http://192.168.4.1/`. Connect to it to set a
+new home network; the device keeps retrying the saved network in the
+background and turns the fallback AP off again after it joins.
 
 ## Install and switch apps
 
@@ -243,9 +260,11 @@ settings and installed apps.
 ## Recovery and troubleshooting
 
 **The device is not reachable on my home WiFi.**
-Connect to the `mcmpy-manager` setup AP if it is available, open
+In STA-only mode the setup AP returns automatically while the home network
+is unreachable. Connect to the `mcmpy-manager` setup AP, open
 `http://192.168.4.1/`, and check or re-enter the home WiFi settings on the
-Device page. The setup AP stays available in manager mode.
+Device page. In AP + STA mode the setup AP stays available; in AP-only mode
+select STA-only or AP + STA after connecting to the setup AP.
 
 **My app will not start.**
 Manager mode returns automatically after an app startup failure or repeated
@@ -270,9 +289,9 @@ Bluetooth; Bluefy is an alternative. Make sure the board is in manager mode
 and advertising as `mcmpy-manager`.
 
 **The device changed IP address.**
-Check your router's client list or connect to the setup AP and open the Device
-page. Use the new `http://<device-ip>/` address for the manager and
-`http://<device-ip>:8080/` for the WebUI app.
+Check your router's client list, or connect to the setup AP when it is active
+and open the Device page. Use the new `http://<device-ip>/` address for the
+manager and `http://<device-ip>:8080/` for the WebUI app.
 
 ## Security notes
 

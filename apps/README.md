@@ -29,12 +29,13 @@ App configs created by your code are scoped to your app id under
 documentation in a top-level `README.md`; `tools/package_app.py` excludes it
 from installable zips. Shared screenshots belong under `docs/images/`.
 
-Shared WiFi credentials (`sta_ssid`, `sta_password`, `sta_hostname`, `ap_ssid`,
-`ap_password`) live in the device-global `/config/network/config.json` and are
-configured in manager mode. Starter apps do not duplicate WiFi provisioning.
-If an app needs the network, consume the shared settings with
-`net.configure(**net.saved_config())` or read `net.config()`; an app that needs
-special behavior may still call `net.start_sta()`/`net.start_ap()` directly.
+Shared WiFi credentials (`mode`, `sta_ssid`, `sta_password`, `sta_hostname`,
+`ap_ssid`, `ap_password`) live in the device-global
+`/config/network/config.json` and are configured in manager mode. Starter apps
+do not duplicate WiFi provisioning. If an app needs the network, consume the
+shared settings with `net.configure(**net.saved_config())` or
+`await net.start_saved()`, or read `net.config()`; an app that needs special
+behavior may still call `net.start_sta()`/`net.start_ap()` directly.
 
 ## Returning to manager mode
 

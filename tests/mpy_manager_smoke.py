@@ -56,6 +56,7 @@ auth = {"x-mcmpy-password": "smoke123"}
 status, payload = call("GET", "/api/info", None, auth)
 info = json.loads(payload)
 assert status == 200 and info["authenticated"] is True and "sta_ssid" in info["network"], payload
+assert info["network"]["mode"] == "sta_ap"
 
 status, payload = call("POST", "/api/files/mkdir", {"path": "/notes"}, auth)
 assert status == 200, payload

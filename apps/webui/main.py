@@ -25,11 +25,12 @@
 # changes apply immediately to the running nodes. The page makes this
 # explicit with a reboot banner.
 #
-# WiFi credentials come from the shared device NetworkConfig at
+# WiFi credentials and mode come from the shared device NetworkConfig at
 # /config/network/config.json, configured in manager mode. This app does not
-# duplicate WiFi provisioning. If no STA SSID is configured or the STA join
-# fails, the configured setup AP is started so the UI stays reachable at
-# http://192.168.4.1:8080/.
+# duplicate WiFi provisioning. net.start_saved() applies the saved mode:
+# STA-only keeps the setup AP available while the home network is unavailable
+# and turns it off after joining, so the UI stays reachable at
+# http://192.168.4.1:8080/ when needed.
 #
 # Install as an app: zip this directory (app.json + main.py + assets) and
 # upload it from manager mode. Developers can also deploy the files manually.
@@ -1691,27 +1692,25 @@ async def handle_client(manager, reader, writer):
 
 
 async def start_web(manager):
-    ssid = manager.effective_wifi()[0]
-    ip = ""
-    if ssid:
-        try:
-            ip = await net.connect_saved(hostname=HOSTNAME, timeout_ms=20000)
-        except Exception as exc:
-            print("mcmpy WebUI: WiFi STA failed (%s); starting fallback AP" % (exc,))
-            ip = ""
-    if not ip:
-        try:
-            ip = net.start_saved_ap()
-        except Exception as exc:
-            print("mcmpy WebUI: fallback AP failed (%s)" % (exc,))
     if asyncio is None:
         print("mcmpy WebUI: asyncio unavailable on this port")
         return None
+    try:
+        await net.start_saved(hostname=HOSTNAME, timeout_ms=20000)
+    except Exception as exc:
+        print("mcmpy WebUI: WiFi start failed (%s)" % (exc,))
     server = await asyncio.start_server(
         lambda r, w: handle_client(manager, r, w), "0.0.0.0", manager.webui_port
     )
     status = net.wifi_status()
-    shown_ip = ip or status["sta"].get("ip") or status["ap"].get("ip") or "?"
+    sta = status.get("sta") or {}
+    ap = status.get("ap") or {}
+    shown_ip = (
+        (sta.get("ip") if sta.get("connected") else "")
+        or ap.get("ip")
+        or sta.get("ip")
+        or "?"
+    )
     print("mcmpy WebUI ready: http://%s:%d/ (WiFi %s)" % (shown_ip, manager.webui_port, status["mode"]))
     return server
 

@@ -1721,6 +1721,7 @@ class Runtime:
             ap_password=cfg.get("ap_password"),
             ap_channel=cfg.get("ap_channel"),
             timeout_ms=cfg.get("timeout_ms", 15000),
+            mode=cfg.get("mode"),
         )
         if key == "wifi.enabled" and _fw_parse_bool(value):
             try:
