@@ -8,6 +8,19 @@ def frame(payload):
     return b"<" + struct.pack("<H", len(payload)) + payload
 
 
+async def start_on_free_port(start, host, first_port, attempts=16):
+    """Start a server on the first port that is not in use."""
+    last_error = None
+    for port in range(first_port, first_port + attempts):
+        try:
+            server = await start(host, port)
+        except OSError as exc:
+            last_error = exc
+            continue
+        return server, port
+    raise last_error
+
+
 async def read_frame(transport):
     prefix = await asyncio.wait_for(transport.read_exact(1), timeout=2)
     assert prefix == b">", prefix

@@ -25,7 +25,7 @@ from mcmpy.meshcore_companion import (
     start_meshcore_tcp_server,
 )
 
-from _helpers import frame
+from _helpers import frame, start_on_free_port
 
 rt = Runtime(name="mpy-mc")
 assert rt.set_radio_params(869525, 62500, 8, 5)
@@ -86,8 +86,12 @@ async def test_memory():
 
 
 async def test_tcp():
-    server = await start_meshcore_tcp_server(rt, "127.0.0.1", 54322, admin=False)
-    reader, writer = await asyncio.open_connection("127.0.0.1", 54322)
+    server, port = await start_on_free_port(
+        lambda host, port: start_meshcore_tcp_server(rt, host, port, admin=False),
+        "127.0.0.1",
+        54322,
+    )
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
     writer.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
     await writer.drain()
     assert await reader.readexactly(1) == b">"

@@ -6,6 +6,7 @@ import sys
 
 sys.path.insert(0, "sdk")
 
+from _helpers import start_on_free_port  # noqa: E402
 from mcmpy import http  # noqa: E402
 
 path, query = http.split_path("/api/state?compact=1&name=a+b#frag")
@@ -101,19 +102,23 @@ async def exchange(port, raw):
 
 
 async def test_server():
-    server = await http.start_server(dispatch, "127.0.0.1", 54323)
+    server, port = await start_on_free_port(
+        lambda host, port: http.start_server(dispatch, host, port),
+        "127.0.0.1",
+        54323,
+    )
     try:
         status_line, payload = await exchange(
-            54323, b"GET /hello HTTP/1.1\r\nHost: x\r\n\r\n"
+            port, b"GET /hello HTTP/1.1\r\nHost: x\r\n\r\n"
         )
         assert b"200 OK" in status_line and b'"ok": true' in payload, (status_line, payload)
         status_line, payload = await exchange(
-            54323,
+            port,
             b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello",
         )
         assert b"200 OK" in status_line and payload == b"hello", (status_line, payload)
         status_line, payload = await exchange(
-            54323,
+            port,
             b"GET /static HTTP/1.1\r\nHost: x\r\n\r\n",
         )
         assert b"200 OK" in status_line and payload == b"<h1>ok</h1>", (
