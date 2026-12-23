@@ -75,7 +75,7 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.base_sha }}
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.15"
       - name: Apply version bump
@@ -92,7 +92,7 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.base_sha }}
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.15"
       - name: Apply version bump
@@ -119,7 +119,7 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.base_sha }}
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.15"
       - name: Apply version bump
@@ -140,7 +140,7 @@ jobs:
   esp32:
     needs: prepare
     runs-on: ubuntu-latest
-    container: espressif/idf:v5.4.2
+    container: espressif/idf:v5.5.7
     strategy:
       fail-fast: false
       matrix:
