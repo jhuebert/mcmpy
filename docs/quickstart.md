@@ -51,8 +51,10 @@ overrides the embedded profile.
 
 Connected ESP32 images freeze the full SDK plus the micropython-lib networking
 bundle; nRF52840 connected images are BLE-only. Connected builds generate the
-frozen manager assets from `manager/`. `tools/build_app_bundles.py` builds the
-compiled installable app zips and the standalone BLE manager page into `dist/`.
+frozen manager assets from `manager/` as gzip-compressed byte constants for
+the HTML, CSS and JS, with the favicon plain. `tools/build_app_bundles.py`
+builds the compiled installable app zips and the standalone BLE manager page
+into `dist/`.
 
 ## Flash a board
 
@@ -107,27 +109,31 @@ automatically while the saved home network is unreachable), or use the local
 ## Develop and package apps
 
 Apps are installable directories under [`apps/`](../apps/), each with an
-`app.json` manifest (`id`, `name`, `version`, `description`, `api_version`,
-`entry`, `features`) and its entry file. `entry` is extensionless, for example
-`main` for `main.py`; validation rejects `.py` and `.mpy` suffixes. Starter
-apps can be installed as is or copied as a starting point. See
-[apps/README.md](../apps/README.md) for the app format, return-to-manager
-guidance and the app table.
+`app.json` manifest and its entry file. Required manifest fields are `id`,
+`name`, `version`, `api_version`, `entry` and `files`; `description` and
+`features` are optional. `entry` is extensionless, for example `main` for
+`main.py`; validation rejects `.py` and `.mpy` suffixes. `files` is the
+complete packaging list: each item is `{"path": "..."}`, optionally with
+`"compress": true` for static assets served through `http.StaticFiles`.
+Unlisted files are never packaged. Starter apps can be installed as is or
+copied as a starting point. See [apps/README.md](../apps/README.md) for the
+app format, return-to-manager guidance and the app table.
 
 ```bash
 cp -r apps/repeater my-app
-# edit my-app/app.json and my-app/main.py
+# edit my-app/app.json (including its files list) and my-app/main.py
 tools/package_app.py my-app
 # upload dist/mcmpy-app-my-app-<version>.zip from manager mode: Apps -> Install app
 ```
 
-`tools/package_app.py` excludes caches, editor junk and an app-level
-`README.md` from the bundle. Python files are compiled to `.mpy` by default;
-pass `--no-mpy` to package source `.py` files. The manifest is unchanged
-either way and installed apps can contain `.py` or `.mpy` files. The tool
-builds the pinned MicroPython `mpy-cross` on demand; set `MPY_CROSS` to use a
-specific binary. Manager mode validates the manifest, required features, SDK
-API version and entry file before installing. App configs created
+Listed Python files are compiled to `.mpy` by default; pass `--no-mpy` to
+package source `.py` files. Files marked `compress: true` are stored as
+`.gz` files and served with `Content-Encoding: gzip`, ETags and `304`
+validation; uncompressed static files are also served with ETags. The manifest
+is unchanged either way and installed apps can contain `.py` or `.mpy` files.
+The tool builds the pinned MicroPython `mpy-cross` on demand; set `MPY_CROSS`
+to use a specific binary. Manager mode validates the manifest, required
+features, SDK API version and entry file before installing. App configs created
 through `mesh.Config` or node persistence are scoped under
 `/config/apps/<app-id>/`; device-wide radio, network and manager settings stay
 under `/config/radio/`, `/config/network/` and `/config/manager/`. Shared WiFi

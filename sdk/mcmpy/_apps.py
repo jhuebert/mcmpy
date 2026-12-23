@@ -22,7 +22,19 @@ PREVIOUS_NAME = ".previous"
 SUPPORTED_FEATURES = ("wifi", "ble")
 MAX_BOOT_FAILURES = 3
 
-_REQUIRED_MANIFEST = ("id", "name", "version", "api_version")
+_REQUIRED_MANIFEST = ("id", "name", "version", "api_version", "entry", "files")
+_ALLOWED_MANIFEST_KEYS = (
+    "id",
+    "name",
+    "version",
+    "description",
+    "api_version",
+    "entry",
+    "features",
+    "files",
+)
+_ALLOWED_FILE_KEYS = ("path", "compress")
+_GENERATED_SUFFIXES = (".mpy", ".pyc", ".pyo", ".uploading", ".tmp")
 
 _join = _storage._join
 _exists = _storage._exists
@@ -122,17 +134,58 @@ def validate_app_id(app_id):
     return app_id
 
 
-def validate_entry(entry):
-    if not isinstance(entry, str) or not entry:
-        raise ValueError("app entry must be a non-empty relative path")
-    if entry.startswith("/") or "\\" in entry:
-        raise ValueError("app entry must be a relative path")
-    for part in entry.split("/"):
+def _validate_relative_path(path, label):
+    if not isinstance(path, str) or not path:
+        raise ValueError("%s must be a non-empty relative path" % label)
+    if path.startswith("/") or "\\" in path or "\x00" in path:
+        raise ValueError("%s must be a relative path" % label)
+    for part in path.split("/"):
         if part in ("", ".", ".."):
-            raise ValueError("app entry contains an invalid path segment")
+            raise ValueError("%s contains an invalid path segment" % label)
+    return path
+
+
+def validate_entry(entry):
+    entry = _validate_relative_path(entry, "app entry")
     if entry.endswith(".py") or entry.endswith(".mpy"):
         raise ValueError("app entry must omit the .py or .mpy extension")
     return entry
+
+
+def _validate_files(files, entry):
+    if not isinstance(files, list) or not files:
+        raise ValueError("app files must be a non-empty list")
+    seen = {}
+    out = []
+    for item in files:
+        if not isinstance(item, dict):
+            raise ValueError("app files entries must be objects")
+        for key in item:
+            if key not in _ALLOWED_FILE_KEYS:
+                raise ValueError("unknown app file field %r" % key)
+        if "path" not in item:
+            raise ValueError("app file entry is missing 'path'")
+        path = _validate_relative_path(item.get("path"), "app file path")
+        if path == MANIFEST_NAME:
+            raise ValueError("app files must not include %s" % MANIFEST_NAME)
+        for suffix in _GENERATED_SUFFIXES:
+            if path.endswith(suffix):
+                raise ValueError("app files must not include generated file %r" % path)
+        if path in seen:
+            raise ValueError("duplicate app file %r" % path)
+        compress = item.get("compress", False)
+        if not isinstance(compress, bool):
+            raise ValueError("app file compress must be a boolean")
+        if compress and path.endswith(".py"):
+            raise ValueError("app file %r cannot be compressed" % path)
+        if compress and path.endswith(".gz"):
+            raise ValueError("app file %r is already compressed" % path)
+        seen[path] = True
+        out.append({"path": path, "compress": compress})
+    entry_source = entry + ".py"
+    if entry_source not in seen:
+        raise ValueError("app files must include entry source %r" % entry_source)
+    return out
 
 
 def resolve_entry_path(app_dir, entry):
@@ -179,6 +232,9 @@ def validate_manifest(manifest, app_id=None, features=None):
     for key in _REQUIRED_MANIFEST:
         if key not in manifest:
             raise ValueError("app manifest missing %r" % key)
+    for key in manifest:
+        if key not in _ALLOWED_MANIFEST_KEYS:
+            raise ValueError("unknown app manifest field %r" % key)
     mid = validate_app_id(manifest.get("id"))
     if app_id is not None and mid != app_id:
         raise ValueError("manifest id %r does not match app directory %r" % (mid, app_id))
@@ -199,20 +255,30 @@ def validate_manifest(manifest, app_id=None, features=None):
             "app requires SDK API %d but this device provides %d"
             % (api_version, API_VERSION)
         )
-    entry = validate_entry(manifest.get("entry", "main"))
+    entry = validate_entry(manifest.get("entry"))
     required = manifest.get("features", [])
     if not isinstance(required, list):
         raise ValueError("app features must be a list")
+    out_features = []
     for feature in required:
         if not isinstance(feature, str) or feature not in SUPPORTED_FEATURES:
             raise ValueError("unknown app feature %r" % (feature,))
+        if feature in out_features:
+            raise ValueError("duplicate app feature %r" % feature)
         if features is not None and not features.get(feature):
             raise ValueError("app requires %s support, which this device does not have" % feature)
-    out = dict(manifest)
-    out["description"] = description
-    out["entry"] = entry
-    out["features"] = list(required)
-    return out
+        out_features.append(feature)
+    files = _validate_files(manifest.get("files"), entry)
+    return {
+        "id": mid,
+        "name": name,
+        "version": version,
+        "description": description,
+        "api_version": api_version,
+        "entry": entry,
+        "features": out_features,
+        "files": files,
+    }
 
 
 def _apps_root(apps_dir):

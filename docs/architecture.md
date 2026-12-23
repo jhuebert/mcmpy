@@ -107,7 +107,7 @@ Measured from the current build:
   decrypted views over the raw frame.
 - Connected image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`, Arm GCC 14.2.1 for nRF52840):
-  - `xiao_s3_wio`: app 2,090,608 B of 3 MiB (1,055,120 B free); DIRAM
+  - `xiao_s3_wio`: app 2,025,696 B of 3 MiB (1,120,032 B free); DIRAM
     147,459 B used / 194,301 B free of 341,760 B; IRAM 16,383 / 1 B.
   - `heltec_v42`: app 1,948,032 B of 4 MiB (2,246,272 B free); DIRAM
     145,367 B used / 196,393 B free of 341,760 B; IRAM 16,383 / 1 B.
@@ -118,8 +118,11 @@ Measured from the current build:
   hook; the Heltec row predates manager mode. See
   [docs/radio.md](radio.md#measured-connected-image-footprints) for the full
   table.
-- Frozen modules execute from flash and use little heap; user apps live as
-  Python/`.mpy` files on LittleFS so they can be updated without reflashing.
+- Frozen modules execute from flash and use little heap; WiFi connected
+  images store the manager UI HTML, CSS and JS as gzip bytes in the generated
+  frozen asset module, while the BLE single-file manager page stays plain.
+  User apps live as Python/`.mpy` files on LittleFS so they can be updated
+  without reflashing.
 
 Design rules for future work:
 

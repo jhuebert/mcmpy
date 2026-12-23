@@ -7,5 +7,10 @@
   "entry": "main",
   "features": [
     "ble"
+  ],
+  "files": [
+    {
+      "path": "main.py"
+    }
   ]
 }

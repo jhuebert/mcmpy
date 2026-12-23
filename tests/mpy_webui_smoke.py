@@ -38,24 +38,36 @@ mgr = webui.make_webui(
     state_path=ROOT + "/webui/state.json", asset_dir="apps/webui"
 )
 
-status, ctype, body = mgr.dispatch("GET", "/")
+def static(path, headers=None):
+    result = mgr.dispatch("GET", path, b"", headers or {})
+    status, ctype, body = result[0], result[1], result[2]
+    resp_headers = result[3] if len(result) > 3 else {}
+    if hasattr(body, "read"):
+        body = body.read()
+    return status, ctype, body, resp_headers
+
+
+status, ctype, body, headers = static("/")
 assert status == 200 and ctype == "text/html" and b"mcmpy WebUI" in body
 assert b"/style.css" in body and b"/app.js" in body
 assert b"Sign in to continue" in body and b"Return to manager" in body
 assert b"Configure" in body and b"Messages" in body
+assert headers["Cache-Control"] == "public, no-cache" and "ETag" in headers
 
-status, ctype, body = mgr.dispatch("GET", "/style.css")
+status, ctype, body, headers = static("/style.css")
 assert status == 200 and ctype == "text/css"
 assert b".login-screen" in body and b".settings-layout" in body and b".messenger" in body
 assert b".conv-layout" not in body
+status, _ctype, body, headers304 = static("/style.css", {"if-none-match": headers["ETag"]})
+assert status == 304 and body == b"" and headers304["ETag"] == headers["ETag"]
 
-status, ctype, body = mgr.dispatch("GET", "/favicon.svg")
+status, ctype, body, _headers = static("/favicon.svg")
 assert status == 200 and ctype == "image/svg+xml" and b"<svg" in body
 
-status, ctype, body = mgr.dispatch("GET", "/fonts/instrument-sans.woff2")
+status, ctype, body, _headers = static("/fonts/instrument-sans.woff2")
 assert status == 200 and ctype == "font/woff2" and body[:4] == b"wOF2"
 
-status, ctype, body = mgr.dispatch("GET", "/app.js")
+status, ctype, body, _headers = static("/app.js")
 assert status == 200
 assert b"X-Mcmpy-Session" in body and b"/api/session" in body and b"localStorage" in body
 assert b"EventSource" not in body
@@ -97,7 +109,7 @@ status, ctype, body = mgr.dispatch("GET", "/api/session", headers={"x-mcmpy-sess
 assert status == 200
 session = json.loads(body)
 assert session["auth_required"] and session["authenticated"] and session["expires_in_s"] == 43200
-assert mgr.dispatch("GET", "/")[0] == 200
+assert static("/")[0] == 200
 assert mgr.dispatch("POST", "/api/session", json.dumps({"password": "bad"}).encode())[0] == 401
 status, ctype, body = mgr.dispatch(
     "POST", "/api/session", json.dumps({"password": "smoke-pw-123"}).encode()

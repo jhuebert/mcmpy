@@ -5,5 +5,10 @@
   "description": "Basic MeshCore repeater starter.",
   "api_version": 1,
   "entry": "main",
-  "features": []
+  "features": [],
+  "files": [
+    {
+      "path": "main.py"
+    }
+  ]
 }

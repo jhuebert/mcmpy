@@ -17,6 +17,8 @@ import argparse
 import base64
 import os
 
+from _asset_gzip import compress as gzip_compress
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_MANAGER_DIR = os.path.join(ROOT, "manager")
 
@@ -75,14 +77,6 @@ def write_single_file(output_path, manager_dir=None):
     return output_path
 
 
-def _raw_triple(text):
-    if "'''" in text:
-        raise SystemExit("manager asset contains a triple single quote")
-    if text.endswith("\\"):
-        raise SystemExit("manager asset ends with a backslash")
-    return "r'''" + text + "'''"
-
-
 def write_assets_module(target_dir, manager_dir=None):
     """Write _manager_assets.py into target_dir (for freezing into firmware)."""
     assets = load_assets(manager_dir)
@@ -91,10 +85,10 @@ def write_assets_module(target_dir, manager_dir=None):
     lines = [
         "# Generated from manager/index.html, manager/style.css, manager/app.js and manager/favicon.svg.\n",
         "# Do not edit; tools/build_manager_page.py regenerates this for firmware images.\n",
-        "INDEX = " + _raw_triple(assets["index.html"]) + "\n",
-        "CSS = " + _raw_triple(assets["style.css"]) + "\n",
-        "JS = " + _raw_triple(assets["app.js"]) + "\n",
-        "FAVICON = " + _raw_triple(assets["favicon.svg"]) + "\n",
+        "INDEX = " + repr(gzip_compress(assets["index.html"].encode())) + "\n",
+        "CSS = " + repr(gzip_compress(assets["style.css"].encode())) + "\n",
+        "JS = " + repr(gzip_compress(assets["app.js"].encode())) + "\n",
+        "FAVICON = " + repr(assets["favicon.svg"].encode()) + "\n",
     ]
     with open(path, "w") as f:
         f.write("".join(lines))

@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import gzip
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
+from mcmpy import http  # noqa: E402
 from _helpers import load_module  # noqa: E402
 
 WEBUI_DIR = os.path.join(ROOT, "apps", "webui")
@@ -46,6 +48,16 @@ class WebUITests(unittest.TestCase):
         body = b"" if doc is None else json.dumps(doc).encode()
         return self.mgr.dispatch(method, path, body, headers)
 
+    def static(self, path, headers=None):
+        status, ctype, payload, resp_headers = self.mgr.dispatch(
+            "GET", path, b"", headers or {}
+        )
+        if isinstance(payload, http.FileBody):
+            payload = payload.read()
+        if resp_headers.get("Content-Encoding") == "gzip" and payload:
+            payload = gzip.decompress(payload)
+        return status, ctype, payload, resp_headers
+
     def state(self):
         status, _ctype, payload = self.dispatch("GET", "/api/state")
         self.assertEqual(status, 200)
@@ -61,8 +73,10 @@ class WebUITests(unittest.TestCase):
         return [n for n in doc["nodes"] if n["kind"] == "companion"]
 
     def test_page_assets_and_initial_state(self):
-        status, ctype, payload = self.dispatch("GET", "/")
+        status, ctype, payload, headers = self.static("/")
         self.assertEqual(status, 200)
+        self.assertIn("ETag", headers)
+        self.assertEqual(headers["Cache-Control"], "public, no-cache")
         self.assertEqual(ctype, "text/html")
         self.assertIn(b"<title>mcmpy WebUI", payload)
         self.assertIn(b'href="/style.css"', payload)
@@ -82,14 +96,20 @@ class WebUITests(unittest.TestCase):
         self.assertNotIn(b"topologySvg", payload)
         self.assertNotIn(b"RX duty cycle", payload)
 
-        status, ctype, payload = self.dispatch("GET", "/style.css")
+        status, ctype, payload, headers = self.static("/style.css")
         self.assertEqual((status, ctype), (200, "text/css"))
+        self.assertEqual(headers["Cache-Control"], "public, no-cache")
+        status304, _ctype, payload304, headers304 = self.static(
+            "/style.css", {"if-none-match": headers["ETag"]}
+        )
+        self.assertEqual((status304, payload304), (304, b""))
+        self.assertEqual(headers304["ETag"], headers["ETag"])
         for marker in (b"@font-face", b".login-screen", b".messenger", b".pulse-panel", b".settings-layout", b".change-bar"):
             self.assertIn(marker, payload)
         self.assertNotIn(b".conv-layout", payload)
         self.assertNotIn(b".topology", payload)
 
-        status, ctype, payload = self.dispatch("GET", "/app.js")
+        status, ctype, payload, headers = self.static("/app.js")
         self.assertEqual((status, ctype), (200, "application/javascript"))
         for marker in (
             b"X-Mcmpy-Session",
@@ -118,12 +138,12 @@ class WebUITests(unittest.TestCase):
         self.assertNotIn(b"googleapis", lowered)
         self.assertNotIn(b"unpkg", lowered)
 
-        status, ctype, favicon = self.dispatch("GET", "/favicon.svg")
+        status, ctype, favicon, _headers = self.static("/favicon.svg")
         self.assertEqual((status, ctype), (200, "image/svg+xml"))
         self.assertIn(b"<svg", favicon)
 
         for font in ("instrument-sans.woff2", "plex-mono-400.woff2", "plex-mono-500.woff2"):
-            status, ctype, data = self.dispatch("GET", "/fonts/" + font)
+            status, ctype, data, _headers = self.static("/fonts/" + font)
             self.assertEqual((status, ctype), (200, "font/woff2"))
             self.assertTrue(data.startswith(b"wOF2"), font)
 
@@ -520,7 +540,7 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(status, 401)
 
         # Static assets and the session endpoint stay reachable without a token.
-        status, _ctype, _payload = self.dispatch("GET", "/")
+        status, _ctype, _payload, _headers = self.static("/")
         self.assertEqual(status, 200)
         status, _ctype, _payload = self.dispatch("GET", "/api/session")
         self.assertEqual(status, 200)
@@ -690,6 +710,42 @@ class WebUITests(unittest.TestCase):
         self.assertTrue(
             os.path.exists(os.path.join(self.tmp, "manager", "manager.flag"))
         )
+
+    def test_default_asset_dir_detects_precompressed_index(self):
+        asset_dir = os.path.join(self.tmp, "packaged-assets-default")
+        os.makedirs(asset_dir)
+        with open(os.path.join(asset_dir, "index.html.gz"), "wb") as f:
+            f.write(gzip.compress(b"<h1>ok</h1>", mtime=0))
+        old = self.mod.ASSET_DIR
+        self.mod.ASSET_DIR = asset_dir
+        try:
+            self.assertEqual(self.mod._default_asset_dir(), asset_dir)
+        finally:
+            self.mod.ASSET_DIR = old
+
+    def test_packaged_gzip_assets_served_with_etag(self):
+        asset_dir = os.path.join(self.tmp, "packaged-assets")
+        os.makedirs(asset_dir)
+        for name in ("index.html", "style.css", "app.js"):
+            with open(os.path.join(WEBUI_DIR, name), "rb") as f:
+                raw = f.read()
+            with open(os.path.join(asset_dir, name + ".gz"), "wb") as f:
+                f.write(gzip.compress(raw, mtime=0))
+        self.mgr._static = http.StaticFiles(asset_dir, self.mod.STATIC_FILES)
+        status, ctype, payload, headers = self.static("/style.css")
+        self.assertEqual((status, ctype), (200, "text/css"))
+        self.assertEqual(headers["Content-Encoding"], "gzip")
+        self.assertEqual(headers["Cache-Control"], "public, no-cache")
+        self.assertIn(b".login-screen", payload)
+        status304, _ctype, payload304, headers304 = self.static(
+            "/style.css", {"If-None-Match": headers["ETag"]}
+        )
+        self.assertEqual((status304, payload304), (304, b""))
+        self.assertEqual(headers304["ETag"], headers["ETag"])
+        status, ctype, html_payload, headers = self.static("/")
+        self.assertEqual((status, ctype), (200, "text/html"))
+        self.assertEqual(headers["Content-Encoding"], "gzip")
+        self.assertIn(b"mcmpy WebUI", html_payload)
 
     def test_http_server_end_to_end_and_sse(self):
         mgr = self.mgr

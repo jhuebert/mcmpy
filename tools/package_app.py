@@ -6,9 +6,10 @@ Usage:
     tools/package_app.py apps/repeater --no-mpy --output dist/my-repeater.zip
 
 The directory must contain app.json and its extensionless entry script
-(main.py for entry "main"). Files are stored at the zip root (app.json at the
-top), excluding a top-level app README.md, Python caches and editor files.
-Python files are compiled to .mpy by default; pass --no-mpy to keep sources.
+(main.py for entry "main"). The manifest files list is the complete packaging
+recipe; unlisted files are never included. Python files are compiled to .mpy by
+default; pass --no-mpy to keep sources. Files marked "compress": true are
+gzipped and installed with a .gz suffix.
 """
 
 import argparse
@@ -19,29 +20,13 @@ import tempfile
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOLS_DIR = os.path.join(ROOT, "tools")
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
 
+from _asset_gzip import compress as gzip_compress  # noqa: E402
 from mcmpy import _apps  # noqa: E402
-
-SKIP_DIRS = frozenset(("__pycache__", ".git"))
-SKIP_SUFFIXES = (".pyc", ".pyo", ".mpy", ".uploading", ".tmp")
-SKIP_FILES = frozenset((".DS_Store", "Thumbs.db"))
-
-
-def collect_files(app_dir):
-    files = []
-    for current, dirs, names in os.walk(app_dir):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
-        for name in sorted(names):
-            if os.path.abspath(current) == app_dir and name == "README.md":
-                continue
-            if name in SKIP_FILES or name.endswith(SKIP_SUFFIXES):
-                continue
-            path = os.path.join(current, name)
-            rel = os.path.relpath(path, app_dir).replace(os.sep, "/")
-            files.append((rel, path))
-    files.sort(key=lambda item: (item[0] != "app.json", item[0]))
-    return files
 
 
 def find_mpy_cross(explicit=None):
@@ -78,14 +63,19 @@ def compile_file(mpy_cross, src, out, rel):
         raise SystemExit(message)
 
 
+def _source_path(app_dir, rel):
+    path = os.path.join(app_dir, *rel.split("/"))
+    if not os.path.isfile(path):
+        raise SystemExit("listed file is missing: %s" % rel)
+    return path
+
+
 def package_app(app_dir, output=None, compile_mpy=True, mpy_cross=None):
     app_dir = os.path.abspath(app_dir)
     if not os.path.isdir(app_dir):
         raise SystemExit("not a directory: %s" % app_dir)
     manifest = _apps.validate_manifest(_apps.load_manifest(app_dir))
-    entry_path = _apps.resolve_entry_path(app_dir, manifest["entry"])
-    if not entry_path or not entry_path.endswith(".py"):
-        raise SystemExit("app entry is missing: %s.py" % manifest["entry"])
+    _source_path(app_dir, manifest["entry"] + ".py")
     if output is None:
         output = os.path.join(
             ROOT,
@@ -93,19 +83,34 @@ def package_app(app_dir, output=None, compile_mpy=True, mpy_cross=None):
             "mcmpy-app-%s-%s.zip" % (manifest["id"], manifest["version"]),
         )
     os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
-    compiler = find_mpy_cross(mpy_cross) if compile_mpy else None
-    files = collect_files(app_dir)
+    files = manifest["files"]
+    needs_compile = compile_mpy and any(
+        item["path"].endswith(".py") for item in files
+    )
+    compiler = find_mpy_cross(mpy_cross) if needs_compile else None
+    manifest_path = os.path.join(app_dir, _apps.MANIFEST_NAME)
     with tempfile.TemporaryDirectory(prefix="mcmpy-mpy-") as tmp:
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as zf:
-            for index, (rel, path) in enumerate(files):
+            zf.write(manifest_path, _apps.MANIFEST_NAME)
+            for index, item in enumerate(files):
+                rel = item["path"]
+                path = _source_path(app_dir, rel)
                 if compile_mpy and rel.endswith(".py"):
                     arcname = rel[:-3] + ".mpy"
                     out_path = os.path.join(tmp, "out-%d.mpy" % index)
                     compile_file(compiler, path, out_path, rel)
                     zf.write(out_path, arcname)
+                elif item["compress"]:
+                    with open(path, "rb") as f:
+                        raw = f.read()
+                    packed = gzip_compress(raw)
+                    if len(packed) < len(raw):
+                        zf.writestr(rel + ".gz", packed, compress_type=zipfile.ZIP_STORED)
+                    else:
+                        zf.write(path, rel)
                 else:
                     zf.write(path, rel)
-    return manifest, output, len(files)
+    return manifest, output, 1 + len(files)
 
 
 def main(argv=None):

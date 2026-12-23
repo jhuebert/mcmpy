@@ -5,5 +5,10 @@
   "description": "MeshCore-compatible room server companion with login, posts, signed pushes and CLI.",
   "api_version": 1,
   "entry": "main",
-  "features": []
+  "features": [],
+  "files": [
+    {
+      "path": "main.py"
+    }
+  ]
 }

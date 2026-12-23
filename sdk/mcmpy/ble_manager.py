@@ -101,7 +101,8 @@ class BleManagerService:
                 body_doc = req.get("body")
                 body = json.dumps(body_doc).encode()
             self._requests += 1
-            status, ctype, payload = self.manager.dispatch(method, path, body, lowered)
+            result = self.manager.dispatch(method, path, body, lowered)
+            status, ctype, payload = result[0], result[1], result[2]
             return _json_response(request_id, status, ctype, payload)
         except ValueError as exc:
             return _json_response(request_id, 400, "application/json", json.dumps({"error": str(exc)}).encode())

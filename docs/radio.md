@@ -298,7 +298,7 @@ ESP-IDF rebuild to refresh its figures:
 
 | Board | Flash app used / free | Static RAM used / free |
 |---|---|---|
-| `xiao_s3_wio` | 2,090,608 / 1,055,120 B of 3 MiB (full image 2,156,144 B) | DIRAM 147,459 / 194,301 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,025,696 / 1,120,032 B of 3 MiB (full image 2,091,232 B) | DIRAM 147,459 / 194,301 B of 341,760 B; IRAM 16,383 / 1 B |
 | `heltec_v42` | 1,948,032 / 2,246,272 B of 4 MiB (full image 2,013,568 B) | DIRAM 145,367 / 196,393 B of 341,760 B; IRAM 16,383 / 1 B |
 | `t1000e` | 578,064 / 130,544 B of 708,608 B (0xAD000 app slot; UF2 1,156,608 B) | data+bss 6,444 B used of 204,800 B app RAM (198,356 B free; 8 KiB stack + 190,164 B GC heap) |
 

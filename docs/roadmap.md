@@ -69,17 +69,18 @@ Done:
   v5.4.2) recorded in `docs/radio.md` and summarized in
   `docs/architecture.md` for `xiao_s3_wio`, `heltec_v42` and `t1000e`.
 - Shared SDK helpers: `mcmpy.http` (HTTP server/dispatch, strict JSON
-  field validation, auth, static files, SSE), saved WiFi helpers
+  field validation, auth, static files, SSE, gzip precompressed static
+  responses and ETag validation), saved WiFi helpers
   `net.start_saved()`/`net.connect_saved()`/`net.start_saved_ap()`, JSON
   helpers `storage.exists()`/`load_json()`/`save_json()`, public
   `mesh.app_config_dir()` and `mesh.format_path`; manager mode and the WebUI
   app use them.
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
   primitives, installable apps in `apps/` (`webui`, `room_server`, `bbs` and
-  starter apps usable as starting points), `tools/package_app.py` (compiles
-  app zips to `.mpy` by default with a source option),
-  `tools/build_app_bundles.py`, and `examples/python_cli.py` (admin-only
-  MicroPython eval/exec over CLI).
+  starter apps usable as starting points), explicit manifest `files` lists
+  with optional gzip static assets, `tools/package_app.py` (compiles app zips
+  to `.mpy` by default with a source option), `tools/build_app_bundles.py`,
+  and `examples/python_cli.py` (admin-only MicroPython eval/exec over CLI).
 - Hardware CAD/LBT before TX (default on, OpenHop style): per-node
   `cad_enabled` in kernel and radio loop with SX1262 and LR1110 driver
   scans, passive reception guard, 200 ms busy retry and 4 s force-TX

@@ -141,38 +141,46 @@ def _load_assets():
     global _MANAGER_ASSETS
     if _MANAGER_ASSETS is not None:
         return _MANAGER_ASSETS
+    raw = None
     try:
         from . import _manager_assets
 
-        _MANAGER_ASSETS = {
-            "index": _manager_assets.INDEX,
-            "css": _manager_assets.CSS,
-            "js": _manager_assets.JS,
-            "favicon": _manager_assets.FAVICON,
+        raw = {
+            "index": (_manager_assets.INDEX, "gzip"),
+            "css": (_manager_assets.CSS, "gzip"),
+            "js": (_manager_assets.JS, "gzip"),
+            "favicon": (_manager_assets.FAVICON, None),
         }
-        return _MANAGER_ASSETS
     except Exception:
         pass
-    try:
-        # CPython/tests and non-frozen runs read the canonical files in
-        # manager/.  Avoid os.path so this also works on MicroPython unix tests.
-        here = globals().get("__file__", "")
-        base = here.rsplit("/", 1)[0] if "/" in here else ""
-        for _ in range(2):
-            if not base:
-                break
-            base = base.rsplit("/", 1)[0] if "/" in base else ""
-        manager_dir = base.rstrip("/") + "/manager" if base else "manager"
-        assets = {
-            "index": _storage.read_file(_join(manager_dir, "index.html")).decode(),
-            "css": _storage.read_file(_join(manager_dir, "style.css")).decode(),
-            "js": _storage.read_file(_join(manager_dir, "app.js")).decode(),
-            "favicon": _storage.read_file(_join(manager_dir, "favicon.svg")).decode(),
-        }
-        _MANAGER_ASSETS = assets
-        return assets
-    except Exception:
-        return None
+    if raw is None:
+        try:
+            # CPython/tests and non-frozen runs read the canonical files in
+            # manager/.  Avoid os.path so this also works on MicroPython unix tests.
+            here = globals().get("__file__", "")
+            base = here.rsplit("/", 1)[0] if "/" in here else ""
+            for _ in range(2):
+                if not base:
+                    break
+                base = base.rsplit("/", 1)[0] if "/" in base else ""
+            manager_dir = base.rstrip("/") + "/manager" if base else "manager"
+            raw = {
+                "index": (_storage.read_file(_join(manager_dir, "index.html")), None),
+                "css": (_storage.read_file(_join(manager_dir, "style.css")), None),
+                "js": (_storage.read_file(_join(manager_dir, "app.js")), None),
+                "favicon": (_storage.read_file(_join(manager_dir, "favicon.svg")), None),
+            }
+        except Exception:
+            return None
+    assets = {}
+    for key, item in raw.items():
+        payload, encoding = item
+        if not isinstance(payload, (bytes, bytearray)):
+            payload = str(payload).encode()
+        payload = bytes(payload)
+        assets[key] = (payload, encoding, http.etag_bytes(payload))
+    _MANAGER_ASSETS = assets
+    return assets
 
 
 class ManagerService:
@@ -646,8 +654,11 @@ class ManagerService:
             key, ctype = _STATIC_ASSETS[path_only]
             assets = _load_assets()
             if assets:
-                payload = assets[key].encode()
-                return 200, ctype, b"" if method == "HEAD" else payload
+                payload, encoding, etag = assets[key]
+                if http.etag_matches(headers, etag):
+                    return 304, ctype, b"", http.static_headers(etag)
+                headers_out = http.static_headers(etag, encoding)
+                return 200, ctype, b"" if method == "HEAD" else payload, headers_out
             if key == "index":
                 return 200, ctype, b"" if method == "HEAD" else _MISSING_MANAGER_HTML
             return 404, "text/plain", b"manager UI missing"

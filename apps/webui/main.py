@@ -191,8 +191,11 @@ def _default_asset_dir():
     except Exception:
         here = ""
     for cand in (ASSET_DIR, here, "/apps/webui", "."):
-        if cand and storage.exists(cand.rstrip("/") + "/index.html"):
-            return cand.rstrip("/")
+        if not cand:
+            continue
+        base = cand.rstrip("/")
+        if storage.exists(base + "/index.html") or storage.exists(base + "/index.html.gz"):
+            return base
     return ASSET_DIR
 
 
@@ -1636,7 +1639,7 @@ class WebUIManager:
         """Route one request. Returns (status, content_type, body_bytes)."""
         method = (method or "GET").upper()
         path_only, query = http.split_path(path)
-        response = self._static.response(method, path_only)
+        response = self._static.response(method, path_only, headers)
         if response is not None:
             return response
         try:

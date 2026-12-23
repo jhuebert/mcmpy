@@ -1,9 +1,10 @@
 """Small HTTP server and request helpers for connected app UIs.
 
 An app supplies a dispatcher ``dispatch(method, path, body, headers)`` returning
-``(status, content_type, body_bytes)``.  This module handles request parsing,
-response writing, JSON validation, authentication, static assets and
-Server-Sent Events, so the app only keeps its routes and data shaping::
+``(status, content_type, body_bytes)`` or a four-item tuple with response
+headers.  This module handles request parsing, response writing, JSON
+validation, authentication, static assets and Server-Sent Events, so the app
+only keeps its routes and data shaping::
 
     from mcmpy import http
 
@@ -19,6 +20,7 @@ Server-Sent Events, so the app only keeps its routes and data shaping::
 """
 
 import binascii
+import os
 
 try:
     import asyncio
@@ -30,6 +32,11 @@ try:
 except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
+try:
+    import hashlib
+except ImportError:  # pragma: no cover - minimal ports without hashlib
+    hashlib = None
+
 from . import storage as _storage
 from .util import _sleep_ms
 
@@ -40,6 +47,7 @@ AUTH_HEADER = "x-mcmpy-password"
 REASONS = {
     200: "OK",
     204: "No Content",
+    304: "Not Modified",
     400: "Bad Request",
     401: "Unauthorized",
     404: "Not Found",
@@ -220,12 +228,103 @@ def content_type(filename):
     return CONTENT_TYPES.get(ext, "application/octet-stream")
 
 
+class FileBody:
+    """File-backed response body streamed by ``write_response``."""
+
+    __slots__ = ("path", "size")
+
+    def __init__(self, path, size):
+        self.path = path
+        self.size = int(size)
+
+    def read(self):
+        return _storage.read_file(self.path)
+
+
+def _header(headers, name):
+    if not headers:
+        return None
+    wanted = name.lower()
+    for key, value in headers.items():
+        if str(key).lower() == wanted:
+            return value
+    return None
+
+
+def etag_bytes(data):
+    """Return a strong content ETag for an in-memory response body."""
+    data = bytes(data or b"")
+    if hashlib is not None:
+        try:
+            digest = hashlib.sha256(data).digest()
+            return '"' + binascii.hexlify(digest).decode() + '"'
+        except Exception:
+            pass
+    crc32 = getattr(binascii, "crc32", None)
+    if crc32 is not None:
+        try:
+            return '"crc-%x-%x"' % (len(data), crc32(data) & 0xFFFFFFFF)
+        except Exception:
+            pass
+    return '"len-%x"' % len(data)
+
+
+def _etag_file(path):
+    if hashlib is not None:
+        try:
+            digest = hashlib.sha256()
+            with open(path, "rb") as f:
+                while True:
+                    chunk = f.read(CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+            return '"' + binascii.hexlify(digest.digest()).decode() + '"'
+        except Exception:
+            pass
+    try:
+        st = os.stat(path)
+        mtime = int(st[8]) if len(st) > 8 else 0
+        return '"stat-%x-%x"' % (int(st[6]), mtime)
+    except Exception:
+        return '"missing"'
+
+
+def etag_matches(headers, etag):
+    """Return True when ``If-None-Match`` matches ``etag``."""
+    if not etag:
+        return False
+    value = _header(headers, "if-none-match")
+    if value is None:
+        return False
+    value = str(value).strip()
+    if value == "*":
+        return True
+    for candidate in value.split(","):
+        candidate = candidate.strip()
+        if candidate.startswith("W/"):
+            candidate = candidate[2:].strip()
+        if candidate == etag:
+            return True
+    return False
+
+
+def static_headers(etag, encoding=None):
+    """Build cache and ETag headers for a static asset response."""
+    headers = {"ETag": etag, "Cache-Control": "public, no-cache"}
+    if encoding:
+        headers["Content-Encoding"] = encoding
+    return headers
+
+
 class StaticFiles:
     """Whitelisted static file map served from a directory.
 
     ``files`` maps request paths to a filename or a ``(filename, content_type)``
-    pair.  ``response(method, path)`` returns a response tuple for matching
-    ``GET`` or ``HEAD`` requests and ``None`` otherwise.
+    pair.  ``response(method, path, headers=None)`` returns a response tuple for
+    matching ``GET`` or ``HEAD`` requests and ``None`` otherwise.  A sibling
+    ``<filename>.gz`` is preferred when present and served with
+    ``Content-Encoding: gzip``.
     """
 
     def __init__(self, root, files, cache=False):
@@ -241,28 +340,59 @@ class StaticFiles:
                 ctype = content_type(name)
             self.files[path] = (name, ctype)
         self._cache = {}
+        self._etags = {}
 
-    def _read(self, name):
-        if self.cache and name in self._cache:
-            return self._cache[name]
+    def _resolve(self, name):
+        gz_name = name + ".gz"
+        path = self.root + "/" + gz_name if self.root else gz_name
+        if _storage.exists(path):
+            return path, "gzip"
         path = self.root + "/" + name if self.root else name
+        if _storage.exists(path):
+            return path, None
+        return None, None
+
+    def _etag(self, path):
+        tag = self._etags.get(path)
+        if tag is None:
+            tag = _etag_file(path)
+            self._etags[path] = tag
+        return tag
+
+    def _read_cached(self, path):
+        if path in self._cache:
+            return self._cache[path]
         data = _storage.read_file(path)
-        if self.cache:
-            self._cache[name] = data
+        self._cache[path] = data
         return data
 
-    def response(self, method, path):
+    def response(self, method, path, headers=None):
         if method not in ("GET", "HEAD"):
             return None
         entry = self.files.get(path)
         if entry is None:
             return None
         name, ctype = entry
+        file_path, encoding = self._resolve(name)
+        if file_path is None:
+            return None
         try:
-            data = self._read(name)
+            if self.cache:
+                data = self._read_cached(file_path)
+                etag = self._etags.get(file_path)
+                if etag is None:
+                    etag = etag_bytes(data)
+                    self._etags[file_path] = etag
+                payload = data
+            else:
+                etag = self._etag(file_path)
+                payload = FileBody(file_path, _storage.file_size(file_path))
         except OSError:
             return None
-        return 200, ctype, data
+        base_headers = static_headers(etag)
+        if etag_matches(headers, etag):
+            return 304, ctype, b"", base_headers
+        return 200, ctype, payload, static_headers(etag, encoding)
 
 
 def sse_event(event):
@@ -352,28 +482,57 @@ def _close_writer(writer):
             pass
 
 
-async def write_response(writer, status, ctype, payload=b"", head=False, auth_realm=None):
+async def write_response(
+    writer, status, ctype, payload=b"", head=False, auth_realm=None, headers=None
+):
     """Write one complete HTTP response and drain it to the client."""
-    payload = bytes(payload or b"")
+    file_body = isinstance(payload, FileBody)
+    if file_body:
+        length = payload.size
+        body = b""
+    else:
+        payload = bytes(payload or b"")
+        length = len(payload)
+        body = payload
     reason = REASONS.get(status, "OK")
-    lines = [
-        "HTTP/1.1 %d %s\r\n" % (status, reason),
-        "Content-Type: %s\r\n" % ctype,
-        "Content-Length: %d\r\n" % len(payload),
-        "Cache-Control: no-store\r\n",
-        "Connection: close\r\n",
-    ]
+    no_body = status in (204, 304)
+    lines = ["HTTP/1.1 %d %s\r\n" % (status, reason)]
+    if not no_body:
+        lines.append("Content-Type: %s\r\n" % ctype)
+        lines.append("Content-Length: %d\r\n" % length)
+    has_cache_control = False
+    for key, value in (headers or {}).items():
+        lower = str(key).lower()
+        if lower == "cache-control":
+            has_cache_control = True
+        if lower in ("content-type", "content-length"):
+            continue
+        lines.append("%s: %s\r\n" % (key, value))
+    if not has_cache_control:
+        lines.append("Cache-Control: no-store\r\n")
     if status == 401 and auth_realm:
         lines.append('WWW-Authenticate: Basic realm="%s"\r\n' % auth_realm)
+    lines.append("Connection: close\r\n")
     lines.append("\r\n")
     writer.write("".join(lines).encode())
-    if head:
+    if head or no_body:
         await writer.drain()
         return
-    for off in range(0, len(payload), CHUNK_SIZE):
-        writer.write(payload[off : off + CHUNK_SIZE])
+    if file_body:
+        with open(payload.path, "rb") as f:
+            while True:
+                chunk = f.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                writer.write(chunk)
+                await writer.drain()
+        if length == 0:
+            await writer.drain()
+        return
+    for off in range(0, len(body), CHUNK_SIZE):
+        writer.write(body[off : off + CHUNK_SIZE])
         await writer.drain()
-    if not payload:
+    if not body:
         await writer.drain()
 
 
@@ -435,7 +594,12 @@ async def handle_client(
                 return
             body = await _read_exact(reader, content_length)
         dispatch_method = "GET" if method == "HEAD" else method
-        status, ctype, payload = dispatch(dispatch_method, path, body, headers)
+        result = dispatch(dispatch_method, path, body, headers)
+        if len(result) == 4:
+            status, ctype, payload, extra_headers = result
+        else:
+            status, ctype, payload = result
+            extra_headers = None
         await write_response(
             writer,
             status,
@@ -443,6 +607,7 @@ async def handle_client(
             payload,
             head=(method == "HEAD"),
             auth_realm=auth_realm,
+            headers=extra_headers,
         )
     except Exception:
         pass

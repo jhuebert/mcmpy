@@ -186,7 +186,12 @@ tools/package_app.py apps/webui
 ```
 
 This compiles `main.py` to `main.mpy` for the installable zip; pass `--no-mpy`
-to keep the source file. The app manifest declares the `wifi` feature. The app
-source uses the shared `mcmpy` SDK and is compatible with MicroPython; see
-[docs/user-guide.md](../../docs/user-guide.md) and
+to keep the source file. The manifest `files` list is explicit and marks
+`index.html`, `style.css` and `app.js` with `"compress": true`, so the
+installed app stores and serves those as `.gz` files with
+`Content-Encoding: gzip`; fonts and the favicon stay plain. Static responses
+carry content ETags and `Cache-Control: public, no-cache`, so unchanged assets
+are revalidated with `304 Not Modified`. The app manifest declares the `wifi`
+feature. The app source uses the shared `mcmpy` SDK and is compatible with
+MicroPython; see [docs/user-guide.md](../../docs/user-guide.md) and
 [docs/api.md](../../docs/api.md) for the manager and SDK guides.

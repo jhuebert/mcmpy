@@ -636,6 +636,61 @@ function normalizeZipRel(path){
   return parts.join("/");
 }
 
+function validateManifestPath(path,label){
+  if(typeof path!=="string"||!path||path[0]==="/"||path.indexOf("\\")>=0||path.indexOf("\0")>=0)throw new Error("app.json "+label+" must be a relative path");
+  path.split("/").forEach(function(part){
+    if(!part||part==="."||part==="..")throw new Error("app.json "+label+" contains an invalid path segment");
+  });
+  return path;
+}
+
+function validateAppManifest(manifest){
+  const allowed={id:1,name:1,version:1,description:1,api_version:1,entry:1,features:1,files:1};
+  if(!manifest||typeof manifest!=="object"||Array.isArray(manifest))throw new Error("app.json must be a JSON object");
+  Object.keys(manifest).forEach(function(key){
+    if(!allowed[key])throw new Error("Unknown app manifest field: "+key);
+  });
+  if(!manifest.id||typeof manifest.id!=="string"||manifest.id.length>48||!/^[a-z0-9][a-z0-9_-]*$/.test(manifest.id))throw new Error("Invalid app id in app.json");
+  if(typeof manifest.name!=="string"||!manifest.name.trim()||manifest.name.length>64)throw new Error("app.json needs a name up to 64 characters");
+  if(typeof manifest.version!=="string"||!manifest.version.trim()||manifest.version.length>32)throw new Error("app.json needs a version up to 32 characters");
+  if(manifest.description!==undefined&&(typeof manifest.description!=="string"||manifest.description.length>256))throw new Error("app.json description must be a string up to 256 characters");
+  if(typeof manifest.api_version!=="number"||!isFinite(manifest.api_version)||Math.floor(manifest.api_version)!==manifest.api_version||manifest.api_version<1)throw new Error("app.json api_version must be a positive integer");
+  if(manifest.api_version>(state.apps.api_version||1))throw new Error("App API version "+manifest.api_version+" is newer than this device supports");
+  if(typeof manifest.entry!=="string"||!manifest.entry)throw new Error("app.json needs entry");
+  validateManifestPath(manifest.entry,"entry");
+  if(/\.(py|mpy)$/.test(manifest.entry))throw new Error("app.json entry must omit the .py or .mpy extension");
+  const feats=manifest.features===undefined?[]:manifest.features;
+  if(!Array.isArray(feats))throw new Error("app.json features must be a list");
+  const seenFeats={};
+  feats.forEach(function(f){
+    if(typeof f!=="string"||(f!=="wifi"&&f!=="ble"))throw new Error("Unknown app feature: "+f);
+    if(seenFeats[f])throw new Error("Duplicate app feature: "+f);
+    if(!(state.apps.features[f]))throw new Error("App requires "+f+" support, which this device does not have");
+    seenFeats[f]=true;
+  });
+  if(!Array.isArray(manifest.files)||!manifest.files.length)throw new Error("app.json files must be a non-empty list");
+  const seenFiles={};
+  manifest.files.forEach(function(item){
+    if(!item||typeof item!=="object"||Array.isArray(item))throw new Error("app.json files entries must be objects");
+    Object.keys(item).forEach(function(key){
+      if(key!=="path"&&key!=="compress")throw new Error("Unknown app file field: "+key);
+    });
+    if(item.path===undefined)throw new Error("app.json file entry is missing path");
+    const path=validateManifestPath(item.path,"file path");
+    if(path==="app.json")throw new Error("app.json files must not include app.json");
+    if(/\.(mpy|pyc|pyo|uploading|tmp)$/.test(path))throw new Error("app.json files must not include generated file: "+path);
+    if(seenFiles[path])throw new Error("Duplicate app file: "+path);
+    const compress=item.compress===undefined?false:item.compress;
+    if(typeof compress!=="boolean")throw new Error("app.json file compress must be a boolean");
+    if(compress&&/\.py$/.test(path))throw new Error("app.json file cannot be compressed: "+path);
+    if(compress&&/\.gz$/.test(path))throw new Error("app.json file is already compressed: "+path);
+    seenFiles[path]=true;
+  });
+  const entrySource=manifest.entry+".py";
+  if(!seenFiles[entrySource])throw new Error("app.json files must include entry source "+entrySource);
+  return feats;
+}
+
 async function installAppArchive(file){
   const entries=await readZipFile(file);
   const backupEntry=entries.filter(function(e){return e.path==="backup.json";})[0];
@@ -650,17 +705,8 @@ async function installAppArchive(file){
   const prefix=m.path.slice(0,-"app.json".length);
   let manifest;
   try{manifest=JSON.parse(utf8Decode(m.data));}catch(e){throw new Error("app.json is not valid JSON");}
-  if(!manifest.id||!/^[a-z0-9][a-z0-9_-]*$/.test(manifest.id))throw new Error("Invalid app id in app.json");
-  if(!manifest.name||!manifest.version)throw new Error("app.json needs name and version");
-  if(typeof manifest.api_version!=="number"||manifest.api_version>(state.apps.api_version||1))throw new Error("App API version "+manifest.api_version+" is newer than this device supports");
-  const feats=manifest.features||[];
-  if(!Array.isArray(feats))throw new Error("app.json features must be a list");
-  feats.forEach(function(f){
-    if(f!=="wifi"&&f!=="ble")throw new Error("Unknown app feature: "+f);
-    if(!(state.apps.features[f]))throw new Error("App requires "+f+" support, which this device does not have");
-  });
-  const entry=manifest.entry||"main";
-  if(/\.(py|mpy)$/.test(entry))throw new Error("app.json entry must omit the .py or .mpy extension");
+  const feats=validateAppManifest(manifest);
+  const entry=manifest.entry;
   const appFiles=[];
   entries.forEach(function(e){
     if(e.path.endsWith("/"))return;

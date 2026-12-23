@@ -6,17 +6,42 @@ and edited as a starting point for your own app.
 
 ```bash
 cp -r apps/repeater my-app
-# edit my-app/app.json (id, name, version, description, features) and main.py
+# edit my-app/app.json (id, name, version, description, entry, features, files)
+# and my-app/main.py
 tools/package_app.py my-app
 # upload the resulting zip in manager mode (Apps -> Install app)
 ```
 
 The manifest `entry` is an extensionless path such as `main` for `main.py`;
-do not include `.py` or `.mpy`. `tools/package_app.py` compiles app `.py`
-files to `.mpy` by default and leaves the manifest unchanged. Pass `--no-mpy`
-to package source `.py` files instead. Installed apps accept either source or
-compiled entries. The packaging tool builds the pinned MicroPython `mpy-cross`
-on demand, or uses the `MPY_CROSS` environment variable when set.
+do not include `.py` or `.mpy`. The required `files` list is the complete
+packaging recipe. For example, an app with a compressed stylesheet and a plain
+favicon uses:
+
+```json
+{
+  "files": [
+    {"path": "main.py"},
+    {"path": "index.html", "compress": true},
+    {"path": "favicon.svg"}
+  ]
+}
+```
+
+Unlisted files are not packaged. Each item needs a unique relative `path` and
+may set the optional boolean `compress` (default false) for a static file
+served through `http.StaticFiles`; compressed files are stored as `.gz` and
+served with `Content-Encoding: gzip`. The entry source must be listed. `.mpy`,
+`.pyc`, `.pyo` and temporary inputs are rejected, and `compress` cannot be
+used on Python files or a name already ending in `.gz`. `app.json` is always
+included implicitly.
+
+`tools/package_app.py` compiles listed `.py` files to `.mpy` by default and
+leaves the manifest unchanged. Pass `--no-mpy` to package source `.py` files
+instead. Installed apps accept either source or compiled entries. The
+packaging tool builds the pinned MicroPython `mpy-cross` on demand, or uses the
+`MPY_CROSS` environment variable when set. Static responses include content
+ETags and `Cache-Control: public, no-cache`, so browsers revalidate unchanged
+assets with `If-None-Match` and receive `304 Not Modified`.
 
 | App | Features | Use |
 |---|---|---|
@@ -33,8 +58,9 @@ App configs created by your code are scoped to your app id under
 `/config/apps/<id>/`, so they do not collide with other apps. Use
 `mesh.app_config_dir()` for files in that directory, or
 `mesh.app_config_dir("name")` for a named config directory. Keep app
-documentation in a top-level `README.md`; `tools/package_app.py` excludes it
-from installable zips. Shared screenshots belong under `docs/images/`.
+documentation in a top-level `README.md`; since packaging uses only the
+manifest `files` list, it is never included unless explicitly listed. Shared
+screenshots belong under `docs/images/`.
 
 Shared WiFi credentials (`mode`, `sta_ssid`, `sta_password`, `sta_hostname`,
 `ap_ssid`, `ap_password`) live in the device-global

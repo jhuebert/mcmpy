@@ -1,4 +1,5 @@
 import glob
+import gzip
 import importlib.util
 import json
 import os
@@ -92,11 +93,21 @@ class AppTemplateTests(unittest.TestCase):
                 self.assertIn("app.json", names)
                 self.assertIn("main.mpy", names)
                 self.assertNotIn("main.py", names)
-                self.assertIn("index.html", names)
+                self.assertIn("index.html.gz", names)
+                self.assertIn("style.css.gz", names)
+                self.assertIn("app.js.gz", names)
+                self.assertNotIn("index.html", names)
+                self.assertNotIn("style.css", names)
+                self.assertNotIn("app.js", names)
+                self.assertIn("favicon.svg", names)
+                self.assertIn("fonts/instrument-sans.woff2", names)
                 self.assertNotIn("README.md", names)
                 doc = json.loads(zf.read("app.json").decode())
                 self.assertEqual(doc["entry"], "main")
                 self.assertTrue(zf.read("main.mpy").startswith(b"FAKE-MPY\n"))
+                with open(os.path.join(ROOT, "apps", "webui", "app.js"), "rb") as f:
+                    source_js = f.read()
+                self.assertEqual(gzip.decompress(zf.read("app.js.gz")), source_js)
             out_dir = os.path.join(tmp, "bundles")
             res = subprocess.run(
                 [sys.executable, os.path.join(ROOT, "tools", "build_app_bundles.py"),
@@ -129,6 +140,26 @@ class AppTemplateTests(unittest.TestCase):
             for name in ("index.html", "style.css", "app.js", "favicon.svg"):
                 self.assertTrue(os.path.exists(os.path.join(ROOT, "manager", name)))
 
+    def test_package_app_rejects_missing_listed_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = os.path.join(tmp, "demo")
+            os.makedirs(app_dir)
+            with open(os.path.join(app_dir, "app.json"), "w") as f:
+                f.write(
+                    '{"id":"demo","name":"Demo","version":"1.0","api_version":1,'
+                    '"entry":"main","features":[],"files":['
+                    '{"path":"main.py"},{"path":"missing.js"}]}'
+                )
+            with open(os.path.join(app_dir, "main.py"), "w") as f:
+                f.write("print('demo')\n")
+            res = subprocess.run(
+                [sys.executable, os.path.join(ROOT, "tools", "package_app.py"),
+                 app_dir, "--output", os.path.join(tmp, "out.zip"), "--no-mpy"],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("listed file is missing: missing.js", res.stderr)
+
     def test_package_app_compiles_nested_modules_and_keeps_source_option(self):
         with tempfile.TemporaryDirectory() as tmp:
             app_dir = os.path.join(tmp, "demo")
@@ -136,7 +167,10 @@ class AppTemplateTests(unittest.TestCase):
             with open(os.path.join(app_dir, "app.json"), "w") as f:
                 f.write(
                     '{"id":"demo","name":"Demo","version":"1.0","api_version":1,'
-                    '"entry":"main","features":[]}'
+                    '"entry":"main","features":[],"files":['
+                    '{"path":"main.py"},{"path":"lib/__init__.py"},'
+                    '{"path":"lib/helper.py"},{"path":"index.html"},'
+                    '{"path":"app.js","compress":true},{"path":"data.json"}]}'
                 )
             with open(os.path.join(app_dir, "main.py"), "w") as f:
                 f.write("from lib import helper\nprint(helper.VALUE)\n")
@@ -146,6 +180,12 @@ class AppTemplateTests(unittest.TestCase):
                 f.write("VALUE = 42\n")
             with open(os.path.join(app_dir, "index.html"), "w") as f:
                 f.write("<h1>demo</h1>")
+            with open(os.path.join(app_dir, "app.js"), "w") as f:
+                f.write("console.log('demo');\n" * 50)
+            with open(os.path.join(app_dir, "data.json"), "w") as f:
+                f.write('{"ok": true}\n')
+            with open(os.path.join(app_dir, "unlisted.txt"), "w") as f:
+                f.write("do not package\n")
             fake = fake_mpy_cross(tmp)
 
             compiled = os.path.join(tmp, "compiled.zip")
@@ -161,9 +201,17 @@ class AppTemplateTests(unittest.TestCase):
                 self.assertIn("lib/__init__.mpy", names)
                 self.assertIn("lib/helper.mpy", names)
                 self.assertIn("index.html", names)
+                self.assertIn("app.js.gz", names)
+                self.assertNotIn("app.js", names)
+                self.assertIn("data.json", names)
+                self.assertNotIn("unlisted.txt", names)
                 self.assertNotIn("main.py", names)
                 self.assertNotIn("lib/helper.py", names)
                 self.assertTrue(zf.read("lib/helper.mpy").startswith(b"FAKE-MPY\n"))
+                self.assertEqual(
+                    gzip.decompress(zf.read("app.js.gz")),
+                    (b"console.log('demo');\n" * 50),
+                )
 
             source = os.path.join(tmp, "source.zip")
             res = subprocess.run(
@@ -176,8 +224,114 @@ class AppTemplateTests(unittest.TestCase):
                 names = set(zf.namelist())
                 self.assertIn("main.py", names)
                 self.assertIn("lib/helper.py", names)
+                self.assertIn("app.js.gz", names)
+                self.assertNotIn("app.js", names)
+                self.assertNotIn("unlisted.txt", names)
                 self.assertNotIn("main.mpy", names)
                 self.assertNotIn("lib/helper.mpy", names)
+
+
+class ManifestValidationTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, os.path.join(ROOT, "sdk"))
+        from mcmpy import _apps
+
+        self.apps = _apps
+
+    def manifest(self, **overrides):
+        doc = {
+            "id": "demo",
+            "name": "Demo",
+            "version": "1.0",
+            "api_version": 1,
+            "entry": "main",
+            "features": [],
+            "files": [{"path": "main.py"}],
+        }
+        doc.update(overrides)
+        return doc
+
+    def test_manifest_normalizes_defaults(self):
+        doc = self.apps.validate_manifest(
+            self.manifest(
+                files=[
+                    {"path": "main.py"},
+                    {"path": "app.js", "compress": True},
+                ]
+            )
+        )
+        self.assertEqual(doc["description"], "")
+        self.assertEqual(doc["features"], [])
+        self.assertEqual(
+            doc["files"],
+            [
+                {"path": "main.py", "compress": False},
+                {"path": "app.js", "compress": True},
+            ],
+        )
+
+    def test_manifest_requires_entry_and_files(self):
+        for field in ("entry", "files"):
+            doc = self.manifest()
+            del doc[field]
+            with self.assertRaises(ValueError):
+                self.apps.validate_manifest(doc)
+        with self.assertRaises(ValueError):
+            self.apps.validate_manifest(self.manifest(files=[]))
+        with self.assertRaises(ValueError):
+            self.apps.validate_manifest(
+                self.manifest(files=[{"path": "helper.py"}])
+            )
+        with self.assertRaises(ValueError):
+            self.apps.validate_manifest(
+                self.manifest(
+                    entry="app/main",
+                    files=[{"path": "main.py"}],
+                )
+            )
+        nested = self.apps.validate_manifest(
+            self.manifest(
+                entry="app/main",
+                files=[{"path": "app/main.py"}],
+            )
+        )
+        self.assertEqual(nested["entry"], "app/main")
+
+    def test_manifest_rejects_unknown_and_bad_fields(self):
+        cases = [
+            self.manifest(extra=True),
+            self.manifest(entry="main.py"),
+            self.manifest(entry="/main"),
+            self.manifest(files=[{"path": "main.py", "extra": True}]),
+            self.manifest(files=[{"path": "main.py"}, {"path": "main.py"}]),
+            self.manifest(files=[{"path": "main.py"}, {"path": "app.json"}]),
+            self.manifest(files=[{"path": "main.py"}, {"path": "x.mpy"}]),
+            self.manifest(files=[{"path": "main.py"}, {"path": "x.pyc"}]),
+            self.manifest(files=[{"path": "main.py"}, {"path": "x.tmp"}]),
+            self.manifest(files=[{"path": "main.py"}, {"path": "../x.js"}]),
+            self.manifest(files=[{"path": "main.py"}, {"compress": True}]),
+            self.manifest(
+                files=[{"path": "main.py", "compress": True}]
+            ),
+            self.manifest(
+                files=[
+                    {"path": "main.py"},
+                    {"path": "app.js", "compress": "gzip"},
+                ]
+            ),
+            self.manifest(
+                files=[
+                    {"path": "main.py"},
+                    {"path": "app.js.gz", "compress": True},
+                ]
+            ),
+            self.manifest(features=["wifi", "wifi"]),
+            self.manifest(features=["unknown"]),
+            self.manifest(features="wifi"),
+        ]
+        for doc in cases:
+            with self.assertRaises(ValueError):
+                self.apps.validate_manifest(doc)
 
 
 class ToolTests(unittest.TestCase):

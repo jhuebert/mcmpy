@@ -52,8 +52,19 @@ except OSError:
     pass
 with open(root + "/index.html", "wb") as f:
     f.write(b"<h1>ok</h1>")
-statics = http.StaticFiles(root, {"/": ("index.html", "text/html")})
-assert statics.response("GET", "/") == (200, "text/html", b"<h1>ok</h1>")
+statics = http.StaticFiles(
+    root,
+    {"/": ("index.html", "text/html"), "/static": ("index.html", "text/html")},
+)
+status, ctype, body, headers = statics.response("GET", "/")
+assert status == 200 and ctype == "text/html"
+assert isinstance(body, http.FileBody) and body.read() == b"<h1>ok</h1>"
+assert headers["Cache-Control"] == "public, no-cache"
+assert headers["ETag"].startswith('"')
+status, ctype, body, headers304 = statics.response(
+    "GET", "/", {"if-none-match": headers["ETag"]}
+)
+assert status == 304 and body == b"" and headers304["ETag"] == headers["ETag"]
 assert statics.response("POST", "/") is None
 assert statics.response("GET", "/missing") is None
 assert http.sse_event({"seq": 2, "type": "packet", "data": {}}) == (
@@ -65,6 +76,8 @@ def dispatch(method, path, body, headers):
     path, query = http.split_path(path)
     if method == "GET" and path == "/hello":
         return http.json_response(200, {"ok": True})
+    if method == "GET" and path == "/static":
+        return statics.response(method, path, headers)
     if method == "POST" and path == "/echo":
         return 200, "text/plain", body
     return http.json_response(404, {"error": "not found"})
@@ -99,6 +112,14 @@ async def test_server():
             b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello",
         )
         assert b"200 OK" in status_line and payload == b"hello", (status_line, payload)
+        status_line, payload = await exchange(
+            54323,
+            b"GET /static HTTP/1.1\r\nHost: x\r\n\r\n",
+        )
+        assert b"200 OK" in status_line and payload == b"<h1>ok</h1>", (
+            status_line,
+            payload,
+        )
     finally:
         server.close()
         try:

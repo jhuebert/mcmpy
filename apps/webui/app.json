@@ -5,5 +5,40 @@
   "description": "Phone-first offline MeshCore station console for radio, repeater, network, messages, traffic and companion setup.",
   "api_version": 1,
   "entry": "main",
-  "features": ["wifi"]
+  "features": ["wifi"],
+  "files": [
+    {
+      "path": "main.py"
+    },
+    {
+      "path": "index.html",
+      "compress": true
+    },
+    {
+      "path": "style.css",
+      "compress": true
+    },
+    {
+      "path": "app.js",
+      "compress": true
+    },
+    {
+      "path": "favicon.svg"
+    },
+    {
+      "path": "fonts/instrument-sans.woff2"
+    },
+    {
+      "path": "fonts/plex-mono-400.woff2"
+    },
+    {
+      "path": "fonts/plex-mono-500.woff2"
+    },
+    {
+      "path": "fonts/LICENSE-instrument-sans.txt"
+    },
+    {
+      "path": "fonts/LICENSE-ibm-plex-mono.txt"
+    }
+  ]
 }

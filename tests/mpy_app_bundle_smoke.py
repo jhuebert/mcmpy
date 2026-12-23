@@ -24,7 +24,8 @@ def make_source_app(app_dir, marker):
     with open(os.path.join(app_dir, "app.json"), "w") as f:
         f.write(
             '{"id":"demo","name":"Demo","version":"1.0","api_version":1,'
-            '"entry":"main","features":[]}'
+            '"entry":"main","features":[],"files":[{"path":"main.py"},'
+            '{"path":"helper.py"}]}'
         )
     with open(os.path.join(app_dir, "main.py"), "w") as f:
         f.write(

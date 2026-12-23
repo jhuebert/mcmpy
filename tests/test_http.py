@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import gzip
 import json
 import os
 import shutil
@@ -112,8 +113,36 @@ class HttpHelperTests(unittest.TestCase):
                     "/style.css": "style.css",
                 },
             )
-            self.assertEqual(files.response("GET", "/"), (200, "text/html", b"<h1>hi</h1>"))
-            self.assertEqual(files.response("HEAD", "/style.css"), (200, "text/css", b"body{}"))
+            status, ctype, payload, headers = files.response("GET", "/")
+            self.assertEqual((status, ctype), (200, "text/html"))
+            self.assertIsInstance(payload, http.FileBody)
+            self.assertEqual(payload.read(), b"<h1>hi</h1>")
+            self.assertIn("ETag", headers)
+            self.assertEqual(headers["Cache-Control"], "public, no-cache")
+            self.assertNotIn("Content-Encoding", headers)
+
+            status, ctype, payload, headers = files.response("HEAD", "/style.css")
+            self.assertEqual((status, ctype), (200, "text/css"))
+            self.assertEqual(payload.read(), b"body{}")
+            etag = headers["ETag"]
+            status, _ctype, payload, headers = files.response(
+                "GET", "/style.css", {"if-none-match": etag}
+            )
+            self.assertEqual((status, payload), (304, b""))
+            self.assertEqual(headers["ETag"], etag)
+            self.assertNotIn("Content-Encoding", headers)
+            status, _ctype, _payload, _headers = files.response(
+                "GET", "/style.css", {"If-None-Match": 'W/' + etag + ', "other"'}
+            )
+            self.assertEqual(status, 304)
+            status, _ctype, _payload, _headers = files.response(
+                "GET", "/style.css", {"if-none-match": "*"}
+            )
+            self.assertEqual(status, 304)
+            status, _ctype, _payload, _headers = files.response(
+                "GET", "/style.css", {"if-none-match": '"other"'}
+            )
+            self.assertEqual(status, 200)
             self.assertIsNone(files.response("POST", "/"))
             self.assertIsNone(files.response("GET", "/missing.css"))
             self.assertIsNone(files.response("GET", "/../secret"))
@@ -132,6 +161,38 @@ class HttpHelperTests(unittest.TestCase):
             self.assertEqual(http.content_type("archive.bin"), "application/octet-stream")
             missing = http.StaticFiles(tmp, {"/gone": "gone.html"})
             self.assertIsNone(missing.response("GET", "/gone"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_static_files_gzip_and_etag_change(self):
+        tmp = tempfile.mkdtemp(prefix="mcmpy-http-gz-")
+        try:
+            raw = b"body{color:red}" * 1000
+            packed = gzip.compress(raw, mtime=0)
+            with open(os.path.join(tmp, "style.css"), "wb") as f:
+                f.write(b"stale plain")
+            with open(os.path.join(tmp, "style.css.gz"), "wb") as f:
+                f.write(packed)
+            files = http.StaticFiles(tmp, {"/style.css": ("style.css", "text/css")})
+            status, ctype, payload, headers = files.response("GET", "/style.css")
+            self.assertEqual((status, ctype), (200, "text/css"))
+            self.assertEqual(headers["Content-Encoding"], "gzip")
+            self.assertEqual(payload.size, len(packed))
+            self.assertEqual(payload.read(), packed)
+            self.assertEqual(gzip.decompress(payload.read()), raw)
+            etag = headers["ETag"]
+            status, _ctype, payload, headers = files.response(
+                "GET", "/style.css", {"if-none-match": etag}
+            )
+            self.assertEqual((status, payload), (304, b""))
+            self.assertNotIn("Content-Encoding", headers)
+
+            with open(os.path.join(tmp, "style.css.gz"), "wb") as f:
+                f.write(gzip.compress(raw + b"x", mtime=0))
+            changed = http.StaticFiles(tmp, {"/style.css": ("style.css", "text/css")})
+            status, _ctype, _payload, headers = changed.response("GET", "/style.css")
+            self.assertEqual(status, 200)
+            self.assertNotEqual(headers["ETag"], etag)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -273,6 +334,77 @@ class HttpHelperTests(unittest.TestCase):
         self.assertEqual(streamed, [1])
         self.assertGreaterEqual(len(closed), 6)
         self.assertFalse(any(path == "/hooked" for _method, path, _body in calls))
+
+    def test_static_http_gzip_etag_and_stream(self):
+        tmp = tempfile.mkdtemp(prefix="mcmpy-http-stream-")
+        try:
+            raw = (b"0123456789abcdef" * 700)
+            packed = gzip.compress(raw, mtime=0)
+            with open(os.path.join(tmp, "app.js.gz"), "wb") as f:
+                f.write(packed)
+            files = http.StaticFiles(tmp, {"/app.js": ("app.js", "application/javascript")})
+
+            def dispatch(method, path, body, headers):
+                result = files.response(method, path, headers)
+                if result is None:
+                    return http.json_response(404, {"error": "not found"})
+                return result
+
+            async def run():
+                server = await http.start_server(dispatch, "127.0.0.1", 0)
+                port = server.sockets[0].getsockname()[1]
+                try:
+                    async def request(raw_request):
+                        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                        writer.write(raw_request)
+                        await writer.drain()
+                        data = await reader.read()
+                        writer.close()
+                        return data
+
+                    data = await request(
+                        b"GET /app.js HTTP/1.1\r\nHost: x\r\n\r\n"
+                    )
+                    head, _, body = data.partition(b"\r\n\r\n")
+                    self.assertIn(b"200 OK", head)
+                    self.assertIn(b"Content-Encoding: gzip", head)
+                    self.assertIn(b"Content-Length: " + str(len(packed)).encode(), head)
+                    self.assertIn(b"Cache-Control: public, no-cache", head)
+                    self.assertNotIn(b"Cache-Control: no-store", head)
+                    self.assertIn(b"ETag: \"", head)
+                    self.assertEqual(body, packed)
+                    line = [line for line in head.split(b"\r\n") if line.startswith(b"ETag: ")][0]
+                    etag = line.split(b": ", 1)[1].decode()
+
+                    data = await request(
+                        b"GET /app.js HTTP/1.1\r\nHost: x\r\nIf-None-Match: "
+                        + etag.encode() + b"\r\n\r\n"
+                    )
+                    head, _, body = data.partition(b"\r\n\r\n")
+                    self.assertIn(b"304 Not Modified", head)
+                    self.assertIn(b"ETag: ", head)
+                    self.assertNotIn(b"Content-Length", head)
+                    self.assertNotIn(b"Content-Encoding", head)
+                    self.assertEqual(body, b"")
+
+                    data = await request(
+                        b"HEAD /app.js HTTP/1.1\r\nHost: x\r\n\r\n"
+                    )
+                    head, _, body = data.partition(b"\r\n\r\n")
+                    self.assertIn(b"200 OK", head)
+                    self.assertIn(b"Content-Encoding: gzip", head)
+                    self.assertIn(b"Content-Length: " + str(len(packed)).encode(), head)
+                    self.assertEqual(body, b"")
+                finally:
+                    server.close()
+                    try:
+                        await asyncio.wait_for(server.wait_closed(), 3)
+                    except Exception:
+                        pass
+
+            asyncio.run(run())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_streaming_helpers_on_unavailable_asyncio(self):
         old = http.asyncio

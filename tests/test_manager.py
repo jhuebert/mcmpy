@@ -1,6 +1,8 @@
 import asyncio
 import base64
+import gzip
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -38,6 +40,7 @@ def make_manifest(app_id="demo", **overrides):
         "api_version": 1,
         "entry": "main",
         "features": [],
+        "files": [{"path": "main.py"}],
     }
     doc.update(overrides)
     return json.dumps(doc).encode()
@@ -66,14 +69,16 @@ class ManagerBase(unittest.TestCase):
         config_mod._CONFIG_ROOT = self._old_config_root
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def call(self, method, path, body=None, auth=True):
+    def call(self, method, path, body=None, auth=True, headers=None):
         payload = b""
         if body is not None:
             payload = body if isinstance(body, (bytes, bytearray)) else json.dumps(body).encode()
-        headers = dict(self.headers)
+        hdrs = dict(self.headers)
+        if headers:
+            hdrs.update(headers)
         if auth and self.svc.initialized():
-            headers["x-mcmpy-password"] = self.password
-        return self.svc.dispatch(method, path, payload, headers)
+            hdrs["x-mcmpy-password"] = self.password
+        return self.svc.dispatch(method, path, payload, hdrs)
 
     def json_call(self, method, path, body=None, auth=True, expect=200):
         status, ctype, payload = self.call(method, path, body, auth=auth)
@@ -172,9 +177,12 @@ class ConfigScopingTests(ManagerBase):
 
 class ManagerAuthAndFileTests(ManagerBase):
     def test_static_ui_and_public_info(self):
-        status, ctype, html = self.call("GET", "/", auth=False)
+        status, ctype, html, headers = self.call("GET", "/", auth=False)
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/html; charset=utf-8")
+        self.assertEqual(headers["Cache-Control"], "public, no-cache")
+        self.assertIn("ETag", headers)
+        self.assertNotIn("Content-Encoding", headers)
         self.assertIn(b'<link rel="stylesheet" href="style.css">', html)
         self.assertIn(b'<script src="app.js"></script>', html)
         self.assertIn(b'<link rel="icon" type="image/svg+xml" href="/favicon.svg">', html)
@@ -187,8 +195,15 @@ class ManagerAuthAndFileTests(ManagerBase):
             self.assertIn(marker, html)
         self.assertNotIn(b'data-nav="configs"', html)
         self.assertNotIn(b"<style>", html)
-        status, ctype, css = self.call("GET", "/style.css", auth=False)
+        status, ctype, css, css_headers = self.call("GET", "/style.css", auth=False)
         self.assertEqual((status, ctype), (200, "text/css"))
+        self.assertEqual(css_headers["Cache-Control"], "public, no-cache")
+        status, _ctype, css304, css304_headers = self.call(
+            "GET", "/style.css", auth=False,
+            headers={"If-None-Match": css_headers["ETag"]},
+        )
+        self.assertEqual((status, css304), (304, b""))
+        self.assertEqual(css304_headers["ETag"], css_headers["ETag"])
         self.assertIn(b".file-shell", css)
         self.assertIn(b".editor-body:focus-within::after", css)
         self.assertIn(b".file-row:hover .name-rename", css)
@@ -196,7 +211,7 @@ class ManagerAuthAndFileTests(ManagerBase):
         backdrop_z = int(re.search(rb"\.backdrop\{[^}]*z-index:(\d+)", css).group(1))
         editor_z = int(re.search(rb"\.editor\{[^}]*z-index:(\d+)", css).group(1))
         self.assertGreater(backdrop_z, editor_z)
-        status, ctype, js = self.call("GET", "/app.js", auth=False)
+        status, ctype, js, _js_headers = self.call("GET", "/app.js", auth=False)
         self.assertEqual((status, ctype), (200, "application/javascript"))
         for marker in (b"Web Bluetooth", b"readZipFile", b"backupApp", b"rebootDevice",
                        b"fmtCapacityKb", b"heapUsage", b"sideVersion",
@@ -218,10 +233,10 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertNotIn("sta_ssid", info["network"])
         self.assertNotIn("ap_ssid", info["network"])
         self.assertNotIn("sta_password_set", info["network"])
-        status, ctype, payload = self.call("GET", "/favicon.svg", auth=False)
+        status, ctype, payload, _headers = self.call("GET", "/favicon.svg", auth=False)
         self.assertEqual((status, ctype), (200, "image/svg+xml"))
         self.assertIn(b"<svg", payload)
-        status, ctype, payload = self.call("GET", "/favicon.ico", auth=False)
+        status, ctype, payload, _headers = self.call("GET", "/favicon.ico", auth=False)
         self.assertEqual((status, ctype), (200, "image/svg+xml"))
         self.assertIn(b"<svg", payload)
 
@@ -627,6 +642,67 @@ class ManagerHttpTests(ManagerBase):
         self.assertIn("bytesToB64", block)
         self.assertNotIn("res.json()", block)
 
+    def test_frozen_manager_assets_are_gzip_and_cacheable(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import build_manager_page
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = os.path.join(tmp, "mcmpy")
+            os.makedirs(pkg)
+            path = build_manager_page.write_assets_module(pkg)
+            spec = importlib.util.spec_from_file_location("mcmpy._manager_assets", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            old_module = sys.modules.get("mcmpy._manager_assets")
+            old_attr = getattr(mesh, "_manager_assets", None)
+            old_cache = manager_mod._MANAGER_ASSETS
+            try:
+                sys.modules["mcmpy._manager_assets"] = mod
+                mesh._manager_assets = mod
+                manager_mod._MANAGER_ASSETS = None
+                status, ctype, payload, headers = self.call(
+                    "GET", "/style.css", auth=False
+                )
+                self.assertEqual((status, ctype), (200, "text/css"))
+                self.assertEqual(headers["Content-Encoding"], "gzip")
+                self.assertEqual(headers["Cache-Control"], "public, no-cache")
+                with open(os.path.join(ROOT, "manager", "style.css"), "rb") as f:
+                    source_css = f.read()
+                self.assertEqual(gzip.decompress(payload), source_css)
+                status, _ctype, payload, headers304 = self.call(
+                    "GET", "/style.css", auth=False,
+                    headers={"If-None-Match": headers["ETag"]},
+                )
+                self.assertEqual((status, payload), (304, b""))
+                self.assertEqual(headers304["ETag"], headers["ETag"])
+                status, ctype, payload, headers = self.call(
+                    "GET", "/favicon.svg", auth=False
+                )
+                self.assertEqual((status, ctype), (200, "image/svg+xml"))
+                self.assertNotIn("Content-Encoding", headers)
+                self.assertIn(b"<svg", payload)
+            finally:
+                if old_module is None:
+                    sys.modules.pop("mcmpy._manager_assets", None)
+                else:
+                    sys.modules["mcmpy._manager_assets"] = old_module
+                if old_attr is None:
+                    try:
+                        delattr(mesh, "_manager_assets")
+                    except AttributeError:
+                        pass
+                else:
+                    mesh._manager_assets = old_attr
+                manager_mod._MANAGER_ASSETS = old_cache
+
+    def test_upload_preflight_validates_manifest_shape(self):
+        with open(os.path.join(ROOT, "manager", "app.js"), "r") as f:
+            js = f.read()
+        self.assertIn("function validateAppManifest(manifest)", js)
+        self.assertIn("app.json files must be a non-empty list", js)
+        self.assertIn("app.json files must include entry source", js)
+        self.assertIn("Unknown app manifest field", js)
+
     def test_http_server_serves_ui_and_api(self):
         async def exchange():
             server = await manager_mod.start_manager_http(
@@ -649,29 +725,42 @@ class ManagerHttpTests(ManagerBase):
                 head, _, payload = raw.partition(b"\r\n\r\n")
                 status_line = head.split(b"\r\n")[0].decode()
                 status = int(status_line.split(" ")[1])
-                return status, payload
+                return status, payload, head
 
             try:
-                status, body = await request("GET", "/")
+                status, body, head = await request("GET", "/")
                 self.assertEqual(status, 200)
                 self.assertIn(b"mcmpy Manager", body)
                 self.assertIn(b'id="appsRebootBtn"', body)
-                status, body = await request("GET", "/style.css")
+                status, body, head = await request("GET", "/style.css")
                 self.assertEqual(status, 200)
                 self.assertIn(b".file-shell", body)
-                status, body = await request("GET", "/app.js")
+                self.assertIn(b"ETag: ", head)
+                self.assertIn(b"Cache-Control: public, no-cache", head)
+                etag = [
+                    line.split(b": ", 1)[1].decode()
+                    for line in head.split(b"\r\n")
+                    if line.startswith(b"ETag: ")
+                ][0]
+                status, body, head = await request(
+                    "GET", "/style.css", headers={"If-None-Match": etag}
+                )
+                self.assertEqual(status, 304)
+                self.assertEqual(body, b"")
+                self.assertNotIn(b"Content-Length", head)
+                status, body, head = await request("GET", "/app.js")
                 self.assertEqual(status, 200)
                 self.assertIn(b"Web Bluetooth", body)
                 self.assertIn(b'$("#appsRebootBtn").onclick', body)
-                status, body = await request("GET", "/api/info")
+                status, body, head = await request("GET", "/api/info")
                 self.assertEqual(status, 200)
                 self.assertFalse(json.loads(body)["initialized"])
                 body_doc = json.dumps({"password": "secret123"}).encode()
-                status, body = await request("POST", "/api/setup", body_doc)
+                status, body, head = await request("POST", "/api/setup", body_doc)
                 self.assertEqual(status, 200, body)
-                status, body = await request("GET", "/api/state")
+                status, body, head = await request("GET", "/api/state")
                 self.assertEqual(status, 401)
-                status, body = await request(
+                status, body, head = await request(
                     "GET", "/api/state",
                     headers={"X-Mcmpy-Password": "secret123"},
                 )

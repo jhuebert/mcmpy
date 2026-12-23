@@ -34,7 +34,8 @@ svc = manager_mod.ManagerService(
 
 def call(method, path, body=None, headers=None):
     raw = b"" if body is None else json.dumps(body).encode()
-    status, _ctype, payload = svc.dispatch(method, path, raw, headers or {})
+    result = svc.dispatch(method, path, raw, headers or {})
+    status, payload = result[0], result[2]
     return status, payload
 
 
@@ -42,6 +43,11 @@ status, payload = call("GET", "/")
 assert status == 200 and b"mcmpy Manager" in payload and b"style.css" in payload
 status, payload = call("GET", "/style.css")
 assert status == 200 and b".file-shell" in payload
+result = svc.dispatch("GET", "/style.css", b"", {})
+etag = result[3]["ETag"]
+assert result[3]["Cache-Control"] == "public, no-cache"
+status, payload = call("GET", "/style.css", None, {"If-None-Match": etag})
+assert status == 304 and payload == b""
 status, payload = call("GET", "/favicon.svg")
 assert status == 200 and b"<svg" in payload
 status, payload = call("GET", "/app.js")
@@ -81,6 +87,7 @@ assert status == 200
 manifest = json.dumps({
     "id": "smoke", "name": "Smoke", "version": "1.0.0",
     "description": "Smoke app", "api_version": 1, "entry": "main", "features": [],
+    "files": [{"path": "main.py"}],
 }).encode()
 for path, content in (("/apps/.staging/smoke/app.json", manifest),
                       ("/apps/.staging/smoke/main.py", b"import mcmpy\n")):

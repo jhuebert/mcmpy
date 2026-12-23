@@ -123,9 +123,15 @@ filters, handles and (for a repeater) forwards independently.
     passwords return False; callers decide whether auth is optional.
   - Static files: `http.StaticFiles(root, files, cache=False)` takes a
     whitelist mapping request paths to a filename or `(filename, content_type)`
-    pair; `.response(method, path)` returns a response tuple for matching
-    `GET`/`HEAD` requests or `None`. `http.content_type(filename)` maps common
-    extensions.
+    pair; `.response(method, path, headers=None)` returns a four-item response
+    tuple for matching `GET`/`HEAD` requests or `None`. It prefers a sibling
+    `<filename>.gz` file with `Content-Encoding: gzip`, streams file-backed
+    bodies with `http.FileBody`, and includes a content ETag and
+    `Cache-Control: public, no-cache`; matching `If-None-Match` requests
+    return `304 Not Modified`. `http.content_type(filename)` maps common
+    extensions. Dispatch responses may add a fourth headers dictionary;
+    `http.write_response(..., headers=None)` emits it and omits body headers
+    for `204`/`304` responses.
   - SSE: `http.sse_event(event)` formats one event; `await http.stream_events(
     writer, events_after, since=0, limit=64, interval_ms=500, ping_polls=30)`
     writes the SSE response and polls `events_after(since, limit)` with
@@ -445,29 +451,41 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
 Connected firmware images run apps from `/apps/<id>/` (one active app at a
 time, selected by `/apps/active`) through a frozen boot hook; legacy
 `/main.py` still boots normally when no app is active. An app directory has
-`app.json` (`id`, `name`, `version`, `description`, `api_version`, `entry`,
-`features` such as `wifi`/`ble`) and its entry file. `entry` is an
-extensionless path such as `main`; mcmpy resolves it to `main.py` or
-`main.mpy`, preferring source when both exist. `api_version` is the
-minimum SDK API level the app requires; manager validation rejects manifests
-newer than the platform `mesh.API_VERSION` but accepts older values, so a
-version 1 app is allowed on a platform at API version 2. That is a one-sided
-gate, not a compatibility guarantee: during active development mcmpy's own
-backwards compatibility is not a contract. Configs created while an
+`app.json` and its entry file. Manifest fields are `id`, `name`, `version`,
+`description` (optional), `api_version`, `entry`, `features` (optional, such
+as `wifi`/`ble`) and `files`. Unknown fields are rejected. `entry` is a
+required extensionless path such as `main`; mcmpy resolves it to `main.py` or
+`main.mpy`, preferring source when both exist. `files` is a required non-empty
+list of `{"path": "..."}` objects with an optional boolean `compress` flag
+(default false). Paths are relative regular files, unique, and must include
+`<entry>.py`; generated files such as `.mpy`, `.pyc`, `.pyo` and temporary
+files are rejected, as is `compress: true` on Python files or an existing
+`.gz` path. `app.json` itself is always included implicitly. `api_version` is
+the minimum SDK API level the app requires; manager validation rejects
+manifests newer than the platform `mesh.API_VERSION` but accepts older
+values, so a version 1 app is allowed on a platform at API version 2. That is
+a one-sided gate, not a compatibility guarantee: during active development
+mcmpy's own backwards compatibility is not a contract. Configs created while an
 app runs are scoped under `/config/apps/<id>/`; radio, network and manager
 configs remain device-global. `mesh.reboot_to_manager()` sets the boot flag and
 resets into manager mode, which handles files, app install/activate/rollback/
 uninstall and shared WiFi settings over device-served HTTP (WiFi boards) or a
-separate BLE GATT service plus a local HTML page (BLE-only boards). Manager
+separate BLE GATT service plus a local HTML file (BLE-only boards). Manager
 mode requires a setup password stored in `/config/manager/config.json`.
 Shared WiFi mode and credentials are provisioned in manager mode; apps read
 them through `net.config()`/`net.saved_config()` and starter apps do not
 duplicate WiFi setup UI.
-`tools/package_app.py` builds installable zips from app directories. It
-compiles `.py` files to `.mpy` by default and leaves the manifest unchanged;
-pass `--no-mpy` to package source files instead. Both source and compiled
-entries run on supported MicroPython firmware. See `docs/user-guide.md` for
-the user flow and `apps/webui/README.md` for the WebUI app.
+`tools/package_app.py` builds installable zips from the manifest `files` list
+only, with no directory scan or implicit exclusions. It compiles listed `.py`
+files to `.mpy` by default and leaves the manifest unchanged; pass `--no-mpy`
+to package source files instead. A `compress: true` file is gzipped into
+`<path>.gz` and the original is omitted; `http.StaticFiles` resolves the
+logical name to the compressed file and serves it with `Content-Encoding:
+gzip`, a content ETag and conditional requests. Both source and compiled
+entries run on supported MicroPython firmware. Installed manifests from before
+the `files` field are invalid and require reinstalling the app. See
+`docs/user-guide.md` for the user flow and `apps/webui/README.md` for the
+WebUI app.
 
 Apps with a browser UI, terminal/CLI or other user-facing control surface
 should provide a clear **Return to manager** action that confirms and calls
@@ -517,8 +535,9 @@ guidance.
   network extras; `connected` ESP32 images freeze the full SDK plus
   `umqtt.simple`, `umqtt.robust`, `ntptime`, `webrepl` and `requests`.
   Connected nRF52840/T1000-E images are BLE-only, omit socket/network modules
-  and the manager HTTP UI asset (they use the local HTML page over BLE).
-  Connected images freeze the boot hook and manager mode. The legacy
+  and the manager HTTP UI assets (they use the local HTML page over BLE).
+  WiFi connected images freeze the manager UI HTML, CSS and JS as gzip byte
+  constants. Connected images freeze the boot hook and manager mode. The legacy
   `supervisor`, signed `bundle`/`distribution`, legacy `companion` app helpers
   and `sim` modules have been removed.
 

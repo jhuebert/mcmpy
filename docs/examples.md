@@ -446,11 +446,17 @@ async def start_web():
 `http.start_server(..., ssl=ctx)` can serve HTTPS when an SSL context is
 available in the image. Use `http.handle_client(dispatch, reader, writer)` when
 you supply your own `asyncio.start_server(...)`; static UI files can be served
-through `http.StaticFiles` and live updates through `http.stream_events`. JSON
-request fields are validated with the strict `http.want_int`/`want_str`/
-`want_float`/`want_bool` helpers, and `http.check_auth` covers Basic auth (plus
-the manager `X-Mcmpy-Password` header). `webrepl` (micropython-lib) is a
-separate REPL service, not a website server.
+through `http.StaticFiles` and live updates through `http.stream_events`. A
+dispatch response may include a fourth headers dictionary, and
+`http.write_response` streams file-backed bodies in chunks and handles `304`
+responses without a body. `http.StaticFiles` prefers a sibling `<name>.gz` file
+for each whitelisted asset, serves it with `Content-Encoding: gzip`, adds a
+content ETag and `Cache-Control: public, no-cache`, and answers matching
+`If-None-Match` requests with `304 Not Modified`. JSON request fields are
+validated with the strict `http.want_int`/`want_str`/`want_float`/`want_bool`
+helpers, and `http.check_auth` covers Basic auth (plus the manager
+`X-Mcmpy-Password` header). `webrepl` (micropython-lib) is a separate REPL
+service, not a website server.
 
 ## 9. Sensor telemetry companion
 
@@ -831,10 +837,19 @@ Install the app from manager mode:
 ```bash
 tools/package_app.py apps/webui
 # compiles main.py to main.mpy by default; add --no-mpy for a source zip
+# index.html, style.css and app.js are packaged as .gz static assets
 # upload dist/mcmpy-app-webui-2.0.0.zip in manager mode: Apps -> Install app
 # then open http://<device-IP>:8080/  (or http://mcmpy-webui.local:8080/
 # on mDNS-capable networks)
 ```
+
+The package manifest lists every packaged file explicitly. The WebUI marks
+`index.html`, `style.css` and `app.js` with `"compress": true`, so the installed
+app contains `index.html.gz`, `style.css.gz` and `app.js.gz`; fonts and the
+favicon stay plain. `StaticFiles` serves the compressed bytes directly with
+`Content-Encoding: gzip`, an ETag and `Cache-Control: public, no-cache`, and
+browsers revalidate unchanged assets with `If-None-Match` and `304` responses.
+A source checkout still serves the plain files with ETags.
 
 Version `2.0.0` is a breaking frontend and API change; existing device data
 (identities, keys, contacts, channels, node configs and the configured WebUI
