@@ -3,7 +3,9 @@
 The WebUI app turns a connected mcmpy board into an offline MeshCore station
 console for a repeater, its radio settings, companions, messaging, traffic and
 configuration. It runs a small HTTP server on port `8080` and is installed from
-manager mode.
+manager mode. Fresh state starts with the repeater disabled and no companions:
+first-run setup offers enabling the repeater (restart, then identity setup) or
+adding a companion. Repeaters never expose messaging, channels or contacts.
 
 Version `2.0.0` is a ground-up redesign as a calm field instrument. It is
 phone-first for daily operation and complete on desktop, with a light-first
@@ -25,10 +27,11 @@ provisioning. Its **WiFi status** section is read-only.
 </p>
 
 The Home destination shows station attention items (pending restart, first-run
-setup, open access, recorded errors, pending nodes), RX/TX history, device
-radio settings and RF health, nodes on the shared radio with stats and inbox
-counts, storage and browser mirror counts, plus quick actions for advert,
-neighbour discovery, clock sync, advanced console and setup.
+setup, unsynced clock, open access, recorded errors, pending nodes), RX/TX
+history, device radio settings and RF health, nodes on the shared radio with
+stats and companion inbox counts, storage and browser mirror counts, plus quick
+actions for advert, neighbour discovery, clock sync, advanced console and
+setup. Messages links and companion inbox rows appear only for companions.
 
 ### Network
 
@@ -36,11 +39,11 @@ neighbour discovery, clock sync, advanced console and setup.
   <img src="../../docs/images/webui/network.png" alt="WebUI Network contacts split view with contact route and actions" width="760">
 </p>
 
-Network carries every per-node mesh collection under one global node scope:
+Network carries per-node mesh collections under one app-level node scope bar:
 Contacts with a mobile-friendly list and detail split view (public key, route
-chain, hash width, last seen and actions), Neighbours, Channels, Regions,
-Repeater ACL clients, and Routes and traces for path discovery and direct
-traces with per-hop SNR.
+chain, hash width, last seen and actions) and Channels for companions,
+Neighbours and Regions for both kinds, Repeater ACL clients, and Routes and
+traces with direct traces and companion path discovery.
 
 ### Messages
 
@@ -48,14 +51,19 @@ traces with per-hop SNR.
   <img src="../../docs/images/webui/messages.png" alt="WebUI Messages conversation list and channel chat with metadata" width="760">
 </p>
 
-Chat over channels and direct contacts from the browser. The WebUI observes
-messages without draining companion inboxes, so TCP and BLE companion clients
-still receive them. Conversation list with favorites, mute, search and unread
-badges; searchable message pane; drafts per conversation; byte-aware composer;
-click a sender name to insert a mention; hop, path, SNR and ACK metadata;
-browser notifications; mark read and clear browser history. History is
-mirrored in browser `localStorage` per station so it survives page reloads and
-device reboots without storing messages or packets on the device.
+Chat over companion channels and direct DMs to companion chat contacts
+(contact type client) from the browser. Repeater, room server, sensor and
+unknown contacts are excluded from direct conversations. Repeaters show a
+companion-only notice with a switch action instead of conversations.
+The WebUI observes messages without draining companion inboxes, so TCP and BLE
+companion clients still receive them. Conversation list with favorites, mute,
+search and unread badges; searchable message pane; drafts per conversation;
+byte-aware composer; click a sender name to insert a mention; hop, path, SNR
+and ACK metadata; browser notifications; mark read and clear browser history.
+Browser date and time displays follow the user's locale and timezone while
+device and wire timestamps remain UTC. History is mirrored in browser
+`localStorage` per station so it survives page reloads and device reboots
+without storing messages or packets on the device.
 
 ### Traffic
 
@@ -84,12 +92,14 @@ Configure groups station setup into focused sections:
   location policy, zero-hop and flood advert intervals in hours, path hash
   mode, forwarding and login switches, multi-ACK, passwords, plus zero-hop or
   flood advert now and neighbour discovery.
-- **Companions**: configured companion cards with role, endpoint, BLE state,
-  pending inbox and pending-restart badges; add/edit/remove, per-companion
-  flood advert, live BLE PIN, and the single companion BLE picker.
-- **Mesh settings**: channels and regions for the selected node.
+- **Companions**: configured chat companion cards with role, endpoint, BLE
+  state, pending inbox and pending-restart badges; manual add/edit/remove,
+  per-companion flood advert, live BLE PIN, and the single companion BLE picker.
+  An empty list is the default state. Companions are always chat nodes with
+  fixed default idle timeout and heartbeat; timing and advert type are not
+  user options.
 - **Advanced console**: the selected node CLI (`node.run_command`) with quick
-  commands, now demoted to an advanced console under Configure.
+  commands, output tracked per node and node scope in the app-level bar.
 - **WiFi status**: read-only shared network view with a **Return to manager**
   path for provisioning.
 - **Security**: the shared WebUI password, session behaviour and open-access
@@ -100,10 +110,10 @@ Configure groups station setup into focused sections:
 
 Radio and repeater forms stage edits with a sticky change bar showing the
 unsaved count, **Discard** and **Apply changes**. Structural changes
-(companion add/edit/remove of endpoint, role or timing, BLE selection,
-repeater enable state, backup import) set a global **Restart needed** state
-with a restart summary listing what will change. Leaving a dirty form asks
-before discarding edits.
+(companion add/edit/remove of endpoint or role, BLE selection, repeater enable
+state, backup import) set a global **Restart needed** state with a restart
+summary listing what will change. Leaving a dirty form asks before discarding
+edits.
 
 A command palette (`Ctrl+K` or `Cmd+K`) jumps between pages, sections, node
 scopes and actions.
@@ -131,10 +141,12 @@ HTTP Basic Auth from version `1.0.0` is removed. API and SSE requests require
 ## Configuration and storage
 
 Desired topology lives in `/config/apps/webui/state.json`, including the
-repeater switch, companion list, BLE pick, WebUI password and setup flag. Node
-configs and learned state live under `/config/apps/webui/<name>/` because the
-app runs in its own config scope. Shared network settings live in the global
-`/config/network/config.json` managed by manager mode.
+repeater switch, companion list, BLE pick, WebUI password and setup flag. Fresh
+state disables the repeater and starts with an empty companion list; existing
+saved state and companion entries are preserved. Node configs and learned state
+live under `/config/apps/webui/<name>/` because the app runs in its own config
+scope. Shared network settings live in the global `/config/network/config.json`
+managed by manager mode.
 
 The C kernel owns a fixed pool of node slots, so adding or removing companions,
 changing a companion port or BLE selection, toggling the repeater and changing

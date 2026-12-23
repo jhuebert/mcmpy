@@ -86,12 +86,9 @@ class _AuthError(Exception):
     """Sign-in or session failure that maps to HTTP 401."""
 
 
-COMPANION_DEFAULTS = {
-    "adv_type": 1,
-    "allow_secrets": True,
-    "idle_timeout_s": 28800,
-    "heartbeat_s": 15,
-}
+COMPANION_ADV_TYPE = 1
+COMPANION_IDLE_TIMEOUT_S = 28800
+COMPANION_HEARTBEAT_S = 15
 
 
 # -- state -------------------------------------------------------------------
@@ -102,28 +99,13 @@ def _state_path():
 
 
 def _default_state():
-    companions = []
-    for comp_id, name, port in (
-        ("c1", "Companion 1", 5000),
-        ("c2", "Companion 2", None),
-    ):
-        entry = {
-            "id": comp_id,
-            "config_name": "companion" + comp_id[1:],
-            "name": name,
-            "port": port,
-            "admin": True,
-            "read_only": False,
-        }
-        entry.update(COMPANION_DEFAULTS)
-        companions.append(entry)
     return {
         "version": STATE_VERSION,
-        "next_seq": 3,
+        "next_seq": 1,
         "setup_done": False,
-        "repeater": {"enabled": True, "config_name": "repeater"},
-        "companions": companions,
-        "ble_id": "c1",
+        "repeater": {"enabled": False, "config_name": "repeater"},
+        "companions": [],
+        "ble_id": None,
         "webui_password": "",
     }
 
@@ -152,12 +134,8 @@ def _normalize_state(doc):
                 "port": entry.get("port"),
                 "admin": bool(entry.get("admin", True)),
                 "read_only": bool(entry.get("read_only", False)),
+                "allow_secrets": bool(entry.get("allow_secrets", True)),
             }
-            for key, default in COMPANION_DEFAULTS.items():
-                value = entry.get(key, default)
-                clean[key] = value if key in ("allow_secrets",) else int(value or default)
-                if key == "allow_secrets":
-                    clean[key] = bool(entry.get(key, default))
             companions.append(clean)
         state["companions"] = companions
     return state
@@ -313,9 +291,9 @@ class WebUIManager:
                 admin=bool(entry.get("admin", True)),
                 read_only=bool(entry.get("read_only", False)),
                 allow_secrets=bool(entry.get("allow_secrets", True)),
-                idle_timeout_s=int(entry.get("idle_timeout_s", 28800) or 0),
-                heartbeat_s=int(entry.get("heartbeat_s", 15) or 0),
-                adv_type=int(entry.get("adv_type", 1) or 1),
+                idle_timeout_s=COMPANION_IDLE_TIMEOUT_S,
+                heartbeat_s=COMPANION_HEARTBEAT_S,
+                adv_type=COMPANION_ADV_TYPE,
             )
             want_name = entry.get("name") or ""
             if want_name and want_name != node.name():
@@ -370,7 +348,7 @@ class WebUIManager:
         if self._observers_registered:
             return
         self._observers_registered = True
-        for node_id, node, _kind, _entry in self._all_nodes():
+        for node_id, node, kind, _entry in self._all_nodes():
             try:
                 node.inbox_limit(INBOX_LIMIT)
             except Exception:
@@ -391,13 +369,16 @@ class WebUIManager:
             def on_trace(obj, _id=node_id):
                 self._capture_trace(_id, obj)
 
-            for event, fn in (
+            events = (
                 ("message", on_message),
                 ("ack", on_ack),
                 ("path", on_path),
                 ("response", on_response),
                 ("trace", on_trace),
-            ):
+            )
+            for event, fn in events:
+                if kind != "companion" and event in ("message", "ack"):
+                    continue
                 try:
                     node.on(event, fn)
                 except Exception:
@@ -611,7 +592,7 @@ class WebUIManager:
                 "flags": int(getattr(pkt, "flags", 0) or 0),
                 "forwarded": bool(getattr(pkt, "forwarded", False)),
                 "dropped": bool(getattr(pkt, "dropped", False)),
-                "timestamp_ms": int(getattr(pkt, "timestamp_ms", 0) or 0),
+                "timestamp_ms": int(clock.now_seconds()) * 1000,
                 "payload_hex": _hex(getattr(pkt, "payload", b""))[:384],
                 "raw_hex": _hex(raw)[:384],
             }
@@ -709,9 +690,6 @@ class WebUIManager:
                 "admin": bool(entry.get("admin", True)),
                 "read_only": bool(entry.get("read_only", False)),
                 "allow_secrets": bool(entry.get("allow_secrets", True)),
-                "adv_type": int(entry.get("adv_type", 1) or 1),
-                "idle_timeout_s": int(entry.get("idle_timeout_s", 28800) or 0),
-                "heartbeat_s": int(entry.get("heartbeat_s", 15) or 0),
                 "role": "admin" if entry.get("admin", True) else "client",
                 "tls": False,
                 "stats": {},
@@ -720,13 +698,12 @@ class WebUIManager:
                 "status": "pending reboot",
             }
             if not compact:
-                snap.update({
-                    "channels": [],
-                    "regions": [],
-                    "contacts": [],
-                    "neighbors": [],
-                    "acl_clients": [],
-                })
+                snap["regions"] = []
+                snap["neighbors"] = []
+                snap["acl_clients"] = []
+                if kind == "companion":
+                    snap["channels"] = []
+                    snap["contacts"] = []
             return snap
         contacts = []
         contact_by_pub = {}
@@ -776,7 +753,7 @@ class WebUIManager:
             except Exception:
                 acl = []
         channels = []
-        if not compact:
+        if kind == "companion" and not compact:
             try:
                 channels = [
                     {"name": c.name, "hash": int(c.hash) if c.hash is not None else None}
@@ -815,14 +792,11 @@ class WebUIManager:
             "read_only": bool(getattr(node, "read_only", False)) if kind == "companion" else False,
             "allow_secrets": bool(getattr(node, "allow_secrets", True)) if kind == "companion" else True,
             "role": getattr(node, "role", "") or "" if kind == "companion" else "",
-            "idle_timeout_s": int(getattr(node, "idle_timeout_s", 0) or 0),
-            "heartbeat_s": int(getattr(node, "heartbeat_s", 0) or 0),
-            "adv_type": int(getattr(node, "_adv_type", 1) or 1),
             "tls": bool(getattr(node, "tls_cert", "") or getattr(node, "tls_key", "")),
             "status": node.status() if kind == "companion" else "repeater core",
             "stats": self._stats_dict(node),
             "errors": _error_dicts(node.errors()),
-            "pending_inbox": int(node.pending_messages()),
+            "pending_inbox": int(node.pending_messages()) if kind == "companion" else 0,
             "repeat": bool(node.repeat()) if hasattr(node, "repeat") else False,
             "owner_info": node.owner_info() or "" if hasattr(node, "owner_info") else "",
             "guest_password": node.guest_password() or "" if hasattr(node, "guest_password") else "",
@@ -833,11 +807,12 @@ class WebUIManager:
             "multi_acks": bool(node.multi_acks()) if hasattr(node, "multi_acks") else False,
         }
         if not compact:
-            snap["channels"] = channels
             snap["regions"] = regions
-            snap["contacts"] = contacts
             snap["neighbors"] = neighbors
             snap["acl_clients"] = acl
+            if kind == "companion":
+                snap["channels"] = channels
+                snap["contacts"] = contacts
         if kind == "repeater":
             try:
                 snap["advert_interval_s"] = int(node.advert_interval())
@@ -887,6 +862,8 @@ class WebUIManager:
         else:
             repeater_snap = self._node_snapshot("repeater", None, "repeater", rpt_entry, compact)
             repeater_snap["enabled"] = False
+            repeater_snap["pending"] = False
+            repeater_snap["status"] = "disabled"
             nodes.append(repeater_snap)
         ble_id = self.state.get("ble_id")
         for entry in self.state.get("companions", []):
@@ -898,7 +875,11 @@ class WebUIManager:
         except Exception:
             device_errors = []
         needs_setup = not bool(self.state.get("setup_done")) and (
-            repeater_snap.get("name") in ("", rpt_entry.get("config_name") or "repeater")
+            (
+                bool(rpt_entry.get("enabled"))
+                and repeater_snap.get("name") in ("", rpt_entry.get("config_name") or "repeater")
+            )
+            or (not rpt_entry.get("enabled") and not self.state.get("companions"))
         )
         return {
             "device": {
@@ -965,7 +946,7 @@ class WebUIManager:
         reboot_required = False
         enabled = http.want_bool(data, "enabled")
         rpt_cfg = self.state.setdefault(
-            "repeater", {"enabled": True, "config_name": "repeater"}
+            "repeater", {"enabled": False, "config_name": "repeater"}
         )
         if enabled is not None and bool(enabled) != bool(rpt_cfg.get("enabled")):
             rpt_cfg["enabled"] = bool(enabled)
@@ -1044,22 +1025,13 @@ class WebUIManager:
     # -- mutations: companions ---------------------------------------------------------
 
     def _companion_entry(self, data, companions):
-        entry = {
+        return {
             "name": http.want_str(data, "name", max_len=31, allow_empty=False),
             "port": _check_port(http.want_int(data, "port", default=0), companions, webui_port=self.webui_port),
             "admin": bool(http.want_bool(data, "admin", default=True)),
             "read_only": bool(http.want_bool(data, "read_only", default=False)),
+            "allow_secrets": bool(http.want_bool(data, "allow_secrets", default=True)),
         }
-        for key, default in COMPANION_DEFAULTS.items():
-            if key == "allow_secrets":
-                entry[key] = bool(http.want_bool(data, key, default=default))
-            elif key == "adv_type":
-                entry[key] = http.want_int(data, key, default=default, min=1, max=4)
-            elif key == "idle_timeout_s":
-                entry[key] = http.want_int(data, key, default=default, min=0, max=604800)
-            else:
-                entry[key] = http.want_int(data, key, default=default, min=0, max=3600)
-        return entry
 
     def add_companion(self, data):
         companions = self.state.setdefault("companions", [])
@@ -1103,10 +1075,6 @@ class WebUIManager:
             value = http.want_bool(data, key)
             if value is not None:
                 clean[key] = bool(value)
-        for key, lo, hi in (("adv_type", 1, 4), ("idle_timeout_s", 0, 604800), ("heartbeat_s", 0, 3600)):
-            value = http.want_int(data, key, min=lo, max=hi)
-            if value is not None:
-                clean[key] = value
         ble_pin = None
         if "ble_pin" in data:
             ble_pin = http.want_int(data, "ble_pin", min=0, max=999999)
@@ -1250,7 +1218,9 @@ class WebUIManager:
     # -- mutations: per-node mesh -------------------------------------------------------
 
     def _node_channels(self, node_id, data):
-        _nid, node, _k, _e = self.node_by_id(node_id)
+        _nid, node, kind, _e = self.node_by_id(node_id)
+        if kind != "companion":
+            raise ValueError("channels are only available on companions")
         action = str(data.get("action") or "add").lower()
         name = http.want_str(data, "name", max_len=63, allow_empty=False)
         if name is None:
@@ -1298,7 +1268,9 @@ class WebUIManager:
         return {"ok": True, "reboot_required": False}
 
     def _node_contacts(self, node_id, data):
-        _nid, node, _k, _e = self.node_by_id(node_id)
+        _nid, node, kind, _e = self.node_by_id(node_id)
+        if kind != "companion":
+            raise ValueError("contacts are only available on companions")
         action = str(data.get("action") or "add").lower()
         if action == "remove":
             ref = data.get("pubkey") or data.get("ref") or data.get("name")
@@ -1418,7 +1390,9 @@ class WebUIManager:
         return bytes(value)
 
     def _node_path_discovery(self, node_id, data):
-        _nid, node, _k, _e = self.node_by_id(node_id)
+        _nid, node, kind, _e = self.node_by_id(node_id)
+        if kind != "companion":
+            raise ValueError("path discovery is only available on companions")
         pub = self._peer_bytes(node, data.get("pubkey") or data.get("peer") or data.get("contact"))
         result = node.send_path_discovery(pub)
         if result is None:
@@ -1467,7 +1441,9 @@ class WebUIManager:
 
     def send_message(self, data):
         node_id = data.get("node_id") or data.get("node") or "repeater"
-        _nid, node, _k, _e = self.node_by_id(node_id)
+        _nid, node, node_kind, _e = self.node_by_id(node_id)
+        if node_kind != "companion":
+            raise ValueError("messages are only available on companions")
         kind = str(data.get("kind") or "contact").lower()
         if kind == "channel_data":
             text = http.want_str(data, "text", max_len=1024) or ""
@@ -1693,7 +1669,9 @@ class WebUIManager:
 
     def _pending_counts(self):
         out = {}
-        for node_id, node, _k, _e in self._all_nodes():
+        for node_id, node, kind, _e in self._all_nodes():
+            if kind != "companion":
+                continue
             try:
                 out[node_id] = int(node.pending_messages())
             except Exception:

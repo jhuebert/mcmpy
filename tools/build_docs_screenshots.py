@@ -62,14 +62,14 @@ SHOTS = (
     {
         "name": "webui/network",
         "kind": "webui",
-        "query": {"view": "network"},
+        "query": {"view": "network", "node": "c1", "click": "contacts-tab"},
         "width": 1440,
         "height": 960,
     },
     {
         "name": "webui/messages",
         "kind": "webui",
-        "query": {"view": "messages", "click": "weather-channel"},
+        "query": {"view": "messages", "node": "c1", "click": "weather-channel"},
         "width": 1440,
         "height": 900,
     },
@@ -104,7 +104,6 @@ WEBUI_VIEWS = {
     "configure-radio": "#/configure/radio",
     "configure-repeater": "#/configure/repeater",
     "configure-companions": "#/configure/companions",
-    "configure-mesh": "#/configure/mesh",
     "configure-console": "#/configure/console",
     "configure-wifi": "#/configure/wifi",
     "configure-security": "#/configure/security",
@@ -113,7 +112,8 @@ WEBUI_VIEWS = {
 }
 WEBUI_CLICK_TARGETS = {
     "packet-row": ".packet-row[data-packet-seq]",
-    "weather-channel": '.conv-row[data-conv="repeater|channel:#weather"]',
+    "weather-channel": '.conv-row[data-conv="c1|channel:#weather"]',
+    "contacts-tab": '.page-tab[href="#/network/contacts"]',
 }
 
 
@@ -173,13 +173,14 @@ def manager_page(index_html, query):
     return index_html.replace(marker, bootstrap + marker, 1)
 
 
-def _webui_bootstrap(view, click):
+def _webui_bootstrap(view, click, node_id):
     target_hash = WEBUI_VIEWS.get(view, "#/home")
     click_selector = WEBUI_CLICK_TARGETS.get(click, "")
     return """
 <script>
 (function(){
   var targetHash = %s;
+  var nodeId = %s;
   var clickSelector = %s;
   var routeSent = false;
   var timer = setInterval(function(){
@@ -190,6 +191,15 @@ def _webui_bootstrap(view, click):
       routeSent = true;
       return;
     }
+    if (nodeId) {
+      var scope = document.getElementById("globalNodeSel");
+      if (!scope || scope.value !== nodeId) {
+        if (!scope) return;
+        scope.value = nodeId;
+        scope.dispatchEvent(new Event("change", { bubbles: true }));
+        return;
+      }
+    }
     if (clickSelector) {
       var target = document.querySelector(clickSelector);
       if (!target) return;
@@ -199,16 +209,17 @@ def _webui_bootstrap(view, click):
   }, 60);
 })();
 </script>
-""" % (json.dumps(target_hash), json.dumps(click_selector))
+""" % (json.dumps(target_hash), json.dumps(node_id), json.dumps(click_selector))
 
 
 def webui_page(index_html, query):
     view = (query.get("view") or ["home"])[0]
     click = (query.get("click") or [""])[0]
+    node_id = (query.get("node") or [""])[0]
     marker = '<script src="/app.js"></script>'
     if marker not in index_html:
         raise RuntimeError("apps/webui/index.html is missing app.js script tag")
-    bootstrap = _webui_bootstrap(view, click)
+    bootstrap = _webui_bootstrap(view, click, node_id)
     return index_html.replace(marker, bootstrap + marker, 1)
 
 

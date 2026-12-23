@@ -83,43 +83,9 @@
         "advert_interval_s": 0,
         "flood_advert_interval_s": 169200,
         "enabled": true,
-        "channels": [
-          {
-            "name": "#weather",
-            "hash": 165
-          },
-          {
-            "name": "#test",
-            "hash": 93
-          }
-        ],
         "regions": [
           {
             "name": "#pnw"
-          }
-        ],
-        "contacts": [
-          {
-            "pubkey": "60DE1AAB0B0B77563B2F461BF0C143C99D5305D2950464295C00119548F66618",
-            "name": "Weather Station",
-            "type": 4,
-            "last_seen": 1797964080,
-            "last_advert": 1797964020,
-            "out_path": "AA BB",
-            "out_path_len": 2,
-            "out_hops": 1,
-            "path_hash_size": 1
-          },
-          {
-            "pubkey": "5017D2A347CD0B088FE0CC3C27C0519369C03849C3ABF9ECFEE6CCD018656666",
-            "name": "Hilltop Room",
-            "type": 3,
-            "last_seen": 1797963780,
-            "last_advert": 1797963680,
-            "out_path": "CC DD",
-            "out_path_len": 2,
-            "out_hops": 1,
-            "path_hash_size": 1
           }
         ],
         "neighbors": [
@@ -164,9 +130,6 @@
         "read_only": false,
         "allow_secrets": true,
         "role": "admin",
-        "idle_timeout_s": 28800,
-        "heartbeat_s": 15,
-        "adv_type": 1,
         "tls": false,
         "status": "listening",
         "stats": {
@@ -226,9 +189,6 @@
         "read_only": false,
         "allow_secrets": true,
         "role": "admin",
-        "idle_timeout_s": 28800,
-        "heartbeat_s": 15,
-        "adv_type": 4,
         "tls": false,
         "status": "headless",
         "stats": {
@@ -369,7 +329,7 @@
   },
   "messages": [
     {
-      "node_id": "repeater",
+      "node_id": "c1",
       "direction": "in",
       "kind": "channel",
       "channel_name": "#weather",
@@ -385,7 +345,7 @@
       "seq": 1
     },
     {
-      "node_id": "repeater",
+      "node_id": "c1",
       "direction": "out",
       "kind": "channel",
       "channel_name": "#weather",
@@ -401,7 +361,7 @@
       "seq": 2
     },
     {
-      "node_id": "repeater",
+      "node_id": "c1",
       "direction": "in",
       "kind": "channel",
       "channel_name": "#weather",
@@ -417,7 +377,7 @@
       "seq": 3
     },
     {
-      "node_id": "repeater",
+      "node_id": "c1",
       "direction": "in",
       "kind": "contact",
       "pubkey": "60DE1AAB0B0B77563B2F461BF0C143C99D5305D2950464295C00119548F66618",
@@ -434,7 +394,7 @@
       "seq": 4
     },
     {
-      "node_id": "repeater",
+      "node_id": "c1",
       "direction": "out",
       "kind": "contact",
       "pubkey": "60DE1AAB0B0B77563B2F461BF0C143C99D5305D2950464295C00119548F66618",
@@ -451,7 +411,7 @@
       "seq": 5
     },
     {
-      "node_id": "repeater",
+      "node_id": "c1",
       "direction": "in",
       "kind": "channel",
       "channel_name": "#test",
@@ -467,7 +427,7 @@
       "seq": 6
     },
     {
-      "node_id": "repeater",
+      "node_id": "c1",
       "direction": "out",
       "kind": "channel",
       "channel_name": "#test",
@@ -642,7 +602,6 @@
     }
   ],
   "pending_inbox": {
-    "repeater": 0,
     "c1": 2,
     "c2": 0
   }

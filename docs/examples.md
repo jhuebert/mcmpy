@@ -739,9 +739,11 @@ boards with WiFi, such as the XIAO S3 WIO. It is a directory with `app.json`,
 `index.html`, `style.css`, `app.js`, `favicon.svg` and locally bundled
 `fonts/` (Instrument Sans and IBM Plex Mono under the SIL Open Font License),
 installed under `/apps/webui/`. It needs no internet, CDN or third-party
-runtime asset: every byte is served from the device flash. It boots one
-repeater (optional) plus a list of companions sharing the one radio, and is a
-deliberate stress test of the framework.
+runtime asset: every byte is served from the device flash. Fresh state starts
+with the repeater disabled and no companions. First-run setup offers enabling
+the repeater (restart, then identity setup) or adding a companion. Repeaters
+never expose messaging, channels or contacts. It is a deliberate stress test
+of the framework.
 
 Version `2.0.0` is a ground-up UI/UX redesign as a calm field instrument,
 phone-first for daily operation with complete desktop layouts, a light-first
@@ -749,29 +751,35 @@ palette and a full night mode. The frontend is a single shell with five
 destinations and one persistent node scope instead of ten tabs with separate
 node selectors:
 
-- **Home**: station attention items (pending restart, first-run setup, open
-  access, errors, pending nodes), RX/TX history chart and counters, device
-  radio specs and RF health (battery, noise floor, CAD busy, effective
-  preamble, TX duty), nodes on the radio with per-node stats and inbox counts,
-  companion inbox summary, storage/heap/browser mirror/device ring counts, and
-  quick actions for advert, neighbour discovery, clock sync, advanced console
-  and setup.
-- **Network**: per-node Contacts (searchable list with detail split view:
-  public key copy, route chain, hash width, last seen, chat, path discovery and
-  remove), Neighbours (SNR, heard/advert times, path and forget), Channels
-  (hashtag and private PSK add/remove), Regions/flood scopes, Repeater ACL
-  clients, and Routes and traces (flood path discovery with forward/return
-  paths, and direct traces with per-hop SNR).
-- **Messages**: browser chat per node (channels and DMs) with favorites, mute,
-  search, unread badges and mobile list-to-chat navigation; searchable message
-  pane, per-conversation drafts, byte-aware composer limits, click-to-mention
-  sender names, hop/path/SNR and ACK metadata, outgoing ACK tracking, browser
-  notifications, mark read and clear browser history. The WebUI registers
-  `on("message")` observers only: it never drains companion inboxes, so
-  messages remain queued for an eventual TCP/BLE client, and headless
-  companions are still visible in the browser. Recent history is mirrored in
-  browser `localStorage` (scoped per station), so chat survives page reloads
-  and device reboots without storing messages on the device.
+- **Home**: station attention items (pending restart, first-run setup,
+  unsynced clock, open access, errors, pending nodes), RX/TX history chart and
+  counters, device radio specs and RF health (battery, noise floor, CAD busy,
+  effective preamble, TX duty), nodes on the radio with per-node stats and
+  companion inbox counts, companion inbox summary, storage/heap/browser
+  mirror/device ring counts, and quick actions for advert, neighbour discovery,
+  clock sync, advanced console and setup.
+- **Network**: app-level node scope bar; companion Contacts (searchable list
+  with detail split view: public key copy, route chain, hash width, last seen,
+  chat, path discovery and remove) and Channels (hashtag and private PSK
+  add/remove), Neighbours (SNR, heard/advert times, path and forget) and
+  Regions/flood scopes for both kinds, Repeater ACL clients, and Routes and
+  traces (companion flood path discovery with forward/return paths, and direct
+  traces with per-hop SNR).
+- **Messages**: browser chat for companions (channels and DMs to chat/client
+  contacts; repeater, room server, sensor and unknown contacts are excluded)
+  with favorites, mute, search, unread badges and mobile list-to-chat
+  navigation; searchable
+  message pane, per-conversation drafts, byte-aware composer limits,
+  click-to-mention sender names, hop/path/SNR and ACK metadata, outgoing ACK
+  tracking, browser notifications, mark read and clear browser history.
+  Repeater scope shows a companion-only notice with a switch action. The WebUI
+  registers `on("message")` observers only for companions: it never drains
+  companion inboxes, so messages remain queued for an eventual TCP/BLE client,
+  and headless companions are still visible in the browser. Browser date and
+  time displays follow the user's locale and timezone while device timestamps
+  remain UTC. Recent history is mirrored in browser `localStorage` (scoped per
+  station), so chat survives page reloads and device reboots without storing
+  messages on the device.
 - **Traffic**: live packet ring (RX/TX, type, route, hops, SNR/RSSI, path,
   payload and raw hex inspector) with search, type/route filters and stream
   pause; metric band (packet count, payload types, routes, signal), RF context
@@ -783,16 +791,17 @@ node selectors:
   geolocation fill, owner info, guest/read-only/admin passwords,
   allow-read-only, repeat, advert location policy, zero-hop and flood advert
   intervals in hours, path hash mode, multi-ACK, enabled switch, zero-hop or
-  flood advert now, neighbour discovery); Companions (cards with role,
-  endpoint, BLE state, inbox and pending badges; add/edit/remove, advert,
-  live BLE PIN, and the single-companion BLE picker with BLE name
-  `MeshCore-<name>`); Mesh settings (channels and regions for the selected
-  node); Advanced console (per-node CLI via `node.run_command` with quick
-  commands); WiFi status (read-only shared network view, provisioned in
-  manager mode); Security (shared WebUI password, session state, open-access
-  warning); Backup (topology export/import, secrets redacted by default); and
-  Power and manager (restart with pending-change summary, return to manager,
-  boot and hardware details).
+  flood advert now, neighbour discovery); Companions (chat companion cards
+  with role, endpoint, BLE state, inbox and pending badges; manual
+  add/edit/remove, advert, live BLE PIN, and the single-companion BLE picker
+  with BLE name `MeshCore-<name>`, defaulting to no companions, with fixed
+  default idle timeout and heartbeat); Advanced console (per-node CLI via
+  `node.run_command` with quick commands and per-node output); WiFi status
+  (read-only shared network view, provisioned in manager mode); Security
+  (shared WebUI password, session state, open-access warning); Backup
+  (topology export/import, secrets redacted by default); and Power and manager
+  (restart with pending-change summary, return to manager, boot and hardware
+  details).
 
 Radio and repeater forms stage edits behind a sticky change bar with unsaved
 count, **Discard** and **Apply changes**; leaving with unsaved changes asks
@@ -814,9 +823,13 @@ and the session header, with automatic polling fallback.
 
 Desired topology is persisted in `/config/apps/webui/state.json` (repeater
 enabled, companion list with config names/ports/roles, `ble_id`, WebUI
-password, setup flag) and nodes are built from it on every boot. Node configs
-and learned state live under `/config/apps/webui/<name>/` because the app
-runs with its own config scope. Device-global WiFi credentials are shared
+password, setup flag) and nodes are built from it on every boot. Fresh state
+disables the repeater and has no companions; existing saved state and
+companion entries are preserved. Disabling the repeater while keeping
+companions runs a companions-only station. Node configs and learned state live
+under `/config/apps/webui/<name>/` because the app runs with its own config
+scope.
+Device-global WiFi credentials are shared
 with manager mode through `/config/network/config.json`; the WebUI only reads
 them and leaves provisioning to manager mode. The C kernel owns a fixed pool
 of node slots and cannot free them live, so adding/removing companions,
@@ -867,12 +880,13 @@ The JSON API (static `/`, `/style.css`, `/app.js`, `/favicon.svg`,
 `/api/nodes/<id>/channels|regions|contacts|command|advert|discover|ble-pin|path-discovery|trace`
 plus `neighbors/remove` and `acl/remove`) is pure request dispatch on
 `WebUIManager`, covered by `tests/test_webui.py` and
-`tests/mpy_webui_smoke.py`. `GET /api/state` returns the repeater and
-companions once under `nodes`; `GET /api/state?compact=1` omits the large
-per-node collections (`contacts`, `channels`, `regions`, `neighbors`,
-`acl_clients`) for periodic UI polling. Packet and message history on the
-device is bounded RAM only; the browser mirror is the durable copy, per
-browser.
+`tests/mpy_webui_smoke.py`. Channels, contacts and message sending reject the
+repeater with HTTP 400, and repeater snapshots omit those collections.
+`GET /api/state` returns the repeater and companions once under `nodes`;
+`GET /api/state?compact=1` omits the large per-node collections (`contacts`,
+`channels`, `regions`, `neighbors`, `acl_clients`) for periodic UI polling.
+Packet and message history on the device is bounded RAM only; the browser
+mirror is the durable copy, per browser.
 
 ## MicroPython networking notes
 

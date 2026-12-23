@@ -1,6 +1,7 @@
 # MicroPython unix-port smoke test for the WebUI example. Kept in its own
-# process: importing main builds a repeater plus two companions, and the
-# MicroPython kernel pool (8 slots) is shared across this process.
+# process: importing main starts fresh state with the repeater disabled and no
+# companions, and the MicroPython kernel pool (8 slots) is shared across this
+# process.
 import os
 import sys
 
@@ -76,23 +77,23 @@ status, ctype, body = mgr.dispatch("GET", "/api/state")
 assert status == 200
 doc = json.loads(body)
 repeater = doc["nodes"][0]
-assert repeater["enabled"]
-assert doc["ble_id"] == "c1"
-assert [n["id"] for n in doc["nodes"]] == ["repeater", "c1", "c2"]
-assert doc["nodes"][1]["port"] == 5000 and doc["nodes"][1]["ble"]
-assert doc["nodes"][2]["port"] is None
-assert doc["nodes"][1]["channels"]
+assert repeater["enabled"] is False
+assert repeater["live"] is False
+assert repeater["pending"] is False
+assert repeater["status"] == "disabled"
+assert doc["device"]["needs_setup"] is True
+assert doc["ble_id"] is None
+assert [n["id"] for n in doc["nodes"]] == ["repeater"]
+assert "channels" not in repeater and "contacts" not in repeater
 assert doc["radio"]["tx_duty_cycle"] == 50.0
-assert repeater["advert_interval_s"] == 0
-assert repeater["flood_advert_interval_s"] == 47 * 3600
 assert doc["device"]["reboot_required"] is False
 
 status, ctype, body = mgr.dispatch("GET", "/api/state?compact=1")
 assert status == 200
 compact = json.loads(body)
-assert compact["compact"] and "contacts" not in compact["nodes"][1]
+assert compact["compact"] and "contacts" not in compact["nodes"][0]
 
-status, ctype, body = mgr.dispatch("GET", "/api/messages?node=c1")
+status, ctype, body = mgr.dispatch("GET", "/api/messages?node=repeater")
 assert status == 200 and json.loads(body)["messages"] == []
 
 # Token sessions replace Basic Auth; static assets stay public.
@@ -129,27 +130,44 @@ assert status == 200 and not json.loads(body)["password_set"]
 assert mgr.dispatch("GET", "/api/state")[0] == 200
 
 status, ctype, body = mgr.dispatch(
-    "POST", "/api/nodes/c1/channels", json.dumps({"action": "add", "name": "#smoke"}).encode()
+    "POST",
+    "/api/companions",
+    json.dumps({"name": "Smoke Bot", "port": 5001, "adv_type": 4, "idle_timeout_s": 0}).encode(),
 )
 assert status == 200, body
-
-status, ctype, body = mgr.dispatch(
-    "POST", "/api/companions", json.dumps({"name": "Smoke Bot", "port": 5001}).encode()
-)
-assert status == 200, body
-assert json.loads(body)["reboot_required"]
+added = json.loads(body)
+assert added["reboot_required"]
+assert added["companion"]["id"] == "c1"
+assert added["companion"]["config_name"] == "companion1"
+assert "adv_type" not in added["companion"] and "idle_timeout_s" not in added["companion"]
 doc = json.loads(mgr.dispatch("GET", "/api/state")[2])
 assert doc["device"]["reboot_required"]
 
 status, ctype, body = mgr.dispatch(
-    "POST", "/api/ble", json.dumps({"id": "c3"}).encode()
+    "POST", "/api/ble", json.dumps({"id": "c1"}).encode()
 )
-assert status == 200 and json.loads(body)["ble_id"] == "c3"
+assert status == 200 and json.loads(body)["ble_id"] == "c1"
 
 status, ctype, body = mgr.dispatch(
     "POST", "/api/ble", json.dumps({"id": "nope"}).encode()
 )
 assert status == 400
+
+# Simulate restart: nodes are rebuilt from saved state.
+mesh.reset()
+mgr = webui.make_webui(
+    state_path=ROOT + "/webui/state.json", asset_dir="apps/webui"
+)
+doc = json.loads(mgr.dispatch("GET", "/api/state")[2])
+assert doc["ble_id"] == "c1"
+assert [n["id"] for n in doc["nodes"]] == ["repeater", "c1"]
+assert doc["nodes"][1]["live"] and doc["nodes"][1]["ble"]
+assert doc["nodes"][1]["port"] == 5001
+
+status, ctype, body = mgr.dispatch(
+    "POST", "/api/nodes/c1/channels", json.dumps({"action": "add", "name": "#smoke"}).encode()
+)
+assert status == 200, body
 
 status, ctype, body = mgr.dispatch(
     "POST", "/api/radio", json.dumps({"sf": 9, "tx_duty_cycle": 10}).encode()

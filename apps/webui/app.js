@@ -55,6 +55,9 @@
     pktRoute: "",
     pktPaused: false,
     selectedPacket: "",
+    traceHops: "",
+    traceHash: "1",
+    traceSentPath: "",
     base: {},
     radioBaseline: null,
     repeaterBaseline: null,
@@ -62,8 +65,7 @@
     repeaterValues: null,
     rebootNotes: [],
     mobileChat: false,
-    termOutput: "Output appears here.",
-    termLast: "",
+    termOutputs: {},
     activeHash: "#/home",
     ignoreNextHash: false,
     pendingChatOpen: false
@@ -168,24 +170,74 @@
     if (h) return h + "h " + m + "m";
     return m + "m";
   }
+  var dateFormatterCache = {};
+  var relativeFormatter = null;
+  function localeFormat(ms, options) {
+    var date = new Date(Number(ms));
+    if (isNaN(date.getTime())) return "";
+    try {
+      if (typeof Intl !== "undefined" && Intl.DateTimeFormat) {
+        var key = JSON.stringify(options);
+        if (!dateFormatterCache[key]) dateFormatterCache[key] = new Intl.DateTimeFormat(undefined, options);
+        return dateFormatterCache[key].format(date);
+      }
+    } catch (e) { /* fall through to toLocaleString */ }
+    try { return date.toLocaleString(); } catch (e) { return ""; }
+  }
+  function formatTime(seconds) {
+    if (!seconds) return "";
+    return localeFormat(Number(seconds) * 1000, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  }
+  function formatDateTime(seconds) {
+    if (!seconds) return "";
+    return localeFormat(Number(seconds) * 1000, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+  }
+  function parseDateValue(value) {
+    if (!value) return null;
+    var d = new Date(value);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  function formatIsoTime(value) {
+    var d = parseDateValue(value);
+    return d ? localeFormat(d.getTime(), { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "";
+  }
+  function formatIsoDateTime(value) {
+    var d = parseDateValue(value);
+    return d ? localeFormat(d.getTime(), { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }) : "";
+  }
+  function formatMsTime(value) {
+    if (!value) return "";
+    var d = new Date(Number(value));
+    return isNaN(d.getTime()) ? "" : localeFormat(d.getTime(), { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  }
   function fmtAgo(epoch) {
     if (!epoch) return "never";
-    var s = Math.max(0, Math.floor(Number(S && S.device && S.device.epoch ? S.device.epoch : Date.now() / 1000) - Number(epoch)));
-    if (s < 60) return s + "s ago";
-    if (s < 3600) return Math.floor(s / 60) + "m ago";
-    if (s < 86400) return Math.floor(s / 3600) + "h ago";
-    return Math.floor(s / 86400) + "d ago";
+    var now = Number(S && S.device && S.device.epoch ? S.device.epoch : Date.now() / 1000);
+    var s = Math.max(0, Math.floor(now - Number(epoch)));
+    var value, unit;
+    if (s < 60) { value = s; unit = "second"; }
+    else if (s < 3600) { value = Math.floor(s / 60); unit = "minute"; }
+    else if (s < 86400) { value = Math.floor(s / 3600); unit = "hour"; }
+    else { value = Math.floor(s / 86400); unit = "day"; }
+    try {
+      if (typeof Intl !== "undefined" && Intl.RelativeTimeFormat) {
+        if (!relativeFormatter) relativeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+        return relativeFormatter.format(-value, unit);
+      }
+    } catch (e) { /* fall through */ }
+    if (unit === "second") return value + "s ago";
+    if (unit === "minute") return value + "m ago";
+    if (unit === "hour") return value + "h ago";
+    return value + "d ago";
   }
-  function clockLabel(epoch) {
-    if (!epoch) return "";
-    try { return new Date(Number(epoch) * 1000).toUTCString().slice(17, 25); } catch (e) { return String(epoch); }
-  }
+  function clockLabel(epoch) { return formatTime(epoch); }
   function dayLabel(ms) {
     if (!ms) return "";
-    try {
-      var d = new Date(ms);
-      return d.toUTCString().slice(0, 16);
-    } catch (e) { return ""; }
+    return localeFormat(ms, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  }
+  function clockUnsynced(dev) {
+    var epoch = Number(dev && dev.epoch || 0);
+    return !epoch || epoch < 1577836800;
   }
   function msgMs(m) {
     if (!m) return 0;
@@ -548,6 +600,8 @@
     return node && !node.pending ? node : null;
   }
   function companionNodes() { return allNodes().filter(function (n) { return n.kind === "companion" && !n.pending; }); }
+  function allCompanionNodes() { return allNodes().filter(function (n) { return n.kind === "companion"; }); }
+  function hasCompanionNodes() { return allCompanionNodes().length > 0; }
   function nodeName(id) {
     var node = nodeById(id);
     return node ? (node.name || node.id) : (id || "");
@@ -607,7 +661,7 @@
   }
   function totalPendingInbox() {
     var total = 0;
-    allNodes().forEach(function (n) { total += Number(n.pending_inbox || 0); });
+    allCompanionNodes().forEach(function (n) { total += Number(n.pending_inbox || 0); });
     return total;
   }
   function readValue(form, name) {
@@ -641,22 +695,38 @@
   function pageHead(eyebrow, title, description, actions) {
     return '<div class="page-head"><div><span class="eyebrow">' + esc(eyebrow) + "</span><h1>" + esc(title) + "</h1>" + (description ? "<p>" + esc(description) + "</p>" : "") + "</div>" + (actions ? '<div class="page-actions">' + actions + "</div>" : "") + "</div>";
   }
-  function contextBar() {
+  function pageUsesScope() {
+    if (ui.page === "network" || ui.page === "messages") return true;
+    return ui.page === "configure" && ui.configTab === "console";
+  }
+  function renderScopeBar() {
+    var wrap = $("scopeWrap");
+    var bar = $("scopeBar");
+    if (!wrap || !bar) return;
+    if (!S || !pageUsesScope()) {
+      wrap.hidden = true;
+      bar.innerHTML = "";
+      return;
+    }
     var nodes = allNodes();
     var current = selectedNodeId();
     var node = nodeById(current);
-    if (!node) return "";
+    if (!node) {
+      wrap.hidden = true;
+      bar.innerHTML = "";
+      return;
+    }
     var options = nodes.map(function (n) {
       var suffix = n.kind === "repeater" ? "repeater" : "companion";
-      if (!n.live) suffix += ", pending restart";
+      if (n.pending) suffix += ", pending restart";
       return '<option value="' + esc(n.id) + '"' + (n.id === current ? " selected" : "") + ">" + esc((n.name || n.id) + " (" + suffix + ")") + "</option>";
     }).join("");
-    return '<div class="context-bar">' +
-      '<div class="context-node">' + avatarFor(node.name || node.id) +
+    bar.innerHTML = '<div class="context-node">' + avatarFor(node.name || node.id) +
       '<div class="node-main"><strong>' + esc(node.name || node.id) + "</strong>" +
       "<span>" + esc(node.kind === "repeater" ? "Repeater" : "Companion") + " / " + esc(shortPub(node.pubkey, 12)) + "</span></div></div>" +
-      '<div class="node-select-wrap"><label for="globalNodeSel">Node scope</label><select id="globalNodeSel">' + options + "</select></div>" +
-      '<div class="context-divider"></div><div class="context-meta">' + esc(node.live ? (node.status || "live") : "pending restart") + "</div></div>";
+      '<div class="node-select-wrap"><label for="globalNodeSel">Node scope</label><select id="globalNodeSel">' + options + "</select></div>";
+    wrap.hidden = false;
+    hydrateIcons(bar);
   }
   function setNodeScope(id) {
     if (!nodeById(id)) return;
@@ -664,9 +734,13 @@
     saveLocalSoon();
     ui.convKey = "";
     ui.contactPub = "";
+    ui.mobileChat = false;
+    ui.traceHops = "";
+    ui.traceHash = "1";
+    ui.traceSentPath = "";
     ui.radioBaseline = null;
     ui.repeaterBaseline = null;
-    renderCurrent();
+    renderCurrent(true);
   }
   function updateChrome() {
     if (!S) return;
@@ -769,7 +843,17 @@
       items.push({ tone: "warn", icon: "power", title: "Restart needed", text: rebootSummaryText(), action: '<button type="button" class="btn sm" data-action="reboot">Review restart</button>' });
     }
     if (dev.needs_setup && !local.wizardDismissed) {
-      items.push({ tone: "info", icon: "compass", title: "Finish station setup", text: "Set the repeater name, position and optional passwords.", action: '<button type="button" class="btn sm" data-action="setup">Open setup</button>' });
+      var liveNow = allNodes().some(function (n) { return n.live; });
+      items.push({
+        tone: "info",
+        icon: "compass",
+        title: liveNow ? "Finish station setup" : "Station setup",
+        text: liveNow ? "Set the repeater name, position and optional passwords." : "Enable the repeater or add a companion to start.",
+        action: '<button type="button" class="btn sm" data-action="setup">Open setup</button>'
+      });
+    }
+    if (clockUnsynced(dev)) {
+      items.push({ tone: "warn", icon: "clock", title: "Device clock not synced", text: "Time looks unset. Connect WiFi and sync the clock.", action: '<button type="button" class="btn sm" data-action="sync-clock">Sync clock</button>' });
     }
     if (!dev.webui_auth) {
       items.push({ tone: "warn", icon: "lock", title: "Open access", text: "Anyone on this network can open the console and change settings.", action: '<a class="btn sm" href="#/configure/security">Set a password</a>' });
@@ -778,7 +862,7 @@
     if (errors.length) {
       items.push({ tone: "danger", icon: "alert-triangle", title: errors.length + " recorded error" + (errors.length === 1 ? "" : "s"), text: errors[errors.length - 1].where + ": " + errors[errors.length - 1].error, action: '<a class="btn sm" href="#/traffic">Inspect traffic</a>' });
     }
-    var pending = allNodes().filter(function (n) { return !n.live; });
+    var pending = allNodes().filter(function (n) { return n.pending; });
     if (pending.length && !dev.reboot_required) {
       items.push({ tone: "warn", icon: "cpu", title: "Node slots changed", text: pending.map(function (n) { return n.name || n.id; }).join(", ") + " waiting for restart.", action: '<button type="button" class="btn sm" data-action="reboot">Review restart</button>' });
     }
@@ -786,7 +870,7 @@
   }
   function rebootSummaryText() {
     if (ui.rebootNotes.length) return ui.rebootNotes.join(" ");
-    var pending = allNodes().filter(function (n) { return !n.live; });
+    var pending = allNodes().filter(function (n) { return n.pending; });
     if (pending.length) return pending.map(function (n) { return n.name || n.id; }).join(", ") + " waiting for restart.";
     return "Saved topology, companion, BLE or backup changes apply after a restart.";
   }
@@ -795,6 +879,7 @@
     var rad = S.radio || {};
     var rep = nodeById("repeater") || {};
     var nodes = allNodes();
+    var companions = allCompanionNodes();
     var hist = S.history || [];
     var last = hist[hist.length - 1] || {};
     var prev = hist.length > 1 ? hist[hist.length - 2] : last;
@@ -822,17 +907,21 @@
       if (n.kind === "repeater") badges.push(badge(n.live ? "Repeater" : "Repeater off", n.live ? "signal" : "pending"));
       else badges.push(badge("Companion", "info"));
       if (n.ble) badges.push(badge("BLE", "ok"));
-      if (!n.live) badges.push(badge("Pending restart", "pending"));
+      if (n.pending) badges.push(badge("Pending restart", "pending"));
       if (n.errors && n.errors.length) badges.push(badge(n.errors.length + " errors", "danger"));
       var ns = n.stats || {};
-      var meta = shortPub(n.pubkey, 14) + " / " + (n.kind === "repeater" ? (n.status || "repeater core") : (n.port ? "TCP " + n.port : "headless")) + " / inbox " + Number(n.pending_inbox || 0) +
+      var meta = shortPub(n.pubkey, 14) + " / " + (n.kind === "repeater" ? (n.status || "repeater core") : (n.port ? "TCP " + n.port : "headless")) +
+        (n.kind === "companion" ? " / inbox " + Number(n.pending_inbox || 0) : "") +
         " / RX " + Number(ns.rx_total || 0) + " fwd " + Number(ns.rx_forwarded || 0) + " TX " + Number(ns.tx_total || 0);
+      var messageLink = n.kind === "companion"
+        ? '<a class="btn sm ghost" href="#/messages" data-node-messages="' + esc(n.id) + '">Messages ' + icon("chevron-right") + "</a>"
+        : "";
       return '<div class="node-row">' + avatarFor(n.name || n.id) +
         '<div class="node-main"><div class="node-title"><strong>' + esc(n.name || n.id) + "</strong>" + badges.join("") + '</div><div class="node-meta">' + esc(meta) + "</div></div>" +
-        '<a class="btn sm ghost" href="#/messages" data-node-messages="' + esc(n.id) + '">Messages ' + icon("chevron-right") + "</a></div>";
+        messageLink + "</div>";
     }).join("");
-    var inboxRows = nodes.map(function (n) {
-      return '<div class="inbox-line"><span>' + esc(n.name || n.id) + " <span class=\"subtle\">(" + esc(n.kind) + ")</span></span><b>" + Number(n.pending_inbox || 0) + "</b></div>";
+    var inboxRows = companions.map(function (n) {
+      return '<div class="inbox-line"><span>' + esc(n.name || n.id) + " <span class=\"subtle\">(companion)</span></span><b>" + Number(n.pending_inbox || 0) + "</b></div>";
     }).join("");
     var quick = [
       '<button type="button" class="btn sm" data-action="send-advert" data-mode="flood">' + icon("radio") + "Send advert</button>",
@@ -841,17 +930,19 @@
       '<a class="btn sm" href="#/configure/console">' + icon("terminal") + "Advanced console</a>",
       '<button type="button" class="btn sm" data-action="setup">' + icon("compass") + "Setup</button>"
     ].join("");
+    var homePrimary = companions.length
+      ? '<a class="btn primary" href="#/messages">' + icon("message") + "Open messages</a>"
+      : '<a class="btn primary" href="#/configure/companions">' + icon("plus") + "Add companion</a>";
     var view = pageHead("Station overview", rep.name && rep.name !== "repeater" ? rep.name : "Field overview",
       "Live radio, mesh and message activity from this station. " + (dev.board ? dev.board + " / " : "") + "mcmpy " + (dev.version || ""),
-      '<button type="button" class="btn" data-action="send-advert" data-mode="flood">' + icon("radio") + "Send advert</button>" +
-      '<a class="btn primary" href="#/messages">' + icon("message") + "Open messages</a>") +
+      '<button type="button" class="btn" data-action="send-advert" data-mode="flood">' + icon("radio") + "Send advert</button>" + homePrimary) +
       attentionHtml +
       '<div class="home-grid"><div class="stack">' +
       '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Radio activity</h2><p class="panel-sub">RX and TX counters sampled on the device</p></div><a class="panel-link" href="#/traffic">Traffic ' + icon("arrow-up-right") + "</a></div>" +
       '<div class="activity-stats"><div class="stat-inline"><span class="label">RX total</span><span class="value">' + rx + '</span></div><div class="stat-inline"><span class="label">TX total</span><span class="value">' + tx + '</span></div><div class="stat-inline"><span class="label">Forwarded</span><span class="value signal">' + fwd + '</span></div><div class="stat-inline"><span class="label">Uptime</span><span class="value">' + esc(fmtUp(dev.uptime_s)) + "</span></div></div>" +
       '<div class="activity-chart">' + (hist.length ? historyChartSvg(hist) : emptyState("activity", "Waiting for samples", "Activity appears after the first history sample.", true)) + "</div>" +
       '<div class="chart-legend"><span><i class="legend-dot rx"></i>RX packets</span><span><i class="legend-dot tx"></i>TX packets</span></div>' +
-      '<div class="activity-foot"><span>' + hist.length + " samples / " + (Number(last.rx_total || 0) - Number(prev.rx_total || 0) >= 0 ? "+" : "") + (Number(last.rx_total || 0) - Number(prev.rx_total || 0)) + ' RX since last sample</span><span>' + esc(S.device.now_iso || "") + "</span></div></section>" +
+      '<div class="activity-foot"><span>' + hist.length + " samples / " + (Number(last.rx_total || 0) - Number(prev.rx_total || 0) >= 0 ? "+" : "") + (Number(last.rx_total || 0) - Number(prev.rx_total || 0)) + ' RX since last sample</span><span>' + esc(formatIsoDateTime(S.device.now_iso || "")) + "</span></div></section>" +
       '<section class="panel"><div class="panel-head"><div><span class="eyebrow">Device radio</span><h2 class="panel-title">' + esc(rad.board || dev.board || "Radio") + '</h2></div><a class="panel-link" href="#/configure/radio">Configure radio ' + icon("chevron-right") + "</a></div>" +
       '<div class="frequency-readout"><strong>' + esc(Number(rad.freq_mhz || 0).toFixed(3)) + '</strong><span>MHz</span></div>' +
       '<p class="radio-sub">' + esc("SF" + (rad.sf != null ? rad.sf : "-") + " / BW " + (Number(rad.bw_hz || 0) / 1000) + " kHz / CR 4/" + (rad.cr != null ? rad.cr : "-") + " / " + (rad.tx_power != null ? rad.tx_power : "-") + " dBm") + "</p>" +
@@ -860,8 +951,9 @@
       '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Nodes on this radio</h2><p class="panel-sub">' + nodes.length + " configured / BLE " + esc(bleName) + '</p></div><a class="panel-link" href="#/configure/companions">Companions ' + icon("chevron-right") + "</a></div>" +
       '<div class="node-list">' + nodeRows + "</div></section></div>" +
       '<div class="home-side stack">' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Companion inboxes</h2><p class="panel-sub">Observed without draining queues</p></div><a class="panel-link" href="#/messages">Messages ' + icon("chevron-right") + "</a></div>" +
-      '<div class="inbox-panel"><div class="inbox-primary"><strong>' + totalPendingInbox() + '</strong><span>messages queued for companion clients</span></div><div class="inbox-divider"></div>' + (inboxRows || '<p class="panel-sub">No nodes configured.</p>') + "</div></section>" +
+      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Companion inboxes</h2><p class="panel-sub">Observed without draining queues</p></div>' +
+      (companions.length ? '<a class="panel-link" href="#/messages">Messages ' + icon("chevron-right") + "</a>" : "") + "</div>" +
+      '<div class="inbox-panel"><div class="inbox-primary"><strong>' + totalPendingInbox() + '</strong><span>messages queued for companion clients</span></div><div class="inbox-divider"></div>' + (inboxRows || '<p class="panel-sub">No companions configured. Add one in Configure -> Companions.</p>') + "</div></section>" +
       '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Storage</h2><p class="panel-sub">Device flash and browser mirror</p></div></div>' +
       '<div class="storage-panel"><div class="storage-copy"><span>Device storage</span><b>' + used + " / " + total + ' KB</b></div><div class="meter' + (pct >= 88 ? " danger" : pct >= 70 ? "" : " ok") + '"><i style="width:' + pct + '%"></i></div>' +
       '<div class="storage-copy"><span>Free heap</span><b>' + esc(dev.mem_free == null ? "n/a" : dev.mem_free + " bytes") + '</b></div><div class="storage-copy"><span>Browser mirror</span><b>' + MESSAGES.length + " messages / " + PACKETS.length + ' packets</b></div>' +
@@ -884,14 +976,28 @@
       routes: "Routes and traces"
     }[tab] || "Contacts";
   }
+  function availableNetworkTabs(node) {
+    var tabs = [];
+    if (!node || node.kind === "companion") tabs.push("contacts");
+    tabs.push("neighbors");
+    if (!node || node.kind === "companion") tabs.push("channels");
+    tabs.push("regions");
+    if (!node || node.kind === "repeater") tabs.push("acl");
+    tabs.push("routes");
+    return tabs;
+  }
+  function networkTabFor(node, tab) {
+    var tabs = availableNetworkTabs(node);
+    if (tabs.indexOf(tab) >= 0) return tab;
+    return node && node.kind === "repeater" ? "neighbors" : "contacts";
+  }
   function networkTabs() {
     var node = selectedNode() || {};
-    var tabs = [
-      ["contacts", "Contacts", (node.contacts || []).length],
-      ["neighbors", "Neighbours", (node.neighbors || []).length],
-      ["channels", "Channels", (node.channels || []).length],
-      ["regions", "Regions", (node.regions || []).length]
-    ];
+    var tabs = [];
+    if (node.kind !== "repeater") tabs.push(["contacts", "Contacts", (node.contacts || []).length]);
+    tabs.push(["neighbors", "Neighbours", (node.neighbors || []).length]);
+    if (node.kind !== "repeater") tabs.push(["channels", "Channels", (node.channels || []).length]);
+    tabs.push(["regions", "Regions", (node.regions || []).length]);
     if (node.kind === "repeater") tabs.push(["acl", "ACL", (node.acl_clients || []).length]);
     tabs.push(["routes", "Routes and traces", null]);
     return '<nav class="page-tabs" aria-label="Network sections">' + tabs.map(function (tab) {
@@ -901,16 +1007,28 @@
   }
   function renderNetwork() {
     var node = selectedNode();
-    if (!networkTabLabel(ui.networkTab)) ui.networkTab = "contacts";
-    if (ui.networkTab === "acl" && node && node.kind !== "repeater") ui.networkTab = "contacts";
+    var tab = networkTabFor(node, ui.networkTab || "contacts");
+    if (tab !== ui.networkTab) {
+      ui.networkTab = tab;
+      var dest = routeHashFor("network", tab);
+      ui.activeHash = dest;
+      if (location.hash !== dest) {
+        ui.ignoreNextHash = true;
+        location.hash = dest;
+      }
+    } else {
+      ui.networkTab = tab;
+    }
     var action = "";
-    if (ui.networkTab === "contacts") action = '<button type="button" class="btn primary" data-action="open-chat" data-kind="channel">Open messages</button>';
-    if (ui.networkTab === "neighbors" && node && node.kind === "repeater") action = '<button type="button" class="btn" data-action="discover">' + icon("compass") + "Discover neighbours</button>";
-    if (ui.networkTab === "channels") action = '<button type="button" class="btn" data-scroll="channelAddForm">' + icon("plus") + "Add channel</button>";
-    if (ui.networkTab === "regions") action = '<button type="button" class="btn" data-scroll="regionAddForm">' + icon("plus") + "Add region</button>";
-    if (ui.networkTab === "contacts") action = '<button type="button" class="btn primary" data-action="open-add-contact">' + icon("plus") + "Add contact</button>";
-    $("view").innerHTML = pageHead("Mesh and peers", "Network", "Contacts, neighbours, channels, regions and routes for the selected node.", action) +
-      contextBar() + networkTabs() + '<div id="networkContent"></div>';
+    if (node && ui.networkTab === "contacts") action = '<button type="button" class="btn primary" data-action="open-add-contact">' + icon("plus") + "Add contact</button>";
+    if (node && ui.networkTab === "neighbors" && node.kind === "repeater") action = '<button type="button" class="btn" data-action="discover">' + icon("compass") + "Discover neighbours</button>";
+    if (node && ui.networkTab === "channels") action = '<button type="button" class="btn" data-scroll="channelAddForm">' + icon("plus") + "Add channel</button>";
+    if (node && ui.networkTab === "regions") action = '<button type="button" class="btn" data-scroll="regionAddForm">' + icon("plus") + "Add region</button>";
+    var description = node && node.kind === "repeater"
+      ? "Neighbours, regions, ACL clients and traces for the repeater."
+      : "Contacts, neighbours, channels, regions and routes for the selected companion.";
+    $("view").innerHTML = pageHead("Mesh and peers", "Network", description, action) +
+      networkTabs() + '<div id="networkContent"></div>';
     renderNetworkContent();
     hydrateIcons($("view"));
   }
@@ -923,10 +1041,10 @@
       hydrateIcons(box);
       return;
     }
-    if (ui.networkTab === "contacts") box.innerHTML = renderContactsPane(node);
+    if (ui.networkTab === "contacts" && node.kind === "companion") box.innerHTML = renderContactsPane(node);
     else if (ui.networkTab === "neighbors") box.innerHTML = renderNeighborsPane(node);
-    else if (ui.networkTab === "channels") box.innerHTML = renderChannelsPane(node, false);
-    else if (ui.networkTab === "regions") box.innerHTML = renderRegionsPane(node, false);
+    else if (ui.networkTab === "channels" && node.kind === "companion") box.innerHTML = renderChannelsPane(node);
+    else if (ui.networkTab === "regions") box.innerHTML = renderRegionsPane(node);
     else if (ui.networkTab === "acl") box.innerHTML = renderAclPane(node);
     else box.innerHTML = renderRoutesPane(node);
     hydrateIcons(box);
@@ -945,6 +1063,10 @@
   }
   function contactTypeLabel(type) {
     return { 0: "Unknown", 1: "Client", 2: "Repeater", 3: "Room", 4: "Sensor" }[Number(type)] || ("Type " + type);
+  }
+  function contactMessageable(contact) {
+    if (!contact) return true;
+    return Number(contact.type) === 1;
   }
   function snrHtml(snr) {
     var v = Number(snr || 0);
@@ -984,21 +1106,24 @@
       '</div></div><div class="detail-pane" id="contactDetail">' + detail + "</div></div>";
   }
   function renderContactDetail(node, c) {
+    var chatButton = contactMessageable(c)
+      ? '<button type="button" class="btn sm primary" data-action="chat-contact" data-pub="' + esc(c.pubkey) + '">' + icon("message") + "Chat</button>"
+      : "";
     return '<button type="button" class="back-link" data-action="contact-back">' + icon("arrow-left") + "All contacts</button>" +
       '<div class="detail-head"><div class="detail-identity">' + avatarFor(c.name || c.pubkey, "lg") +
       '<div><h2>' + esc(c.name || shortPub(c.pubkey)) + '</h2><p>' + esc(contactTypeLabel(c.type)) + " / last seen " + esc(fmtAgo(c.last_seen || c.last_advert)) + "</p></div></div>" +
-      '<div class="page-actions"><button type="button" class="btn sm primary" data-action="chat-contact" data-pub="' + esc(c.pubkey) + '">' + icon("message") + "Chat</button>" +
+      '<div class="page-actions">' + chatButton +
       '<button type="button" class="btn sm" data-action="discover-contact" data-pub="' + esc(c.pubkey) + '">' + icon("route") + "Path discovery</button></div></div>" +
       '<div class="detail-grid"><div><div class="detail-section"><div class="detail-section-title"><span>Public key</span></div>' +
       '<div class="pubkey-box"><code>' + esc(c.pubkey) + '</code><button type="button" class="icon-btn" data-copy="' + esc(c.pubkey) + '" aria-label="Copy public key">' + icon("copy") + "</button></div></div>" +
       '<div class="detail-section"><div class="detail-section-title"><span>Details</span></div><dl class="data-list compact">' +
-      '<div><dt>Last advert</dt><dd>' + esc(c.last_advert ? clockLabel(c.last_advert) + " UTC" : "none") + "</dd></div>" +
-      '<div><dt>Last seen</dt><dd>' + esc(c.last_seen ? clockLabel(c.last_seen) + " UTC" : "never") + "</dd></div>" +
+      '<div><dt>Last advert</dt><dd>' + esc(c.last_advert ? formatDateTime(c.last_advert) : "none") + "</dd></div>" +
+      '<div><dt>Last seen</dt><dd>' + esc(c.last_seen ? formatDateTime(c.last_seen) : "never") + "</dd></div>" +
       '<div><dt>Hash width</dt><dd>' + esc((c.path_hash_size || 1) + " byte" + (Number(c.path_hash_size) === 1 ? "" : "s")) + "</dd></div>" +
       '<div><dt>Route mode</dt><dd>' + esc(Number(c.out_path_len) === 255 ? "Flood" : "Direct") + "</dd></div></dl></div></div>" +
       '<div><div class="detail-section"><div class="detail-section-title"><span>Route</span><span>' + esc((Number(c.out_hops) || 0) + (Number(c.out_hops) === 1 ? " hop" : " hops")) + "</span></div>" + routeChainHtml(node, c) + "</div>" +
       '<div class="detail-section"><div class="detail-section-title"><span>Actions</span></div><div class="action-list">' +
-      '<div class="action-row"><div class="action-copy"><strong>Send message</strong><span>Open a direct conversation with this contact.</span></div><button type="button" class="btn sm" data-action="chat-contact" data-pub="' + esc(c.pubkey) + '">Chat</button></div>' +
+      (contactMessageable(c) ? '<div class="action-row"><div class="action-copy"><strong>Send message</strong><span>Open a direct conversation with this contact.</span></div><button type="button" class="btn sm" data-action="chat-contact" data-pub="' + esc(c.pubkey) + '">Chat</button></div>' : "") +
       '<div class="action-row"><div class="action-copy"><strong>Path discovery</strong><span>Ask the contact for its return path.</span></div><button type="button" class="btn sm" data-action="discover-contact" data-pub="' + esc(c.pubkey) + '">Discover</button></div>' +
       '<div class="action-row"><div class="action-copy"><strong>Remove contact</strong><span>Deletes the saved contact from this node.</span></div><button type="button" class="btn sm danger" data-action="remove-contact" data-pub="' + esc(c.pubkey) + '">Remove</button></div>' +
       "</div></div></div></div>";
@@ -1014,21 +1139,21 @@
     return note + '<div class="toolbar"><span class="context-meta">' + (node.neighbors || []).length + " heard by " + esc(node.name || node.id) + '</span><span class="toolbar-spacer"></span><span class="context-meta">Last heard</span></div>' +
       '<div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Neighbour</th><th>Signal</th><th>Heard</th><th class="hide-sm">Advert</th><th class="actions">Actions</th></tr></thead><tbody>' + body + "</tbody></table></div></div>";
   }
-  function renderChannelsPane(node, asSettings) {
+  function renderChannelsPane(node) {
     var list = (node.channels || []).map(function (ch) {
       var hash = ch.hash != null ? "0x" + ("0" + Number(ch.hash).toString(16)).slice(-2).toUpperCase() : "hash pending";
       return '<div class="data-row"><div class="data-row-main">' + avatarFor(ch.name || "#", "sm") + '<strong>' + esc(ch.name) + '</strong><span class="hash">' + esc(hash) + "</span></div>" +
         '<div class="page-actions"><button type="button" class="btn sm" data-action="chat-channel" data-channel="' + esc(ch.name) + '">Chat</button><button type="button" class="btn sm danger" data-action="remove-channel" data-name="' + esc(ch.name) + '">Remove</button></div></div>';
     }).join("");
-    var body = list || emptyState("message", "No channels yet", "Add a hashtag channel or a shared key channel for this node.", true);
-    return '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Channels</h3><p class="panel-sub">' + esc((node.name || node.id) + " / " + (node.channels || []).length + " configured") + '</p></div><span class="badge">' + esc(node.kind === "repeater" ? "Repeater" : "Companion") + "</span></div>" +
+    var body = list || emptyState("message", "No channels yet", "Add a hashtag channel or a shared key channel for this companion.", true);
+    return '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Channels</h3><p class="panel-sub">' + esc((node.name || node.id) + " / " + (node.channels || []).length + " configured") + '</p></div><span class="badge">Companion</span></div>' +
       '<div class="data-row-list">' + body + "</div>" +
       '<form class="add-inline-form" id="channelAddForm" data-form="add-channel" data-node="' + esc(node.id) + '">' +
       '<div class="field"><label for="chan_name">Channel name</label><input id="chan_name" name="name" maxlength="63" placeholder="#weather or home" required></div>' +
       '<div class="field"><label for="chan_psk">PSK hex (private only)</label><input id="chan_psk" name="psk_hex" maxlength="128" placeholder="optional"></div>' +
       '<button type="submit" class="btn primary">' + icon("plus") + "Add channel</button></form></section>";
   }
-  function renderRegionsPane(node, asSettings) {
+  function renderRegionsPane(node) {
     var list = (node.regions || []).map(function (r) {
       return '<div class="data-row"><div class="data-row-main"><strong>' + esc(r.name) + '</strong><span class="hash">region</span></div><div class="page-actions"><button type="button" class="btn sm danger" data-action="remove-region" data-name="' + esc(r.name) + '">Remove</button></div></div>';
     }).join("");
@@ -1054,6 +1179,46 @@
       (rows || '<tr><td colspan="4">' + emptyState("shield", "No persisted ACL clients", "Clients appear here after they authenticate with the repeater.") + "</td></tr>") +
       "</tbody></table></div></div>";
   }
+  function traceHashSize(t) {
+    if (t.flags != null) return 1 << (Number(t.flags) & 3);
+    var clean = String(t.path_hashes_hex || "").replace(/\s+/g, "");
+    var bytes = clean.length / 2;
+    var snrs = (t.path_snrs || []).length;
+    if (snrs && bytes >= snrs && bytes % snrs === 0) {
+      var guess = bytes / snrs;
+      if (guess === 1 || guess === 2 || guess === 4) return guess;
+    }
+    return 1;
+  }
+  function traceResultHtml(t, node) {
+    var originName = nodeName(t.node_id || node.id);
+    var hashSize = traceHashSize(t);
+    var clean = String(t.path_hashes_hex || "").replace(/\s+/g, "").toUpperCase();
+    var hashChars = hashSize * 2;
+    var snrs = t.path_snrs || [];
+    var hops = [];
+    for (var i = 0; clean && i * hashChars < clean.length; i++) {
+      hops.push({ hash: clean.slice(i * hashChars, (i + 1) * hashChars), snr: snrs[i] != null ? Number(snrs[i]) : null });
+    }
+    var parts = [];
+    parts.push('<div class="trace-node origin"><span class="trace-node-label">Origin</span><span class="trace-node-name">' + esc(originName) + "</span></div>");
+    hops.forEach(function (hop, index) {
+      parts.push('<span class="trace-arrow">' + icon("chevron-right") + "</span>");
+      parts.push('<div class="trace-hop"><span class="trace-node-label">Hop ' + (index + 1) + '</span><span class="trace-hop-hash">' + esc(hop.hash) + "</span>" +
+        (hop.snr != null ? snrHtml(hop.snr) : '<span class="trace-node-meta">no SNR</span>') + "</div>");
+    });
+    parts.push('<span class="trace-arrow">' + icon("chevron-right") + "</span>");
+    parts.push('<div class="trace-node final"><span class="trace-node-label">Final</span>' +
+      snrHtml(Number(t.final_snr || 0)) +
+      (t.rssi ? '<span class="trace-node-meta">' + esc(Number(t.rssi)) + " dBm</span>" : "") + "</div>");
+    var allSnrs = snrs.map(function (x) { return Number(x); });
+    if (t.final_snr != null) allSnrs.push(Number(t.final_snr));
+    var low = allSnrs.length ? Math.min.apply(null, allSnrs) : null;
+    return '<div class="trace-item"><div class="trace-head"><div><strong>Trace tag ' + esc(t.tag) + "</strong> <span>via " + esc(originName) + '</span></div><span>' + esc(formatIsoDateTime(t.time || "")) + "</span></div>" +
+      '<div class="trace-chain">' + parts.join("") + "</div>" +
+      '<div class="trace-summary"><span>Hop width: <b>' + esc(hashSize + "-byte") + "</b></span><span>Hops: <b>" + esc(hops.length) + "</b></span>" +
+      (low != null ? "<span>Lowest SNR: <b>" + esc(low.toFixed(1)) + " dB</b></span>" : "") + "</div></div>";
+  }
   function renderRoutesPane(node) {
     var contacts = node.contacts || [];
     var contactOptions = contacts.map(function (c) {
@@ -1065,39 +1230,54 @@
       return '<div class="result-item"><div class="result-item-head"><strong>' + esc(nodeName(node.id)) + " to " + esc(shortPub(r.peer, 12)) + '</strong><span>tag ' + esc(r.tag) + "</span></div>" +
         '<div class="result-kv"><span>return path: <b class="mono">' + esc(r.in_path || "-") + '</b></span><span>learned forward: <b class="mono">' + esc(r.out_path || "pending") + "</b></span></div></div>";
     }).join("") : '<p class="panel-sub">No path discovery results yet.</p>';
-    var tracesHtml = traces.length ? traces.slice(0, 8).map(function (t) {
-      return '<div class="result-item"><div class="result-item-head"><strong>Trace tag ' + esc(t.tag) + " via " + esc(nodeName(t.node_id || node.id)) + '</strong><span>' + esc(t.time || "") + "</span></div>" +
-        '<div class="result-kv"><span>hashes: <b class="mono">' + esc(t.path_hashes_hex || "-") + "</b></span><span>SNRs: <b>" + esc((t.path_snrs || []).map(function (x) { return Number(x).toFixed(1); }).join(", ") || "-") + "</b></span><span>final: <b>" + esc(Number(t.final_snr || 0).toFixed(1)) + " dB</b></span></div></div>";
-    }).join("") : '<p class="panel-sub">No traces captured yet.</p>';
-    return '<div class="route-forms">' +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Path discovery</h3><p class="panel-sub">Ask a contact for its return route.</p></div></div>' +
-      '<div class="field"><label for="pdContactSel">Contact</label><select id="pdContactSel" name="pubkey">' + (contactOptions || '<option value="">No contacts on this node</option>') + "</select></div>" +
-      '<div class="form-actions" style="margin-top:14px"><button type="button" class="btn primary" data-action="run-path-discovery"' + (contacts.length ? "" : " disabled") + ">" + icon("route") + "Run path discovery</button></div>" +
-      '<div class="result-list" id="pdResults">' + discHtml + "</div></section>" +
+    var tracesHtml = traces.length ? traces.slice(0, 8).map(function (t) { return traceResultHtml(t, node); }).join("") : '<p class="panel-sub">No traces captured yet.</p>';
+    var traceHash = String(ui.traceHash || "1");
+    var hashOptions = [[1, "1 byte"], [2, "2 bytes"], [4, "4 bytes"]].map(function (opt) {
+      return '<option value="' + opt[0] + '"' + (traceHash === String(opt[0]) ? " selected" : "") + ">" + opt[1] + "</option>";
+    }).join("");
+    var sentNote = ui.traceSentPath ? '<div class="inline-note" style="margin-top:12px">' + icon("route") + '<span>Last sent hop path: <b class="mono">' + esc(ui.traceSentPath) + "</b></span></div>" : "";
+    var discoveryCard = node.kind === "companion"
+      ? '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Path discovery</h3><p class="panel-sub">Ask a contact for its return route.</p></div></div>' +
+        '<div class="field"><label for="pdContactSel">Contact</label><select id="pdContactSel" name="pubkey">' + (contactOptions || '<option value="">No contacts on this node</option>') + "</select></div>" +
+        '<div class="form-actions" style="margin-top:14px"><button type="button" class="btn primary" data-action="run-path-discovery"' + (contacts.length ? "" : " disabled") + ">" + icon("route") + "Run path discovery</button></div>" +
+        '<div class="result-list" id="pdResults">' + discHtml + "</div></section>"
+      : "";
+    return '<div class="route-forms">' + discoveryCard +
       '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Trace</h3><p class="panel-sub">Send a direct trace and read per-hop SNR.</p></div></div>' +
-      '<div class="form-grid"><div class="field span-2"><label for="traceHops">Hops</label><input id="traceHops" name="hops" placeholder="pubkey prefixes or contact names, comma separated"><span class="hint">Each hop is a hex prefix of the selected hash width, or a contact name.</span></div>' +
-      '<div class="field"><label for="traceHashSel">Hop width</label><select id="traceHashSel" name="hash_size"><option value="1">1 byte</option><option value="2">2 bytes</option><option value="4">4 bytes</option></select></div></div>' +
-      '<div class="form-actions" style="margin-top:14px"><button type="button" class="btn" data-action="send-trace">' + icon("route") + "Send trace</button></div>" +
+      '<div class="form-grid"><div class="field span-2"><label for="traceHops">Hops</label><input id="traceHops" name="hops" value="' + esc(ui.traceHops || "") + '" placeholder="' + (node.kind === "companion" ? "pubkey prefixes or contact names, comma separated" : "pubkey prefixes, comma separated") + '"><span class="hint">' + (node.kind === "companion" ? "Each hop is a hex prefix of the selected hash width, or a contact name." : "Each hop is a hex prefix of the selected hash width.") + "</span></div>" +
+      '<div class="field"><label for="traceHashSel">Hop width</label><select id="traceHashSel" name="hash_size">' + hashOptions + "</select></div></div>" +
+      '<div class="form-actions" style="margin-top:14px"><button type="button" class="btn" data-action="send-trace">' + icon("route") + "Send trace</button></div>" + sentNote +
       '<div class="result-list" id="traceResults">' + tracesHtml + "</div></section></div>";
   }
 
   // -- messages view ---------------------------------------------------------
   function conversationsForNode(nodeId) {
     var node = nodeById(nodeId);
+    if (!node || node.kind !== "companion") return [];
     var map = {};
+    var blockedPubs = {};
+    var blockedNames = {};
     function ensure(key, name) {
       if (!map[key]) map[key] = { key: key, nodeId: nodeId, name: name || key, last: null, unread: 0, preview: "", favorite: false, muted: false };
       return map[key];
     }
-    if (node) {
-      (node.channels || []).forEach(function (ch) { ensure(convKey(nodeId, "channel", ch.name), ch.name); });
-      (node.contacts || []).forEach(function (c) { ensure(convKey(nodeId, "contact", c.pubkey), c.name || shortPub(c.pubkey)); });
-    }
+    (node.channels || []).forEach(function (ch) { ensure(convKey(nodeId, "channel", ch.name), ch.name); });
+    (node.contacts || []).forEach(function (c) {
+      if (!contactMessageable(c)) {
+        if (c.pubkey) blockedPubs[String(c.pubkey).toUpperCase()] = true;
+        if (c.name) blockedNames[c.name] = true;
+        return;
+      }
+      ensure(convKey(nodeId, "contact", c.pubkey), c.name || shortPub(c.pubkey));
+    });
     MESSAGES.forEach(function (m) {
       if (m.node_id !== nodeId) return;
       if (m.kind === "channel" || m.kind === "channel_data") {
         if (!m.channel_name) return;
-      } else if (!m.pubkey && !m.contact_name && !m.sender) return;
+      } else {
+        if (!m.pubkey && !m.contact_name && !m.sender) return;
+        if ((m.pubkey && blockedPubs[String(m.pubkey).toUpperCase()]) || (m.contact_name && blockedNames[m.contact_name])) return;
+      }
       var key = convKeyFor(m);
       var info = parseConvKey(key);
       var conv = ensure(key, info.type === "channel" ? info.id : (m.contact_name || m.sender || shortPub(info.id)));
@@ -1126,7 +1306,7 @@
   }
   function totalUnread() {
     var total = 0;
-    allNodes().forEach(function (n) {
+    allCompanionNodes().forEach(function (n) {
       conversationsForNode(n.id).forEach(function (c) { if (!c.muted) total += c.unread; });
     });
     return total;
@@ -1138,11 +1318,22 @@
     return '<button type="button" class="btn" data-action="notify">' + icon("bell") + "Enable notifications</button>";
   }
   function renderMessages() {
-    var node = selectedNodeId();
-    ensureActiveConv(node);
+    var node = selectedNode();
+    if (!node || node.kind !== "companion") {
+      var comps = allCompanionNodes();
+      var pick = comps.filter(function (n) { return n.live; })[0] || comps[0] || null;
+      var switchAction = pick
+        ? '<button type="button" class="btn primary" data-action="switch-companion">' + icon("message") + "Switch to " + esc(pick.name || pick.id) + "</button>"
+        : '<a class="btn primary" href="#/configure/companions">' + icon("plus") + "Add companion</a>";
+      $("view").innerHTML = pageHead("Messages", "Conversations", "Channel and direct messages are available on companion nodes.", "") +
+        '<section class="panel">' + emptyState("message", "Messages are for companions", comps.length ? "Select a companion in node scope to view its channels and contacts." : "Add a companion to use messaging.", false) +
+        '<div class="form-actions" style="justify-content:center;margin-top:16px">' + switchAction + "</div></section>";
+      hydrateIcons($("view"));
+      return;
+    }
+    ensureActiveConv(node.id);
     $("view").innerHTML = pageHead("Messages", "Conversations", "Channel and direct messages observed by this station. Browser history stays on this device.",
       notifButton() + '<button type="button" class="btn" data-action="messages-mark-read">' + icon("check") + "Mark read</button>") +
-      contextBar() +
       '<div class="messenger' + (ui.mobileChat ? " chat-open" : "") + '" id="messenger">' +
       '<aside class="msg-sidebar"><div class="msg-side-head"><div class="search-box">' + icon("search") +
       '<input type="search" id="convListSearch" placeholder="Search channels and contacts" value="' + esc(ui.convSearch) + '"></div></div>' +
@@ -1324,6 +1515,8 @@
     btn.disabled = !text.trim() || len > hard;
   }
   function notifyMessage(m) {
+    var node = nodeById(m.node_id);
+    if (!node || node.kind !== "companion") return;
     updateChrome();
     if (!("Notification" in window) || Notification.permission !== "granted") return;
     if (document.visibilityState === "visible" && ui.page === "messages" && convKeyFor(m) === ui.convKey) return;
@@ -1333,6 +1526,14 @@
   }
   function openConversation(nodeId, type, id) {
     if (nodeId) local.nodeId = nodeId;
+    if (type === "contact") {
+      var targetNode = nodeById(nodeId || selectedNodeId());
+      var targetContact = contactByPub(targetNode, id);
+      if (targetContact && !contactMessageable(targetContact)) {
+        toast("This contact type cannot be messaged", true);
+        return;
+      }
+    }
     ui.convKey = convKey(nodeId || selectedNodeId(), type, id);
     ui.mobileChat = true;
     local.lastConvKey = ui.convKey;
@@ -1389,7 +1590,8 @@
     return PACKETS.length ? PACKETS[PACKETS.length - 1] : null;
   }
   function pulseBarsHtml(history) {
-    var points = (history || []).slice(-36);
+    var slots = 36;
+    var points = (history || []).slice(-(slots + 1));
     if (points.length < 2) return '<div class="pulse-empty">Waiting for activity history</div>';
     var bars = [];
     var max = 1;
@@ -1400,16 +1602,20 @@
       max = Math.max(max, total);
       bars.push({ total: total, rx: drx, tx: dtx, time: points[i].time || "" });
     }
-    return bars.map(function (b) {
+    var out = [];
+    for (var empty = bars.length; empty < slots; empty++) out.push('<span class="pulse-bar-empty"></span>');
+    bars.forEach(function (b) {
       var h = Math.max(4, Math.round((b.total / max) * 100));
-      return '<span class="pulse-bar' + (b.tx > b.rx ? " tx" : "") + '" style="height:' + h + '%" title="' + esc((b.time || "") + ": +" + b.rx + " RX / +" + b.tx + " TX") + '"></span>';
-    }).join("");
+      var when = b.time ? formatIsoTime(b.time) : "";
+      out.push('<span class="pulse-bar' + (b.tx > b.rx ? " tx" : "") + '" style="height:' + h + '%" title="' + esc((when ? when + ": " : "") + "+" + b.rx + " RX / +" + b.tx + " TX") + '"></span>');
+    });
+    return out.join("");
   }
   function renderTraffic() {
     var stats = packetStats();
     var rad = (S && S.radio) || {};
     var history = (S && S.history) || [];
-    var lastTime = history.length ? history[history.length - 1].time : "";
+    var lastTime = history.length ? formatIsoDateTime(history[history.length - 1].time || "") : "";
     var avg = stats.snrs.length ? (stats.snrs.reduce(function (a, b) { return a + b; }, 0) / stats.snrs.length) : 0;
     var view = pageHead("Radio and packets", "Traffic", "Live packet stream, RF context, adverts and recorded errors for this station.",
       '<button type="button" class="btn" data-action="toggle-packet-pause">' + icon(ui.pktPaused ? "play" : "pause") + (ui.pktPaused ? "Resume stream" : "Pause stream") + "</button>") +
@@ -1419,7 +1625,7 @@
       '<div class="metric"><div class="metric-label">Routes</div><div class="metric-value">' + esc(stats.routes.slice(0, 2).map(function (x) { return x[0] + " " + x[1]; }).join(" / ") || "-") + '</div><div class="metric-sub">' + (stats.routes.length ? "flood and direct mix" : "no packets yet") + "</div></div>" +
       '<div class="metric"><div class="metric-label">Signal</div><div class="metric-value">' + (stats.snrs.length ? esc(avg.toFixed(1)) + " dB" : "-") + '</div><div class="metric-sub">' + (stats.rssis != null ? "best RSSI " + esc(stats.rssis) + " dBm" : "no SNR samples") + "</div></div>" +
       "</div>" +
-      '<section class="panel pulse-panel"><div class="pulse-head"><div><span class="eyebrow">RF context</span><h2 class="panel-title">' + esc(Number(rad.freq_mhz || 0).toFixed(3)) + " MHz / SF" + esc(rad.sf != null ? rad.sf : "-") + '</h2><p class="panel-sub">RX and TX counter movement between history samples' + (lastTime ? " / last sample " + esc(lastTime) : "") + '</p></div><div class="tag-row">' +
+      '<section class="panel pulse-panel"><div class="pulse-head"><div><span class="eyebrow">RF context</span><h2 class="panel-title">' + esc(Number(rad.freq_mhz || 0).toFixed(3)) + " MHz / SF" + esc(rad.sf != null ? rad.sf : "-") + '</h2><p class="panel-sub">RX and TX counter movement between history samples<span id="pulseLastSample">' + (lastTime ? " / last sample " + esc(formatIsoDateTime(lastTime)) : "") + '</span></p></div><div class="tag-row">' +
       badge("Noise " + (rad.noise_floor_dbm != null ? rad.noise_floor_dbm + " dBm" : "n/a")) +
       badge("CAD busy " + (rad.cad_busy_count != null ? rad.cad_busy_count : 0)) +
       badge("Duty " + (rad.tx_duty_cycle != null ? rad.tx_duty_cycle + "%" : "n/a")) +
@@ -1475,8 +1681,8 @@
     if (!p) {
       return '<div class="inspector-head"><div><h2>Packet inspector</h2><p>Select a packet from the stream</p></div></div><div class="inspector-body">' + emptyState("activity", "No packet selected", "Payload, path and raw frame bytes appear here.", true) + "</div>";
     }
-    var when = p.timestamp_ms ? new Date(Number(p.timestamp_ms)).toISOString().slice(11, 19) : "";
-    return '<div class="inspector-head"><div><span class="eyebrow">' + esc(p.direction === "tx" ? "Transmit" : "Receive") + (when ? " / " + esc(when) + " UTC" : "") + '</span><h2>' + esc(p.payload_type_name || ("Type " + p.payload_type)) + '</h2><p>' + esc(p.route_name || p.route) + (p.forwarded ? " / forwarded" : "") + (p.dropped ? " / dropped" : "") + "</p></div>" + badge(p.direction === "tx" ? "TX" : "RX", p.direction === "tx" ? "info" : "") + '</div><div class="inspector-body"><dl class="data-list compact">' +
+    var when = p.timestamp_ms ? formatMsTime(p.timestamp_ms) : "";
+    return '<div class="inspector-head"><div><span class="eyebrow">' + esc(p.direction === "tx" ? "Transmit" : "Receive") + (when ? " / " + esc(when) : "") + '</span><h2>' + esc(p.payload_type_name || ("Type " + p.payload_type)) + '</h2><p>' + esc(p.route_name || p.route) + (p.forwarded ? " / forwarded" : "") + (p.dropped ? " / dropped" : "") + "</p></div>" + badge(p.direction === "tx" ? "TX" : "RX", p.direction === "tx" ? "info" : "") + '</div><div class="inspector-body"><dl class="data-list compact">' +
       "<div><dt>Packet hash</dt><dd class=\"mono\">" + esc(p.packet_hash || "-") + "</dd></div>" +
       "<div><dt>Hops</dt><dd>" + esc(p.hops != null ? p.hops : 0) + " / " + esc((p.path_hash_size || 1) + "-byte hashes") + "</dd></div>" +
       "<div><dt>Signal</dt><dd>" + esc(Number(p.snr || 0).toFixed(1)) + " dB SNR / " + esc(p.rssi || 0) + " dBm</dd></div>" +
@@ -1493,7 +1699,7 @@
     if (!list.length) return emptyState("radio", "No adverts captured", "Adverts heard on air appear here.", true);
     return list.slice(-10).reverse().map(function (a) {
       var name = a.name || shortPub(a.pubkey);
-      return '<div class="mini-feed-item"><span class="attention-icon">' + icon("radio") + '</span><div class="mini-feed-copy"><strong>' + esc(name) + "</strong><p>" + esc("type " + (a.adv_type != null ? a.adv_type : "-") + " / " + (a.verified ? "verified" : "unverified")) + " / SNR " + esc(Number(a.snr || 0).toFixed(1)) + ' dB</p><p class="mono">' + esc(shortPub(a.pubkey, 22)) + '</p></div><span class="mini-feed-side">' + esc(a.time ? String(a.time).slice(11, 19) : (a.timestamp ? fmtAgo(a.timestamp) : "")) + "</span></div>";
+      return '<div class="mini-feed-item"><span class="attention-icon">' + icon("radio") + '</span><div class="mini-feed-copy"><strong>' + esc(name) + "</strong><p>" + esc("type " + (a.adv_type != null ? a.adv_type : "-") + " / " + (a.verified ? "verified" : "unverified")) + " / SNR " + esc(Number(a.snr || 0).toFixed(1)) + ' dB</p><p class="mono">' + esc(shortPub(a.pubkey, 22)) + '</p></div><span class="mini-feed-side">' + esc(a.time ? formatIsoTime(a.time) : (a.timestamp ? fmtAgo(a.timestamp) : "")) + "</span></div>";
     }).join("");
   }
   function renderErrorFeedHtml() {
@@ -1524,6 +1730,10 @@
     }
     var chart = $("pulseChart");
     if (chart) chart.innerHTML = pulseBarsHtml(S.history || []);
+    var history = S.history || [];
+    var lastLabel = history.length ? formatIsoDateTime(history[history.length - 1].time || "") : "";
+    var lastSample = $("pulseLastSample");
+    if (lastSample) lastSample.textContent = lastLabel ? " / last sample " + lastLabel : "";
     var rows = $("pktRows");
     if (rows) rows.innerHTML = renderPacketRowsHtml();
     var inspector = $("packetInspector");
@@ -1567,7 +1777,6 @@
     ["radio", "Radio", "radio"],
     ["repeater", "Repeater", "cpu"],
     ["companions", "Companions", "layers"],
-    ["mesh", "Mesh settings", "network"],
     ["console", "Advanced console", "terminal"],
     ["wifi", "WiFi status", "wifi"],
     ["security", "Security", "shield"],
@@ -1722,7 +1931,12 @@
     var dis = live ? "" : " disabled";
     var pub = rep.pubkey || "";
     var hours = function (seconds) { return fmtInputNum(Number(seconds || 0) / 3600); };
-    var pendingNote = live ? "" : '<div class="inline-note warn" style="margin-bottom:16px">' + icon("info") + "<span>The repeater is not loaded in this boot. Restart the station to apply the pending change, then edit identity and mesh settings.</span></div>";
+    var pendingNote = "";
+    if (!live) {
+      pendingNote = vals.enabled
+        ? '<div class="inline-note warn" style="margin-bottom:16px">' + icon("info") + "<span>The repeater is not loaded in this boot. Restart the station to apply the pending change, then edit its identity and settings.</span></div>"
+        : '<div class="inline-note warn" style="margin-bottom:16px">' + icon("info") + "<span>The repeater is disabled. Enable it and restart the station to run it.</span></div>";
+    }
     var idStrip = '<div class="identity-strip">' + avatarFor(rep.name || "R", "lg") +
       '<div class="grow"><h3>' + esc(rep.name || "Repeater") + "</h3><p>" + (live ? esc(shortPub(pub, 28)) : "Pending restart or disabled") + "</p></div>" +
       (live ? '<button type="button" class="btn sm" data-action="copy-repeater-key">' + icon("copy") + "Copy public key</button>" : "") + "</div>";
@@ -1738,8 +1952,8 @@
       '</div><div class="form-actions" style="margin-top:14px"><button type="button" class="btn sm" data-action="geo"' + dis + ">" + icon("map-pin") + "Use browser location</button></div></section>" +
       '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Adverts, hashing and forwarding</h3><p class="panel-sub">Periodic advert timing is owned by the repeater core. Zero disables a schedule.</p></div></div>' +
       '<div class="form-grid">' +
-      '<div class="field"><label for="r_locpol">Advert location policy</label><select id="r_locpol" name="advert_loc_policy"' + dis + '><option value="0"' + (vals.advert_loc_policy === 0 ? " selected" : "") + '>0: share none</option><option value="1"' + (vals.advert_loc_policy === 1 ? " selected" : "") + '>1: share</option><option value="2"' + (vals.advert_loc_policy === 2 ? " selected" : "") + '>2: share per prefs</option></select></div>' +
-      '<div class="field"><label for="r_phm">Path hash mode</label><select id="r_phm" name="path_hash_mode"' + dis + '><option value="0"' + (vals.path_hash_mode === 0 ? " selected" : "") + '>0: 1-byte hops</option><option value="1"' + (vals.path_hash_mode === 1 ? " selected" : "") + '>1: 2-byte hops</option><option value="2"' + (vals.path_hash_mode === 2 ? " selected" : "") + '>2: 3-byte hops</option></select></div>' +
+      '<div class="field"><label for="r_locpol">Advert location policy</label><select id="r_locpol" name="advert_loc_policy"' + dis + '><option value="0"' + (vals.advert_loc_policy === 0 ? " selected" : "") + '>Share none</option><option value="1"' + (vals.advert_loc_policy === 1 ? " selected" : "") + '>Share</option><option value="2"' + (vals.advert_loc_policy === 2 ? " selected" : "") + '>Share per preferences</option></select></div>' +
+      '<div class="field"><label for="r_phm">Path hash mode</label><select id="r_phm" name="path_hash_mode"' + dis + '><option value="0"' + (vals.path_hash_mode === 0 ? " selected" : "") + '>1-byte hops</option><option value="1"' + (vals.path_hash_mode === 1 ? " selected" : "") + '>2-byte hops</option><option value="2"' + (vals.path_hash_mode === 2 ? " selected" : "") + '>3-byte hops</option></select></div>' +
       '<div class="field"><label for="r_advint">Zero-hop advert (hours, 0 = off)</label><input id="r_advint" name="advert_interval_h" type="number" min="0" step="any" value="' + esc(hours(vals.advert_interval_s)) + '"' + dis + '></div>' +
       '<div class="field"><label for="r_floodint">Flood advert (hours, 0 = off)</label><input id="r_floodint" name="flood_advert_interval_h" type="number" min="0" step="any" value="' + esc(hours(vals.flood_advert_interval_s)) + '"' + dis + '></div>' +
       '<label class="switch-field field"><input type="checkbox" id="r_repeat"' + (vals.repeat ? " checked" : "") + dis + '><span class="switch"></span><span class="switch-copy"><strong>Repeat and forward packets</strong><small>Allows this node to relay traffic for the mesh.</small></span></label>' +
@@ -1786,11 +2000,11 @@
       if (n.read_only) badges.push(badge("Read-only", "warn"));
       if (n.allow_secrets) badges.push(badge("Secrets allowed"));
       if (bre) badges.push(badge("BLE slot", "signal"));
-      if (!n.live) badges.push(badge("Pending restart", "pending"));
+      if (n.pending) badges.push(badge("Pending restart", "pending"));
       if (n.pending_inbox) badges.push(badge(n.pending_inbox + " inbox", "warn"));
       return '<div class="node-settings-card">' + avatarFor(n.name || n.id) +
         '<div class="node-main"><div class="node-title"><strong>' + esc(n.name || n.id) + "</strong>" + badges.join("") + "</div>" +
-        '<div class="node-meta">' + esc(endpoint + " / " + (n.live ? (n.status || "live") : "not loaded") + " / " + shortPub(n.pubkey, 16)) + "</div>" +
+        '<div class="node-meta">' + esc(endpoint + " / " + (n.live ? "live" : (n.pending ? "pending restart" : "not loaded")) + " / " + shortPub(n.pubkey, 16)) + "</div>" +
         '<div class="node-settings-actions">' +
         '<button type="button" class="btn sm" data-action="edit-companion" data-id="' + esc(n.id) + '">' + icon("edit") + "Edit</button>" +
         (n.live ? '<button type="button" class="btn sm" data-action="send-advert" data-mode="flood" data-node="' + esc(n.id) + '">' + icon("radio") + "Advert</button>" : "") +
@@ -1814,30 +2028,21 @@
       '<form data-form="save-ble"><div class="ble-row"><div class="field"><label for="bleSel">Companion exposed via BLE</label><select id="bleSel">' + bleOptions + '</select><span class="hint">BLE name is MeshCore-&lt;node name&gt;. Reboot to apply a changed selection.</span></div><button type="submit" class="btn primary">' + icon("save") + "Save BLE selection</button></div></form></section>" +
       "</div>";
   }
-  function renderMeshSettingsSection() {
-    var node = selectedNode();
-    var content = "";
-    if (!node) {
-      content = emptyState("network", "No node available", "Enable the repeater or add a companion, then restart the station.");
-    } else {
-      content = '<div class="settings-stack">' + renderChannelsPane(node, true) + renderRegionsPane(node, true) +
-        '<div class="inline-note">' + icon("info") + '<span>Contacts, neighbours, ACL clients and route discovery live in <a class="link-btn" href="#/network/contacts">Network</a> for each node.</span></div></div>';
-    }
-    return '<div class="settings-title"><h2>Mesh settings</h2><p>Channels and flood regions for the selected node. Changes apply live and persist in that node config.</p></div>' + contextBar() + content;
-  }
   function renderConsoleSection() {
     var node = selectedNode() || {};
-    var cliNode = node.name || node.id || "repeater";
-    var quick = [["help", "help"], ["stats", "stats"], ["channels", "channels"], ["neighbors", "neighbors"], ["contacts", "contacts"], ["advert zero", "advert zero"]];
+    var nodeId = node.id || "repeater";
+    var cliNode = node.name || nodeId;
+    var quick = [["help", "help"], ["stats", "stats"]];
+    if (node.kind === "companion") quick.push(["channels", "channels"], ["contacts", "contacts"]);
+    quick.push(["neighbors", "neighbors"], ["advert zero", "advert zero"]);
     var quickHtml = quick.map(function (q) {
       return '<button type="button" class="btn sm" data-action="run-terminal-cmd" data-cmd="' + esc(q[0]) + '">' + esc(q[0]) + "</button>";
     }).join("");
-    return '<div class="settings-title"><h2>Advanced console</h2><p>Run the selected node CLI as owner. Try help, stats, channels, neighbors, advert zero or get and set commands.</p></div>' +
-      contextBar() +
+    return '<div class="settings-title"><h2>Advanced console</h2><p>Run the selected node CLI as owner. Try help, stats, neighbors, advert zero or get and set commands.</p></div>' +
       '<details class="panel console-panel" open><summary class="console-summary"><div class="console-summary-copy">' + icon("terminal") + "<div><strong>" + esc(cliNode) + '</strong><span>Raw owner commands run locally on the device</span></div></div><span class="chev">' + icon("chevron-right") + "</span></summary>" +
       '<div class="console-body"><div class="quick-cmd-row">' + quickHtml + "</div>" +
       '<form data-form="terminal"><div class="field-row"><div class="field"><label for="termInput">Command</label><input id="termInput" maxlength="512" placeholder="help" autocomplete="off" spellcheck="false"></div><button type="submit" class="btn primary">' + icon("send") + "Run command</button></div></form>" +
-      '<pre class="console-output" id="termOut">' + esc(ui.termOutput || "Output appears here.") + "</pre></div></details>";
+      '<pre class="console-output" id="termOut">' + esc(ui.termOutputs[nodeId] || "Output appears here.") + "</pre></div></details>";
   }
   function renderWifiSection() {
     var wifi = (S && S.wifi) || {};
@@ -1899,7 +2104,7 @@
       "<div><dt>Firmware</dt><dd>" + esc(dev.version || "-") + "</dd></div>" +
       "<div><dt>Boot id</dt><dd class=\"mono\">" + esc(dev.boot_id || "-") + "</dd></div>" +
       "<div><dt>Uptime</dt><dd>" + esc(fmtUp(dev.uptime_s)) + "</dd></div>" +
-      "<div><dt>Clock (UTC)</dt><dd>" + esc(dev.now_iso || "-") + "</dd></div>" +
+      "<div><dt>Device clock</dt><dd>" + esc(formatIsoDateTime(dev.now_iso) || "-") + "</dd></div>" +
       "<div><dt>Battery</dt><dd>" + esc(dev.battery_mv != null ? dev.battery_mv + " mV" : "n/a") + "</dd></div>" +
       "<div><dt>Free heap</dt><dd>" + esc(dev.mem_free == null ? "n/a" : dev.mem_free + " bytes") + "</dd></div>" +
       "<div><dt>WiFi IP</dt><dd class=\"mono\">" + esc(ipOf(wifi)) + "</dd></div>" +
@@ -1911,7 +2116,6 @@
     if (section === "radio") return renderRadioSection();
     if (section === "repeater") return renderRepeaterSection();
     if (section === "companions") return renderCompanionsSection();
-    if (section === "mesh") return renderMeshSettingsSection();
     if (section === "console") return renderConsoleSection();
     if (section === "wifi") return renderWifiSection();
     if (section === "security") return renderSecuritySection();
@@ -1963,11 +2167,12 @@
   function openContactDialog() {
     var node = selectedNode();
     if (!node) { toast("Select a node first", true); return; }
+    if (node.kind !== "companion") { toast("Contacts are only available on companions", true); return; }
     var html = '<form class="dialog-form" method="dialog">' + dialogHead("Contact", "Add contact", "Saved on " + (node.name || node.id) + ". The public key is 64 hex characters.") +
       '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="form-grid">' +
       '<div class="field span-2"><label for="dl_contact_name">Name</label><input id="dl_contact_name" name="name" maxlength="31" required></div>' +
       '<div class="field span-2"><label for="dl_contact_pub">Public key</label><input id="dl_contact_pub" name="pubkey" maxlength="64" autocomplete="off" spellcheck="false" placeholder="64 hex characters" required></div>' +
-      '<div class="field"><label for="dl_contact_type">Node type</label><select id="dl_contact_type" name="type"><option value="1">1 client</option><option value="2">2 repeater</option><option value="3">3 room</option><option value="4" selected>4 sensor</option><option value="0">0 unknown</option></select></div>' +
+      '<div class="field"><label for="dl_contact_type">Node type</label><select id="dl_contact_type" name="type"><option value="1">Client</option><option value="2">Repeater</option><option value="3">Room</option><option value="4" selected>Sensor</option><option value="0">Unknown</option></select></div>' +
       '</div></div><div class="dialog-foot"><button type="button" class="btn" data-dialog-close>Cancel</button><button type="submit" class="btn primary">' + icon("plus") + "Add contact</button></div></form>";
     openDialog(html, function (event) {
       event.preventDefault();
@@ -1987,17 +2192,14 @@
   }
   function openCompanionDialog(comp) {
     var editing = !!comp;
-    var d = comp || { name: "", port: 5000, admin: true, read_only: false, allow_secrets: true, adv_type: 1, idle_timeout_s: 28800, heartbeat_s: 15 };
+    var d = comp || { name: "", port: 5000, admin: true, read_only: false, allow_secrets: true };
     var port = d.port != null ? d.port : 0;
     var html = '<form class="dialog-form" method="dialog">' + dialogHead(editing ? "Companion " + d.id : "New companion",
       editing ? "Edit companion" : "Add companion",
-      editing ? "Name changes apply live. Endpoint, role and timing changes apply after a restart." : "A new identity and config are created on first boot. Use port 0 for a headless bot or sensor.") +
+      editing ? "Name changes apply live. Endpoint and role changes apply after a restart." : "A new chat identity and config are created on first boot. Use port 0 for a headless bot or sensor.") +
       '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="form-grid">' +
       '<div class="field"><label for="dl_comp_name">Name</label><input id="dl_comp_name" maxlength="31" value="' + esc(d.name || "") + '" required></div>' +
       '<div class="field"><label for="dl_comp_port">TCP port (0 = headless)</label><input id="dl_comp_port" type="number" min="0" max="65535" value="' + esc(port) + '"></div>' +
-      '<div class="field"><label for="dl_comp_adv">Advert type</label><select id="dl_comp_adv"><option value="1"' + (Number(d.adv_type) === 1 ? " selected" : "") + '>1 chat</option><option value="3"' + (Number(d.adv_type) === 3 ? " selected" : "") + '>3 room server</option><option value="4"' + (Number(d.adv_type) === 4 ? " selected" : "") + '>4 sensor</option></select></div>' +
-      '<div class="field"><label for="dl_comp_idle">Idle timeout (seconds)</label><input id="dl_comp_idle" type="number" min="0" max="604800" value="' + esc(d.idle_timeout_s != null ? d.idle_timeout_s : 28800) + '"></div>' +
-      '<div class="field"><label for="dl_comp_hb">Heartbeat (seconds)</label><input id="dl_comp_hb" type="number" min="0" max="3600" value="' + esc(d.heartbeat_s != null ? d.heartbeat_s : 15) + '"></div>' +
       '<div class="field span-2"><label class="switch-field"><input type="checkbox" id="dl_comp_admin"' + (d.admin !== false ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Admin session</strong><small>Companion clients may authenticate as admin.</small></span></label>' +
       '<label class="switch-field"><input type="checkbox" id="dl_comp_ro"' + (d.read_only ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Read-only session</strong><small>Allowed clients are restricted to read-only commands.</small></span></label>' +
       '<label class="switch-field"><input type="checkbox" id="dl_comp_secrets"' + (d.allow_secrets !== false ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Allow secrets</strong><small>Permit secret-bearing companion commands.</small></span></label></div>' +
@@ -2009,9 +2211,6 @@
       var body = {
         name: name,
         port: intValue($("dl_comp_port").value, 0),
-        adv_type: intValue($("dl_comp_adv").value, 1),
-        idle_timeout_s: intValue($("dl_comp_idle").value, 28800),
-        heartbeat_s: intValue($("dl_comp_hb").value, 15),
         admin: $("dl_comp_admin").checked,
         read_only: $("dl_comp_ro").checked,
         allow_secrets: $("dl_comp_secrets").checked
@@ -2019,7 +2218,7 @@
       var url = editing ? "/api/companions/" + encodeURIComponent(d.id) : "/api/companions";
       api(url, body).then(function (res) {
         closeDialog();
-        var note = editing ? "Companion endpoint, role or timing changed. Restart needed." : "Companion added. Restart needed.";
+        var note = editing ? "Companion endpoint or role changed. Restart needed." : "Companion added. Restart needed.";
         if (markReboot(res, note)) toast(editing && !res.reboot_required ? "Companion name saved" : (editing ? "Companion saved. Restart needed." : "Companion added. Restart needed."));
         else toast("Companion saved");
         return reloadState();
@@ -2045,6 +2244,27 @@
     if (!S) return;
     ui.setupOffered = true;
     var rep = nodeById("repeater") || {};
+    if (!rep.live) {
+      if (rep.enabled) {
+        var restartHtml = '<form class="dialog-form" method="dialog">' +
+          dialogHead("Getting started", "Restart to load the repeater", "The repeater is enabled. Restart the station to load it, then finish its setup from Home.") +
+          '<div class="dialog-foot"><button type="button" class="btn" data-dialog-close>Later</button><button type="submit" class="btn primary">' + icon("power") + "Restart station</button></div></form>";
+        openDialog(restartHtml, function (event) {
+          event.preventDefault();
+          closeDialog();
+          openRebootDialog();
+        });
+        return;
+      }
+      var setupHtml = '<form class="dialog-form" method="dialog">' +
+        dialogHead("Getting started", "Set up this station", "No node is active yet. Enable the repeater or add a companion. Both changes apply after a restart.") +
+        '<div class="dialog-body"><div class="action-list">' +
+        '<div class="action-row"><div class="action-copy"><strong>Repeater</strong><span>Enable forwarding and local adverts. Set identity after restart.</span></div><button type="button" class="btn primary" data-action="setup-enable-repeater">' + icon("cpu") + "Enable repeater</button></div>" +
+        '<div class="action-row"><div class="action-copy"><strong>Companion</strong><span>Create a chat companion with channels, contacts and messaging.</span></div><button type="button" class="btn" data-action="setup-add-companion">' + icon("plus") + "Add companion</button></div>" +
+        '</div></div><div class="dialog-foot"><button type="button" class="btn" data-setup-skip>Skip for now</button></div></form>';
+      openDialog(setupHtml, function (event) { event.preventDefault(); });
+      return;
+    }
     var html = '<form class="dialog-form" method="dialog">' +
       '<div class="dialog-head"><div><span class="eyebrow">Getting started</span><h2>Set up this repeater</h2><p class="dialog-copy">Runs entirely on the device and works offline. You can skip and finish later from Home.</p></div><button type="button" class="icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
       '<div class="setup-progress" aria-hidden="true"><i class="done"></i><i></i></div>' +
@@ -2085,7 +2305,7 @@
     var points = [];
     if (ui.rebootNotes.length) points = ui.rebootNotes.slice();
     else {
-      allNodes().forEach(function (n) { if (!n.live) points.push((n.name || n.id) + " is waiting to load."); });
+      allNodes().forEach(function (n) { if (n.pending) points.push((n.name || n.id) + " is waiting to load."); });
     }
     if (!points.length) points.push("Saved topology, companion, BLE or backup changes apply after restart.");
     points.push("The WebUI signs out while the station restarts.");
@@ -2265,15 +2485,16 @@
     if (!nodeId) { toast("Select a node first", true); return; }
     var input = $("termInput");
     if (input) input.value = line;
-    setTerminalOutput("> " + line + "\nrunning...");
+    setTerminalOutput(nodeId, "> " + line + "\nrunning...");
     api("/api/nodes/" + encodeURIComponent(nodeId) + "/command", { line: line }).then(function (doc) {
-      setTerminalOutput("> " + line + "\n" + (doc.output || "(no output)"));
+      setTerminalOutput(nodeId, "> " + line + "\n" + (doc.output || "(no output)"));
     }).catch(function (err) {
-      setTerminalOutput("> " + line + "\nerror: " + err.message);
+      setTerminalOutput(nodeId, "> " + line + "\nerror: " + err.message);
     });
   }
-  function setTerminalOutput(text) {
-    ui.termOutput = text;
+  function setTerminalOutput(nodeId, text) {
+    ui.termOutputs[nodeId] = text;
+    if (selectedNodeId() !== nodeId) return;
     var out = $("termOut");
     if (out) {
       out.textContent = text;
@@ -2559,10 +2780,11 @@
     }
     if (ui.page === "home") renderHome();
     else if (ui.page === "network") renderNetwork();
-    else if (ui.page === "messages") { renderMessages(); updateChrome(); }
+    else if (ui.page === "messages") { renderMessages(); }
     else if (ui.page === "traffic") renderTraffic();
     else if (ui.page === "configure") renderConfigure();
     else renderHome();
+    renderScopeBar();
     updateChrome();
     bindViewForms();
   }
@@ -2724,9 +2946,11 @@
     add("Go to", "Home", "overview", "home", function () { navigate("#/home"); });
     add("Go to", "Messages", "conversations", "message", function () { navigate("#/messages"); });
     add("Go to", "Traffic", "packets and RF", "activity", function () { navigate("#/traffic"); });
-    add("Go to", "Network / Contacts", "peers", "network", function () { navigate("#/network/contacts"); });
+    if (hasCompanionNodes()) {
+      add("Go to", "Network / Contacts", "peers", "network", function () { navigate("#/network/contacts"); });
+      add("Go to", "Network / Channels", "groups", "message", function () { navigate("#/network/channels"); });
+    }
     add("Go to", "Network / Neighbours", "heard directly", "compass", function () { navigate("#/network/neighbors"); });
-    add("Go to", "Network / Channels", "groups", "message", function () { navigate("#/network/channels"); });
     add("Go to", "Network / Regions", "flood scopes", "layers", function () { navigate("#/network/regions"); });
     add("Go to", "Network / Routes and traces", "path discovery", "route", function () { navigate("#/network/routes"); });
     CONFIG_TABS.forEach(function (tab) {
@@ -2746,19 +2970,20 @@
       add("Actions", "Sign out", "end session", "logout", function () { logout(); });
     }
     allNodes().forEach(function (node) {
-      add("Node scope", "Switch to " + (node.name || node.id), node.kind + (node.live ? "" : " / pending restart"), "cpu", function () {
+      var scopeMeta = node.kind + (node.pending ? " / pending restart" : (node.live ? "" : " / disabled"));
+      add("Node scope", "Switch to " + (node.name || node.id), scopeMeta, "cpu", function () {
         setNodeScope(node.id);
-        updateChrome();
         toast("Node scope set to " + (node.name || node.id));
       });
     });
-    if (selectedNode()) {
-      (selectedNode().channels || []).forEach(function (ch) {
+    var selNode = selectedNode();
+    if (selNode && selNode.kind === "companion") {
+      (selNode.channels || []).forEach(function (ch) {
         add("Conversations", ch.name, nodeName(selectedNodeId()) + " / channel", "message", function () {
           openConversation(selectedNodeId(), "channel", ch.name);
         });
       });
-      (selectedNode().contacts || []).slice(0, 40).forEach(function (c) {
+      (selNode.contacts || []).filter(contactMessageable).slice(0, 40).forEach(function (c) {
         add("Conversations", c.name || shortPub(c.pubkey), "direct message", "message", function () {
           openConversation(selectedNodeId(), "contact", c.pubkey);
         });
@@ -2878,8 +3103,9 @@
       return;
     }
     if (action === "discover") {
-      if (!node || node.kind !== "repeater" || !node.live) {
-        toast("Select the live repeater to discover neighbours", true);
+      var repNode = nodeById("repeater");
+      if (!repNode || !repNode.live) {
+        toast("The live repeater is required to discover neighbours", true);
         return;
       }
       api("/api/nodes/repeater/discover", {}).then(function () {
@@ -2912,12 +3138,16 @@
       var hashSel = $("traceHashSel");
       var rawHops = hopsInput ? hopsInput.value : "";
       var hops = rawHops.split(",").map(function (h) { return h.trim(); }).filter(function (h) { return !!h; });
+      var hashSize = intValue(hashSel ? hashSel.value : "1", 1);
       if (!nodeId) { toast("Select a node first", true); return; }
       if (!hops.length) { toast("Enter at least one hop", true); return; }
+      ui.traceHops = rawHops;
+      ui.traceHash = String(hashSize);
       api("/api/nodes/" + encodeURIComponent(nodeId) + "/trace", {
         hops: hops,
-        hash_size: intValue(hashSel ? hashSel.value : "1", 1)
+        hash_size: hashSize
       }).then(function (doc) {
+        if (doc && doc.path) ui.traceSentPath = doc.path;
         toast(doc.success ? "Trace sent" : "Trace sent, waiting for replies");
         scheduleState();
       }).catch(function (err) { toast(err.message, true); });
@@ -2925,6 +3155,29 @@
     }
     if (action === "run-terminal-cmd") {
       runTerminal(el.getAttribute("data-cmd") || "");
+      return;
+    }
+    if (action === "switch-companion") {
+      var comps = allCompanionNodes();
+      var pick = comps.filter(function (n) { return n.live; })[0] || comps[0];
+      if (pick) {
+        setNodeScope(pick.id);
+        toast("Node scope set to " + (pick.name || pick.id));
+      }
+      return;
+    }
+    if (action === "setup-enable-repeater") {
+      api("/api/repeater", { enabled: true }).then(function (res) {
+        closeDialog();
+        if (markReboot(res, "Repeater enabled. Restart needed.")) toast("Repeater enabled. Restart needed.");
+        else toast("Repeater already enabled");
+        return reloadState();
+      }).catch(function (err) { dialogError(err.message); });
+      return;
+    }
+    if (action === "setup-add-companion") {
+      closeDialog();
+      openCompanionDialog(null);
       return;
     }
     if (action === "open-add-contact") { openContactDialog(); return; }
@@ -3313,6 +3566,7 @@
       var t = event.target;
       if (!t || !t.id) return;
       if (t.id === "globalNodeSel") { setNodeScope(t.value); return; }
+      if (t.id === "traceHashSel") { ui.traceHash = t.value; return; }
       if (t.id === "pktTypeSel") { ui.pktType = t.value; renderPacketRows(); return; }
       if (t.id === "pktRouteSel") { ui.pktRoute = t.value; renderPacketRows(); return; }
       if (t.id === "pktPause") {
@@ -3337,6 +3591,10 @@
       if (t.closest && t.closest("#radioForm, #repeaterForm")) {
         updateChangeBar();
         if (t.id === "rad_sf") radioPreambleHint();
+        return;
+      }
+      if (t.id === "traceHops") {
+        ui.traceHops = t.value;
         return;
       }
       if (t.id === "contactSearch") {

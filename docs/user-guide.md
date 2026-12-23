@@ -185,9 +185,11 @@ The WebUI app serves on port `8080`: open `http://<device-ip>:8080/` after
 activating it. When a WebUI password is configured, sign in on the formatted
 sign-in screen; the session lasts 12 hours of inactivity and ends on sign-out
 or restart. With no password set, the console opens directly and marks open
-access on Home and in Configure -> Security. Other apps have their own
-interfaces or run headless, such as the room server, DM BBS and companion
-starters.
+access on Home and in Configure -> Security. Fresh WebUI state starts with the
+repeater disabled and no companions. First-run setup offers enabling the
+repeater (restart, then set its identity) or adding a companion. Other apps
+have their own interfaces or run headless, such as the room server, DM BBS and
+companion starters.
 
 ## Manage apps and backups
 

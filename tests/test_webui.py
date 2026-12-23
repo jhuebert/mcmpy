@@ -44,6 +44,50 @@ class WebUITests(unittest.TestCase):
         config_mod._CONFIG_ROOT = self._old_config_root
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def boot_state(self, companions=None, enabled=True, ble_id=None, next_seq=None, setup_done=False):
+        path = os.path.join(self.tmp, "webui", "state.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        state = {
+            "version": self.mod.STATE_VERSION,
+            "next_seq": next_seq if next_seq is not None else len(companions or []) + 1,
+            "setup_done": setup_done,
+            "repeater": {"enabled": enabled, "config_name": "repeater"},
+            "companions": list(companions or []),
+            "ble_id": ble_id,
+            "webui_password": "",
+        }
+        self.mod._save_state(path, state)
+        return self.reload_manager()
+
+    def reload_manager(self):
+        mesh.reset()
+        self.mgr = self.mod.make_webui(
+            state_path=os.path.join(self.tmp, "webui", "state.json"),
+            reset_fn=lambda: self.reset_calls.append(1),
+            asset_dir=WEBUI_DIR,
+        )
+        return self.mgr
+
+    def companion_state(self, cid, name=None, port=None):
+        return {
+            "id": cid,
+            "config_name": "companion" + cid[1:],
+            "name": name or ("Companion " + cid[1:]),
+            "port": port,
+            "admin": True,
+            "read_only": False,
+        }
+
+    def boot_with_default_companions(self):
+        return self.boot_state(
+            companions=[
+                self.companion_state("c1", "Companion 1", 5000),
+                self.companion_state("c2", "Companion 2", None),
+            ],
+            ble_id="c1",
+            next_seq=3,
+        )
+
     def dispatch(self, method, path, doc=None, headers=None):
         body = b"" if doc is None else json.dumps(doc).encode()
         return self.mgr.dispatch(method, path, body, headers)
@@ -122,6 +166,9 @@ class WebUITests(unittest.TestCase):
             b"doManagerReboot",
             b"Channels",
             b"Contacts",
+            b"traceHops",
+            b"traceResultHtml",
+            b"pulse-bar-empty",
         ):
             self.assertIn(marker, payload)
         self.assertNotIn(b"EventSource", payload)
@@ -133,6 +180,8 @@ class WebUITests(unittest.TestCase):
         self.assertNotIn(b"radioPreset", payload)
         self.assertNotIn(b"radio-duty", payload)
         self.assertNotIn(b"duty_rx", payload)
+        for removed in (b"Mesh settings", b"Advert type", b"Idle timeout (seconds)", b"Heartbeat (seconds)", b"0: share none", b"1 client"):
+            self.assertNotIn(removed, payload)
         lowered = payload.lower()
         self.assertNotIn(b"cdn", lowered)
         self.assertNotIn(b"googleapis", lowered)
@@ -154,27 +203,25 @@ class WebUITests(unittest.TestCase):
 
         doc = self.state()
         repeater = self.node(doc, "repeater")
-        self.assertTrue(repeater["enabled"])
-        self.assertTrue(repeater["live"])
+        self.assertFalse(repeater["enabled"])
+        self.assertFalse(repeater["live"])
+        self.assertFalse(repeater["pending"])
+        self.assertEqual(repeater["status"], "disabled")
+        self.assertTrue(doc["device"]["needs_setup"])
         self.assertFalse(doc["device"]["reboot_required"])
-        self.assertEqual(len(repeater["pubkey"]), 64)
-        self.assertEqual([n["id"] for n in doc["nodes"]], ["repeater", "c1", "c2"])
+        self.assertEqual(repeater["pubkey"], "")
+        self.assertEqual([n["id"] for n in doc["nodes"]], ["repeater"])
         self.assertNotIn("repeater", doc)
         self.assertNotIn("companions", doc)
         self.assertFalse(doc["compact"])
-        companions = {c["id"]: c for c in self.companions(doc)}
-        self.assertEqual(companions["c1"]["port"], 5000)
-        self.assertTrue(companions["c1"]["ble"])
-        self.assertIsNone(companions["c2"]["port"])
-        self.assertEqual(companions["c1"]["idle_timeout_s"], 28800)
-        self.assertEqual(companions["c1"]["heartbeat_s"], 15)
-        self.assertEqual(doc["ble_id"], "c1")
+        self.assertEqual(self.companions(doc), [])
+        self.assertIsNone(doc["ble_id"])
         self.assertEqual(doc["radio"]["sf"], 8)
         self.assertEqual(doc["radio"]["freq_khz"], 869618)
         self.assertEqual(doc["radio"]["tx_duty_cycle"], 50.0)
         self.assertNotIn("rx_duty", doc["radio"])
-        self.assertEqual(repeater["advert_interval_s"], 0)
-        self.assertEqual(repeater["flood_advert_interval_s"], 47 * 3600)
+        self.assertNotIn("channels", repeater)
+        self.assertNotIn("contacts", repeater)
         self.assertTrue(doc["features"]["sse"])
 
         # Compact state omits the large per-node collections used by the
@@ -183,13 +230,35 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(status, 200)
         compact = json.loads(compact_payload)
         self.assertTrue(compact["compact"])
-        self.assertEqual([n["id"] for n in compact["nodes"]], ["repeater", "c1", "c2"])
+        self.assertEqual([n["id"] for n in compact["nodes"]], ["repeater"])
         for item in compact["nodes"]:
             for key in ("contacts", "channels", "regions", "neighbors", "acl_clients"):
                 self.assertNotIn(key, item)
         self.assertLess(len(compact_payload), len(payload))
 
+    def test_fresh_state_onboarding_enables_repeater_then_identity(self):
+        self.assertTrue(self.state()["device"]["needs_setup"])
+        status, _ctype, payload = self.dispatch("POST", "/api/repeater", {"enabled": True})
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(json.loads(payload)["reboot_required"])
+        doc = self.state()
+        self.assertTrue(self.node(doc, "repeater")["enabled"])
+        self.assertFalse(self.node(doc, "repeater")["live"])
+        self.assertTrue(doc["device"]["needs_setup"])
+
+        self.reload_manager()
+        doc = self.state()
+        self.assertTrue(self.node(doc, "repeater")["live"])
+        self.assertTrue(doc["device"]["needs_setup"])
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/setup", {"repeater": {"name": "Fresh Hill"}}
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(self.mgr.repeater.name(), "Fresh Hill")
+        self.assertFalse(self.state()["device"]["needs_setup"])
+
     def test_repeater_and_radio_apply_live(self):
+        self.boot_state(enabled=True)
         status, _ctype, payload = self.dispatch(
             "POST",
             "/api/repeater",
@@ -256,6 +325,24 @@ class WebUITests(unittest.TestCase):
         self.assertTrue(self.node(self.state(), "repeater")["enabled"])
 
     def test_mesh_channels_regions_contacts_neighbors_acl_terminal(self):
+        self.boot_with_default_companions()
+        # Repeaters have regions, neighbours, ACL and traces, but no channels,
+        # contacts or messages.
+        for path, body in (
+            ("/api/nodes/repeater/channels", {"action": "add", "name": "#nope"}),
+            ("/api/nodes/repeater/contacts", {"action": "add", "name": "No", "pubkey": "00" * 32}),
+            ("/api/messages/send", {"node_id": "repeater", "kind": "channel", "channel": "#nope", "text": "no"}),
+        ):
+            status, _ctype, payload = self.dispatch("POST", path, body)
+            self.assertEqual(status, 400, (path, payload))
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/nodes/repeater/regions", {"action": "add", "name": "#ridge"}
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertIn("#ridge", [r["name"] for r in self.node(self.state(), "repeater")["regions"]])
+        self.assertNotIn("channels", self.node(self.state(), "repeater"))
+        self.assertNotIn("contacts", self.node(self.state(), "repeater"))
+
         # Channels: hashtag derivation, private PSK, duplicate rejection, remove.
         status, _ctype, payload = self.dispatch(
             "POST", "/api/nodes/c1/channels", {"action": "add", "name": "#testchan"}
@@ -336,6 +423,7 @@ class WebUITests(unittest.TestCase):
         self.assertIn("tag", json.loads(payload))
 
     def test_messages_observed_without_draining_companion_inbox(self):
+        self.boot_with_default_companions()
         psk_hex = b"0123456789abcdef".hex()
         status, _ctype, payload = self.dispatch(
             "POST", "/api/nodes/c1/channels", {"action": "add", "name": "home", "psk_hex": psk_hex}
@@ -363,7 +451,11 @@ class WebUITests(unittest.TestCase):
 
         status, _ctype, payload = self.dispatch("GET", "/api/packets")
         self.assertEqual(status, 200)
-        self.assertGreater(len(json.loads(payload)["packets"]), 0)
+        packets = json.loads(payload)["packets"]
+        self.assertGreater(len(packets), 0)
+        for pkt in packets:
+            self.assertGreaterEqual(pkt["timestamp_ms"], 1699990000000)
+            self.assertLess(pkt["timestamp_ms"], 1700001000000)
 
         status, _ctype, payload = self.dispatch(
             "POST",
@@ -422,16 +514,30 @@ class WebUITests(unittest.TestCase):
 
     def test_companion_add_ble_edit_remove_persist_for_reboot(self):
         status, _ctype, payload = self.dispatch(
-            "POST", "/api/companions", {"name": "Bot 1", "port": 5001, "admin": True}
+            "POST",
+            "/api/companions",
+            {"name": "Bot 1", "port": 5001, "admin": True, "adv_type": 4, "idle_timeout_s": 0, "heartbeat_s": 0},
         )
         self.assertEqual(status, 200, payload)
         added = json.loads(payload)
         self.assertTrue(added["reboot_required"])
-        self.assertEqual(added["companion"]["id"], "c3")
-        self.assertEqual(added["companion"]["config_name"], "companion3")
+        self.assertEqual(added["companion"]["id"], "c1")
+        self.assertEqual(added["companion"]["config_name"], "companion1")
+        self.assertEqual(added["companion"]["name"], "Bot 1")
         self.assertTrue(self.state()["device"]["reboot_required"])
-        self.assertEqual(self.state()["nodes"][-1]["idle_timeout_s"], 28800)
-        self.assertEqual(self.state()["nodes"][-1]["role"], "admin")
+        companion_snap = self.state()["nodes"][-1]
+        self.assertEqual(companion_snap["role"], "admin")
+        for key in ("adv_type", "idle_timeout_s", "heartbeat_s"):
+            self.assertNotIn(key, companion_snap)
+            self.assertNotIn(key, added["companion"])
+
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/companions", {"name": "Bot 2", "port": 5002}
+        )
+        self.assertEqual(status, 200, payload)
+        second = json.loads(payload)
+        self.assertEqual(second["companion"]["id"], "c2")
+        self.assertEqual(second["companion"]["config_name"], "companion2")
 
         status, _ctype, _payload = self.dispatch(
             "POST", "/api/companions", {"name": "Dup", "port": 5001}
@@ -442,12 +548,26 @@ class WebUITests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
 
-        status, _ctype, payload = self.dispatch("POST", "/api/ble", {"id": "c3"})
+        status, _ctype, payload = self.dispatch("POST", "/api/ble", {"id": "c1"})
         self.assertEqual(status, 200, payload)
         self.assertTrue(json.loads(payload)["reboot_required"])
 
         status, _ctype, _payload = self.dispatch("POST", "/api/ble", {"id": "nope"})
         self.assertEqual(status, 400)
+
+        self.reload_manager()
+        doc = self.state()
+        self.assertEqual([n["id"] for n in doc["nodes"]], ["repeater", "c1", "c2"])
+        self.assertEqual(doc["ble_id"], "c1")
+        companions = {c["id"]: c for c in self.companions(doc)}
+        self.assertTrue(companions["c1"]["live"])
+        self.assertTrue(companions["c1"]["ble"])
+        self.assertEqual(companions["c1"]["port"], 5001)
+        self.assertEqual(companions["c2"]["port"], 5002)
+        self.assertFalse(companions["c2"]["ble"])
+        self.assertEqual(self.mgr.nodes["c1"].idle_timeout_s, 28800)
+        self.assertEqual(self.mgr.nodes["c1"].heartbeat_s, 15)
+        self.assertEqual(self.mgr.nodes["c1"]._adv_type, 1)
 
         # BLE PIN applies live to a running companion.
         status, _ctype, payload = self.dispatch(
@@ -458,21 +578,77 @@ class WebUITests(unittest.TestCase):
 
         with open(os.path.join(self.tmp, "webui", "state.json"), "r") as f:
             on_disk = json.load(f)
-        self.assertEqual(on_disk["ble_id"], "c3")
-        self.assertEqual([c["id"] for c in on_disk["companions"]], ["c1", "c2", "c3"])
+        self.assertEqual(on_disk["ble_id"], "c1")
+        self.assertEqual([c["id"] for c in on_disk["companions"]], ["c1", "c2"])
+        for key in ("adv_type", "idle_timeout_s", "heartbeat_s"):
+            self.assertNotIn(key, on_disk["companions"][0])
 
-        status, _ctype, _payload = self.dispatch(
-            "POST", "/api/companions/c3", {"name": "Renamed Bot"}
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/companions/c2", {"name": "Renamed Bot"}
         )
-        self.assertEqual(status, 200)
+        self.assertEqual(status, 200, payload)
+        self.assertFalse(json.loads(payload)["reboot_required"])
+        self.assertEqual(self.mgr.nodes["c2"].name(), "Renamed Bot")
 
-        status, _ctype, payload = self.dispatch("POST", "/api/companions/c3/delete", {})
+        status, _ctype, payload = self.dispatch("POST", "/api/companions/c1/delete", {})
         self.assertEqual(status, 200, payload)
         doc = self.state()
-        self.assertEqual([c["id"] for c in self.companions(doc)], ["c1", "c2"])
+        self.assertEqual([c["id"] for c in self.companions(doc)], ["c2"])
         self.assertIsNone(doc["ble_id"])
 
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/companions", {"name": "Bot 3"}
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(json.loads(payload)["companion"]["id"], "c3")
+        self.assertEqual(json.loads(payload)["companion"]["config_name"], "companion3")
+
+    def test_existing_saved_companions_are_preserved(self):
+        self.boot_with_default_companions()
+        doc = self.state()
+        self.assertEqual([n["id"] for n in doc["nodes"]], ["repeater", "c1", "c2"])
+        self.assertEqual(doc["ble_id"], "c1")
+        companions = {c["id"]: c for c in self.companions(doc)}
+        self.assertEqual(companions["c1"]["name"], "Companion 1")
+        self.assertEqual(companions["c1"]["port"], 5000)
+        self.assertTrue(companions["c1"]["ble"])
+        self.assertEqual(companions["c2"]["name"], "Companion 2")
+        self.assertIsNone(companions["c2"]["port"])
+
+    def test_companions_only_with_repeater_disabled(self):
+        self.boot_state(
+            companions=[self.companion_state("c1", "Only Bot", 5000)],
+            enabled=False,
+            ble_id="c1",
+            setup_done=False,
+        )
+        doc = self.state()
+        self.assertIsNone(self.mgr.repeater)
+        self.assertEqual([n["id"] for n in doc["nodes"]], ["repeater", "c1"])
+        repeater = self.node(doc, "repeater")
+        self.assertFalse(repeater["enabled"])
+        self.assertFalse(repeater["live"])
+        self.assertFalse(repeater["pending"])
+        self.assertEqual(repeater["status"], "disabled")
+        companion = self.node(doc, "c1")
+        self.assertTrue(companion["live"])
+        self.assertTrue(companion["ble"])
+        self.assertEqual(companion["port"], 5000)
+        self.assertFalse(doc["device"]["needs_setup"])
+        self.assertFalse(doc["device"]["reboot_required"])
+
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/nodes/c1/channels", {"action": "add", "name": "#only"}
+        )
+        self.assertEqual(status, 200, payload)
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/nodes/c1/command", {"line": "help"}
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertIn("commands:", json.loads(payload)["output"])
+
     def test_shared_wifi_backup_setup_and_auth(self):
+        self.boot_state(enabled=True)
         # WiFi credentials live in the shared NetworkConfig (manager mode),
         # not in WebUI state, and WebUI has no provisioning endpoints.
         cfg = mesh.net.config()
@@ -493,6 +669,7 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(status, 200)
         backup = json.loads(payload)
         self.assertNotIn("wifi", backup["state"])
+        self.assertEqual(backup["state"]["companions"], [])
         status, _ctype, payload = self.dispatch("POST", "/api/backup/import", backup)
         self.assertEqual(status, 200, payload)
         self.assertTrue(json.loads(payload)["reboot_required"])
@@ -656,6 +833,7 @@ class WebUITests(unittest.TestCase):
         self.assertFalse(json.loads(payload)["authenticated"])
 
     def test_validation_and_reboot_hook(self):
+        self.boot_with_default_companions()
         status, _ctype, _payload = self.dispatch(
             "POST", "/api/repeater", {"latitude": 999.0}
         )
@@ -762,7 +940,7 @@ class WebUITests(unittest.TestCase):
                 data = await reader.read()
                 writer.close()
                 self.assertIn(b"200 OK", data)
-                self.assertIn(b'"ble_id": "c1"', data)
+                self.assertIn(b'"ble_id": null', data)
                 self.assertIn(b'"compact": false', data)
 
                 reader, writer = await asyncio.open_connection("127.0.0.1", port)
