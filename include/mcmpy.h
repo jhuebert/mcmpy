@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MCMPY_VERSION "0.3.0"
+#define MCMPY_VERSION "0.4.0"
 #define MCMPY_API_VERSION 1
 
 /* Wire / memory limits (MeshCore compatible sizes). */
