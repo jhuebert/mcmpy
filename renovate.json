@@ -1,6 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
+  "packageRules": [
+    {
+      "description": "MicroPython v1.29.0 builds with ESP-IDF 5.4.x only",
+      "matchPackageNames": ["espressif/idf"],
+      "allowedVersions": "/^v?5\\.4\\./"
+    }
+  ],
   "customManagers": [
     {
       "customType": "regex",
