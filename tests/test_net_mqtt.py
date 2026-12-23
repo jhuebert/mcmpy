@@ -608,6 +608,104 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
                 sys.modules["network"] = old
 
 
+    async def test_ntp_starts_when_sta_already_connected(self):
+        class FakeWLAN:
+            def __init__(self, iface):
+                self.iface = iface
+                self._active = iface == 0
+
+            def active(self, value=None):
+                if value is None:
+                    return self._active
+                self._active = bool(value)
+                return True
+
+            def isconnected(self):
+                return True
+
+            def connect(self, *args):
+                pass
+
+            def disconnect(self):
+                pass
+
+            def config(self, **kwargs):
+                pass
+
+            def ifconfig(self):
+                return ("192.0.2.10", "255.255.255.0", "192.0.2.1", "192.0.2.1")
+
+        class Field:
+            def __init__(self, value):
+                self.value = value
+
+            def get(self):
+                return self.value
+
+        cfg = types.SimpleNamespace(
+            mode=Field("sta"),
+            sta_ssid=Field("home-ssid"),
+            sta_password=Field("homepass"),
+            sta_hostname=Field("node"),
+            ap_ssid=Field("mcmpy-ap"),
+            ap_password=Field("secretpass"),
+        )
+        fake = types.SimpleNamespace()
+        fake.STA_IF = 0
+        fake.AP_IF = 1
+        fake.AUTH_WPA_WPA2_PSK = 4
+        fake.AUTH_OPEN = 0
+        fake.hostname = lambda name: None
+        fake.WLAN = FakeWLAN
+        old_network = sys.modules.get("network")
+        old_config = net.config
+        old_poll = net._LINK_POLL_MS
+        old_retry = net._RECONNECT_MS
+        calls = []
+        real_sync = net.sync_time
+        old_offset = clock._offset_s
+
+        async def fake_sync(*args, **kwargs):
+            calls.append(1)
+            return clock.set_unix(1800000000)
+
+        sys.modules["network"] = fake
+        net.config = lambda: cfg
+        net._sta_iface = None
+        net._ap_iface = None
+        net._configured = None
+        net._supervisor_task = None
+        net._ntp_task = None
+        net._LINK_POLL_MS = 10
+        net._RECONNECT_MS = 20
+        net.sync_time = fake_sync
+        try:
+            await net.start_saved(hostname=None, sync_ntp=True)
+            for _ in range(40):
+                if calls:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertTrue(calls)
+        finally:
+            net.sync_time = real_sync
+            net.stop_wifi()
+            if net._ntp_task is not None:
+                net._ntp_task.cancel()
+                net._ntp_task = None
+            net._supervisor_task = None
+            net._configured = None
+            net._sta_iface = None
+            net._ap_iface = None
+            net.config = old_config
+            net._LINK_POLL_MS = old_poll
+            net._RECONNECT_MS = old_retry
+            clock._offset_s = old_offset
+            if old_network is None:
+                sys.modules.pop("network", None)
+            else:
+                sys.modules["network"] = old_network
+            await asyncio.sleep(0)
+
     async def test_ntp_sync_tries_all_resolved_addresses(self):
         ready = threading.Event()
         state = {}
@@ -667,6 +765,33 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(clock.time, "gmtime", fake_gmtime):
             self.assertTrue(clock.iso(1797878095).startswith("2026-12-21T18:34:55"))
+
+    def test_clock_normalizes_2000_epoch_time(self):
+        import time as time_mod
+        from unittest import mock
+
+        real_gmtime = time_mod.gmtime
+        unix_epoch = 1797878095
+
+        def fake_gmtime(secs=0):
+            return real_gmtime(int(secs) + 946684800)
+
+        def fake_time():
+            return unix_epoch - 946684800
+
+        old_offset = clock._offset_s
+        try:
+            with mock.patch.object(clock.time, "gmtime", fake_gmtime), mock.patch.object(
+                clock.time, "time", fake_time
+            ):
+                clock._offset_s = 0
+                self.assertEqual(clock.now_seconds(), unix_epoch)
+                self.assertTrue(clock.iso().startswith("2026-12-21T18:34:55"))
+                clock.set_unix(1800000000)
+                self.assertEqual(clock.now_seconds(), 1800000000)
+                self.assertTrue(clock.iso().startswith("2027-01-15"))
+        finally:
+            clock._offset_s = old_offset
 
 
 class FakeBroker:

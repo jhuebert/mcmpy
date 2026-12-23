@@ -35,9 +35,18 @@ def _set_now_ms(value):
     _now_ms_override = value
 
 
+def _epoch_base():
+    # Some embedded ports use a 2000-01-01 epoch for time.time()/gmtime()
+    # while MeshCore timestamps are Unix epoch seconds.
+    try:
+        return 946684800 if time.gmtime(0)[0] == 2000 else 0
+    except Exception:
+        return 0
+
+
 def _base_time():
     try:
-        return int(time.time())
+        return int(time.time()) + _epoch_base()
     except Exception:
         return 0
 
@@ -79,10 +88,9 @@ def uptime_seconds():
 
 def _gmtime(epoch):
     try:
-        # Some MicroPython ports (ESP32) use a 2000-01-01 epoch for
-        # time.gmtime; convert the Unix epoch accordingly.
-        base = 946684800 if time.gmtime(0)[0] == 2000 else 0
-        return time.gmtime(int(epoch) - base)
+        # Convert Unix epoch seconds to the port's gmtime() epoch when it
+        # differs (embedded MicroPython ports commonly use 2000-01-01).
+        return time.gmtime(int(epoch) - _epoch_base())
     except Exception:
         return (1970, 1, 1, 0, 0, 0, 3, 1)
 

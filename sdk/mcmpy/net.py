@@ -576,6 +576,8 @@ async def _supervisor_loop(gen):
                         _start_cfg_ap(cfg)
                     except Exception:
                         pass
+            if cfg.get("ntp", True):
+                _start_ntp_sync()
             await _sleep_ms(_LINK_POLL_MS)
             continue
         if mode == MODE_STA:
