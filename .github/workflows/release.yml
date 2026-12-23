@@ -104,7 +104,7 @@ jobs:
       - name: Build RP2040 kernel image
         run: tools/build_image.sh waveshare_rp2040_lora
       - name: Upload board image
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mcmpy-waveshare_rp2040_lora-kernel
           path: dist/mcmpy-waveshare_rp2040_lora-kernel.uf2
@@ -131,7 +131,7 @@ jobs:
       - name: Build T1000-E connected image
         run: tools/build_image.sh t1000e --image connected
       - name: Upload board image
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mcmpy-t1000e-connected
           path: dist/mcmpy-t1000e-connected.uf2
@@ -165,7 +165,7 @@ jobs:
           . "$IDF_PATH/export.sh"
           tools/build_image.sh "${{ matrix.board }}" --image connected
       - name: Upload board image
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mcmpy-${{ matrix.board }}-connected
           path: dist/mcmpy-${{ matrix.board }}-connected.bin
@@ -184,7 +184,7 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.REPO_AUTOMATION_TOKEN || github.token }}
       - name: Download board images
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: mcmpy-*
           merge-multiple: true
@@ -193,7 +193,7 @@ jobs:
         run: python3 tools/build_app_bundles.py
       - name: Upload dry-run images
         if: ${{ inputs.dry_run }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-v${{ inputs.version }}
           path: dist/
