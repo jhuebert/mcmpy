@@ -11,6 +11,13 @@ tools/package_app.py my-app
 # upload the resulting zip in manager mode (Apps -> Install app)
 ```
 
+The manifest `entry` is an extensionless path such as `main` for `main.py`;
+do not include `.py` or `.mpy`. `tools/package_app.py` compiles app `.py`
+files to `.mpy` by default and leaves the manifest unchanged. Pass `--no-mpy`
+to package source `.py` files instead. Installed apps accept either source or
+compiled entries. The packaging tool builds the pinned MicroPython `mpy-cross`
+on demand, or uses the `MPY_CROSS` environment variable when set.
+
 | App | Features | Use |
 |---|---|---|
 | [`webui/`](webui/README.md) | `wifi` | Full offline repeater/companion WebUI (uses shared WiFi) |

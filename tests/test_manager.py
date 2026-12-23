@@ -36,7 +36,7 @@ def make_manifest(app_id="demo", **overrides):
         "version": "1.0.0",
         "description": "Test app",
         "api_version": 1,
-        "entry": "main.py",
+        "entry": "main",
         "features": [],
     }
     doc.update(overrides)
@@ -367,7 +367,7 @@ class ManagerAppTests(ManagerBase):
         self.assertEqual([a["id"] for a in doc["apps"]], ["demo"])
         app = doc["apps"][0]
         self.assertTrue(app["valid"] and app["compatible"])
-        self.assertEqual(app["manifest"]["entry"], "main.py")
+        self.assertEqual(app["manifest"]["entry"], "main")
         self.assertFalse(app["active"])
         self.assertFalse(os.path.exists(os.path.join(self.root, "apps", ".staging", "demo")))
         # Stage an app config file and activate.
@@ -421,8 +421,11 @@ class ManagerAppTests(ManagerBase):
         # Wrong manifest id.
         self.write_chunk("/apps/.staging/bad/app.json", make_manifest("other"))
         self.json_call("POST", "/api/apps/install", {"id": "bad"}, expect=400)
+        # Entry must omit the source/compiled extension.
+        self.write_chunk("/apps/.staging/bad/app.json", make_manifest("bad", entry="main.py"))
+        self.json_call("POST", "/api/apps/install", {"id": "bad"}, expect=400)
         # Missing entry file.
-        self.write_chunk("/apps/.staging/bad/app.json", make_manifest("bad", entry="missing.py"))
+        self.write_chunk("/apps/.staging/bad/app.json", make_manifest("bad", entry="missing"))
         self.json_call("POST", "/api/apps/install", {"id": "bad"}, expect=400)
         # Invalid active/uninstall ids.
         self.json_call("POST", "/api/apps/activate", {"id": "../x"}, expect=400)
@@ -439,6 +442,35 @@ class ManagerAppTests(ManagerBase):
         self.assertEqual(
             read_text(os.path.join(self.root, "config", "apps", "demo", "settings", "config.json")),
             '{"keep": false}\n',
+        )
+
+    def test_install_accepts_compiled_entry(self):
+        self.setup_password()
+        res = self.install_app("demo", files={"main.mpy": b"compiled"})
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["manifest"]["entry"], "main")
+        doc = self.json_call("GET", "/api/apps")
+        app = doc["apps"][0]
+        self.assertTrue(app["valid"] and app["compatible"])
+        self.assertEqual(app["manifest"]["entry"], "main")
+        self.assertTrue(os.path.exists(os.path.join(self.root, "apps", "demo", "main.mpy")))
+
+    def test_entry_resolution_prefers_source(self):
+        apps_dir = os.path.join(self.root, "apps")
+        app_dir = os.path.join(apps_dir, "demo")
+        os.makedirs(app_dir)
+        with open(os.path.join(app_dir, "main.py"), "w") as f:
+            f.write("print('source')\n")
+        with open(os.path.join(app_dir, "main.mpy"), "wb") as f:
+            f.write(b"compiled")
+        self.assertEqual(
+            _apps.resolve_entry_path(app_dir, "main"),
+            os.path.join(app_dir, "main.py"),
+        )
+        os.remove(os.path.join(app_dir, "main.py"))
+        self.assertEqual(
+            _apps.resolve_entry_path(app_dir, "main"),
+            os.path.join(app_dir, "main.mpy"),
         )
 
     def test_wifi_config_and_no_wifi_feature(self):

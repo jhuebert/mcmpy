@@ -2,7 +2,7 @@
 """Build release app bundles and the local manager page.
 
 Outputs to dist/ by default:
-    mcmpy-app-<id>-<version>.zip      installable apps from apps/
+    mcmpy-app-<id>-<version>.zip      installable apps from apps/ (compiled to .mpy)
     mcmpy-manager.html                local manager UI for BLE-only use
 
 Usage:
@@ -41,7 +41,9 @@ def build(output_dir):
     for app_dir in _bundle_dirs(os.path.join(ROOT, "apps")):
         tmp = tempfile.mkdtemp(prefix="mcmpy-bundle-")
         try:
-            manifest, tmp_out, _count = package_app(app_dir, os.path.join(tmp, "bundle.zip"))
+            manifest, tmp_out, _count = package_app(
+                app_dir, os.path.join(tmp, "bundle.zip"), compile_mpy=True
+            )
             name = "mcmpy-app-%s-%s.zip" % (manifest["id"], manifest["version"])
             dest = os.path.join(output_dir, name)
             shutil.copyfile(tmp_out, dest)

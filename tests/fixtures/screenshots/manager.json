@@ -77,7 +77,7 @@
         "name": "WebUI",
         "version": "1.0.0",
         "description": "Offline MeshCore repeater, radio, mesh and companion configuration with chat, packet monitor and diagnostics.",
-        "entry": "main.py",
+        "entry": "main",
         "api_version": 1,
         "features": [
           "wifi"
@@ -94,7 +94,7 @@
         "name": "Repeater",
         "version": "1.0.0",
         "description": "Starter MeshCore repeater with the core zero-hop and flood advert schedule.",
-        "entry": "main.py",
+        "entry": "main",
         "api_version": 1,
         "features": [],
         "active": false,
@@ -109,7 +109,7 @@
         "name": "Room Server",
         "version": "1.0.0",
         "description": "MeshCore-compatible room server companion with login, posts, signed pushes and remote CLI.",
-        "entry": "main.py",
+        "entry": "main",
         "api_version": 1,
         "features": [],
         "active": false,
@@ -124,7 +124,7 @@
         "name": "DM BBS",
         "version": "1.0.0",
         "description": "Persistent direct-message bulletin board bot for MeshCore contacts.",
-        "entry": "main.py",
+        "entry": "main",
         "api_version": 1,
         "features": [],
         "active": false,
@@ -139,7 +139,7 @@
         "name": "TCP Companion",
         "version": "1.0.0",
         "description": "Starter MeshCore TCP companion using the shared device WiFi settings.",
-        "entry": "main.py",
+        "entry": "main",
         "api_version": 1,
         "features": [
           "wifi"

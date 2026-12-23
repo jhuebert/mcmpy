@@ -4,6 +4,6 @@
   "version": "1.0.0",
   "description": "MeshCore-compatible room server companion with login, posts, signed pushes and CLI.",
   "api_version": 1,
-  "entry": "main.py",
+  "entry": "main",
   "features": []
 }

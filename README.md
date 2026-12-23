@@ -143,8 +143,10 @@ rpt.admin_password("change-me")
 mesh.run()
 ```
 
-Pack it with `tools/package_app.py my-app`, then install the zip from manager
-mode. Apps can use typed `Config` objects, decorators, gates, commands,
+Set the manifest `entry` to the extensionless path `main`. Pack it with
+`tools/package_app.py my-app` (compiled to `.mpy` by default; add `--no-mpy`
+for source), then install the zip from manager mode. Apps can use typed
+`Config` objects, decorators, gates, commands,
 telemetry, MQTT, HTTP and multiple nodes on one radio. See
 [docs/api.md](docs/api.md) and [docs/examples.md](docs/examples.md) for the
 full SDK surface and recipes.

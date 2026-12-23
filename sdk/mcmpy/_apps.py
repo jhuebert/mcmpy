@@ -130,7 +130,18 @@ def validate_entry(entry):
     for part in entry.split("/"):
         if part in ("", ".", ".."):
             raise ValueError("app entry contains an invalid path segment")
+    if entry.endswith(".py") or entry.endswith(".mpy"):
+        raise ValueError("app entry must omit the .py or .mpy extension")
     return entry
+
+
+def resolve_entry_path(app_dir, entry):
+    """Find the source or compiled file for an extensionless app entry."""
+    for suffix in (".py", ".mpy"):
+        path = _join(app_dir, entry + suffix)
+        if _exists(path) and not _is_dir(path):
+            return path
+    return None
 
 
 def detect_features():
@@ -188,7 +199,7 @@ def validate_manifest(manifest, app_id=None, features=None):
             "app requires SDK API %d but this device provides %d"
             % (api_version, API_VERSION)
         )
-    entry = validate_entry(manifest.get("entry", "main.py"))
+    entry = validate_entry(manifest.get("entry", "main"))
     required = manifest.get("features", [])
     if not isinstance(required, list):
         raise ValueError("app features must be a list")
@@ -312,8 +323,8 @@ def install_staged(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_conf
     if not _is_dir(staged):
         raise ValueError("no staged files for app %r" % (app_id,))
     manifest = validate_manifest(load_manifest(staged), app_id, features)
-    entry_path = _join(staged, manifest["entry"])
-    if not _exists(entry_path) or _is_dir(entry_path):
+    entry_path = resolve_entry_path(staged, manifest["entry"])
+    if not entry_path:
         raise ValueError("app entry %r is missing" % manifest["entry"])
     cfg_stage = None
     if restore_configs:
@@ -359,8 +370,8 @@ def rollback_app(app_id, apps_dir=APPS_DIR, features=None):
     if not _is_dir(previous):
         raise ValueError("no previous version for app %r" % (app_id,))
     manifest = validate_manifest(load_manifest(previous), app_id, features)
-    entry = _join(previous, manifest["entry"])
-    if not _exists(entry) or _is_dir(entry):
+    entry = resolve_entry_path(previous, manifest["entry"])
+    if not entry:
         raise ValueError("previous app entry is missing")
     temp = _join(_join(root, STAGING_NAME), app_id + ".swap")
     if _exists(temp):
@@ -554,22 +565,43 @@ def boot_decision(apps_dir=APPS_DIR, legacy_main="/main.py", check_button=True):
     return {"mode": "manager", "reason": "no_app"}
 
 
+def _run_mpy_entry(app_dir, entry_path):
+    entry_dir = _storage.dirname(entry_path)
+    name = entry_path.rsplit("/", 1)[-1]
+    if name.endswith(".mpy"):
+        name = name[:-4]
+    for path in (app_dir, entry_dir):
+        if path and path not in sys.path:
+            sys.path.insert(0, path)
+    modules = getattr(sys, "modules", None)
+    if modules is not None:
+        try:
+            if name in modules:
+                del modules[name]
+        except Exception:
+            pass
+    __import__(name)
+
+
 def run_app_manifest(app_id, apps_dir=APPS_DIR):
     """Run an installed app's entry script with its config scope applied."""
     app_id = validate_app_id(app_id)
     app_dir = _join(_apps_root(apps_dir), app_id)
     manifest = validate_manifest(load_manifest(app_dir))
-    entry_path = _join(app_dir, manifest["entry"])
-    if not _exists(entry_path):
+    entry_path = resolve_entry_path(app_dir, manifest["entry"])
+    if not entry_path:
         raise ValueError("app entry missing: %s" % manifest["entry"])
     _config._set_app_id(app_id)
     if app_dir not in sys.path:
         sys.path.insert(0, app_dir)
-    with open(entry_path, "r") as f:
-        source = f.read()
-    code = compile(source, entry_path, "exec")
-    env = {"__name__": "__main__", "__file__": entry_path}
-    exec(code, env)
+    if entry_path.endswith(".mpy"):
+        _run_mpy_entry(app_dir, entry_path)
+    else:
+        with open(entry_path, "r") as f:
+            source = f.read()
+        code = compile(source, entry_path, "exec")
+        env = {"__name__": "__main__", "__file__": entry_path}
+        exec(code, env)
     mark_app_healthy()
 
 

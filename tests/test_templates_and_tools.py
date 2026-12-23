@@ -1,5 +1,6 @@
 import glob
 import importlib.util
+import json
 import os
 import shutil
 import struct
@@ -7,8 +8,27 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+
+def fake_mpy_cross(directory):
+    path = os.path.join(directory, "fake-mpy-cross")
+    with open(path, "w") as f:
+        f.write(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            "out = args[args.index('-o') + 1]\n"
+            "src = args[-1]\n"
+            "with open(src, 'rb') as fin:\n"
+            "    data = fin.read()\n"
+            "with open(out, 'wb') as fout:\n"
+            "    fout.write(b'FAKE-MPY\\n' + data)\n"
+        )
+    os.chmod(path, 0o755)
+    return path
 
 
 class AppTemplateTests(unittest.TestCase):
@@ -33,7 +53,8 @@ class AppTemplateTests(unittest.TestCase):
             self.assertIn("mesh.run()", source)
             self.assertNotIn("__main__", source)
             manifest = _apps.validate_manifest(_apps.load_manifest(app_dir), app_id)
-            self.assertTrue(os.path.exists(os.path.join(app_dir, manifest["entry"])))
+            self.assertEqual(manifest["entry"], "main")
+            self.assertIsNotNone(_apps.resolve_entry_path(app_dir, manifest["entry"]))
             code = "\n".join(line.split("#", 1)[0] for line in source.splitlines())
             self.assertNotIn("radio.settings", code)
             if app_id != "repeater_remote_admin":
@@ -54,38 +75,48 @@ class AppTemplateTests(unittest.TestCase):
             manifest = _apps.validate_manifest(
                 _apps.load_manifest(app_dir), os.path.basename(app_dir)
             )
-            self.assertTrue(os.path.exists(os.path.join(app_dir, manifest["entry"])))
-        import tempfile
-        import zipfile
+            self.assertIsNotNone(_apps.resolve_entry_path(app_dir, manifest["entry"]))
 
         with tempfile.TemporaryDirectory() as tmp:
+            fake = fake_mpy_cross(tmp)
+            env = dict(os.environ, MPY_CROSS=fake)
             bundle = os.path.join(tmp, "webui.zip")
             res = subprocess.run(
                 [sys.executable, os.path.join(ROOT, "tools", "package_app.py"),
                  os.path.join(ROOT, "apps", "webui"), "--output", bundle],
-                capture_output=True, text=True,
+                capture_output=True, text=True, env=env,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             with zipfile.ZipFile(bundle) as zf:
                 names = set(zf.namelist())
                 self.assertIn("app.json", names)
-                self.assertIn("main.py", names)
+                self.assertIn("main.mpy", names)
+                self.assertNotIn("main.py", names)
                 self.assertIn("index.html", names)
                 self.assertNotIn("README.md", names)
+                doc = json.loads(zf.read("app.json").decode())
+                self.assertEqual(doc["entry"], "main")
+                self.assertTrue(zf.read("main.mpy").startswith(b"FAKE-MPY\n"))
             out_dir = os.path.join(tmp, "bundles")
             res = subprocess.run(
                 [sys.executable, os.path.join(ROOT, "tools", "build_app_bundles.py"),
                  "--output-dir", out_dir],
-                capture_output=True, text=True,
+                capture_output=True, text=True, env=env,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             names = os.listdir(out_dir)
             self.assertIn("mcmpy-manager.html", names)
             for app_id in self.STARTERS:
-                self.assertTrue(
-                    any(n.startswith("mcmpy-app-%s-" % app_id) and n.endswith(".zip") for n in names),
-                    names,
-                )
+                matches = [
+                    n for n in names
+                    if n.startswith("mcmpy-app-%s-" % app_id) and n.endswith(".zip")
+                ]
+                self.assertTrue(matches, names)
+                with zipfile.ZipFile(os.path.join(out_dir, matches[0])) as zf:
+                    self.assertIn("main.mpy", zf.namelist())
+                    self.assertNotIn("main.py", zf.namelist())
+                    doc = json.loads(zf.read("app.json").decode())
+                    self.assertEqual(doc["entry"], "main")
             with open(os.path.join(out_dir, "mcmpy-manager.html")) as f:
                 single = f.read()
             self.assertIn("mcmpy Manager", single)
@@ -97,6 +128,56 @@ class AppTemplateTests(unittest.TestCase):
             self.assertIn("data:image/svg+xml;base64,", single)
             for name in ("index.html", "style.css", "app.js", "favicon.svg"):
                 self.assertTrue(os.path.exists(os.path.join(ROOT, "manager", name)))
+
+    def test_package_app_compiles_nested_modules_and_keeps_source_option(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = os.path.join(tmp, "demo")
+            os.makedirs(os.path.join(app_dir, "lib"))
+            with open(os.path.join(app_dir, "app.json"), "w") as f:
+                f.write(
+                    '{"id":"demo","name":"Demo","version":"1.0","api_version":1,'
+                    '"entry":"main","features":[]}'
+                )
+            with open(os.path.join(app_dir, "main.py"), "w") as f:
+                f.write("from lib import helper\nprint(helper.VALUE)\n")
+            with open(os.path.join(app_dir, "lib", "__init__.py"), "w") as f:
+                f.write("")
+            with open(os.path.join(app_dir, "lib", "helper.py"), "w") as f:
+                f.write("VALUE = 42\n")
+            with open(os.path.join(app_dir, "index.html"), "w") as f:
+                f.write("<h1>demo</h1>")
+            fake = fake_mpy_cross(tmp)
+
+            compiled = os.path.join(tmp, "compiled.zip")
+            res = subprocess.run(
+                [sys.executable, os.path.join(ROOT, "tools", "package_app.py"),
+                 app_dir, "--output", compiled, "--mpy-cross", fake],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            with zipfile.ZipFile(compiled) as zf:
+                names = set(zf.namelist())
+                self.assertIn("main.mpy", names)
+                self.assertIn("lib/__init__.mpy", names)
+                self.assertIn("lib/helper.mpy", names)
+                self.assertIn("index.html", names)
+                self.assertNotIn("main.py", names)
+                self.assertNotIn("lib/helper.py", names)
+                self.assertTrue(zf.read("lib/helper.mpy").startswith(b"FAKE-MPY\n"))
+
+            source = os.path.join(tmp, "source.zip")
+            res = subprocess.run(
+                [sys.executable, os.path.join(ROOT, "tools", "package_app.py"),
+                 app_dir, "--output", source, "--no-mpy"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            with zipfile.ZipFile(source) as zf:
+                names = set(zf.namelist())
+                self.assertIn("main.py", names)
+                self.assertIn("lib/helper.py", names)
+                self.assertNotIn("main.mpy", names)
+                self.assertNotIn("lib/helper.mpy", names)
 
 
 class ToolTests(unittest.TestCase):

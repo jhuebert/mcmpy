@@ -4,6 +4,6 @@
   "version": "1.0.0",
   "description": "Repeater with password-gated remote admin commands.",
   "api_version": 1,
-  "entry": "main.py",
+  "entry": "main",
   "features": []
 }

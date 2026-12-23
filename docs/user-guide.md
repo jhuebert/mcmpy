@@ -194,7 +194,7 @@ starters.
 Each app card offers actions for the selected app:
 
 - **Activate**: make this the app that runs on the next boot.
-- **Details**: view app id, version, SDK API version, entry script, features
+- **Details**: view app id, version, SDK API version, entry module, features
   and size.
 - **Backup**: download one zip containing the app files plus everything under
   `/config/apps/<id>/`. Backups include node keys, channel PSKs, admin

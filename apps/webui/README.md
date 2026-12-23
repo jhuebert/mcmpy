@@ -185,7 +185,8 @@ Package a local checkout with:
 tools/package_app.py apps/webui
 ```
 
-The app manifest declares the `wifi` feature. The app source uses the shared
-`mcmpy` SDK and is compatible with MicroPython; see
+This compiles `main.py` to `main.mpy` for the installable zip; pass `--no-mpy`
+to keep the source file. The app manifest declares the `wifi` feature. The app
+source uses the shared `mcmpy` SDK and is compatible with MicroPython; see
 [docs/user-guide.md](../../docs/user-guide.md) and
 [docs/api.md](../../docs/api.md) for the manager and SDK guides.

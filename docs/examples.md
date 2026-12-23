@@ -830,6 +830,7 @@ Install the app from manager mode:
 
 ```bash
 tools/package_app.py apps/webui
+# compiles main.py to main.mpy by default; add --no-mpy for a source zip
 # upload dist/mcmpy-app-webui-2.0.0.zip in manager mode: Apps -> Install app
 # then open http://<device-IP>:8080/  (or http://mcmpy-webui.local:8080/
 # on mDNS-capable networks)

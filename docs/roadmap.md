@@ -76,7 +76,8 @@ Done:
   app use them.
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
   primitives, installable apps in `apps/` (`webui`, `room_server`, `bbs` and
-  starter apps usable as starting points), `tools/package_app.py`,
+  starter apps usable as starting points), `tools/package_app.py` (compiles
+  app zips to `.mpy` by default with a source option),
   `tools/build_app_bundles.py`, and `examples/python_cli.py` (admin-only
   MicroPython eval/exec over CLI).
 - Hardware CAD/LBT before TX (default on, OpenHop style): per-node

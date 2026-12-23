@@ -80,7 +80,7 @@ status, _ = call("POST", "/api/apps/stage", {"id": "smoke"}, auth)
 assert status == 200
 manifest = json.dumps({
     "id": "smoke", "name": "Smoke", "version": "1.0.0",
-    "description": "Smoke app", "api_version": 1, "entry": "main.py", "features": [],
+    "description": "Smoke app", "api_version": 1, "entry": "main", "features": [],
 }).encode()
 for path, content in (("/apps/.staging/smoke/app.json", manifest),
                       ("/apps/.staging/smoke/main.py", b"import mcmpy\n")):

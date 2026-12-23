@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Basic MeshCore TCP/WiFi companion starter.",
   "api_version": 1,
-  "entry": "main.py",
+  "entry": "main",
   "features": [
     "wifi"
   ]

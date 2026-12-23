@@ -659,7 +659,8 @@ async function installAppArchive(file){
     if(f!=="wifi"&&f!=="ble")throw new Error("Unknown app feature: "+f);
     if(!(state.apps.features[f]))throw new Error("App requires "+f+" support, which this device does not have");
   });
-  const entry=manifest.entry||"main.py";
+  const entry=manifest.entry||"main";
+  if(/\.(py|mpy)$/.test(entry))throw new Error("app.json entry must omit the .py or .mpy extension");
   const appFiles=[];
   entries.forEach(function(e){
     if(e.path.endsWith("/"))return;
@@ -667,7 +668,8 @@ async function installAppArchive(file){
     const rel=normalizeZipRel(e.path.slice(prefix.length));
     if(rel)appFiles.push({path:rel,data:e.data});
   });
-  if(!appFiles.some(function(f){return f.path===normalizeZipRel(entry);}))throw new Error("App entry "+entry+" is missing from the zip");
+  const entryBase=normalizeZipRel(entry);
+  if(!appFiles.some(function(f){return f.path===entryBase+".py"||f.path===entryBase+".mpy";}))throw new Error("App entry "+entry+" (.py or .mpy) is missing from the zip");
   const installed=findApp(manifest.id);
   const ok=await openModal({
     title:"Install app",

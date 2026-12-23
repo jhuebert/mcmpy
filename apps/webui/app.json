@@ -4,6 +4,6 @@
   "version": "2.0.0",
   "description": "Phone-first offline MeshCore station console for radio, repeater, network, messages, traffic and companion setup.",
   "api_version": 1,
-  "entry": "main.py",
+  "entry": "main",
   "features": ["wifi"]
 }

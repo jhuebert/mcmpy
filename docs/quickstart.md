@@ -52,7 +52,7 @@ overrides the embedded profile.
 Connected ESP32 images freeze the full SDK plus the micropython-lib networking
 bundle; nRF52840 connected images are BLE-only. Connected builds generate the
 frozen manager assets from `manager/`. `tools/build_app_bundles.py` builds the
-installable app zips and the standalone BLE manager page into `dist/`.
+compiled installable app zips and the standalone BLE manager page into `dist/`.
 
 ## Flash a board
 
@@ -108,9 +108,11 @@ automatically while the saved home network is unreachable), or use the local
 
 Apps are installable directories under [`apps/`](../apps/), each with an
 `app.json` manifest (`id`, `name`, `version`, `description`, `api_version`,
-`entry`, `features`) and an entry script. Starter apps can be installed as is
-or copied as a starting point. See [apps/README.md](../apps/README.md) for the
-app format, return-to-manager guidance and the app table.
+`entry`, `features`) and its entry file. `entry` is extensionless, for example
+`main` for `main.py`; validation rejects `.py` and `.mpy` suffixes. Starter
+apps can be installed as is or copied as a starting point. See
+[apps/README.md](../apps/README.md) for the app format, return-to-manager
+guidance and the app table.
 
 ```bash
 cp -r apps/repeater my-app
@@ -120,8 +122,12 @@ tools/package_app.py my-app
 ```
 
 `tools/package_app.py` excludes caches, editor junk and an app-level
-`README.md` from the bundle. Manager mode validates the manifest, required
-features, SDK API version and entry file before installing. App configs created
+`README.md` from the bundle. Python files are compiled to `.mpy` by default;
+pass `--no-mpy` to package source `.py` files. The manifest is unchanged
+either way and installed apps can contain `.py` or `.mpy` files. The tool
+builds the pinned MicroPython `mpy-cross` on demand; set `MPY_CROSS` to use a
+specific binary. Manager mode validates the manifest, required features, SDK
+API version and entry file before installing. App configs created
 through `mesh.Config` or node persistence are scoped under
 `/config/apps/<app-id>/`; device-wide radio, network and manager settings stay
 under `/config/radio/`, `/config/network/` and `/config/manager/`. Shared WiFi

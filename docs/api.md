@@ -446,7 +446,9 @@ Connected firmware images run apps from `/apps/<id>/` (one active app at a
 time, selected by `/apps/active`) through a frozen boot hook; legacy
 `/main.py` still boots normally when no app is active. An app directory has
 `app.json` (`id`, `name`, `version`, `description`, `api_version`, `entry`,
-`features` such as `wifi`/`ble`) and its entry script. `api_version` is the
+`features` such as `wifi`/`ble`) and its entry file. `entry` is an
+extensionless path such as `main`; mcmpy resolves it to `main.py` or
+`main.mpy`, preferring source when both exist. `api_version` is the
 minimum SDK API level the app requires; manager validation rejects manifests
 newer than the platform `mesh.API_VERSION` but accepts older values, so a
 version 1 app is allowed on a platform at API version 2. That is a one-sided
@@ -461,9 +463,11 @@ mode requires a setup password stored in `/config/manager/config.json`.
 Shared WiFi mode and credentials are provisioned in manager mode; apps read
 them through `net.config()`/`net.saved_config()` and starter apps do not
 duplicate WiFi setup UI.
-`tools/package_app.py` builds installable zips from app directories. See
-`docs/user-guide.md` for the user flow and `apps/webui/README.md` for the
-WebUI app.
+`tools/package_app.py` builds installable zips from app directories. It
+compiles `.py` files to `.mpy` by default and leaves the manifest unchanged;
+pass `--no-mpy` to package source files instead. Both source and compiled
+entries run on supported MicroPython firmware. See `docs/user-guide.md` for
+the user flow and `apps/webui/README.md` for the WebUI app.
 
 Apps with a browser UI, terminal/CLI or other user-facing control surface
 should provide a clear **Return to manager** action that confirms and calls
