@@ -77,7 +77,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Apply version bump
         run: tools/bump_version.sh "${{ inputs.version }}"
       - name: Run full test suite
@@ -94,7 +94,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Apply version bump
         run: tools/bump_version.sh "${{ inputs.version }}"
       - name: Install Arm toolchain
@@ -121,7 +121,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Apply version bump
         run: tools/bump_version.sh "${{ inputs.version }}"
       - name: Install Arm toolchain
