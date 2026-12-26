@@ -2,13 +2,11 @@
   "id": "heltec_v3",
   "name": "Heltec LoRa 32 V3",
   "mcu": "esp32s3",
-  "image": "connected",
   "flash_mb": 8,
   "ram_kb": 512,
   "psram": false,
   "psram_mb": 0,
   "radio": {
-    "chip": "sx1262",
     "spi": {
       "sck": 9,
       "mosi": 10,

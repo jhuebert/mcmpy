@@ -7,9 +7,10 @@ It is not a fork of `meshcore-dev/MeshCore`: it is an independent MicroPython
 runtime for MeshCore, split into a portable C kernel and a frozen Python SDK.
 The C kernel owns protocol state and hot paths; the SDK exposes device services
 (`radio`, `clock`, `battery`), typed persistent `Config` documents, and logical
-nodes (`Repeater`, `Companion`) sharing one radio. Firmware images are built by
+nodes (`Repeater`, `Companion`) sharing one radio. The supported target is
+ESP32-S3 with an SX1262 radio. Firmware images are built by
 `tools/build_image.sh` and attached to GitHub releases by
-`.github/workflows/release.yml`. Connected images use a frozen boot hook
+`.github/workflows/release.yml`. Firmware images freeze a boot hook
 (`sdk/boot.py`) to launch the active app or built-in manager mode.
 
 There is no fork/PR workflow: commit directly on `main` when asked. `build/`,
@@ -63,7 +64,7 @@ These rules apply to every change, including documentation-only changes.
   not clever.
 - **Stay MicroPython-compatible.** SDK, apps and examples must import and
   run under MicroPython as well as CPython tests. Keep optional stdlib imports
-  guarded (`json`/`ujson`, `asyncio`, `bluetooth`/`ubluetooth`/`ubluepy`,
+  guarded (`json`/`ujson`, `asyncio`, `bluetooth`/`ubluetooth`,
   `network`, `socket`) and avoid CPython-only APIs. Verify with both
   `make test-py` and `make test-mpy`.
 - **Guide durability.** This guide holds durable rules and pointers, not
@@ -99,19 +100,19 @@ should not need to explore beyond them before making a change.
   `Packet`/`Message`/`Advert` helpers, persistence and memory model, apps and
   manager mode, and the companion protocol entry points. First stop for public
   API questions.
-- `docs/radio.md`: radio stack layers, SX1262 and LR1110 configuration, board
-  wiring and profile schema (FEM truth tables, PA cap, battery ADC), MicroPython
-  glue, simulated SPI test coverage, measured connected-image footprint table,
-  and the caveat that tests validate driver logic, not RF.
+- `docs/radio.md`: radio stack layers, SX1262 configuration, board wiring and
+  profile schema (FEM truth tables, PA cap, battery ADC), MicroPython glue,
+  simulated SPI test coverage, measured image footprint table, and the caveat
+  that tests validate driver logic, not RF.
 - `docs/companion.md`: MeshCore companion binary protocol (`0x3C` in, `0x3E`
   out), supported commands and pushes, transports (TCP, BLE, in-memory),
   ACL/TLS/idle-timeout options, and remaining planned extensions.
 - `docs/examples.md`: focused app recipes (chat bot, battery gate, mesh clock
   sync, forwarding filters, config/CLI commands, MQTT observer, Home Assistant,
   web server, telemetry, multi-node sharing, GPIO, MQTT bridge, GPS/NTP).
-- `docs/user-guide.md`: end-user guide for flashing, manager mode (WiFi and
-  BLE), shared WiFi setup, app install/switch/backup/rollback/update, Files,
-  firmware updates, recovery and security.
+- `docs/user-guide.md`: end-user guide for flashing, manager mode over HTTP,
+  shared WiFi setup, app install/switch/backup/rollback/update, Files, firmware
+  updates, recovery and security.
 - `docs/quickstart.md`: developer quickstart for building images, flashing
   from a dev machine, app packaging, host tests, companion clients and
   firmware updates; links to the user guide for normal device use.
@@ -121,8 +122,7 @@ should not need to explore beyond them before making a change.
 - `docs/roadmap.md`: current status, remaining hardware validation and
   follow-ups, deliberately excluded features. Authoritative for volatile state;
   do not duplicate it in this guide.
-- `boards/README.md`: image flavors (`kernel`, `connected`), target families,
-  board profile schema.
+- `boards/README.md`: ESP32 target families, board profile schema and status.
 - `micropython/README.md`: how `USER_C_MODULES`, `FROZEN_MANIFEST` and
   `MCMPY_SDK_DIR` integrate the C module and frozen SDK.
 
@@ -157,9 +157,7 @@ authoritative for mcmpy behavior. Do not edit them as part of an mcmpy task.
   key handling, contacts, channels/PSKs, KV store, timers, dedup ring, policy
   engine, outbound queue, event ring, RX/TX stats, and binary snapshots. Time is
   caller-supplied (`now_ms`); no hidden clock, no hot-path allocation. Fixed
-  pool limits are macros in `include/mcmpy.h`. `MCMPY_TRACKED_ALLOC` (set by the
-  nRF52840 board build) routes kernel allocations through MicroPython's tracked
-  allocators so kernel blocks stay GC roots.
+  pool limits are macros in `include/mcmpy.h`.
 - `src/mcmpy_packet.c`: MeshCore packet parse/write, path hash append/consume,
   packet hash (SHA-256 truncated to 8 bytes), airtime estimate, exposed through
   `mcmpy_packet_*` helpers.
@@ -169,18 +167,15 @@ authoritative for mcmpy behavior. Do not edit them as part of an mcmpy task.
 - `src/mcmpy_sha256.c` + `src/mcmpy_sha256.h`: portable SHA-256.
 - `src/mcmpy_sx1262.c`: SX1262 driver behind `mcmpy_radio_hal_t` and
   `mcmpy_radio_ops_t`.
-- `src/mcmpy_lr1110.c`: LR1110 driver on the same HAL/ops, using the Semtech
-  LR11xx driver in `src/lr11xx/`.
 - `src/mcmpy_radio_loop.c` + `include/mcmpy_radio_loop.h`: connects kernel TX
   callbacks to the shared radio TX queue, fans RX frames out to every attached
   kernel, services IRQs, and returns to RX when idle.
-- `src/ed25519/`: vendored orlp/ed25519. `src/lr11xx/`: vendored Semtech LR11xx
-  Clear BSD driver (radio/system/regmem). Treat both as third-party code.
+- `src/ed25519/`: vendored orlp/ed25519. Treat it as third-party code.
 
 ### MicroPython binding and image build
 
 - `micropython/mcmpy/mcmpy_module.c`: the `_mcmpy` C module. Holds GC roots,
-  native SPI fast path, radio init glue, per-node kernel handles (up to
+  native SPI fast path, SX1262 radio init glue, per-node kernel handles (up to
   `MCMPY_MAX_KERNELS`), gate/TX callbacks, and RX fan-out to all kernels. Keep
   hardware/protocol logic in the kernel/drivers, not here.
 - `micropython/mcmpy/micropython.mk` and `micropython/mcmpy/micropython.cmake`:
@@ -188,15 +183,12 @@ authoritative for mcmpy behavior. Do not edit them as part of an mcmpy task.
   source lists. All three must stay in sync.
 - `micropython/micropython.cmake`: top-level CMake entry point used through
   `USER_C_MODULES`; includes the mcmpy cmake file.
-- `micropython/manifest.py`: freezes `sdk/` and port boot modules. Uses
-  `MCMPY_SDK_DIR` (required), `MCMPY_IMAGE` (`kernel`, `connected`, `full`),
-  `MCMPY_BOARD_PROFILE_MODULE`, `MCMPY_PORT`, `MCMPY_NETWORK_MODULES`. Kernel
-  images omit the companion transport and manager modules; connected/full
-  images freeze the whole SDK plus the boot hook (`sdk/boot.py`), with
-  networking modules added only when requested. WiFi connected builds generate
-  and freeze `mcmpy/_manager_assets.py` from `manager/` under
-  `MCMPY_BUILD_ROOT` (never committed); nRF52840 connected images are BLE-only
-  and omit those HTTP assets because they use the standalone manager HTML page.
+- `micropython/manifest.py`: freezes `sdk/` and boot modules. Uses
+  `MCMPY_SDK_DIR` (required), `MCMPY_BOARD_PROFILE_MODULE`, `MCMPY_PORT` and
+  `MCMPY_BUILD_ROOT`. It freezes the full SDK plus the boot hook
+  (`sdk/boot.py`), networking modules, ESP32 port boot/filesystem modules, and
+  generates and freezes `mcmpy/_manager_assets.py` from `manager/` under
+  `MCMPY_BUILD_ROOT` (never committed).
 - `micropython.version`: pinned MicroPython tag used by every image and unix
   build. `renovate.json` tracks the release; `tools/_micropython.sh` clones or
   validates the exact tag and rejects a mismatched `MICROPYTHON_DIR`.
@@ -230,10 +222,9 @@ Public surface:
   builds `machine.SPI`/`Pin` objects and calls `_mcmpy.radio_init`. Reads the
   embedded `_mcmpy_board` profile or a single `/boards/*.json` override.
 - `storage.py`: atomic file writes with `.tmp` and `.bak` fallback.
-- `net.py`, `mqtt.py`: optional async WiFi STA/AP/STA+AP, SNTP, hostname,
-  shared `NetworkConfig` access (`net.config()`/`net.saved_config()`), and
-  minimal MQTT 3.1.1 client. Guard imports so non-network ports still import the
-  SDK.
+- `net.py`, `mqtt.py`: async WiFi STA/AP/STA+AP, SNTP, hostname, shared
+  `NetworkConfig` access (`net.config()`/`net.saved_config()`), and minimal MQTT
+  3.1.1 client. Guard imports so CPython and unix ports still import the SDK.
 - `telemetry.py`: CayenneLPP encode/decode.
 - `util.py`: generic helpers (`RateLimiter`, `Hysteresis`, `Queue`, `median`,
   `jitter_ms`).
@@ -245,8 +236,7 @@ Transports and protocol:
   `MeshCoreCompanionSession` command/push handling and event wiring,
   `StreamByteTransport`, `MemoryByteTransport`, TCP server.
 - `ble_companion.py`: BLE NUS companion transport using `bluetooth`/
-  `ubluetooth`, falling back to nRF `ubluepy` on T1000-E; chunking and
-  reassembly.
+  `ubluetooth`; chunking and reassembly.
 - `_server.py`: `RepeaterServer` MeshCore repeater/room behavior: anonymous
   login/discovery, status/telemetry/owner/ACL/neighbours requests, remote CLI
   command handling, and control traffic.
@@ -264,15 +254,13 @@ Internal engine and manager (not public SDK):
   launcher.
 - `_manager.py`: manager-mode service API (files, apps, backup/restore, shared
   WiFi, password/security), UI asset loading, HTTP server and runner.
-- `ble_manager.py`: BLE manager GATT service and newline-delimited JSON bridge
-  to `ManagerService`.
 
 ### Tests, boards, tooling, apps, examples
 
 - `tests/c/test_kernel.c`: kernel behavior including packet/SHA/crypto,
   forwarding, gates, policies, dedup, timers, contacts/channels/KV, snapshots
   and stats.
-- `tests/c/test_sx1262.c`, `tests/c/test_lr1110.c`, `tests/c/test_radio_loop.c`:
+- `tests/c/test_sx1262.c`, `tests/c/test_radio_loop.c`:
   driver command/config sequences and the kernel-integrated radio loop against
   simulated SPI.
 - `tests/test_*.py`: CPython behavior suites over ctypes `libmcmpy.so` and the
@@ -282,28 +270,27 @@ Internal engine and manager (not public SDK):
 - `tests/mpy_*.py`: MicroPython unix-port smoke tests for the frozen SDK plus
   `_mcmpy` module (runtime, simple API, messaging, BLE, radio, policy, REPL,
   companion, examples, WebUI, manager).
-- `boards/*.json`: board profiles (Heltec V3/V4/V4.2/V4.3/V4-R8, XIAO S3 WIO,
-  T1000-E, Waveshare RP2040 LoRa). `boards/micropython/...` holds the matching
+- `boards/*.json`: board profiles for ESP32-S3 boards (Heltec V3/V4/V4.2/V4.3/
+  V4-R8, XIAO S3 WIO). `boards/micropython/...` holds the matching
   MicroPython port board definitions, partitions and pins. `_mcmpy_board.py` is
   generated by build scripts, never hand-edited.
 - `Makefile`: C compile flags (`-std=c99 -Wall -Wextra -Werror -O2`), library
   and test binaries, test targets (`test-c`, `test-py`, `test-mpy`, `test`).
-- `tools/build_image.sh`: per-board hardware image builder (`--list`, `--image`,
-  `--mpy-dir`, `--output`, `--build-dir`, and the `unix` target). Clones or
-  validates pinned MicroPython, embeds `_mcmpy_board`, writes
-  `dist/mcmpy-<board>-<image>.<ext>`.
+- `tools/build_image.sh`: ESP32 image builder (`--list`, `--mpy-dir`,
+  `--output`, `--build-dir`, and the `unix` target). Clones or validates pinned
+  MicroPython, embeds `_mcmpy_board`, writes `dist/mcmpy-<board>.bin`.
 - `tools/build_mpy_unix.sh`: builds `build/micropython` unix port with `_mcmpy`
   and the frozen SDK. `tools/_micropython.sh`: pinned checkout/submodule helper.
   `tools/_port_build.mk`: wrapper Makefile for port builds.
 - `tools/package_app.py`: packages an app directory into a manager-installable
   zip (skips top-level app `README.md`). `tools/build_app_bundles.py`: builds
-  release app zips and the single-file BLE manager page.
-  `tools/build_manager_page.py`: generates the single-file HTML and build-only
-  frozen `_manager_assets.py` from `manager/`. `tools/build_docs_screenshots.py`:
-  regenerates documentation screenshots from the deterministic fixtures in
-  `tests/fixtures/screenshots/` using local fixture HTTP servers and headless
-  Chrome/Chromium; generated PNGs live in `docs/images/`.
-- `tools/deploy.sh`: build/find image, flash via esptool/UF2 drive, copy
+  release app zips. `tools/build_manager_page.py`: generates the build-only
+  frozen `_manager_assets.py` from `manager/`.
+  `tools/build_docs_screenshots.py`: regenerates documentation screenshots
+  from the deterministic fixtures in `tests/fixtures/screenshots/` using local
+  fixture HTTP servers and headless Chrome/Chromium; generated PNGs live in
+  `docs/images/`.
+- `tools/deploy.sh`: build/find image, flash via esptool, copy
   `main.py` and extra files with `mpremote` (`--main`, `--firmware`, `--file`,
   `--build`, `--erase`, `--no-flash`, `--dry-run`).
 - `tools/companion_ping.py`: stdlib host-side TCP companion smoke test and CLI.
@@ -312,14 +299,13 @@ Internal engine and manager (not public SDK):
   layout and return-to-manager guidance. `examples/`: runnable
   `python_cli.py`.
 - `manager/index.html`, `manager/style.css`, `manager/app.js`: canonical
-  manager UI source files, served separately over HTTP and inlined into one
-  offline HTML file for BLE-only boards. Never embed the UI in a committed
-  Python module.
+  manager UI source files, served separately over HTTP. Never embed the UI in a
+  committed Python module.
 - `.github/workflows/ci.yml`: C tests, Python SDK/simulator tests, and
   MicroPython unix-port smoke tests. `.github/workflows/release.yml`: manual
-  release workflow that runs tests, builds all board images and app bundles,
-  bumps the version and publishes board images plus app bundles and
-  `mcmpy-manager.html` on a GitHub release.
+  release workflow that runs tests, builds ESP32 board images and app bundles,
+  bumps the version and publishes board images plus app bundles on a GitHub
+  release.
 
 ## Current state & next milestone
 
@@ -365,8 +351,9 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   (`docs/roadmap.md`); forwarding and companion interop are.
 - **Do not resurrect removed surfaces.** Supervisor, app bundle/distribution,
   legacy public `Node`/`Bot`/`Runtime`, `mcmpy.sim`, JSON-lines companion
-  session, signed app bundle/OTA distribution and similar legacy layers were
-  deliberately removed. Do not bring them back as compatibility paths.
+  session, non-ESP32 targets, LR1110, kernel-only images, the BLE manager and
+  app feature requirements were deliberately removed. Do not bring them back as
+  compatibility paths.
 
 ## Behavioral invariants and domain rules
 
@@ -384,8 +371,7 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   `tx` events.
 - No hidden allocation in C hot paths and no hidden clock in the kernel: callers
   pass `now_ms`, and the host/device loop drives `tick()`. Keep the kernel
-  portable C (no Arduino or port headers, except the guarded
-  `MCMPY_TRACKED_ALLOC` include).
+  portable C (no Arduino or port headers).
 - Device vs node split: `radio`, `clock`, `battery` are device-global
   singletons; `@mesh.*` decorators are device-wide; `@node.*` decorators are
   node-local. One `Repeater` max per device; multiple `Companion` nodes allowed;
@@ -439,28 +425,26 @@ Active development: mcmpy's own backwards compatibility is not a contract.
 
 ### Apps and manager mode
 
-- Connected images boot through frozen `sdk/boot.py` into
-  `_apps.boot_entry()`. Manager mode runs instead of an installed app when no
-  app is active, the boot flag is set (`mesh.reboot_to_manager()`), the
-  recovery button gesture is seen, the active app manifest is invalid, or the
-  active app fails or hits repeated boot failures. Legacy `/main.py` stays for
-  kernel images and CLI development when no app is active.
+- Firmware boots through frozen `sdk/boot.py` into `_apps.boot_entry()`.
+  Manager mode runs instead of an installed app when no app is active, the
+  boot flag is set (`mesh.reboot_to_manager()`), the recovery button gesture is
+  seen, the active app manifest is invalid, or the active app fails or hits
+  repeated boot failures. Legacy `/main.py` stays for CLI development when no
+  app is active.
 - Apps live under `/apps/<id>/` with `app.json` (`id`, `name`, `version`,
-  `api_version`, `entry`, `features`) and one active pointer in `/apps/active`.
+  `api_version`, `entry`, `files`) and one active pointer in `/apps/active`.
   Staging and previous trees are `/apps/.staging/<id>` and
   `/apps/.previous/<id>`. App configs are scoped under `/config/apps/<id>/`.
   Device-wide radio, network and manager configs stay at
   `/config/radio/config.json`, `/config/network/config.json` and
   `/config/manager/config.json` and are shared through their owning services
   (`radio.config()`, `net.config()`). Manager mode is not an installed app.
-- Manager mode owns its HTTP and BLE transports while active. WiFi boards serve
-  the manager UI from the regular files in `manager/` (frozen generated copies
-  in firmware); BLE-only boards use a separate GATT manager service and the
-  single-file local HTML page. The setup password gates manager operations.
-  Manager mode clears boot failure records when it starts. Shared WiFi
-  provisioning belongs to manager mode through `/config/network/config.json`;
-  starter apps consume `net.saved_config()`/`net.config()` and do not
-  duplicate credential setup UI.
+- Manager mode owns its HTTP transport while active. ESP32 boards serve the
+  manager UI from the regular files in `manager/` (frozen generated copies in
+  firmware). The setup password gates manager operations. Manager mode clears
+  boot failure records when it starts. Shared WiFi provisioning belongs to
+  manager mode through `/config/network/config.json`; starter apps consume
+  `net.saved_config()`/`net.config()` and do not duplicate credential setup UI.
 - Apps with a browser UI, terminal/CLI or other user-facing control surface
   should provide an easy `Return to manager` action that calls
   `mesh.reboot_to_manager()` and confirms the reboot. Headless apps rely on
@@ -474,8 +458,9 @@ Active development: mcmpy's own backwards compatibility is not a contract.
 
 - Drivers implement the shared `mcmpy_radio_hal_t` / `mcmpy_radio_ops_t`
   interfaces and stay behind the vtable; do not leak port-specific APIs into
-  kernel or driver code. Tests use simulated SPI to validate command sequences,
-  register values and IRQ handling, not RF behavior.
+  kernel or driver code. SX1262 is the only radio driver. Tests use simulated
+  SPI to validate command sequences, register values and IRQ handling, not RF
+  behavior.
 - `mcmpy_radio_loop_poll()` services IRQs, feeds RX to every attached kernel,
   starts queued TX, counts queue drops and returns to RX when idle. Up to
   `MCMPY_RADIO_LOOP_MAX_KERNELS` kernels share one loop.
@@ -484,13 +469,12 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   calibration). The selected `boards/<id>.json` profile is embedded in each
   image as generated `_mcmpy_board`; a single `/boards/*.json` on the device can
   override it. A new board needs a profile in `boards/`, matching
-  `boards/micropython/<port>/<board>/` definition, tests in
+  `boards/micropython/esp32/<board>/` definition, tests in
   `tests/test_boards.py`, and doc/app updates where relevant.
-- Image flavors: `kernel` (core SDK, no companion transports or network) and
-  `connected` (full SDK, optional networking when the port has sockets). Manifest
-  flags (`MCMPY_IMAGE`, `MCMPY_NETWORK_MODULES`, `MCMPY_BOARD_PROFILE_MODULE`)
-  control freezing; nRF52840 connected images are BLE-only. Keep the manifest
-  and build scripts aligned when adding SDK modules or port boot modules.
+- ESP32 only: one full SDK image shape with the boot hook, manager mode,
+  manager UI assets and networking modules; board-specific data lives in
+  profiles, not build flavors. Keep the manifest and build scripts aligned when
+  adding SDK modules or ESP32 port boot modules.
 - MicroPython is pinned exactly by `micropython.version`; do not bump it in
   unrelated work (Renovate owns version updates).
 
@@ -507,14 +491,14 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   `Makefile` (shared library and affected test binaries),
   `micropython/mcmpy/micropython.mk`, and
   `micropython/mcmpy/micropython.cmake`. Adding or removing SDK modules requires
-  checking `micropython/manifest.py` (kernel optional list vs frozen package) and
-  test coverage, including MicroPython unix smoke tests. Manager UI assets live
-  as regular files in `manager/`; `tools/build_manager_page.py` generates the
-  frozen `_manager_assets.py` and single-file page at build time.
+  checking `micropython/manifest.py` and test coverage, including MicroPython
+  unix smoke tests. Manager UI assets live as regular files in `manager/`;
+  `tools/build_manager_page.py` generates the frozen `_manager_assets.py` at
+  build time.
 - SDK code must run on both MicroPython and CPython. `_backend.py` selects
   `MicroPythonBackend` when `_mcmpy` is importable, otherwise `CtypesBackend`
   loading `libmcmpy.so` via `MCMPY_LIB` or `build/libmcmpy.so`. Keep optional
-  imports and `ujson` fallbacks working on minimal ports.
+  imports and `ujson` fallbacks working on CPython and unix.
 - The public SDK is what `mcmpy/__init__.py` exports and `docs/api.md`
   documents. `_runtime`, `_backend`, `_model` and `_server` internals exist for
   the SDK, tests and virtual mesh; do not promote internal details to public API
@@ -531,11 +515,11 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   do not reformat unrelated lines. Apps and examples run at top level with no
   `if __name__ == "__main__"` guard. Shell tools use bash with `set -euo
   pipefail` and quoted paths.
-- Third-party code: `src/ed25519/` (orlp/ed25519) and `src/lr11xx/` (Semtech
-  LR11xx Clear BSD driver) are vendored. Treat them as upstream: no cosmetic
-  edits or refactors; a minimal bug fix with a clear reason is the only reason
-  to touch them, and ask first when in doubt. MicroPython itself is an external
-  pinned checkout, never vendored into this repo.
+- Third-party code: `src/ed25519/` (orlp/ed25519) is vendored. Treat it as
+  upstream: no cosmetic edits or refactors; a minimal bug fix with a clear
+  reason is the only reason to touch it, and ask first when in doubt.
+  MicroPython itself is an external pinned checkout, never vendored into this
+  repo.
 
 ## Verification
 
@@ -553,11 +537,11 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   `tests/mpy_*` when SDK/frozen integration changes. Remember `make test-py`
   exercises CPython, not MicroPython compatibility by itself.
 - When touching C kernel/port glue, `micropython/` build files, or `boards/`
-  files, build the affected board image(s) with `tools/build_image.sh <board>`
-  (or `--image` as needed). The target set comes from `tools/build_image.sh
-  --list`; do not duplicate it here. Host tests cannot catch port compile errors
-  or ESP32/nRF build integration. If image composition changes, update the
-  measured footprints in `docs/architecture.md` and `docs/radio.md`.
+  files, build the affected board image(s) with `tools/build_image.sh <board>`.
+  The target set comes from `tools/build_image.sh --list`; do not duplicate it
+  here. Host tests cannot catch port compile errors or ESP32 build integration.
+  If image composition changes, update the measured footprints in
+  `docs/architecture.md` and `docs/radio.md`.
 - Docs sync in the same change: SDK/API behavior -> `docs/api.md`; radio/board
   changes -> `docs/radio.md` and `boards/README.md`; companion protocol ->
   `docs/companion.md`; apps/examples/user guide/quickstart -> `docs/examples.md`,

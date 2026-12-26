@@ -2,13 +2,11 @@
   "id": "xiao_s3_wio",
   "name": "Seeed XIAO ESP32-S3 + Wio-SX1262",
   "mcu": "esp32s3",
-  "image": "connected",
   "flash_mb": 8,
   "ram_kb": 512,
   "psram": true,
   "psram_mb": 8,
   "radio": {
-    "chip": "sx1262",
     "spi": {
       "bus": 1,
       "sck": 7,

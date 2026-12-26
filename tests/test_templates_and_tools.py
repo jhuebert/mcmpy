@@ -116,7 +116,7 @@ class AppTemplateTests(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             names = os.listdir(out_dir)
-            self.assertIn("mcmpy-manager.html", names)
+            self.assertNotIn("mcmpy-manager.html", names)
             for app_id in self.STARTERS:
                 matches = [
                     n for n in names
@@ -128,15 +128,6 @@ class AppTemplateTests(unittest.TestCase):
                     self.assertNotIn("main.py", zf.namelist())
                     doc = json.loads(zf.read("app.json").decode())
                     self.assertEqual(doc["entry"], "main")
-            with open(os.path.join(out_dir, "mcmpy-manager.html")) as f:
-                single = f.read()
-            self.assertIn("mcmpy Manager", single)
-            self.assertIn("<style>", single)
-            self.assertIn("<script>", single)
-            self.assertNotIn('href="style.css"', single)
-            self.assertNotIn('src="app.js"', single)
-            self.assertNotIn('href="/favicon.svg"', single)
-            self.assertIn("data:image/svg+xml;base64,", single)
             for name in ("index.html", "style.css", "app.js", "favicon.svg"):
                 self.assertTrue(os.path.exists(os.path.join(ROOT, "manager", name)))
 
@@ -147,7 +138,7 @@ class AppTemplateTests(unittest.TestCase):
             with open(os.path.join(app_dir, "app.json"), "w") as f:
                 f.write(
                     '{"id":"demo","name":"Demo","version":"1.0","api_version":1,'
-                    '"entry":"main","features":[],"files":['
+                    '"entry":"main","files":['
                     '{"path":"main.py"},{"path":"missing.js"}]}'
                 )
             with open(os.path.join(app_dir, "main.py"), "w") as f:
@@ -167,7 +158,7 @@ class AppTemplateTests(unittest.TestCase):
             with open(os.path.join(app_dir, "app.json"), "w") as f:
                 f.write(
                     '{"id":"demo","name":"Demo","version":"1.0","api_version":1,'
-                    '"entry":"main","features":[],"files":['
+                    '"entry":"main","files":['
                     '{"path":"main.py"},{"path":"lib/__init__.py"},'
                     '{"path":"lib/helper.py"},{"path":"index.html"},'
                     '{"path":"app.js","compress":true},{"path":"data.json"}]}'
@@ -245,7 +236,6 @@ class ManifestValidationTests(unittest.TestCase):
             "version": "1.0",
             "api_version": 1,
             "entry": "main",
-            "features": [],
             "files": [{"path": "main.py"}],
         }
         doc.update(overrides)
@@ -261,7 +251,6 @@ class ManifestValidationTests(unittest.TestCase):
             )
         )
         self.assertEqual(doc["description"], "")
-        self.assertEqual(doc["features"], [])
         self.assertEqual(
             doc["files"],
             [
@@ -325,9 +314,8 @@ class ManifestValidationTests(unittest.TestCase):
                     {"path": "app.js.gz", "compress": True},
                 ]
             ),
-            self.manifest(features=["wifi", "wifi"]),
-            self.manifest(features=["unknown"]),
-            self.manifest(features="wifi"),
+            self.manifest(features=[]),
+            self.manifest(features=["wifi"]),
         ]
         for doc in cases:
             with self.assertRaises(ValueError):
@@ -371,23 +359,23 @@ class ToolTests(unittest.TestCase):
         self.assertIn("write_flash 0x0 fw.bin", res.stdout)
         self.assertNotIn("mpremote", res.stdout)  # firmware-only update
         res = subprocess.run(
-            [script, "t1000e", "--firmware", "fw.uf2", "--dry-run"],
+            [script, "t1000e", "--firmware", "fw.bin", "--dry-run"],
             capture_output=True, text=True, cwd=ROOT,
         )
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("T1000-E", res.stdout)
-        self.assertIn("fw.uf2", res.stdout)
-        self.assertNotIn("mpremote", res.stdout)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("unknown board profile", res.stderr)
 
     def test_firmware_manifest_includes_port_boot_modules(self):
         with open(os.path.join(ROOT, "micropython", "manifest.py"), "r") as f:
             manifest = f.read()
         self.assertIn('os.getenv("MCMPY_PORT")', manifest)
         self.assertIn('freeze("$(PORT_DIR)/modules")', manifest)
-        self.assertIn('module("_boot.py", base_path="$(PORT_DIR)/modules/scripts"', manifest)
-        self.assertIn('if IMAGE == "connected":', manifest)
+        self.assertNotIn("MCMPY_IMAGE", manifest)
+        self.assertNotIn("MCMPY_NETWORK_MODULES", manifest)
         self.assertIn('freeze(SDK_DIR, ("boot.py",))', manifest)
-        self.assertIn('if _PORT == "nrf":', manifest)
+        self.assertIn('if _PORT == "esp32":', manifest)
+        self.assertNotIn('"nrf"', manifest)
+        self.assertNotIn('"rp2"', manifest)
         self.assertIn('"_backend_ctypes.py"', manifest)
         self.assertNotIn('freeze(SDK_DIR, "mcmpy")', manifest)
         with open(os.path.join(ROOT, "tools", "build_image.sh"), "r") as f:

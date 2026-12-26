@@ -39,7 +39,6 @@ def make_manifest(app_id="demo", **overrides):
         "description": "Test app",
         "api_version": 1,
         "entry": "main",
-        "features": [],
         "files": [{"path": "main.py"}],
     }
     doc.update(overrides)
@@ -57,7 +56,6 @@ class ManagerBase(unittest.TestCase):
         self.reset_calls = []
         self.svc = manager_mod.ManagerService(
             root=self.root,
-            features={"wifi": True, "ble": True},
             reset_fn=lambda: self.reset_calls.append(1),
             manager_port=8080,
         )
@@ -101,7 +99,7 @@ class ManagerBase(unittest.TestCase):
         }, expect=expect)
         return doc
 
-    def install_app(self, app_id="demo", manifest=None, files=None, features=None):
+    def install_app(self, app_id="demo", manifest=None, files=None):
         self.json_call("POST", "/api/apps/stage", {"id": app_id})
         if manifest is None:
             manifest = make_manifest(app_id)
@@ -213,18 +211,20 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertGreater(backdrop_z, editor_z)
         status, ctype, js, _js_headers = self.call("GET", "/app.js", auth=False)
         self.assertEqual((status, ctype), (200, "application/javascript"))
-        for marker in (b"Web Bluetooth", b"readZipFile", b"backupApp", b"rebootDevice",
+        for marker in (b"HttpTransport", b"readZipFile", b"backupApp", b"rebootDevice",
                        b"fmtCapacityKb", b"heapUsage", b"sideVersion",
                        b"async function newFile", b"name-rename", b'icon("rename")',
                        b'value=state.files.path||"/"'):
             self.assertIn(marker, js)
         self.assertNotIn(b"Manager port", js)
+        self.assertNotIn(b"Web Bluetooth", js)
+        self.assertNotIn(b"BleTransport", js)
         lowered = (html + css + js).lower()
         for marker in (b"cdn.", b"googleapis", b"unpkg", b"jsdelivr", b"https://"):
             self.assertNotIn(marker, lowered)
         info = self.json_call("GET", "/api/info", auth=False)
         self.assertFalse(info["initialized"])
-        self.assertEqual(info["features"], {"wifi": True, "ble": True})
+        self.assertNotIn("features", info)
         self.assertEqual(info["device"]["api_version"], mesh.API_VERSION)
         self.assertIn("flash_mb", info["device"])
         self.assertIn("ram_kb", info["device"])
@@ -381,7 +381,7 @@ class ManagerAppTests(ManagerBase):
         doc = self.json_call("GET", "/api/apps")
         self.assertEqual([a["id"] for a in doc["apps"]], ["demo"])
         app = doc["apps"][0]
-        self.assertTrue(app["valid"] and app["compatible"])
+        self.assertTrue(app["valid"])
         self.assertEqual(app["manifest"]["entry"], "main")
         self.assertFalse(app["active"])
         self.assertFalse(os.path.exists(os.path.join(self.root, "apps", ".staging", "demo")))
@@ -417,7 +417,7 @@ class ManagerAppTests(ManagerBase):
         self.json_call("POST", "/api/apps/uninstall", {"id": "demo", "delete_configs": True})
         self.assertFalse(os.path.exists(os.path.join(self.root, "config", "apps", "demo")))
 
-    def test_backup_restore_and_compatibility_validation(self):
+    def test_backup_restore_and_manifest_validation(self):
         self.setup_password()
         # Missing API version field.
         self.json_call("POST", "/api/apps/stage", {"id": "bad"})
@@ -427,12 +427,9 @@ class ManagerAppTests(ManagerBase):
         # Too new API.
         self.write_chunk("/apps/.staging/bad/app.json", make_manifest("bad", api_version=mesh.API_VERSION + 1))
         self.json_call("POST", "/api/apps/install", {"id": "bad"}, expect=400)
-        # Missing required device feature.
+        # Legacy feature field is no longer part of the manifest schema.
         self.write_chunk("/apps/.staging/bad/app.json", make_manifest("bad", features=["wifi"]))
-        old_features = self.svc.features
-        self.svc.features = {"wifi": False, "ble": True}
         self.json_call("POST", "/api/apps/install", {"id": "bad"}, expect=400)
-        self.svc.features = old_features
         # Wrong manifest id.
         self.write_chunk("/apps/.staging/bad/app.json", make_manifest("other"))
         self.json_call("POST", "/api/apps/install", {"id": "bad"}, expect=400)
@@ -466,7 +463,7 @@ class ManagerAppTests(ManagerBase):
         self.assertEqual(res["manifest"]["entry"], "main")
         doc = self.json_call("GET", "/api/apps")
         app = doc["apps"][0]
-        self.assertTrue(app["valid"] and app["compatible"])
+        self.assertTrue(app["valid"])
         self.assertEqual(app["manifest"]["entry"], "main")
         self.assertTrue(os.path.exists(os.path.join(self.root, "apps", "demo", "main.mpy")))
 
@@ -488,7 +485,7 @@ class ManagerAppTests(ManagerBase):
             os.path.join(app_dir, "main.mpy"),
         )
 
-    def test_wifi_config_and_no_wifi_feature(self):
+    def test_wifi_config(self):
         self.setup_password()
         state = self.json_call("GET", "/api/state")
         self.assertEqual(state["network"]["ap_ssid"], "mcmpy-manager")
@@ -539,9 +536,6 @@ class ManagerAppTests(ManagerBase):
         # WiFi scan reports unavailable cleanly on CPython.
         status, _ct, _p = self.call("GET", "/api/wifi/scan")
         self.assertEqual(status, 400)
-        svc = manager_mod.ManagerService(root=self.root, features={"wifi": False, "ble": True})
-        info = json.loads(svc.dispatch("GET", "/api/info", b"", {})[2])
-        self.assertFalse(info["features"]["wifi"])
 
 
 class AppLauncherTests(ManagerBase):
@@ -569,7 +563,7 @@ class AppLauncherTests(ManagerBase):
             f.write(manifest)
         with open(os.path.join(apps_dir, ".staging", "demo", "main.py"), "w") as f:
             f.write("print('hello from app')\n")
-        _apps.install_staged("demo", apps_dir, config_apps_dir, features={"wifi": True, "ble": True})
+        _apps.install_staged("demo", apps_dir, config_apps_dir)
         _apps.set_active_app("demo", apps_dir)
         dec = _apps.boot_decision(apps_dir=apps_dir, legacy_main=legacy, check_button=False)
         self.assertEqual(dec["mode"], "app")
@@ -618,7 +612,7 @@ class AppLauncherTests(ManagerBase):
                 "with open('/tmp/mcmpy-app-probe.txt', 'w') as fh:\n"
                 "    fh.write(out)\n"
             )
-        _apps.install_staged("demo", apps_dir, config_apps_dir, features={"wifi": True, "ble": True})
+        _apps.install_staged("demo", apps_dir, config_apps_dir)
         _apps.set_active_app("demo", apps_dir)
         dec = _apps.boot_decision(apps_dir=apps_dir, legacy_main="/nonexistent", check_button=False)
         self.assertEqual(dec["mode"], "app")
@@ -632,14 +626,14 @@ class AppLauncherTests(ManagerBase):
 
 
 class ManagerHttpTests(ManagerBase):
-    def test_http_transport_returns_api_envelope(self):
+    def test_http_transport_returns_response_bytes(self):
         with open(os.path.join(ROOT, "manager", "app.js")) as f:
             js = f.read()
         start = js.index("class HttpTransport")
-        end = js.index("class BleTransport")
+        end = js.index("async function api")
         block = js[start:end]
-        self.assertIn("body_b64", block)
-        self.assertIn("bytesToB64", block)
+        self.assertIn("return {status:res.status,bytes:bytes};", block)
+        self.assertNotIn("body_b64", block)
         self.assertNotIn("res.json()", block)
 
     def test_frozen_manager_assets_are_gzip_and_cacheable(self):
@@ -750,7 +744,7 @@ class ManagerHttpTests(ManagerBase):
                 self.assertNotIn(b"Content-Length", head)
                 status, body, head = await request("GET", "/app.js")
                 self.assertEqual(status, 200)
-                self.assertIn(b"Web Bluetooth", body)
+                self.assertNotIn(b"Web Bluetooth", body)
                 self.assertIn(b'$("#appsRebootBtn").onclick', body)
                 status, body, head = await request("GET", "/api/info")
                 self.assertEqual(status, 200)
@@ -774,77 +768,6 @@ class ManagerHttpTests(ManagerBase):
                     pass
 
         asyncio.run(exchange())
-
-
-from _helpers import FakeBLE  # noqa: E402
-
-
-class BleManagerTests(ManagerBase):
-    def test_transport_uses_custom_service_and_raw_line_framing(self):
-        from mcmpy.ble_companion import BleByteTransport
-        from mcmpy import ble_manager
-
-        fake = FakeBLE()
-        transport = BleByteTransport(
-            ble=fake,
-            uuid_cls=FakeBLE.UUID,
-            bt_module=fake,
-            name="mcmpy-manager",
-            service_uuid=ble_manager.SERVICE_UUID_STR,
-            rx_uuid=ble_manager.RX_CHAR_UUID_STR,
-            tx_uuid=ble_manager.TX_CHAR_UUID_STR,
-            framing=False,
-            secure=False,
-            passkey=0,
-        )
-        transport.start()
-        svc_uuid = fake.services[0][0]
-        self.assertEqual(svc_uuid.value, ble_manager.SERVICE_UUID_STR)
-        self.assertEqual(fake.services[0][1][0][0].value, ble_manager.RX_CHAR_UUID_STR)
-        self.assertEqual(fake.services[0][1][1][0].value, ble_manager.TX_CHAR_UUID_STR)
-        # No security flags/configuration for the insecure test transport.
-        self.assertEqual(fake.config_calls[0], {"gap_name": b"mcmpy-manager"})
-        fake.connect()
-        async def exchange():
-            fake.client_write(b'{"id":1,"method":"GET","path":"/api/info"')
-            fake.client_write(b'}\n')
-            line = await transport.read_line()
-            await transport.write(line + b"\n")
-            return line
-        line = asyncio.run(exchange())
-        self.assertEqual(json.loads(line)["path"], "/api/info")
-        data = b"".join(chunk for _c, _h, chunk in fake.notifications)
-        self.assertEqual(data, line + b"\n")
-
-    def test_handle_line_protocol_and_auth(self):
-        from mcmpy import ble_manager
-
-        ble = ble_manager.BleManagerService(self.svc)
-        def send(doc):
-            line = ble.handle_line(json.dumps(doc).encode())
-            self.assertIsNotNone(line)
-            return json.loads(line)
-        res = send({"id": 1, "method": "GET", "path": "/api/info"})
-        self.assertEqual(res["id"], 1)
-        self.assertEqual(res["status"], 200)
-        info = json.loads(base64.b64decode(res["body_b64"]))
-        self.assertFalse(info["initialized"])
-        res = send({"id": 2, "method": "GET", "path": "/api/files/list?path=/"})
-        self.assertEqual(res["status"], 401)
-        self.json_call("POST", "/api/setup", {"password": "secret123"}, auth=False)
-        self.password = "secret123"
-        res = send({"id": 3, "method": "POST", "path": "/api/files/mkdir", "password": "secret123", "body": {"path": "/ble"}})
-        self.assertEqual(res["status"], 200, res)
-        res = send({"id": 4, "method": "GET", "path": "/api/files/list?path=/", "password": "secret123"})
-        self.assertEqual(res["status"], 200)
-        body = json.loads(base64.b64decode(res["body_b64"]))
-        self.assertIn("ble", [e["name"] for e in body["entries"]])
-        res = send({"id": 5, "method": "GET", "path": "/api/files/list?path=/", "headers": {"X-Mcmpy-Password": "bad"}})
-        self.assertEqual(res["status"], 401)
-        line = ble.handle_line(b"not json")
-        doc = json.loads(line)
-        self.assertEqual(doc["status"], 400)
-        self.assertIsNone(ble.handle_line(b"   "))
 
 
 if __name__ == "__main__":

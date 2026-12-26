@@ -5,9 +5,6 @@
   "description": "Repeater and companion sharing one radio.",
   "api_version": 1,
   "entry": "main",
-  "features": [
-    "ble"
-  ],
   "files": [
     {
       "path": "main.py"

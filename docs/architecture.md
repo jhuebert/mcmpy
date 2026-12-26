@@ -4,7 +4,7 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ /apps/<id>/ installed apps (or legacy /main.py for kernel/dev)       │
+│ /apps/<id>/ installed apps (or legacy /main.py for development)      │
 │   decorators · async handlers · Config · commands · sensors · net    │
 ├──────────────────────────────────────────────────────────────────────┤
 │ mcmpy  (frozen Python SDK)                                           │
@@ -19,7 +19,7 @@
 │   contacts · channels/PSKs · KV store · stats                        │
 ├──────────────────────────────────────────────────────────────────────┤
 │ Radio ops vtable + radio loop + HAL                                 │
-│   SX1262 driver · LR1110 driver (Semtech LR11xx) · simulated SPI    │
+│   SX1262 driver · simulated SPI                                     │
 ├──────────────────────────────────────────────────────────────────────┤
 │ CompanionSession: binary protocol over TCP / BLE / in-memory         │
 └──────────────────────────────────────────────────────────────────────┘
@@ -105,24 +105,19 @@ Measured from the current build:
   has no fixed count cap by default. Packets are immutable; device RX packets
   are shared across device-level consumers and messages carry per-node
   decrypted views over the raw frame.
-- Connected image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
-  `v5.4.2`, Arm GCC 14.2.1 for nRF52840):
+- Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
+  `v5.4.2`):
   - `xiao_s3_wio`: app 2,025,696 B of 3 MiB (1,120,032 B free); DIRAM
     147,459 B used / 194,301 B free of 341,760 B; IRAM 16,383 / 1 B.
   - `heltec_v42`: app 1,948,032 B of 4 MiB (2,246,272 B free); DIRAM
     145,367 B used / 196,393 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `t1000e`: app 578,064 B of 708,608 B (130,544 B free); static RAM
-    data+bss 6,444 B of 204,800 B app RAM (198,356 B free; 8 KiB stack +
-    190,164 B GC heap).
-  The `xiao_s3_wio` and `t1000e` rows include manager mode and the frozen boot
-  hook; the Heltec row predates manager mode. See
-  [docs/radio.md](radio.md#measured-connected-image-footprints) for the full
-  table.
-- Frozen modules execute from flash and use little heap; WiFi connected
-  images store the manager UI HTML, CSS and JS as gzip bytes in the generated
-  frozen asset module, while the BLE single-file manager page stays plain.
-  User apps live as Python/`.mpy` files on LittleFS so they can be updated
-  without reflashing.
+  The `xiao_s3_wio` row includes manager mode and the frozen boot hook; the
+  Heltec row predates manager mode. See
+  [docs/radio.md](radio.md#measured-image-footprints) for the full table.
+- Frozen modules execute from flash and use little heap; images store the
+  manager UI HTML, CSS and JS as gzip bytes in the generated frozen asset
+  module. User apps live as Python/`.mpy` files on LittleFS so they can be
+  updated without reflashing.
 
 Design rules for future work:
 
@@ -135,9 +130,8 @@ Design rules for future work:
   layer types) generate RX events, and TX events are suppressed unless a TX
   hook/handler/listener exists. Forwarding is unchanged in C.
 - Keep the core SDK frozen; user code lives on LittleFS for easy updates.
-- Two image flavors per MCU family: `kernel` (no network stacks or companion
-  transports) and `connected` (full SDK; WiFi/BLE/TLS/WebREPL on ESP32,
-  BLE-only on nRF52840, started on demand).
+- One full SDK image per ESP32 board. WiFi/BLE/TLS/WebREPL are available and
+  network stacks start on demand.
 
 ## Port and concurrency model
 
@@ -150,8 +144,6 @@ Planned per-port models:
 - **ESP32 (all variants)**: C kernel as a higher-priority FreeRTOS task with
   lock-free queues to the MicroPython task; keeps radio timing alive even while
   Python is busy or sitting at the REPL.
-- **RP2040/RP2350**: C kernel on the second core (or timer IRQ on single-core
-  builds) with the same queue protocol.
 - **Bare-metal single-core ports**: cooperative budgets + watchdog + safe mode.
 
 ## Protocol compatibility
@@ -188,12 +180,11 @@ roadmap.
 
 ## Radio loop
 
-The SX1262 (`src/mcmpy_sx1262.c`) and LR1110 (`src/mcmpy_lr1110.c`, Semtech
-LR11xx driver) drivers sit behind the same tiny HAL of SPI/CS/BUSY/reset/
-clock/antenna callbacks and a generic `mcmpy_radio_ops_t` vtable.
-`mcmpy_radio_loop` wires the kernel's TX callback to the radio TX queue and
-feeds RX_DONE frames into `mcmpy_kernel_rx_frame()`, returning to continuous
-RX when idle. See [radio.md](radio.md).
+The SX1262 driver (`src/mcmpy_sx1262.c`) sits behind a tiny HAL of
+SPI/CS/BUSY/reset/clock/antenna callbacks and a generic `mcmpy_radio_ops_t`
+vtable. `mcmpy_radio_loop` wires the kernel's TX callback to the radio TX
+queue and feeds RX_DONE frames into `mcmpy_kernel_rx_frame()`, returning to
+continuous RX when idle. See [radio.md](radio.md).
 
 ## Companion service
 
@@ -203,7 +194,6 @@ protocol (0x3C inbound / 0x3E outbound, u16 LE length) over TCP
 transports, matching MeshCore companion devices and OpenHop's
 `CompanionFrameServer`. It exposes core state, contacts, channels, radio
 params, stats, raw send, advert pushes, ACL/TLS options and the CLI extension.
-BLE companion transport supports `bluetooth`/`ubluetooth` and the nRF52840
-`ubluepy` API on T1000-E. See [companion.md](companion.md); hardware
-validation of BLE/TLS and a few remaining protocol extensions are roadmap
-items.
+BLE companion transport uses MicroPython `bluetooth`/`ubluetooth`. See
+[companion.md](companion.md); hardware validation of BLE/TLS and a few
+remaining protocol extensions are roadmap items.

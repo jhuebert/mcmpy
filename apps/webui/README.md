@@ -1,6 +1,6 @@
 # WebUI app
 
-The WebUI app turns a connected mcmpy board into an offline MeshCore station
+The WebUI app turns an ESP32 mcmpy board into an offline MeshCore station
 console for a repeater, its radio settings, companions, messaging, traffic and
 configuration. It runs a small HTTP server on port `8080` and is installed from
 manager mode. Fresh state starts with the repeater disabled and no companions:
@@ -203,7 +203,6 @@ to keep the source file. The manifest `files` list is explicit and marks
 installed app stores and serves those as `.gz` files with
 `Content-Encoding: gzip`; fonts and the favicon stay plain. Static responses
 carry content ETags and `Cache-Control: public, no-cache`, so unchanged assets
-are revalidated with `304 Not Modified`. The app manifest declares the `wifi`
-feature. The app source uses the shared `mcmpy` SDK and is compatible with
-MicroPython; see [docs/user-guide.md](../../docs/user-guide.md) and
+are revalidated with `304 Not Modified`. The app source uses the shared
+`mcmpy` SDK and runs on MicroPython; see [docs/user-guide.md](../../docs/user-guide.md) and
 [docs/api.md](../../docs/api.md) for the manager and SDK guides.

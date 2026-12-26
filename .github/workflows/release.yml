@@ -83,60 +83,6 @@ jobs:
       - name: Run full test suite
         run: make test
 
-  rp2040:
-    needs: prepare
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out release commit
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.base_sha }}
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.15"
-      - name: Apply version bump
-        run: tools/bump_version.sh "${{ inputs.version }}"
-      - name: Install Arm toolchain
-        uses: carlosperate/arm-none-eabi-gcc-action@v1
-        with:
-          release: '14.2.Rel1'
-      - name: Build RP2040 kernel image
-        run: tools/build_image.sh waveshare_rp2040_lora
-      - name: Upload board image
-        uses: actions/upload-artifact@v7
-        with:
-          name: mcmpy-waveshare_rp2040_lora-kernel
-          path: dist/mcmpy-waveshare_rp2040_lora-kernel.uf2
-          if-no-files-found: error
-
-  nrf52840:
-    needs: prepare
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out release commit
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.base_sha }}
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.15"
-      - name: Apply version bump
-        run: tools/bump_version.sh "${{ inputs.version }}"
-      - name: Install Arm toolchain
-        uses: carlosperate/arm-none-eabi-gcc-action@v1
-        with:
-          release: '14.2.Rel1'
-      - name: Build T1000-E connected image
-        run: tools/build_image.sh t1000e --image connected
-      - name: Upload board image
-        uses: actions/upload-artifact@v7
-        with:
-          name: mcmpy-t1000e-connected
-          path: dist/mcmpy-t1000e-connected.uf2
-          if-no-files-found: error
-
   esp32:
     needs: prepare
     runs-on: ubuntu-latest
@@ -160,19 +106,19 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Apply version bump
         run: tools/bump_version.sh "${{ inputs.version }}"
-      - name: Build ESP32-S3 connected image
+      - name: Build ESP32-S3 image
         run: |
           . "$IDF_PATH/export.sh"
-          tools/build_image.sh "${{ matrix.board }}" --image connected
+          tools/build_image.sh "${{ matrix.board }}"
       - name: Upload board image
         uses: actions/upload-artifact@v7
         with:
-          name: mcmpy-${{ matrix.board }}-connected
-          path: dist/mcmpy-${{ matrix.board }}-connected.bin
+          name: mcmpy-${{ matrix.board }}
+          path: dist/mcmpy-${{ matrix.board }}.bin
           if-no-files-found: error
 
   publish:
-    needs: [prepare, test, rp2040, nrf52840, esp32]
+    needs: [prepare, test, esp32]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -189,7 +135,7 @@ jobs:
           pattern: mcmpy-*
           merge-multiple: true
           path: dist
-      - name: Build app bundles and local manager page
+      - name: Build app bundles
         run: python3 tools/build_app_bundles.py
       - name: Upload dry-run images
         if: ${{ inputs.dry_run }}

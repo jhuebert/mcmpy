@@ -34,9 +34,8 @@ filters, handles and (for a repeater) forwards independently.
     advanced explicit hardware init; normal `mesh.run()` initializes from the
     single `/boards/*.json` profile, or the board profile embedded in the
     firmware image (`_mcmpy_board`) when no `/boards/` profile is present.
-    Supported profiles include Heltec V3/V4/V4.2/V4.3/V4-R8, Seeed XIAO S3
-    WIO, Seeed T1000-E (LR1110) and Waveshare RP2040-LoRa; see
-    [radio.md](radio.md).
+    Supported profiles include Heltec V3/V4/V4.2/V4.3/V4-R8 and Seeed XIAO
+    S3 WIO; see [radio.md](radio.md).
   - `radio.set_rx_duty_cycle(rx_ms, sleep_ms)`, `radio.deinit()`.
   - Companion `SET_RADIO_PARAMS`/`SET_RADIO_TX_POWER` and repeater CLI
     `set radio`/`set freq`/`set tx` update the same `RadioConfig` immediately.
@@ -51,7 +50,7 @@ filters, handles and (for a repeater) forwards independently.
   machine=None)` for an ADC divider; board profiles can declare
   `battery: {adc_pin, multiplier, offset_mv, vref_mv}` and `radio.init()`
   configures it automatically.
-- **`net`**: optional WiFi/NTP helpers for connected images:
+- **`net`**: optional WiFi/NTP helpers for ESP32 devices:
   - Modes: `ap` (AP only), `sta` (STA only with fallback AP while
     disconnected), or `sta_ap` (AP and STA together, default).
     `net.normalize_mode(value)` validates these names. In `sta` mode the setup
@@ -448,12 +447,11 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
 
 ### Apps and manager mode
 
-Connected firmware images run apps from `/apps/<id>/` (one active app at a
-time, selected by `/apps/active`) through a frozen boot hook; legacy
-`/main.py` still boots normally when no app is active. An app directory has
-`app.json` and its entry file. Manifest fields are `id`, `name`, `version`,
-`description` (optional), `api_version`, `entry`, `features` (optional, such
-as `wifi`/`ble`) and `files`. Unknown fields are rejected. `entry` is a
+Firmware images run apps from `/apps/<id>/` (one active app at a time,
+selected by `/apps/active`) through a frozen boot hook; legacy `/main.py`
+still boots normally when no app is active. An app directory has `app.json`
+and its entry file. Manifest fields are `id`, `name`, `version`, `description`
+(optional), `api_version`, `entry` and `files`. Unknown fields are rejected. `entry` is a
 required extensionless path such as `main`; mcmpy resolves it to `main.py` or
 `main.mpy`, preferring source when both exist. `files` is a required non-empty
 list of `{"path": "..."}` objects with an optional boolean `compress` flag
@@ -469,9 +467,8 @@ mcmpy's own backwards compatibility is not a contract. Configs created while an
 app runs are scoped under `/config/apps/<id>/`; radio, network and manager
 configs remain device-global. `mesh.reboot_to_manager()` sets the boot flag and
 resets into manager mode, which handles files, app install/activate/rollback/
-uninstall and shared WiFi settings over device-served HTTP (WiFi boards) or a
-separate BLE GATT service plus a local HTML file (BLE-only boards). Manager
-mode requires a setup password stored in `/config/manager/config.json`.
+uninstall and shared WiFi settings over device-served HTTP. Manager mode
+requires a setup password stored in `/config/manager/config.json`.
 Shared WiFi mode and credentials are provisioned in manager mode; apps read
 them through `net.config()`/`net.saved_config()` and starter apps do not
 duplicate WiFi setup UI.
@@ -530,16 +527,11 @@ guidance.
   device). Converting remaining C pools to lazy heap tables is tracked on the
   roadmap.
 - Firmware images freeze the selected board profile as `_mcmpy_board`; a single
-  `/boards/*.json` file overrides it. `kernel` images freeze the core SDK
-  without companion transports (`meshcore_companion`, `ble_companion`) or
-  network extras; `connected` ESP32 images freeze the full SDK plus
-  `umqtt.simple`, `umqtt.robust`, `ntptime`, `webrepl` and `requests`.
-  Connected nRF52840/T1000-E images are BLE-only, omit socket/network modules
-  and the manager HTTP UI assets (they use the local HTML page over BLE).
-  WiFi connected images freeze the manager UI HTML, CSS and JS as gzip byte
-  constants. Connected images freeze the boot hook and manager mode. The legacy
-  `supervisor`, signed `bundle`/`distribution`, legacy `companion` app helpers
-  and `sim` modules have been removed.
+  `/boards/*.json` file overrides it. ESP32 images freeze the full SDK plus
+  `umqtt.simple`, `umqtt.robust`, `ntptime`, `webrepl` and `requests`, the
+  boot hook and manager mode, and the manager UI HTML, CSS and JS as gzip byte
+  constants. The legacy `supervisor`, signed `bundle`/`distribution`, legacy
+  `companion` app helpers and `sim` modules have been removed.
 
 ## Internal runtime engine
 
@@ -559,4 +551,4 @@ Binary MeshCore/OpenHop framing over TCP (`Companion(port=...)`), BLE
 companion node; `SessionACL` controls admin/read-only/secrets/writes; optional
 TLS uses `tls_cert=` + `tls_key=`. Commands/events/config map to the node APIs
 above; roles are passed to CLI command dispatch. BLE uses `bluetooth`/
-`ubluetooth` where available and falls back to nRF52840's `ubluepy` API.
+`ubluetooth` where available.

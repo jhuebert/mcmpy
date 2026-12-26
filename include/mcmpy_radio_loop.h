@@ -1,5 +1,5 @@
 /*
- * mcmpy radio loop: connects a radio driver (SX1262/LR1110) to the C kernel.
+ * mcmpy radio loop: connects the SX1262 radio driver to the C kernel.
  *
  * Main loop pattern:
  *   mcmpy_kernel_tick(kernel, now_ms);

@@ -163,8 +163,8 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
 
 ## TCP transport
 
-- Runs in the asyncio event loop of the `connected` image
-  (`asyncio.start_server` on ESP32-S3 / RP2350-W / ESP32-C6).
+- Runs in the asyncio event loop of the ESP32 image
+  (`asyncio.start_server` on ESP32-S3).
 - Each `Companion` node has one optional TCP port (binds `0.0.0.0`;
   `port=None` disables TCP) and an optional BLE service (`ble=True`). A bot or
   sensor with `port=None, ble=False` is headless.
@@ -216,8 +216,7 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
 ## BLE transport
 
 `sdk/mcmpy/ble_companion.py` exposes the MeshCore companion / Nordic UART GATT
-service over MicroPython `bluetooth`/`ubluetooth`, or the nRF52840 port's
-legacy `ubluepy` API (T1000-E):
+service over MicroPython `bluetooth`/`ubluetooth`:
 
 - Service `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`; RX write
   `6E400002-B5A3-F393-E0A9-E50E24DCCA9E`; TX notify
@@ -247,33 +246,10 @@ legacy `ubluepy` API (T1000-E):
   factory reset erases the file. Advertising does not claim the single
   companion connection slot; the service takes it only once a BLE client
   connects, so TCP stays usable while BLE is idle.
-- On nRF52840 the `_UbluepyBle` adapter maps `Peripheral`/`Service`/
-  `Characteristic` onto the same transport, advertises the 128-bit service
-  UUID (with an 8-byte name limit to fit the 31-byte advertising packet) and
-  filters CCCD writes using the characteristic handles.
-- Tested on CPython and the MicroPython unix port with fake `bluetooth` and
-  fake `ubluepy` objects (service registration, scan response, chunking,
-  re-advertising, disconnect, CCCD filtering). Real ESP32 / nRF52840 BLE
-  bring-up and pairing are hardware-validation work; BLE RAM is significant,
-  so treat it as a `connected`-image feature.
-
-## Manager mode BLE service
-
-Manager mode uses its own GATT service, separate from the MeshCore companion
-NUS service, while no app is running:
-
-- Service `6D630001-B5A3-F393-E0A9-E50E24DCCA9E`
-- RX write `6D630002-B5A3-F393-E0A9-E50E24DCCA9E`
-- TX notify `6D630003-B5A3-F393-E0A9-E50E24DCCA9E`
-
-Writes carry newline-delimited JSON requests (`id`, `method`, `path`, optional
-`headers`/`password`, JSON `body`); notifications carry newline-delimited JSON
-responses with base64 `body_b64`. The service is advertised by manager mode
-only (`sdk/mcmpy/ble_manager.py`), gates every file/app request with the
-manager setup password, and pairs using the manager BLE PIN (default 123456,
-`ble_pin` in `/config/manager/config.json`). It is tested with fake BLE
-objects on CPython/MicroPython; hardware pairing and transfer on T1000-E are
-still pending validation.
+- Tested on CPython and the MicroPython unix port with fake `bluetooth`
+  objects (service registration, scan response, chunking, re-advertising,
+  disconnect, CCCD filtering). Real ESP32 BLE bring-up and pairing are
+  hardware-validation work; BLE RAM is significant.
 
 ## Next steps
 
@@ -285,11 +261,11 @@ still pending validation.
 ## Testing
 
 - CPython: protocol unit tests, in-memory byte transport framing tests, BLE
-  transport tests with fake `bluetooth` and `ubluepy` modules
+  transport tests with fake `bluetooth` modules
   (`tests/test_ble_companion.py`) and real TCP loopback tests
   (`tests/test_meshcore_companion.py`).
 - MicroPython unix port: `tests/mpy_meshcore_companion_smoke.py` and
   `tests/mpy_ble_smoke.py` exercise the same protocol over memory, TCP and
   fake-BLE transports.
-- Hardware: ESP32-S3/T1000-E TCP/BLE companion against
+- Hardware: ESP32-S3 TCP/BLE companion against
   `meshcore-cli`/`meshcore_py`/MeshCore app once radio bring-up is validated.

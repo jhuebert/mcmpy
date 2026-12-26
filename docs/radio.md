@@ -1,4 +1,4 @@
-# Radio layer (SX1262 + LR1110)
+# Radio layer (SX1262)
 
 The radio stack is four small C layers:
 
@@ -7,7 +7,6 @@ mcmpy_radio_hal_t   port callbacks: SPI transfer, CS, reset, BUSY, millis,
                     delay_ms, optional antenna TX/RX switch
         │
 mcmpy_sx1262_t      SX1262 LoRa driver: init/config, RX/TX, IRQs, packet
-mcmpy_lr1110_t      LR1110 driver (Semtech LR11xx Clear BSD driver behind HAL)
         │
 mcmpy_radio_ops_t   generic driver vtable used by the loop
         │
@@ -37,29 +36,16 @@ datasheet PA optimal settings for 22/20/17/14 dBm and nominal settings
 otherwise, plus the SX1262 LDRO rule when symbol time exceeds 16 ms.
 
 The HAL is deliberately testable without hardware: `tests/c/test_sx1262.c`
-and `tests/c/test_lr1110.c` emulate each chip's SPI command set and verify the
-init sequence, register/config writes, frequency/modulation parameters, TX
-buffer writes, RX reads with RSSI/SNR conversion, IRQ clearing/mapping,
-sleep/standby, duty cycle and busy timeout. `tests/c/test_radio_loop.c` runs
-the SX1262 driver + kernel together against simulated radio: RX ->
-dedup/forward -> delayed TX -> TX_DONE -> RX.
+emulates the chip's SPI command set and verifies the init sequence,
+register/config writes, frequency/modulation parameters, TX buffer writes, RX
+reads with RSSI/SNR conversion, IRQ clearing/mapping, sleep/standby, duty
+cycle and busy timeout. `tests/c/test_radio_loop.c` runs the SX1262 driver +
+kernel together against simulated radio: RX -> dedup/forward -> delayed TX ->
+TX_DONE -> RX.
 
 > These tests validate driver logic against simulated SPI, not real RF
 > hardware. The MicroPython glue and image build tooling exist; on-air
-> validation on real ESP32-S3/nRF52840/RP2040 boards is still required.
-
-## LR1110 configuration (T1000-E)
-
-`mcmpy_lr1110_config_t` covers frequency, LoRa bandwidth/SF/CR/LDRO, preamble,
-TX power (-17..22 dBm with LP/HP PA selection), sync word (private `0x12`
-default), CRC/IQ inversion, RX boosted gain, TCXO voltage/start time, and the
-internal DIO RF-switch truth table (`enable`, `standby`, `rx`, `tx`, `tx_hp`,
-`gnss`). `_mcmpy.radio_init(chip="lr1110", ...)` selects this driver and passes
-the truth-table values. T1000-E uses SPI SCK 11 / MOSI 41 / MISO 40 / CS 12,
-RESET 42, BUSY 7, DIO1 33, TCXO 1.6 V, and the table `enable=15, standby=0,
-rx=9, tx=11, tx_hp=10, gnss=4`. The driver uses the Clear BSD Semtech LR11xx
-driver under `src/lr11xx/` (radio/system/regmem), including the sync-word
-command for firmware >= 0x0303, retried reads, RX duty cycle and sleep/wakeup.
+> validation on real ESP32-S3 boards is still required.
 
 ## Board wiring and hardware profiles
 
@@ -68,10 +54,8 @@ settings live in the device-global `RadioConfig` (`radio.config()`):
 
 - SPI: SCK, MOSI, MISO, CS (optional `bus`/`baudrate`)
 - control: BUSY, DIO1, RESET (optional)
-- radio chip: `radio.chip` (`"sx1262"` or `"lr1110"`)
 - SX1262 RF switch: `rf_switch` (`"dio2"` or `"none"`) and/or RXEN/TXEN pins
-  via the `antenna` callback; LR1110 internal DIO switch uses
-  `radio.rf_switch_table`
+  via the `antenna` callback
 - radio hardware options: `tx_power_dbm` (-9..22), `tcxo_voltage`,
   `tcxo_start_us`, `sync_word`, `crc_on`, `invert_iq`, `rx_boosted_gain`
 - defaults: `freq_mhz`, `bw_khz`, `sf`, `cr`, optional `preamble` (symbols;
@@ -116,11 +100,9 @@ boards can also override the embedded image profile by copying one
 
 `_mcmpy` now bridges the radio HAL to ordinary MicroPython objects:
 
-- `_mcmpy.radio_init(spi, cs, busy=None, reset=None, antenna=None, chip="sx1262", freq_hz=..., bw_hz=..., sf=..., cr=..., preamble=32, tx_power=..., tcxo_mv=..., ...)`
-  stores the SPI/Pin objects as GC roots, runs the selected driver's init
-  sequence and starts continuous RX. For LR1110 it also accepts
-  `rf_switch_enable/standby/rx/tx/tx_hp/gnss`; for SX1262 it accepts
-  `dio2_rf_switch`. `_mcmpy.tick(now_ms)` services the radio loop, so
+- `_mcmpy.radio_init(spi, cs, busy=None, reset=None, antenna=None, freq_hz=..., bw_hz=..., sf=..., cr=..., preamble=32, tx_power=..., tcxo_mv=..., dio2_rf_switch=..., ...)`
+  stores the SPI/Pin objects as GC roots, runs the SX1262 init sequence and
+  starts continuous RX. `_mcmpy.tick(now_ms)` services the radio loop, so
   `mesh.run()`/`mesh.step()` drive RX/TX automatically.
 - `_mcmpy.radio_status()`, `radio_set_frequency()`, `radio_set_modem()`,
   `radio_set_preamble()`, `radio_set_tx_power()`, `radio_sleep()`,
@@ -168,8 +150,8 @@ network-wide compatibility decision: all nodes on the mesh must use the same
 value. `radio.status()` reports the effective `preamble` and derives
 `preamble_auto` from `config().preamble == 0`.
 
-`mesh.run()` lazily initializes the configured radio (SX1262 or LR1110) from
-a single board profile in `/boards/`, or from the profile embedded in the
+`mesh.run()` lazily initializes the configured SX1262 radio from a single
+board profile in `/boards/`, or from the profile embedded in the
 firmware image (`_mcmpy_board`) when `/boards/` is absent
 (`radio.init(profile=...)` remains available for explicit/multi-profile
 setups). The active `RadioConfig` is applied immediately to hardware and to all
@@ -199,8 +181,8 @@ RX.
 
 From MicroPython: `radio.set_rx_duty_cycle(rx_ms, sleep_ms)` (or the internal
 `_mcmpy.radio_set_rx_duty_cycle`). Tested against simulated SPI in
-`tests/c/test_sx1262.c`, `tests/c/test_lr1110.c`, `tests/c/test_radio_loop.c`
-and `tests/mpy_radio_smoke.py`; wake-on-radio / GPIO interrupt wake from deep
+`tests/c/test_sx1262.c`, `tests/c/test_radio_loop.c` and
+`tests/mpy_radio_smoke.py`; wake-on-radio / GPIO interrupt wake from deep
 sleep remains future work.
 
 ## CAD/LBT (listen before talk)
@@ -217,12 +199,10 @@ frame in the non-blocking radio loop, mirroring upstream Dispatcher
   header-valid IRQ flags show a frame arriving, TX defers untouched in
   RX (standby for CAD/TX would abort that frame). Stale latched flags
   expire on preamble/payload stage bounds (upstream
-  `CustomSX1262::isReceiving` / `CustomLR1110::isReceiving`).
+  `CustomSX1262::isReceiving`).
 - With CAD enabled, the driver scans from standby: SX1262 uses
   `SetCadParams` (2 symbols, OpenHop SF detPeak table 22/22/24/25/26/30
-  for SF7-12, detMin 10, exit to standby) then `SetCad`; LR1110 uses
-  `lr11xx_radio_set_cad_params` (2 symbols, RadioLib LR11xx SF detPeak
-  table, detMin 10, standby-RC exit) then `set_cad`. Completion arrives
+  for SF7-12, detMin 10, exit to standby) then `SetCad`. Completion arrives
   as `CAD_DONE`/`CAD_DETECTED` IRQ bits through the normal poll.
 - Busy verdicts defer TX 200 ms with the radio back in RX between
   probes; after 4 s continuous busy the frame transmits anyway
@@ -232,26 +212,22 @@ frame in the non-blocking radio loop, mirroring upstream Dispatcher
   retry instead of wedging it. Locally suppressed loopback frames never
   touch the radio and skip CAD.
 
-Tested against simulated SPI in `tests/c/test_sx1262.c`,
-`tests/c/test_lr1110.c` (scan sequences, latched-flag handling) and
-`tests/c/test_radio_loop.c` (clear/busy deferral and retry, 4 s force,
-scan timeout, reception guard), plus the MicroPython radio smoke test.
-SX1262 CAD is bench-validated on XIAO S3 WIO hardware; LR1110 CAD is
-simulated-SPI tested only (T1000-E hardware validation pending).
+Tested against simulated SPI in `tests/c/test_sx1262.c` (scan sequences,
+latched-flag handling) and `tests/c/test_radio_loop.c` (clear/busy deferral
+and retry, 4 s force, scan timeout, reception guard), plus the MicroPython
+radio smoke test. SX1262 CAD is bench-validated on XIAO S3 WIO hardware.
 
 ## Building images
 
 Board profiles map to MicroPython board directories under
 `boards/micropython/<port>/<board>/`:
 
-| Profile | MCU | Image | MicroPython board dir | Artifact |
-|---|---|---|---|---|
-| `waveshare_rp2040_lora` | rp2040 | kernel | `boards/micropython/rp2/waveshare_rp2040_lora` | `.uf2` |
-| `heltec_v3` | esp32s3 | connected | `boards/micropython/esp32/heltec_v3` | `.bin` |
-| `heltec_v4`, `heltec_v42`, `heltec_v43` | esp32s3 | connected | `boards/micropython/esp32/heltec_v4` | `.bin` |
-| `heltec_v4_r8` | esp32s3 | connected | `boards/micropython/esp32/heltec_v4_r8` | `.bin` |
-| `xiao_s3_wio` | esp32s3 | connected | `boards/micropython/esp32/xiao_s3_wio` | `.bin` |
-| `t1000e` | nrf52840 | connected | `boards/micropython/nrf/t1000e` | `.uf2` |
+| Profile | MCU | MicroPython board dir | Artifact |
+|---|---|---|---|
+| `heltec_v3` | esp32s3 | `boards/micropython/esp32/heltec_v3` | `mcmpy-heltec_v3.bin` |
+| `heltec_v4`, `heltec_v42`, `heltec_v43` | esp32s3 | `boards/micropython/esp32/heltec_v4` | `.bin` |
+| `heltec_v4_r8` | esp32s3 | `boards/micropython/esp32/heltec_v4_r8` | `.bin` |
+| `xiao_s3_wio` | esp32s3 | `boards/micropython/esp32/xiao_s3_wio` | `.bin` |
 
 Heltec V4/V4.2/V4.3 share the `heltec_v4` MicroPython board directory and
 select their FEM wiring via the embedded profile (`heltec_v4.json` /
@@ -262,51 +238,40 @@ app partition. `xiao_s3_wio` uses native USB-CDC, 8 MB octal PSRAM and a 3 MB
 factory app partition (physical flash size 8/16 MB is auto-detected at boot);
 its board config disables WPA3-SAE so WPA2/WPA3 transition routers associate
 using WPA2.
-`t1000e` uses the nRF52840 with LR1110, S140 7.3.0 SoftDevice, 128 KiB
-LittleFS and the factory UF2 bootloader layout (`0xF4000-0x100000`).
 
 ```bash
 tools/build_image.sh --list
 tools/build_image.sh unix
-MICROPYTHON_DIR=/path/to/micropython tools/build_image.sh waveshare_rp2040_lora
 # ESP32 requires ESP-IDF installed and exported (idf.py in PATH; CI pins v5.4.2):
 source $IDF_PATH/export.sh
-tools/build_image.sh heltec_v42 --image connected
-# nRF52840 requires Arm GCC; S140 7.3.0 is downloaded if missing:
-tools/build_image.sh t1000e --image connected
+tools/build_image.sh heltec_v42
 ```
 
 The script is pinned to the exact MicroPython tag in `micropython.version`
 (`v1.29.0`, managed by Renovate via `renovate.json` and enforced by
 `tools/_micropython.sh`). It clones MicroPython into `build/micropython-src` if
 needed, builds with `_mcmpy`, the frozen SDK, the embedded `_mcmpy_board`
-profile and `micropython/manifest.py`, and copies the artifact to `dist/`.
-Kernel images freeze the core SDK without companion transports; connected ESP32
-images freeze the full SDK plus `bundle-networking`, `umqtt.simple`,
-`umqtt.robust`, `ntptime` and `webrepl`/`requests`; connected nRF52840 images
-are BLE-only (`MCMPY_NETWORK_MODULES=0`, no socket/network modules).
-`.github/workflows/release.yml` builds RP2040, T1000-E and the ESP32-S3
+profile and `micropython/manifest.py`, and copies the artifact to
+`dist/mcmpy-<board>.bin`. Images freeze the full SDK plus
+`bundle-networking`, `umqtt.simple`, `umqtt.robust`, `ntptime` and
+`webrepl`/`requests`. `.github/workflows/release.yml` builds the ESP32-S3
 matrix (Heltec V3/V4/V4.2/V4.3/V4-R8 + XIAO S3 WIO) on manual release
 dispatch, bumps the version and attaches the board images to a GitHub release.
 
-## Measured connected-image footprints
+## Measured image footprints
 
-Clean build with pinned MicroPython `v1.29.0` (ESP-IDF `v5.4.2`, Arm GCC
-14.2.1 for nRF52840). The `xiao_s3_wio` and `t1000e` rows include manager mode
-and the frozen boot hook; the Heltec row predates manager mode and needs an
-ESP-IDF rebuild to refresh its figures:
+Clean build with pinned MicroPython `v1.29.0` (ESP-IDF `v5.4.2`). The
+`xiao_s3_wio` row includes manager mode and the frozen boot hook; the Heltec
+row predates manager mode and needs an ESP-IDF rebuild to refresh its figures:
 
 | Board | Flash app used / free | Static RAM used / free |
 |---|---|---|
 | `xiao_s3_wio` | 2,025,696 / 1,120,032 B of 3 MiB (full image 2,091,232 B) | DIRAM 147,459 / 194,301 B of 341,760 B; IRAM 16,383 / 1 B |
 | `heltec_v42` | 1,948,032 / 2,246,272 B of 4 MiB (full image 2,013,568 B) | DIRAM 145,367 / 196,393 B of 341,760 B; IRAM 16,383 / 1 B |
-| `t1000e` | 578,064 / 130,544 B of 708,608 B (0xAD000 app slot; UF2 1,156,608 B) | data+bss 6,444 B used of 204,800 B app RAM (198,356 B free; 8 KiB stack + 190,164 B GC heap) |
 
 On ESP32-S3, "full image" includes bootloader + partition table and the app
 is `micropython.bin`; remaining physical flash is registered as LittleFS at
-runtime (`~4.9 MiB` on 8 MB XIAO, `~11.5 MiB` on 16 MB Heltec). On T1000-E,
-the layout is SoftDevice/MBR `0x0-0x27000`, app `0x27000-0xD4000`, LittleFS
-`0xD4000-0xF4000` (128 KiB), UF2 bootloader `0xF4000-0x100000`.
+runtime (`~4.9 MiB` on 8 MB XIAO, `~11.5 MiB` on 16 MB Heltec).
 
 ## Not yet wired
 
@@ -320,8 +285,8 @@ the layout is SoftDevice/MBR `0x0-0x27000`, app `0x27000-0xD4000`, LittleFS
   embedded profile (custom boards/rev changes), or pass a profile id/dict to
   `radio.init(...)`. User code is not baked into firmware; copy only the files
   your `main.py` imports.
-- On-air validation on real ESP32-S3/nRF52840/RP2040 boards (radio IRQ/TX/RX,
-  TCP companion, BLE companion, WiFi STA/AP, TLS)
+- On-air validation on real ESP32-S3 boards (radio IRQ/TX/RX, TCP companion,
+  BLE companion, WiFi STA/AP, TLS)
 - Region enforcement in the kernel (duty-cycle budget is implemented)
 - Deep-sleep wake-on-radio (RX duty cycle is implemented)
 - Direct-register GPIO fast path (SPI is already native C on machine.SPI ports)

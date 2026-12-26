@@ -6,7 +6,7 @@ and edited as a starting point for your own app.
 
 ```bash
 cp -r apps/repeater my-app
-# edit my-app/app.json (id, name, version, description, entry, features, files)
+# edit my-app/app.json (id, name, version, description, entry, files)
 # and my-app/main.py
 tools/package_app.py my-app
 # upload the resulting zip in manager mode (Apps -> Install app)
@@ -43,16 +43,16 @@ packaging tool builds the pinned MicroPython `mpy-cross` on demand, or uses the
 ETags and `Cache-Control: public, no-cache`, so browsers revalidate unchanged
 assets with `If-None-Match` and receive `304 Not Modified`.
 
-| App | Features | Use |
-|---|---|---|
-| [`webui/`](webui/README.md) | `wifi` | Full offline repeater/companion WebUI (uses shared WiFi) |
-| `bbs/` | none | Persistent direct-message BBS bot |
-| `room_server/` | none | MeshCore-compatible room server |
-| `repeater/` | none | Starter MeshCore repeater |
-| `companion_ble/` | `ble` | Starter BLE companion |
-| `companion_tcp/` | `wifi` | Starter TCP companion using shared WiFi settings |
-| `repeater_companion/` | `ble` | Starter repeater and companion sharing one radio |
-| `repeater_remote_admin/` | none | Starter repeater with password-gated admin commands |
+| App | Use |
+|---|---|
+| [`webui/`](webui/README.md) | Full offline repeater/companion WebUI (uses shared WiFi) |
+| `bbs/` | Persistent direct-message BBS bot |
+| `room_server/` | MeshCore-compatible room server |
+| `repeater/` | Starter MeshCore repeater |
+| `companion_ble/` | Starter BLE companion |
+| `companion_tcp/` | Starter TCP companion using shared WiFi settings |
+| `repeater_companion/` | Starter repeater and companion sharing one radio |
+| `repeater_remote_admin/` | Starter repeater with password-gated admin commands |
 
 App configs created by your code are scoped to your app id under
 `/config/apps/<id>/`, so they do not collide with other apps. Use
@@ -72,7 +72,7 @@ behavior may still call `net.start_sta()`/`net.start_ap()` directly.
 
 ## Returning to manager mode
 
-Manager mode is built into connected firmware and is not an installed app.
+Manager mode is built into firmware and is not an installed app.
 Apps with a browser UI or other user-facing control surface should include an
 obvious **Return to manager** action that confirms and then calls
 `mesh.reboot_to_manager()`. That sets `/config/manager/manager.flag` and resets

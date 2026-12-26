@@ -1,13 +1,12 @@
 # mcmpy
 
-**A complete MeshCore node platform for supported LoRa boards: browser-based manager, installable apps, and hackable MicroPython nodes.**
+**A complete MeshCore node platform for ESP32 LoRa boards: browser-based manager, installable apps, and hackable MicroPython nodes.**
 
-mcmpy turns supported ESP32-S3, nRF52840 and RP2040 LoRa boards into MeshCore
-nodes you can manage from a browser and extend in ordinary MicroPython. A
-portable C kernel owns the radio fast path and protocol state, a frozen
-`mcmpy` SDK provides `Repeater`, `Companion` and device services, and
-connected firmware includes a built-in offline manager for files, apps and
-shared WiFi settings.
+mcmpy turns supported ESP32-S3 LoRa boards into MeshCore nodes you can manage
+from a browser and extend in ordinary MicroPython. A portable C kernel owns the
+radio fast path and protocol state, a frozen `mcmpy` SDK provides `Repeater`,
+`Companion` and device services, and firmware includes a built-in offline
+manager for files, apps and shared WiFi settings.
 
 One radio can run a repeater, multiple companions, and headless bots or
 sensors at the same time. Every received frame fans out to each node, and each
@@ -22,8 +21,8 @@ MeshCore clients and other nodes can join the same mesh.
 
 ## What you can do
 
-- **No command line needed for normal use.** Flash a connected image, open
-  the built-in manager over WiFi or Bluetooth, and install apps from a zip.
+- **No command line needed for normal use.** Flash a board image, open the
+  built-in manager over WiFi, and install apps from a zip.
 - **Switch and manage apps from your phone or desktop.** One active app at a
   time, with install, update, backup, restore, rollback and uninstall actions.
 - **Use apps that are ready to run.** The full WebUI, room server, DM BBS and
@@ -34,23 +33,20 @@ MeshCore clients and other nodes can join the same mesh.
   and install it from the manager.
 - **Share one radio across nodes.** Run a repeater next to a companion, keep a
   private channel local, or add a sensor or bot with no network endpoint.
-- **Works offline.** Manager assets are served by the device or loaded from a
-  local HTML file, with no CDN or internet connection required.
+- **Works offline.** Manager assets are served by the device, with no CDN or
+  internet connection required.
 
 ## Quick start
 
 The full walkthrough is in the [user guide](docs/user-guide.md). The short
 version:
 
-1. **Download the release files.** Pick the firmware for your board, the app
-   zips you want, and for BLE-only boards the local `mcmpy-manager.html`.
+1. **Download the release files.** Pick the firmware for your board and the
+   app zips you want.
 2. **Flash the firmware** over USB. Normal updates keep `/config` and installed
-   apps. ESP32 boards use serial flashing; T1000-E uses its UF2 drive.
-3. **Open manager mode.**
-   - WiFi boards: join the `mcmpy-manager` access point with passphrase
-     `mcmpy-setup`, then open `http://192.168.4.1/`.
-   - BLE-only boards: open `mcmpy-manager.html` in Chrome or Edge and connect
-     over Bluetooth. The default pairing PIN is `123456`.
+   apps. ESP32 boards use serial flashing.
+3. **Open manager mode.** Join the `mcmpy-manager` access point with passphrase
+   `mcmpy-setup`, then open `http://192.168.4.1/`.
 4. **Create the manager password**, then open **Device** to save your home
    WiFi network and choose the WiFi mode. Reboot and reach the manager at its
    new IP address.
@@ -59,9 +55,9 @@ version:
 
 ## Manager mode
 
-Connected images include manager mode as a built-in fallback when no app is
-active or an app needs recovery. It owns files, apps, and shared WiFi while it
-is running, and never runs at the same time as an installed app.
+Firmware includes manager mode as a built-in fallback when no app is active or
+an app needs recovery. It owns files, apps, and shared WiFi while it is
+running, and never runs at the same time as an installed app.
 
 - **Apps**: install bundles, activate an app, back up app files plus configs,
   restore backups, roll back to the previous version, or uninstall with an
@@ -82,16 +78,16 @@ Apps are directories in [`apps/`](apps/) with an `app.json` manifest and a
 [`apps/README.md`](apps/README.md) for the app format, packaging tool and
 authoring guidance.
 
-| App | Features | What it does |
-|---|---|---|
-| [`apps/webui/`](apps/webui/README.md) | `wifi` | Offline station console with Home, Network, Messages, Traffic and Configure |
-| [`apps/room_server/`](apps/room_server/) | none | MeshCore-compatible room server with login, posts, signed pushes and CLI |
-| [`apps/bbs/`](apps/bbs/) | none | Persistent direct-message BBS bot |
-| [`apps/repeater/`](apps/repeater/) | none | Starter MeshCore repeater |
-| [`apps/companion_ble/`](apps/companion_ble/) | `ble` | Starter BLE companion |
-| [`apps/companion_tcp/`](apps/companion_tcp/) | `wifi` | Starter TCP companion using shared WiFi settings |
-| [`apps/repeater_companion/`](apps/repeater_companion/) | `ble` | Starter repeater and companion sharing one radio |
-| [`apps/repeater_remote_admin/`](apps/repeater_remote_admin/) | none | Starter repeater with password-gated admin commands |
+| App | What it does |
+|---|---|
+| [`apps/webui/`](apps/webui/README.md) | Offline station console with Home, Network, Messages, Traffic and Configure |
+| [`apps/room_server/`](apps/room_server/) | MeshCore-compatible room server with login, posts, signed pushes and CLI |
+| [`apps/bbs/`](apps/bbs/) | Persistent direct-message BBS bot |
+| [`apps/repeater/`](apps/repeater/) | Starter MeshCore repeater |
+| [`apps/companion_ble/`](apps/companion_ble/) | Starter BLE companion |
+| [`apps/companion_tcp/`](apps/companion_tcp/) | Starter TCP companion using shared WiFi settings |
+| [`apps/repeater_companion/`](apps/repeater_companion/) | Starter repeater and companion sharing one radio |
+| [`apps/repeater_remote_admin/`](apps/repeater_remote_admin/) | Starter repeater with password-gated admin commands |
 
 App configs are scoped by app id under `/config/apps/<id>/`, so apps do not
 collide. Device-wide radio, network and manager settings stay directly under
@@ -105,11 +101,9 @@ collide. Device-wide radio, network and manager settings stay directly under
   active app changed, reboot when prompted.
 - **Backup and restore** exports app files and configs in one zip. Restoring
   replaces the app and config tree after a secrets warning.
-- **Firmware updates** are USB flashes of a newer connected image. Flashing
-  without erasing preserves `/config` and installed apps. The manager UI is
-  part of the firmware, so it updates with the image.
-- **BLE-only manager page**: `dist/mcmpy-manager.html` is a local file. Replace
-  it with the version from the new release when the manager UI changes.
+- **Firmware updates** are USB flashes of a newer image. Flashing without
+  erasing preserves `/config` and installed apps. The manager UI is part of the
+  firmware, so it updates with the image.
 - There is no browser-based firmware OTA yet. See
   [docs/roadmap.md](docs/roadmap.md).
 
@@ -119,16 +113,14 @@ Run `tools/build_image.sh --list` for the current board matrix. Board profiles
 and radio details live in [boards/README.md](boards/README.md) and
 [docs/radio.md](docs/radio.md).
 
-| Board | Hardware | Image | Manager |
-|---|---|---|---|
-| `xiao_s3_wio` | Seeed XIAO ESP32-S3 + Wio-SX1262 | `connected` | WiFi and BLE |
-| `heltec_v3` | Heltec WiFi LoRa 32 V3 | `connected` | WiFi and BLE |
-| `heltec_v4` | Heltec V4 | `connected` | WiFi and BLE |
-| `heltec_v42` | Heltec V4.2 | `connected` | WiFi and BLE |
-| `heltec_v43` | Heltec V4.3 | `connected` | WiFi and BLE |
-| `heltec_v4_r8` | Heltec V4-R8 | `connected` | WiFi and BLE |
-| `t1000e` | Seeed T1000-E (nRF52840 + LR1110) | `connected` | BLE only, local HTML page |
-| `waveshare_rp2040_lora` | Waveshare RP2040 LoRa | `kernel` | Legacy `/main.py` development flow |
+| Board | Hardware | Image |
+|---|---|---|
+| `xiao_s3_wio` | Seeed XIAO ESP32-S3 + Wio-SX1262 | `mcmpy-xiao_s3_wio.bin` |
+| `heltec_v3` | Heltec WiFi LoRa 32 V3 | `mcmpy-heltec_v3.bin` |
+| `heltec_v4` | Heltec V4 | `mcmpy-heltec_v4.bin` |
+| `heltec_v42` | Heltec V4.2 | `mcmpy-heltec_v42.bin` |
+| `heltec_v43` | Heltec V4.3 | `mcmpy-heltec_v43.bin` |
+| `heltec_v4_r8` | Heltec V4-R8 | `mcmpy-heltec_v4_r8.bin` |
 
 ## Build your own app
 
@@ -168,14 +160,14 @@ frozen-SDK smoke tests. To build and flash a board image:
 
 ```bash
 tools/build_image.sh --list
-tools/build_image.sh xiao_s3_wio --image connected
+source "$IDF_PATH/export.sh"
+tools/build_image.sh xiao_s3_wio
 tools/deploy.sh xiao_s3_wio --port /dev/ttyACM0
 ```
 
-ESP32 builds need ESP-IDF exported; nRF52840 builds need an Arm toolchain.
-See [docs/quickstart.md](docs/quickstart.md) for build prerequisites, flashing
-details, app packaging, legacy `/main.py` deployments and client connection
-steps.
+ESP32 builds need ESP-IDF exported. See [docs/quickstart.md](docs/quickstart.md)
+for build prerequisites, flashing details, app packaging, legacy `/main.py`
+deployments and client connection steps.
 
 ## How it fits together
 
@@ -183,13 +175,13 @@ steps.
   KV, dedup, forwarding policy, outbound queue, timers, event ring and stats.
   No hidden clock or hot-path allocation. See
   [docs/architecture.md](docs/architecture.md).
-- **Radio layer**: SX1262 and LR1110 drivers sit behind one HAL and radio loop,
-  with board profiles for SPI pins, RF switches, FEM truth tables, PA limits
-  and battery ADC calibration. See [docs/radio.md](docs/radio.md).
+- **Radio layer**: the SX1262 driver sits behind one HAL and radio loop, with
+  board profiles for SPI pins, RF switches, FEM truth tables, PA limits and
+  battery ADC calibration. See [docs/radio.md](docs/radio.md).
 - **Frozen SDK**: `Repeater`, `Companion`, `Config`, `Packet`, `Message` and
   device decorators live in `sdk/mcmpy/` and are frozen into firmware. Apps
-  live under `/apps/<id>/` on LittleFS, and connected images freeze the boot
-  hook plus manager mode.
+  live under `/apps/<id>/` on LittleFS, and firmware freezes the boot hook plus
+  manager mode.
 - **Companion protocol**: binary MeshCore framing, encrypted messaging, ACKs,
   adverts, path discovery, telemetry, pushes, TCP/BLE transports, TLS and ACLs
   live in [docs/companion.md](docs/companion.md).

@@ -1,15 +1,15 @@
 # mcmpy user guide
 
-This guide covers flashing a supported board, using the built-in manager,
-installing and switching apps, configuring WiFi, backing up data, and updating
-the device. No command line is needed for normal use after flashing.
+This guide covers flashing a supported ESP32 board, using the built-in
+manager, installing and switching apps, configuring WiFi, backing up data, and
+updating the device. No command line is needed for normal use after flashing.
 
 ## What is manager mode?
 
-mcmpy firmware for WiFi and BLE boards includes a built-in **manager** that
-runs when no app is active or when recovery is needed. Manager mode owns files,
-apps and shared WiFi settings while it is running. Only one app runs at a
-time, and the manager never runs at the same time as an installed app.
+mcmpy firmware for ESP32 boards includes a built-in **manager** that runs when
+no app is active or when recovery is needed. Manager mode owns files, apps and
+shared WiFi settings while it is running. Only one app runs at a time, and the
+manager never runs at the same time as an installed app.
 
 The manager has three sections:
 
@@ -29,13 +29,9 @@ The manager has three sections:
 
 You need:
 
-- A supported board with a `connected` image: XIAO S3 WIO, Heltec V3/V4 family
-  or T1000-E. The Waveshare RP2040 LoRa image is a kernel development image
-  without manager mode.
+- A supported ESP32 board: XIAO S3 WIO or a Heltec V3/V4 family board.
 - A USB cable that supports data.
-- A phone, tablet or computer with Chrome, Edge, Safari or Firefox for WiFi
-  boards. BLE-only boards need Chrome or Edge on desktop or Android, or Bluefy
-  on iOS.
+- A phone, tablet or computer with a browser.
 - Release files from the GitHub releases page: the firmware image for your
   board and the app zip bundles you want.
 
@@ -43,8 +39,6 @@ You need:
 
 Download the release image matching your board. Normal updates preserve
 `/config` and installed apps. Use an erase only when you want a factory reset.
-
-### ESP32 boards
 
 ESP32 boards flash over USB serial. The easiest path from a source checkout is
 `tools/deploy.sh`, which finds a prebuilt image in `dist/` or builds one:
@@ -57,7 +51,7 @@ tools/deploy.sh heltec_v42 --port /dev/ttyUSB0
 You can also use `esptool.py` with a downloaded release binary:
 
 ```bash
-esptool.py --chip esp32s3 --port /dev/ttyACM0 write_flash 0x0 mcmpy-xiao_s3_wio-connected.bin
+esptool.py --chip esp32s3 --port /dev/ttyACM0 write_flash 0x0 mcmpy-xiao_s3_wio.bin
 ```
 
 Most ESP32-S3 boards use native USB-CDC on `/dev/ttyACM0`. Heltec V3 uses its
@@ -70,23 +64,9 @@ To erase all data including apps and settings, add `--erase` to
 `tools/deploy.sh` or run `esptool.py --chip esp32s3 --port PORT erase_flash`
 before writing the image.
 
-### T1000-E
-
-The T1000-E uses its UF2 bootloader and a drive labelled `T1000-E`. Enter the
-bootloader, then copy the release `.uf2` file to the drive, or run:
-
-```bash
-tools/deploy.sh t1000e
-```
-
-The UF2 layout preserves the factory SoftDevice and bootloader. If the
-SoftDevice region was erased, restore S140 7.3.0 before flashing the app.
-
 ## Open the manager
 
-### WiFi boards
-
-WiFi boards start a setup access point by default, and in STA-only mode it
+Firmware starts a setup access point by default, and in STA-only mode it
 returns whenever the home network is unavailable:
 
 | Setting | Default |
@@ -104,23 +84,6 @@ app operation. You can change it later on the **Device** page.
 
 The manager works entirely offline. Its HTML, CSS and JavaScript are served
 from the device firmware, not from the internet.
-
-### BLE-only boards
-
-BLE-only boards such as the T1000-E cannot serve an HTML page to a browser.
-Download the local single-file manager page from the release
-(`mcmpy-manager.html`, also built by `tools/build_app_bundles.py`) and open it
-in Chrome or Edge on desktop or Android:
-
-1. Click **Connect via Bluetooth**.
-2. Choose the `mcmpy-manager` device.
-3. If pairing asks for a PIN, enter `123456`. The default is stored in
-   `/config/manager/config.json`.
-4. Enter the manager password you created. On a fresh device, create one first.
-
-No internet connection is needed once the local HTML file is on your device.
-iOS Safari does not support Web Bluetooth; use Bluefy or a desktop/Android
-browser for BLE-only boards.
 
 ## Connect to your home WiFi
 
@@ -166,8 +129,7 @@ Open the **Apps** tab. From here you can install, activate, back up, roll back
 or uninstall apps.
 
 1. Click **Install app** and choose an app zip from the release.
-2. Review the app name, version, file count and required features, then click
-   **Install**.
+2. Review the app name, version and file count, then click **Install**.
 3. Click **Activate** on the app you want to run, then click **Reboot device
    now** in the banner that appears.
 4. The device boots into the active app. To switch apps or manage files, use
@@ -196,8 +158,7 @@ companion starters.
 Each app card offers actions for the selected app:
 
 - **Activate**: make this the app that runs on the next boot.
-- **Details**: view app id, version, SDK API version, entry module, features
-  and size.
+- **Details**: view app id, version, SDK API version, entry module and size.
 - **Backup**: download one zip containing the app files plus everything under
   `/config/apps/<id>/`. Backups include node keys, channel PSKs, admin
   password hashes and other credentials, so store them securely.
@@ -255,14 +216,9 @@ before large updates when the app holds important data.
 The manager UI and boot hook are part of the firmware. To update them, flash a
 newer firmware image over USB as described in **Flash the firmware**. A normal
 flash without erasing preserves `/config`, your manager password, shared WiFi
-settings and installed apps.
-
-- On WiFi boards, reload `http://<device-ip>/` after flashing to get the new
-  manager UI.
-- On BLE-only boards, download and replace `mcmpy-manager.html` with the new
-  release version.
-- Firmware updates currently require USB; there is no browser-based OTA
-  update in this release.
+settings and installed apps. Reload `http://<device-ip>/` after flashing to
+get the new manager UI. Firmware updates currently require USB; there is no
+browser-based OTA update in this release.
 
 ## Recovery and troubleshooting
 
@@ -290,11 +246,6 @@ erasure (factory reset) and set a new password, which clears apps and configs
 on the device. If you still need data from the device, back it up before
 erasing.
 
-**The local BLE page does not find Bluetooth.**
-Use Chrome or Edge on desktop or Android. iOS Safari does not implement Web
-Bluetooth; Bluefy is an alternative. Make sure the board is in manager mode
-and advertising as `mcmpy-manager`.
-
 **The device changed IP address.**
 Check your router's client list, or connect to the setup AP when it is active
 and open the Device page. Use the new `http://<device-ip>/` address for the
@@ -306,8 +257,8 @@ manager and `http://<device-ip>:8080/` for the WebUI app.
   device you deploy.
 - Change the default repeater admin password (`password`) in the repeater app
   or through a MeshCore client.
-- Change the default BLE pairing PIN (`123456`) if you use BLE companion or
-  manager access on a crowded device.
+- Change the default companion BLE pairing PIN (`123456`) if you use BLE
+  companion access on a crowded device.
 - App backups contain secrets. Treat backup zips like passwords.
 - Manager mode and installed apps are owner-controlled code on your device.
   Only install apps and firmware you trust.

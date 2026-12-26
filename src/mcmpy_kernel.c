@@ -3,16 +3,7 @@
 #include <math.h>
 #include <string.h>
 
-#ifdef MCMPY_TRACKED_ALLOC
-/* Ports without a libc heap (nRF52) allocate kernel state from MicroPython's
- * GC heap with tracked allocation so the blocks are GC roots. */
-#include "py/misc.h"
-#define calloc m_tracked_calloc
-#define realloc m_tracked_realloc
-#define free m_tracked_free
-#else
 #include <stdlib.h>
-#endif
 
 #include "mcmpy_crypto.h"
 #include "mcmpy_sha256.h"

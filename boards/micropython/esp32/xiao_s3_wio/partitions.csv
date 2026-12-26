@@ -1,4 +1,4 @@
-# Partition table for ESP32-S3 connected boards (connected image).
+# Partition table for ESP32-S3 boards.
 # 3 MB factory app leaves ~1.1 MB growth headroom; MicroPython auto-creates
 # LittleFS on all remaining physical flash (about 4.9 MB on 8 MB boards or
 # 12.9 MB on 16 MB XIAO ESP32S3 Plus).

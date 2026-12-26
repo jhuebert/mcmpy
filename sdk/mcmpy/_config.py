@@ -679,8 +679,7 @@ class NetworkConfig(Config):
 
 
 _MANAGER_FIELDS = {
-    "password": Str("", max_len=64, secret=True, help="manager web/BLE setup password"),
-    "ble_pin": Int(123456, min=0, max=999999, help="manager BLE pairing PIN"),
+    "password": Str("", max_len=64, secret=True, help="manager setup password"),
 }
 
 

@@ -1,8 +1,8 @@
 /*
  * mcmpy radio HAL + SX1262 driver.
  *
- * The HAL is deliberately tiny so the same driver runs on ESP32, RP2, STM32
- * or a simulated SPI device in tests. All timing comes from the HAL.
+ * The HAL is deliberately tiny so the same driver runs on ESP32 or a
+ * simulated SPI device in tests. All timing comes from the HAL.
  */
 #ifndef MCMPY_RADIO_H
 #define MCMPY_RADIO_H
@@ -107,7 +107,7 @@ static inline void mcmpy_radio_rx_activity_bounds(uint32_t bw_hz, uint8_t sf, ui
     }
 }
 
-/* Generic radio operations shared by SX1262 and LR1110 drivers. */
+/* Generic radio operations implemented by the SX1262 driver. */
 typedef struct {
     int (*set_frequency)(void *ctx, uint32_t freq_hz);
     int (*set_modem)(void *ctx, uint32_t bw_hz, uint8_t sf, uint8_t cr);

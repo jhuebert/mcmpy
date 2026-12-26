@@ -11,7 +11,6 @@
 
 #include "mcmpy.h"
 #include "mcmpy_crypto.h"
-#include "mcmpy_lr1110.h"
 #include "mcmpy_radio.h"
 #include "mcmpy_radio_loop.h"
 
@@ -41,7 +40,6 @@ static mcmpy_kernel_t *g_kernels[MCMPY_MAX_KERNELS];
 static mcmpy_kernel_t *g_kernel = NULL;
 static int g_active_handle = -1;
 static mcmpy_sx1262_t g_sx_radio;
-static mcmpy_lr1110_t g_lr_radio;
 static const mcmpy_radio_ops_t *g_radio_ops = NULL;
 static void *g_radio_ctx = NULL;
 static mcmpy_radio_loop_t g_radio_loop;
@@ -919,7 +917,6 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         ARG_busy,
         ARG_reset,
         ARG_antenna,
-        ARG_chip,
         ARG_freq_hz,
         ARG_bw_hz,
         ARG_sf,
@@ -933,12 +930,6 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         ARG_invert_iq,
         ARG_rx_boost,
         ARG_dio2_rf_switch,
-        ARG_rf_switch_enable,
-        ARG_rf_switch_standby,
-        ARG_rf_switch_rx,
-        ARG_rf_switch_tx,
-        ARG_rf_switch_tx_hp,
-        ARG_rf_switch_gnss,
     };
     static const mp_arg_t allowed_args[] = {
         { MP_QSTR_spi, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
@@ -946,7 +937,6 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         { MP_QSTR_busy, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_reset, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_antenna, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
-        { MP_QSTR_chip, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_freq_hz, MP_ARG_INT, {.u_int = 869525000} },
         { MP_QSTR_bw_hz, MP_ARG_INT, {.u_int = 62500} },
         { MP_QSTR_sf, MP_ARG_INT, {.u_int = 8} },
@@ -960,12 +950,6 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         { MP_QSTR_invert_iq, MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_rx_boost, MP_ARG_INT, {.u_int = 1} },
         { MP_QSTR_dio2_rf_switch, MP_ARG_INT, {.u_int = 1} },
-        { MP_QSTR_rf_switch_enable, MP_ARG_INT, {.u_int = 0} },
-        { MP_QSTR_rf_switch_standby, MP_ARG_INT, {.u_int = 0} },
-        { MP_QSTR_rf_switch_rx, MP_ARG_INT, {.u_int = 0} },
-        { MP_QSTR_rf_switch_tx, MP_ARG_INT, {.u_int = 0} },
-        { MP_QSTR_rf_switch_tx_hp, MP_ARG_INT, {.u_int = 0} },
-        { MP_QSTR_rf_switch_gnss, MP_ARG_INT, {.u_int = 0} },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
     mp_arg_parse_all(n_pos_args, pos_args, kw_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
@@ -991,72 +975,30 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
     hal.delay_ms = radio_hal_delay_ms;
     hal.antenna = radio_hal_antenna;
 
-    const char *chip = "sx1262";
-    if (args[ARG_chip].u_obj != MP_OBJ_NULL) {
-        chip = mp_obj_str_get_str(args[ARG_chip].u_obj);
-    }
     g_hal_error = 0;
     int rc;
-    if (strcmp(chip, "lr1110") == 0 || strcmp(chip, "lr11xx") == 0 ||
-        strcmp(chip, "lr1120") == 0 || strcmp(chip, "lr1121") == 0) {
-        mcmpy_lr1110_config_t cfg;
-        mcmpy_lr1110_default_config(&cfg);
-        cfg.freq_hz = (uint32_t)args[ARG_freq_hz].u_int;
-        cfg.bw_hz = (uint32_t)args[ARG_bw_hz].u_int;
-        cfg.sf = (uint8_t)args[ARG_sf].u_int;
-        cfg.cr = (uint8_t)args[ARG_cr].u_int;
-        cfg.preamble_len = (uint16_t)args[ARG_preamble].u_int;
-        cfg.tx_power_dbm = (int8_t)args[ARG_tx_power].u_int;
-        cfg.tcxo_mv = (uint16_t)args[ARG_tcxo_mv].u_int;
-        cfg.tcxo_start_us = (uint32_t)args[ARG_tcxo_start_us].u_int;
-        int sw = args[ARG_sync_word].u_int;
-        if (sw == 0x1424 || sw == 0x12) {
-            cfg.sync_word = 0x12; /* SX1262 private sync word -> LR11xx byte */
-        } else if (sw == 0x3444 || sw == 0x34) {
-            cfg.sync_word = 0x34; /* SX1262 public sync word -> LR11xx byte */
-        } else {
-            cfg.sync_word = (uint8_t)sw;
-        }
-        cfg.crc_on = args[ARG_crc_on].u_int ? 1 : 0;
-        cfg.invert_iq = args[ARG_invert_iq].u_int ? 1 : 0;
-        cfg.rx_boost = args[ARG_rx_boost].u_int ? 1 : 0;
-        cfg.rf_switch_enable = (uint8_t)args[ARG_rf_switch_enable].u_int;
-        cfg.rf_switch_standby = (uint8_t)args[ARG_rf_switch_standby].u_int;
-        cfg.rf_switch_rx = (uint8_t)args[ARG_rf_switch_rx].u_int;
-        cfg.rf_switch_tx = (uint8_t)args[ARG_rf_switch_tx].u_int;
-        cfg.rf_switch_tx_hp = (uint8_t)args[ARG_rf_switch_tx_hp].u_int;
-        cfg.rf_switch_gnss = (uint8_t)args[ARG_rf_switch_gnss].u_int;
-        rc = mcmpy_lr1110_init(&g_lr_radio, &hal, &cfg);
-        if (rc != MCMPY_RADIO_OK || g_hal_error) {
-            radio_clear_refs();
-            mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("LR1110 init failed"));
-        }
-        g_radio_ops = &mcmpy_lr1110_radio_ops;
-        g_radio_ctx = &g_lr_radio;
-    } else {
-        mcmpy_sx1262_config_t cfg;
-        mcmpy_sx1262_default_config(&cfg);
-        cfg.freq_hz = (uint32_t)args[ARG_freq_hz].u_int;
-        cfg.bw_hz = (uint32_t)args[ARG_bw_hz].u_int;
-        cfg.sf = (uint8_t)args[ARG_sf].u_int;
-        cfg.cr = (uint8_t)args[ARG_cr].u_int;
-        cfg.preamble_len = (uint16_t)args[ARG_preamble].u_int;
-        cfg.tx_power_dbm = (int8_t)args[ARG_tx_power].u_int;
-        cfg.tcxo_mv = (uint16_t)args[ARG_tcxo_mv].u_int;
-        cfg.tcxo_start_us = (uint32_t)args[ARG_tcxo_start_us].u_int;
-        cfg.sync_word = (uint16_t)args[ARG_sync_word].u_int;
-        cfg.crc_on = args[ARG_crc_on].u_int ? 1 : 0;
-        cfg.invert_iq = args[ARG_invert_iq].u_int ? 1 : 0;
-        cfg.rx_boost = args[ARG_rx_boost].u_int ? 1 : 0;
-        cfg.dio2_rf_switch = args[ARG_dio2_rf_switch].u_int ? 1 : 0;
-        rc = mcmpy_sx1262_init(&g_sx_radio, &hal, &cfg);
-        if (rc != MCMPY_RADIO_OK || g_hal_error) {
-            radio_clear_refs();
-            mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("SX1262 init failed"));
-        }
-        g_radio_ops = &mcmpy_sx1262_radio_ops;
-        g_radio_ctx = &g_sx_radio;
+    mcmpy_sx1262_config_t cfg;
+    mcmpy_sx1262_default_config(&cfg);
+    cfg.freq_hz = (uint32_t)args[ARG_freq_hz].u_int;
+    cfg.bw_hz = (uint32_t)args[ARG_bw_hz].u_int;
+    cfg.sf = (uint8_t)args[ARG_sf].u_int;
+    cfg.cr = (uint8_t)args[ARG_cr].u_int;
+    cfg.preamble_len = (uint16_t)args[ARG_preamble].u_int;
+    cfg.tx_power_dbm = (int8_t)args[ARG_tx_power].u_int;
+    cfg.tcxo_mv = (uint16_t)args[ARG_tcxo_mv].u_int;
+    cfg.tcxo_start_us = (uint32_t)args[ARG_tcxo_start_us].u_int;
+    cfg.sync_word = (uint16_t)args[ARG_sync_word].u_int;
+    cfg.crc_on = args[ARG_crc_on].u_int ? 1 : 0;
+    cfg.invert_iq = args[ARG_invert_iq].u_int ? 1 : 0;
+    cfg.rx_boost = args[ARG_rx_boost].u_int ? 1 : 0;
+    cfg.dio2_rf_switch = args[ARG_dio2_rf_switch].u_int ? 1 : 0;
+    rc = mcmpy_sx1262_init(&g_sx_radio, &hal, &cfg);
+    if (rc != MCMPY_RADIO_OK || g_hal_error) {
+        radio_clear_refs();
+        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("SX1262 init failed"));
     }
+    g_radio_ops = &mcmpy_sx1262_radio_ops;
+    g_radio_ctx = &g_sx_radio;
     int first = -1;
     for (int i = 0; i < MCMPY_MAX_KERNELS; i++) {
         if (g_kernels[i] != NULL) {
@@ -1480,21 +1422,15 @@ static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_ed25519_shared_secret_obj, mpy_crypt
 extern const mp_obj_module_t mpy_mcmpy_module;
 
 static mp_obj_t mpy_module_init(void) {
-#ifdef MCMPY_TRACKED_ALLOC
-    /* Soft reset reinitialises the GC heap; drop the stale tracked list. */
-    MP_STATE_VM(m_tracked_head) = NULL;
-#else
     for (int i = 0; i < MCMPY_MAX_KERNELS; i++) {
         if (g_kernels[i] != NULL) {
             mcmpy_kernel_destroy(g_kernels[i]);
         }
     }
-#endif
     memset(g_kernels, 0, sizeof(g_kernels));
     g_kernel = NULL;
     g_active_handle = -1;
     memset(&g_sx_radio, 0, sizeof(g_sx_radio));
-    memset(&g_lr_radio, 0, sizeof(g_lr_radio));
     memset(&g_radio_loop, 0, sizeof(g_radio_loop));
     g_radio_ops = NULL;
     g_radio_ctx = NULL;

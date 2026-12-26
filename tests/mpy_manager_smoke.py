@@ -26,7 +26,6 @@ config_mod._set_app_id(None)
 calls = []
 svc = manager_mod.ManagerService(
     root=ROOT,
-    features={"wifi": False, "ble": True},
     reset_fn=lambda: calls.append(1),
     manager_port=8080,
 )
@@ -51,7 +50,7 @@ assert status == 304 and payload == b""
 status, payload = call("GET", "/favicon.svg")
 assert status == 200 and b"<svg" in payload
 status, payload = call("GET", "/app.js")
-assert status == 200 and b"Web Bluetooth" in payload
+assert status == 200 and b"HttpTransport" in payload and b"Web Bluetooth" not in payload
 status, payload = call("GET", "/api/info")
 assert status == 200 and json.loads(payload)["initialized"] is False
 status, _ = call("GET", "/api/files/list?path=/")
@@ -86,7 +85,7 @@ status, _ = call("POST", "/api/apps/stage", {"id": "smoke"}, auth)
 assert status == 200
 manifest = json.dumps({
     "id": "smoke", "name": "Smoke", "version": "1.0.0",
-    "description": "Smoke app", "api_version": 1, "entry": "main", "features": [],
+    "description": "Smoke app", "api_version": 1, "entry": "main",
     "files": [{"path": "main.py"}],
 }).encode()
 for path, content in (("/apps/.staging/smoke/app.json", manifest),
@@ -112,16 +111,6 @@ assert mesh.radio.config().path == ROOT + "/config/radio/"
 from mcmpy import net
 
 assert net.config().path == ROOT + "/config/network/"
-
-# BLE manager line protocol uses the same dispatcher and password.
-from mcmpy import ble_manager
-
-ble = ble_manager.BleManagerService(svc)
-req = {"id": 7, "method": "GET", "path": "/api/apps", "password": "smoke123"}
-res = json.loads(ble.handle_line(json.dumps(req).encode()))
-assert res["id"] == 7 and res["status"] == 200
-apps = json.loads(binascii.a2b_base64(res["body_b64"]))["apps"]
-assert apps[0]["id"] == "smoke" and apps[0]["active"]
 
 config_mod._set_app_id(None)
 mesh.reset()

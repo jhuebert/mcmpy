@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Build release app bundles and the local manager page.
+"""Build release app bundles.
 
 Outputs to dist/ by default:
     mcmpy-app-<id>-<version>.zip      installable apps from apps/ (compiled to .mpy)
-    mcmpy-manager.html                local manager UI for BLE-only use
 
 Usage:
     tools/build_app_bundles.py [--output-dir dist]
@@ -20,7 +19,6 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 from package_app import package_app  # noqa: E402
-from build_manager_page import write_single_file  # noqa: E402
 
 
 def _bundle_dirs(base):
@@ -50,8 +48,6 @@ def build(output_dir):
             built.append(dest)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-    manager_html = write_single_file(os.path.join(output_dir, "mcmpy-manager.html"))
-    built.append(manager_html)
     return built
 
 

@@ -2,8 +2,8 @@
 
 The C module lives in `micropython/mcmpy/` and provides both build entry points:
 
-- `micropython/mcmpy/micropython.mk` — make-based ports (unix, rp2, etc.)
-- `micropython/mcmpy/micropython.cmake` — CMake-based ports (ESP32, etc.)
+- `micropython/mcmpy/micropython.mk`: make-based ports (unix)
+- `micropython/mcmpy/micropython.cmake`: CMake-based ports (ESP32)
 
 Set `USER_C_MODULES` to this `micropython/` directory and
 `FROZEN_MANIFEST` to `micropython/manifest.py`. The manifest needs
@@ -25,5 +25,4 @@ FROZEN_MANIFEST=/abs/path/to/mcmpy/micropython/manifest.py
 MCMPY_SDK_DIR=/abs/path/to/mcmpy/sdk
 ```
 
-Hardware board images and the SX1262 radio HAL are v0.2 work; see
-`boards/README.md` for the image flavors and target families.
+Board image build details live in `boards/README.md` and `docs/radio.md`.
