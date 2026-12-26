@@ -11,6 +11,7 @@ const state={
   info:null,
   view:"apps",
   apps:{list:[],active:"",api_version:1},
+  firmware:null,
   files:{path:"/",history:["/"],entries:[],selected:new Set()},
   progress:null,
   modal:null,
@@ -250,7 +251,10 @@ function switchView(name){
   else setViewTitle("Device","Board, flash, RAM, storage and device settings.");
   if(name==="apps")loadApps().catch(fail);
   else if(name==="files")goFiles(state.files.path||"/",{push:false}).catch(fail);
-  else if(name==="device")populateDevice();
+  else if(name==="device"){
+    populateDevice();
+    loadFirmware().catch(fail);
+  }
 }
 function setNavActive(name){
   $$(".nav-btn").forEach(function(b){
@@ -1235,6 +1239,135 @@ async function openEditor(path){
   dirtyChanged();
   setTimeout(function(){ta.focus();},30);
 }
+
+/* ---------- firmware ---------- */
+
+async function loadFirmware(){
+  state.firmware=await api("GET","/api/firmware");
+  renderFirmware();
+}
+
+function renderFirmware(){
+  const fw=state.firmware||{};
+  const status=$("#firmwareStatus");
+  const notice=$("#firmwareNotice");
+  const install=$("#firmwareInstallBtn");
+  const rollback=$("#firmwareRollbackBtn");
+  if(!fw.supported){
+    status.innerHTML='<dt>Status</dt><dd>OTA not supported</dd>';
+    notice.innerHTML='<div class="msg">Firmware OTA is not available on this device.</div>';
+    install.disabled=true;
+    rollback.classList.add("hidden");
+    return;
+  }
+  let rows=
+    '<dt>Board</dt><dd>'+esc(fw.board||"unknown")+'</dd>'+
+    '<dt>Current version</dt><dd>'+esc(fw.version||"?")+'</dd>'+
+    '<dt>Running slot</dt><dd>'+esc(fw.slot||"?")+'</dd>';
+  if(fw.previous){
+    rows+='<dt>Previous version</dt><dd>'+esc(fw.previous.version)+' ('+esc(fw.previous.slot)+')</dd>';
+  }
+  status.innerHTML=rows;
+  let html="";
+  if(fw.pending){
+    html+='<div class="msg warn">Firmware '+esc(fw.pending.version)+' is set for the next boot ('+esc(fw.pending.action)+'). Reboot to finish.</div>';
+  }
+  if(fw.last_failed){
+    html+='<div class="msg warn">Firmware '+esc(fw.last_failed.version)+' did not confirm and was rolled back.</div>';
+  }
+  notice.innerHTML=html;
+  install.disabled=!!fw.pending;
+  rollback.classList.toggle("hidden",!(fw.previous&&!fw.pending));
+}
+
+function parseOtaHeader(bytes){
+  if(!bytes||bytes.length<47)throw new Error("Firmware package is too small");
+  if(utf8Decode(bytes.subarray(0,8))!=="MCMPYOTA")throw new Error("Not an mcmpy firmware package");
+  if(bytes[8]!==1)throw new Error("Unsupported firmware package format");
+  const boardLen=bytes[9],versionLen=bytes[10];
+  if(!boardLen||boardLen>48||!versionLen||versionLen>32)throw new Error("Invalid firmware header");
+  const headerLen=47+boardLen+versionLen;
+  if(bytes.length<headerLen)throw new Error("Firmware header is truncated");
+  const dv=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const size=dv.getUint32(11,true);
+  if(!size)throw new Error("Firmware image is empty");
+  const sha=[];
+  for(let i=15;i<47;i++)sha.push(("0"+bytes[i].toString(16)).slice(-2));
+  const board=utf8Decode(bytes.subarray(47,47+boardLen));
+  const version=utf8Decode(bytes.subarray(47+boardLen,headerLen));
+  return {board:board,version:version,size:size,sha256:sha.join(""),headerLen:headerLen};
+}
+
+async function installFirmwareFile(file){
+  const headBytes=new Uint8Array(await file.slice(0,127).arrayBuffer());
+  const hdr=parseOtaHeader(headBytes);
+  if(file.size!==hdr.headerLen+hdr.size)throw new Error("Firmware package size does not match header");
+  const fw=state.firmware||await api("GET","/api/firmware");
+  if(!fw.supported)throw new Error("Firmware OTA is not supported on this device");
+  if(fw.pending)throw new Error("A firmware update is already pending reboot");
+  if(fw.board&&hdr.board!==fw.board)throw new Error("This firmware is for board "+hdr.board+", but this device is "+fw.board);
+  const ok=await openModal({
+    title:"Install firmware",
+    body:'<p>Install <b>mcmpy '+esc(hdr.version)+'</b> for <b>'+esc(hdr.board)+'</b>?</p>'+
+      '<dl class="kv" style="margin-top:12px"><dt>Current version</dt><dd>'+esc(fw.version||"?")+'</dd>'+
+      '<dt>Image size</dt><dd>'+fmtBytes(hdr.size)+'</dd></dl>'+
+      '<div class="msg warn">The update writes to the inactive firmware slot and overwrites the previous rollback copy. The device reboots into the new firmware after verification. Keep power connected during the upload.</div>',
+    buttons:[{label:"Cancel",value:null},{label:"Install firmware",kind:"primary",value:true}]
+  });
+  if(!ok)return;
+  const prog=createProgress("Installing firmware "+hdr.version);
+  const item=prog.add("mcmpy-"+hdr.board+"-"+hdr.version+".ota");
+  try{
+    const headerBytes=headBytes.subarray(0,hdr.headerLen);
+    await api("POST","/api/firmware/begin",{header_b64:bytesToB64(headerBytes)});
+    let off=0,final=false;
+    while(off<hdr.size){
+      const end=Math.min(off+state.transport.chunkSize,hdr.size);
+      const chunk=new Uint8Array(await file.slice(hdr.headerLen+off,hdr.headerLen+end).arrayBuffer());
+      const res=await api("POST","/api/firmware/write",{offset:off,data_b64:bytesToB64(chunk)});
+      off=end;
+      prog.update(item,off/hdr.size,fmtBytes(off)+" / "+fmtBytes(hdr.size));
+      if(res.final){final=true;break;}
+    }
+    if(!final)throw new Error("Firmware upload did not complete");
+    prog.done(item,"Verified");
+    prog.close();
+    await loadFirmware();
+    showRebootBar();
+    toast("Firmware v"+hdr.version+" installed. Reboot to apply.","ok");
+  }catch(err){
+    try{await api("POST","/api/firmware/abort",{});}catch(e){}
+    prog.close();
+    throw err;
+  }
+}
+
+async function rollbackFirmware(){
+  const fw=state.firmware||{};
+  if(!fw.previous)return;
+  const ok=await openModal({
+    title:"Roll back firmware",
+    body:'<p>Roll back from <b>'+esc(fw.version)+'</b> to <b>'+esc(fw.previous.version)+'</b>?</p>'+
+      '<p>The device switches to the previous firmware slot after reboot. Apps and configs on LittleFS are unchanged.</p>',
+    buttons:[{label:"Cancel",value:null},{label:"Roll back",kind:"primary",value:true}]
+  });
+  if(!ok)return;
+  try{
+    await api("POST","/api/firmware/rollback",{});
+    await loadFirmware();
+    showRebootBar();
+    toast("Firmware rollback is ready. Reboot to apply.","ok");
+  }catch(err){fail(err);}
+}
+
+$("#firmwareInstallBtn").onclick=function(){$("#firmwareInput").click();};
+$("#firmwareRollbackBtn").onclick=function(){rollbackFirmware();};
+$("#firmwareInput").addEventListener("change",async function(ev){
+  const file=ev.target.files&&ev.target.files[0];
+  ev.target.value="";
+  if(!file)return;
+  try{await installFirmwareFile(file);}catch(err){fail(err);}
+});
 
 /* ---------- device ---------- */
 

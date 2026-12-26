@@ -56,9 +56,16 @@ Done:
   tracks MicroPython GitHub releases and `tools/_micropython.sh` enforces the
   exact tag during image builds.
 - Build/deploy tooling: `tools/build_image.sh` (pinned MicroPython, embedded
-  board profile, ESP32 image and unix target), `tools/deploy.sh` (ESP32 serial
+  board profile, ESP32 image and unix target), `tools/package_ota.py` (header
+  plus `micropython.bin` `.ota` package), `tools/deploy.sh` (ESP32 serial
   flashing plus `mpremote`), CI for C/Python/MicroPython smoke tests and a
   release workflow for the ESP32-S3 board matrix.
+- ESP32 A/B firmware OTA: `otadata` plus two app slots per board, `.ota`
+  package with exact board id, version, size and SHA-256, manager streaming
+  upload and rollback endpoints with UI, boot-hook confirmation before app or
+  manager code, automatic ESP-IDF rollback, manual slot rollback and narrow
+  `/config/firmware/state.json` metadata. Host tests and MicroPython unix
+  smoke coverage use a fake partition backend.
 - Measured image footprints (pinned MicroPython v1.29.0, ESP-IDF v5.4.2)
   recorded in `docs/radio.md` and summarized in `docs/architecture.md` for
   `xiao_s3_wio` and `heltec_v42`.
@@ -88,8 +95,8 @@ Remaining validation and follow-ups:
 - Real-hardware validation: Wi-Fi STA/AP and TLS on ESP32, SX1262 on Heltec V4
   family/XIAO, BLE companion over `bluetooth`/`ubluetooth`
   (connection/advertising/notifications/MTU), and on-air interoperability with
-  MeshCore nodes/apps. Manager mode host tests cover file/app APIs and boot
-  decisions; hardware still needs manager HTTP serving on ESP32 and the
+  MeshCore nodes/apps. Manager mode host tests cover file/app/firmware APIs and
+  boot decisions; hardware still needs manager HTTP serving on ESP32 and the
   per-board recovery button gesture validated.
 - App catalog in the manager UI (one-click install from release bundles) and
   optional device-wide backup; manual app bundles are implemented.
@@ -101,8 +108,10 @@ Remaining validation and follow-ups:
 - Companion extensions still open: optional USB serial transport and hardware
   validation of BLE pairing/PIN.
 - Low-power deep-sleep wake-on-radio (RX duty cycle is done).
-- Base-firmware A/B OTA/rollback (previously app bundles are no longer part of
-  the public API).
+- Hardware validation of ESP32 A/B OTA: real partition writes, bootloader slot
+  selection and power-loss safety, automatic rollback before confirmation,
+  manual rollback, alternating updates across both slots, and the one-time
+  erase migration to the OTA partition layout.
 - Browser/wasm simulator and broader virtual-mesh scenarios.
 
 ## Deliberately out of v1

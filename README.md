@@ -65,8 +65,9 @@ running, and never runs at the same time as an installed app.
 - **Files**: browse one filesystem root, including `/apps` and `/config`.
   Upload files or folders, edit text files, create folders, extract or download
   zips, and copy, move or delete items in bulk.
-- **Device**: board and software details, storage usage, manager password,
-  shared WiFi mode, station and access-point settings, and reboot.
+- **Device**: board and software details, storage usage, firmware OTA upload
+  and rollback, manager password, shared WiFi mode, station and access-point
+  settings, and reboot.
 - **Recovery and return**: apps with a UI should offer a **Return to manager**
   action. Manager mode also wins after an app startup failure, repeated failed
   boots, startup with no active app, or the board recovery button gesture.
@@ -101,11 +102,15 @@ collide. Device-wide radio, network and manager settings stay directly under
   active app changed, reboot when prompted.
 - **Backup and restore** exports app files and configs in one zip. Restoring
   replaces the app and config tree after a secrets warning.
-- **Firmware updates** are USB flashes of a newer image. Flashing without
-  erasing preserves `/config` and installed apps. The manager UI is part of the
-  firmware, so it updates with the image.
-- There is no browser-based firmware OTA yet. See
-  [docs/roadmap.md](docs/roadmap.md).
+- **Firmware updates** can be installed from **Device -> Firmware** in manager
+  mode using the board's `.ota` release file. The image streams into the
+  inactive OTA slot, is verified, and boots on the next reboot; the previous
+  slot stays available for rollback. You can also flash the USB `.bin` image
+  over serial without erasing to preserve `/config` and installed apps. The
+  manager UI is part of the firmware, so it updates with the image.
+- Moving an older non-OTA layout to the OTA partition table requires one USB
+  flash with erase. Back up apps and configs first, then restore them after
+  flashing; later USB and OTA updates preserve LittleFS.
 
 ## Supported boards
 
@@ -113,14 +118,14 @@ Run `tools/build_image.sh --list` for the current board matrix. Board profiles
 and radio details live in [boards/README.md](boards/README.md) and
 [docs/radio.md](docs/radio.md).
 
-| Board | Hardware | Image |
-|---|---|---|
-| `xiao_s3_wio` | Seeed XIAO ESP32-S3 + Wio-SX1262 | `mcmpy-xiao_s3_wio.bin` |
-| `heltec_v3` | Heltec WiFi LoRa 32 V3 | `mcmpy-heltec_v3.bin` |
-| `heltec_v4` | Heltec V4 | `mcmpy-heltec_v4.bin` |
-| `heltec_v42` | Heltec V4.2 | `mcmpy-heltec_v42.bin` |
-| `heltec_v43` | Heltec V4.3 | `mcmpy-heltec_v43.bin` |
-| `heltec_v4_r8` | Heltec V4-R8 | `mcmpy-heltec_v4_r8.bin` |
+| Board | Hardware | USB image | OTA package |
+|---|---|---|---|
+| `xiao_s3_wio` | Seeed XIAO ESP32-S3 + Wio-SX1262 | `mcmpy-xiao_s3_wio.bin` | `mcmpy-xiao_s3_wio.ota` |
+| `heltec_v3` | Heltec WiFi LoRa 32 V3 | `mcmpy-heltec_v3.bin` | `mcmpy-heltec_v3.ota` |
+| `heltec_v4` | Heltec V4 | `mcmpy-heltec_v4.bin` | `mcmpy-heltec_v4.ota` |
+| `heltec_v42` | Heltec V4.2 | `mcmpy-heltec_v42.bin` | `mcmpy-heltec_v42.ota` |
+| `heltec_v43` | Heltec V4.3 | `mcmpy-heltec_v43.bin` | `mcmpy-heltec_v43.ota` |
+| `heltec_v4_r8` | Heltec V4-R8 | `mcmpy-heltec_v4_r8.bin` | `mcmpy-heltec_v4_r8.ota` |
 
 ## Build your own app
 

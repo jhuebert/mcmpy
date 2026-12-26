@@ -5,6 +5,9 @@
 #   tools/build_image.sh heltec_v42
 #   tools/build_image.sh xiao_s3_wio --output dist/mcmpy-xiao_s3_wio.bin
 #
+# ESP32 builds write both the USB .bin image and an OTA .ota package. --output
+# names the .bin; the .ota path is derived by replacing .bin with .ota.
+#
 # Environment:
 #   MICROPYTHON_DIR  existing checkout at micropython.version (cloned into build/ if unset)
 #   BUILD_ROOT       override the per-image build directory (alias: --build-dir)
@@ -20,7 +23,7 @@ OUTPUT=""
 BUILD_ROOT=""
 
 usage() {
-    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -127,6 +130,11 @@ case "$MCU" in
             echo "build finished but firmware.bin was not found in $BUILD_ROOT" >&2
             exit 1
         fi
+        APP_IMAGE="$BUILD_ROOT/micropython.bin"
+        if [ ! -f "$APP_IMAGE" ]; then
+            echo "build finished but micropython.bin was not found in $BUILD_ROOT" >&2
+            exit 1
+        fi
         EXT="bin"
         ;;
     *)
@@ -137,4 +145,14 @@ esac
 
 OUT="${OUTPUT:-$ROOT/dist/mcmpy-$BOARD_ID.$EXT}"
 cp "$ARTIFACT" "$OUT"
+if [ "$OUT" != "${OUT%.bin}" ]; then
+    OTA_OUT="${OUT%.bin}.ota"
+else
+    OTA_OUT="$OUT.ota"
+fi
+python3 "$ROOT/tools/package_ota.py" \
+    --board "$BOARD_ID" \
+    --image "$APP_IMAGE" \
+    --output "$OTA_OUT"
 echo "==> image: $OUT ($(stat -c%s "$OUT" 2>/dev/null || wc -c < "$OUT") bytes)"
+echo "==> ota: $OTA_OUT ($(stat -c%s "$OTA_OUT" 2>/dev/null || wc -c < "$OTA_OUT") bytes)"

@@ -1,8 +1,10 @@
-# Partition table for ESP32-S3 boards.
-# 3 MB factory app leaves ~1.1 MB growth headroom; MicroPython auto-creates
-# LittleFS on all remaining physical flash (about 4.9 MB on 8 MB boards or
-# 12.9 MB on 16 MB XIAO ESP32S3 Plus).
+# Partition table for ESP32-S3 boards (OTA layout).
+# Two 2.5 MB app slots leave about 0.6 MB growth headroom over the ~1.9 MB
+# image; MicroPython auto-creates LittleFS on all remaining physical flash
+# (about 2.9 MB on 8 MB boards).
 # Name,     Type, SubType, Offset,   Size,     Flags
-nvs,        data, nvs,     0x9000,   0x6000,
-phy_init,   data, phy,     0xf000,   0x1000,
-factory,    app,  factory, 0x10000,  0x300000,
+nvs,        data, nvs,     0x9000,   0x4000,
+otadata,    data, ota,     0xD000,   0x2000,
+phy_init,   data, phy,     0xF000,   0x1000,
+ota_0,      app,  ota_0,   0x10000,  0x280000,
+ota_1,      app,  ota_1,   0x290000, 0x280000,

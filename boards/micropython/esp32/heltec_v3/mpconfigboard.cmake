@@ -8,7 +8,7 @@ set(SDKCONFIG_DEFAULTS
     boards/sdkconfig.flash_qio_80m
 )
 
-# 3 MB factory app partition (image ~1.9 MB) for growth headroom;
+# Two 2.5 MB OTA app slots (image ~1.9 MB) with rollback support;
 # LittleFS expands to all remaining physical flash.
 file(WRITE "${CMAKE_BINARY_DIR}/sdkconfig.mcmpy_partition"
     "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"${CMAKE_CURRENT_LIST_DIR}/partitions.csv\"\n")

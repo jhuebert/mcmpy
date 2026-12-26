@@ -150,6 +150,15 @@
           <div class="bar" style="margin-top:12px"><i id="deviceMemoryBar" style="width:0"></i></div>
           <p class="small" id="deviceMemoryText" style="margin-top:9px"></p>
         </div>
+        <div class="card" id="firmwareCard">
+          <div class="section-head"><div><h2>Firmware</h2><p>Upload a board .ota package to write the inactive OTA slot, verify its checksum, and switch boot on reboot.</p></div></div>
+          <dl class="kv" id="firmwareStatus"></dl>
+          <div id="firmwareNotice"></div>
+          <div class="form-actions" style="margin-top:0;padding-top:0;border-top:0;justify-content:flex-start">
+            <button class="btn primary" id="firmwareInstallBtn" type="button" disabled><svg><use href="#i-upload"/></svg>Install firmware</button>
+            <button class="btn hidden" id="firmwareRollbackBtn" type="button"><svg><use href="#i-undo"/></svg>Roll back firmware</button>
+          </div>
+        </div>
         <div class="card">
           <div class="section-head"><div><h2>Manager password</h2><p>Required for every manager session before file or app operations.</p></div></div>
           <form id="passwordForm" autocomplete="off">
@@ -205,6 +214,7 @@
 <input type="file" id="folderInput" webkitdirectory multiple class="hidden">
 <input type="file" id="extractInput" accept=".zip,application/zip" class="hidden">
 <input type="file" id="appZipInput" accept=".zip,application/zip" class="hidden">
+<input type="file" id="firmwareInput" accept=".ota" class="hidden">
 <script src="app.js"></script>
 </body>
 </html>

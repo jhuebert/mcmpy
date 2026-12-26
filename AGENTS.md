@@ -337,9 +337,10 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   verifier and config fields. Sidecar files `adverts.json` (contact advert
   blobs), `acl.json` (repeater ACL state), and `ble_secrets.json` (BLE bond
   secrets) inside the node config directory, plus manager boot bookkeeping
-  (`/config/manager/boot.json`, `/config/manager/manager.flag`), are narrow,
-  documented exceptions; do not widen them. Do not persist
-  something just for convenience.
+  (`/config/manager/boot.json`, `/config/manager/manager.flag`) and firmware
+  OTA slot metadata (`/config/firmware/state.json`), are narrow, documented
+  exceptions; do not widen them. Do not persist something just for
+  convenience.
 - **MeshCore interop is not backwards compatibility.** On-air packet wire
   format, header layout, path hash encoding, packet hash (SHA-256 truncated to
   8 bytes), LoRa airtime and SNR-based forwarding delay math, adverts, and
@@ -445,6 +446,12 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   boot failure records when it starts. Shared WiFi provisioning belongs to
   manager mode through `/config/network/config.json`; starter apps consume
   `net.saved_config()`/`net.config()` and do not duplicate credential setup UI.
+- Firmware OTA runs in manager mode only, streams `.ota` packages into the
+  inactive ESP32 OTA slot, verifies size and SHA-256 before `set_boot()`, and
+  confirms a pending image from the frozen boot hook before app or manager code
+  runs. Automatic rollback uses ESP-IDF; manual rollback switches slots through
+  the same pending/confirm flow. Manager mode never writes the bootloader,
+  partition table or LittleFS.
 - Apps with a browser UI, terminal/CLI or other user-facing control surface
   should provide an easy `Return to manager` action that calls
   `mesh.reboot_to_manager()` and confirms the reboot. Headless apps rely on

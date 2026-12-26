@@ -650,6 +650,12 @@ def boot_entry():
     raises SystemExit after starting an active app or manager mode.
     """
     decision = boot_decision()
+    try:
+        from . import _ota
+
+        _ota.confirm_boot()
+    except Exception:
+        pass
     if decision["mode"] == "legacy":
         return
     if decision["mode"] == "manager":

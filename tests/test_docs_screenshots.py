@@ -25,6 +25,8 @@ class ScreenshotFixtureTests(unittest.TestCase):
         self.assertEqual(manager["state"]["device"]["board"], "xiao_s3_wio")
         self.assertNotIn("features", manager["state"])
         self.assertEqual(manager["apps"]["active"], "webui")
+        self.assertTrue(manager["firmware"]["supported"])
+        self.assertEqual(manager["firmware"]["previous"]["slot"], "ota_1")
         root_paths = [e["path"] for e in manager["files"]["/"]["entries"]]
         self.assertEqual(root_paths, ["/apps", "/config"])
 
@@ -46,6 +48,8 @@ class ScreenshotFixtureTests(unittest.TestCase):
             self.assertEqual(state["active_app"], "webui")
             apps = self._get_json(server.url + "api/apps")
             self.assertEqual(apps["apps"][0]["id"], "webui")
+            firmware = self._get_json(server.url + "api/firmware")
+            self.assertEqual(firmware["board"], "xiao_s3_wio")
             listing = self._get_json(server.url + "api/files/list?path=%2F")
             self.assertEqual(
                 [e["name"] for e in listing["entries"]], ["apps", "config"]

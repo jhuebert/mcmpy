@@ -155,6 +155,41 @@ class BoardTests(unittest.TestCase):
             for name, want in p["fem"]["rx"].items():
                 self.assertEqual(res["fem_pins"][name].val, want)
 
+    def test_partition_tables_use_ota_layout(self):
+        expected = {
+            "heltec_v3": ("0x10000", "0x280000", "0x290000", "0x280000"),
+            "xiao_s3_wio": ("0x10000", "0x280000", "0x290000", "0x280000"),
+            "heltec_v4": ("0x10000", "0x400000", "0x410000", "0x400000"),
+            "heltec_v4_r8": ("0x10000", "0x400000", "0x410000", "0x400000"),
+        }
+        for board_dir, (a_off, a_size, b_off, b_size) in expected.items():
+            path = os.path.join(
+                ROOT, "boards", "micropython", "esp32", board_dir, "partitions.csv"
+            )
+            with open(path, "r") as f:
+                lines = [
+                    line.strip()
+                    for line in f
+                    if line.strip() and not line.strip().startswith("#")
+                ]
+            parts = {}
+            for line in lines:
+                name, typ, subtype, offset, size = [
+                    item.strip() for item in line.split(",")[:5]
+                ]
+                parts[name] = (typ, subtype, offset, size)
+            self.assertNotIn("factory", parts)
+            self.assertEqual(parts["otadata"][:2], ("data", "ota"))
+            self.assertEqual(parts["ota_0"], ("app", "ota_0", a_off, a_size))
+            self.assertEqual(parts["ota_1"], ("app", "ota_1", b_off, b_size))
+            board_id = "heltec_v4" if board_dir == "heltec_v4" else board_dir
+            flash_mb = load_profile(
+                os.path.join(BOARDS, board_id + ".json")
+            )["flash_mb"]
+            self.assertLess(
+                int(b_off, 16) + int(b_size, 16), flash_mb * 1024 * 1024
+            )
+
     def test_preamble_defaults_follow_meshcore_sf_rule(self):
         self.assertEqual(preamble_for_sf(5), 32)
         self.assertEqual(preamble_for_sf(8), 32)
