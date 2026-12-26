@@ -301,8 +301,8 @@ public MeshCore analyzers or username/password for a private broker).
 ## 7. Home Assistant over MQTT
 
 Using the standard MicroPython `network`, `ntptime` and `umqtt.robust` modules
-(frozen into mcmpy connected images; RP2040 kernel image has no WiFi). For a
-non-blocking asyncio version see section 12 (`mcmpy.net`/`mcmpy.mqtt`):
+(frozen into mcmpy ESP32 images). For a non-blocking asyncio version see
+section 12 (`mcmpy.net`/`mcmpy.mqtt`):
 
 ```python
 import asyncio
@@ -733,8 +733,8 @@ behind TLS/ACL controls. For a MeshCore-style RF remote CLI, combine
 
 ## 18. OpenHop-style WebUI (repeater + companions over HTTP)
 
-`apps/webui/` (app id `webui`) is the full offline WebUI app for connected
-boards with WiFi, such as the XIAO S3 WIO. It is a directory with `app.json`,
+`apps/webui/` (app id `webui`) is the full offline WebUI app for ESP32
+boards, such as the XIAO S3 WIO. It is a directory with `app.json`,
 `main.py` (state, JSON API, HTTP and Server-Sent Events server),
 `index.html`, `style.css`, `app.js`, `favicon.svg` and locally bundled
 `fonts/` (Instrument Sans and IBM Plex Mono under the SIL Open Font License),
@@ -892,15 +892,14 @@ mirror is the durable copy, per browser.
 
 - **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use
   `await net.connect_wifi(ssid, password, hostname=...)` or the raw
-  `network` module; RP2040 Waveshare LoRa `kernel` images have no WiFi/BLE/TLS
-  (networking helpers raise RuntimeError).
+  `network` module.
 - **MQTT**: `mcmpy.mqtt` is the optional async MQTT 3.1.1 client
   (`Client`/`Message`, QoS 0 publish/subscribe, async `connect`, `subscribe`,
-  `next_message`, `publish_async`; no WebSocket support). Connected images
+  `next_message`, `publish_async`; no WebSocket support). Firmware images
   also freeze `umqtt.simple`/`umqtt.robust` (synchronous clients) and
-  `ntptime` from micropython-lib; kernel images omit network extras.
+  `ntptime` from micropython-lib.
 - **NTP**: `mcmpy.net.sync_time()` performs SNTP over UDP and steps the shared
-  device clock; `ntptime` is also frozen into connected images.
+  device clock; `ntptime` is also frozen into firmware images.
 - **mDNS**: ESP32 MicroPython ports have the ESP-IDF mDNS responder/`.local`
   query support built in; `network.hostname("name")` before WLAN connect
   advertises `name.local`, and `socket.getaddrinfo("peer.local", ...)` performs

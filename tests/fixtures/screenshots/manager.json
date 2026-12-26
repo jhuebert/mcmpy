@@ -14,10 +14,6 @@
       "ram_kb": 512,
       "psram_mb": 8
     },
-    "features": {
-      "wifi": true,
-      "ble": true
-    },
     "storage": {
       "used_kb": 248,
       "total_kb": 5056
@@ -65,10 +61,6 @@
   "apps": {
     "ok": true,
     "active": "webui",
-    "features": {
-      "wifi": true,
-      "ble": true
-    },
     "api_version": 1,
     "apps": [
       {
@@ -79,14 +71,9 @@
         "description": "Offline MeshCore repeater, radio, mesh and companion configuration with chat, packet monitor and diagnostics.",
         "entry": "main",
         "api_version": 1,
-        "features": [
-          "wifi"
-        ],
         "active": true,
         "size": 46220,
-        "has_previous": true,
-        "compatible": true,
-        "compatibility_error": ""
+        "has_previous": true
       },
       {
         "id": "repeater",
@@ -96,12 +83,9 @@
         "description": "Starter MeshCore repeater with the core zero-hop and flood advert schedule.",
         "entry": "main",
         "api_version": 1,
-        "features": [],
         "active": false,
         "size": 640,
-        "has_previous": false,
-        "compatible": true,
-        "compatibility_error": ""
+        "has_previous": false
       },
       {
         "id": "room_server",
@@ -111,12 +95,9 @@
         "description": "MeshCore-compatible room server companion with login, posts, signed pushes and remote CLI.",
         "entry": "main",
         "api_version": 1,
-        "features": [],
         "active": false,
         "size": 3120,
-        "has_previous": false,
-        "compatible": true,
-        "compatibility_error": ""
+        "has_previous": false
       },
       {
         "id": "bbs",
@@ -126,12 +107,9 @@
         "description": "Persistent direct-message bulletin board bot for MeshCore contacts.",
         "entry": "main",
         "api_version": 1,
-        "features": [],
         "active": false,
         "size": 2330,
-        "has_previous": false,
-        "compatible": true,
-        "compatibility_error": ""
+        "has_previous": false
       },
       {
         "id": "companion_tcp",
@@ -141,14 +119,9 @@
         "description": "Starter MeshCore TCP companion using the shared device WiFi settings.",
         "entry": "main",
         "api_version": 1,
-        "features": [
-          "wifi"
-        ],
         "active": false,
         "size": 720,
-        "has_previous": false,
-        "compatible": true,
-        "compatibility_error": ""
+        "has_previous": false
       }
     ]
   },

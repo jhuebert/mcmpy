@@ -23,7 +23,7 @@ class ScreenshotFixtureTests(unittest.TestCase):
     def test_fixture_data_and_servers(self):
         manager = shots.load_fixture("manager")
         self.assertEqual(manager["state"]["device"]["board"], "xiao_s3_wio")
-        self.assertEqual(manager["state"]["features"], {"wifi": True, "ble": True})
+        self.assertNotIn("features", manager["state"])
         self.assertEqual(manager["apps"]["active"], "webui")
         root_paths = [e["path"] for e in manager["files"]["/"]["entries"]]
         self.assertEqual(root_paths, ["/apps", "/config"])

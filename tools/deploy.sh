@@ -2,13 +2,11 @@
 # Build/find a firmware image, flash it, and copy /main.py to the device.
 #
 #   tools/deploy.sh heltec_v3 --main main.py --port /dev/ttyUSB0
-#   tools/deploy.sh waveshare_rp2040_lora --main main.py
-#   tools/deploy.sh xiao_s3_wio --firmware mcmpy-xiao_s3_wio-connected.bin --port /dev/ttyACM0
-#   tools/deploy.sh t1000e --main apps/repeater/main.py --port /dev/ttyACM0
+#   tools/deploy.sh xiao_s3_wio --firmware mcmpy-xiao_s3_wio.bin --port /dev/ttyACM0
 #   tools/deploy.sh xiao_s3_wio --port /dev/ttyACM0   # flash only; then manager mode
 #
-# Uses a prebuilt dist/mcmpy-<board>-<image>.<ext> when present; otherwise (or
-# with --build) runs tools/build_image.sh.  --firmware FILE flashes a specific
+# Uses a prebuilt dist/mcmpy-<board>.bin when present; otherwise (or with
+# --build) runs tools/build_image.sh.  --firmware FILE flashes a specific
 # release artifact and (without --main) updates firmware only, preserving
 # /main.py and /config.  Board profiles are embedded in the image by the build
 # script, so no /boards copy is required.
@@ -19,7 +17,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/tools/_board_profile.sh"
 
 usage() {
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 BOARD_ID=""
@@ -27,7 +25,6 @@ PORT="${ESPPORT:-}"
 MAIN=""
 FIRMWARE=""
 declare -a EXTRA_FILES=()
-IMAGE=""
 BUILD=0
 ERASE=0
 NO_FLASH=0
@@ -39,7 +36,6 @@ while [ $# -gt 0 ]; do
         --firmware) FIRMWARE="$2"; shift 2 ;;
         --file) EXTRA_FILES+=("$2"); shift 2 ;;
         --port) PORT="$2"; shift 2 ;;
-        --image) IMAGE="$2"; shift 2 ;;
         --build) BUILD=1; shift ;;
         --erase) ERASE=1; shift ;;
         --no-flash) NO_FLASH=1; shift ;;
@@ -69,18 +65,12 @@ if [ ! -f "$PROFILE" ]; then
 fi
 
 MCU="$(board_meta "$PROFILE" mcu)"
-if [ -z "$IMAGE" ]; then
-    IMAGE="$(board_meta "$PROFILE" image)"
-fi
-[ -n "$IMAGE" ] || IMAGE="kernel"
-
 case "$MCU" in
-    rp2040|rp2350|nrf52840) EXT="uf2" ;;
     esp32*) EXT="bin" ;;
-    *) echo "unsupported MCU $MCU for board $BOARD_ID" >&2; exit 2 ;;
+    *) echo "unsupported MCU $MCU (ESP32 only) for board $BOARD_ID" >&2; exit 2 ;;
 esac
 
-ARTIFACT="$ROOT/dist/mcmpy-$BOARD_ID-$IMAGE.$EXT"
+ARTIFACT="$ROOT/dist/mcmpy-$BOARD_ID.$EXT"
 if [ -n "$FIRMWARE" ]; then
     ARTIFACT="$FIRMWARE"
     if [ ! -f "$ARTIFACT" ] && [ "$DRY_RUN" = 0 ]; then
@@ -105,69 +95,13 @@ if [ -z "$FIRMWARE" ] && { [ "$BUILD" = 1 ] || [ ! -f "$ARTIFACT" ]; }; then
     if [ "$DRY_RUN" = 1 ]; then
         echo "[dry-run] would build firmware image: $ARTIFACT"
     else
-        echo "==> building $BOARD_ID ($IMAGE) image"
-        "$ROOT/tools/build_image.sh" "$BOARD_ID" --image "$IMAGE"
+        echo "==> building $BOARD_ID image"
+        "$ROOT/tools/build_image.sh" "$BOARD_ID"
     fi
 fi
 
 if [ "$NO_FLASH" = 0 ]; then
     case "$MCU" in
-        rp2040|rp2350)
-            MOUNT=""
-            for cand in \
-                "/media/$USER/RPI-RP2" \
-                "/run/media/$USER/RPI-RP2" \
-                "$HOME/media/RPI-RP2" \
-                "/Volumes/RPI-RP2" \
-                "/mnt/RPI-RP2"; do
-                if [ -d "$cand" ]; then
-                    MOUNT="$cand"
-                    break
-                fi
-            done
-            if [ "$DRY_RUN" = 1 ]; then
-                echo "[dry-run] RP2040: hold BOOTSEL and copy $ARTIFACT to RPI-RP2/"
-                run cp "$ARTIFACT" "${MOUNT:-/media/$USER/RPI-RP2}/"
-            else
-                if [ -z "$MOUNT" ]; then
-                    echo "RPI-RP2 drive not found." >&2
-                    echo "Hold BOOTSEL while plugging in the board, then rerun." >&2
-                    exit 1
-                fi
-                echo "==> flashing $BOARD_ID via $MOUNT"
-                cp "$ARTIFACT" "$MOUNT/"
-                sync 2>/dev/null || true
-                sleep 2
-            fi
-            ;;
-        nrf52840)
-            MOUNT=""
-            for cand in \
-                "/media/$USER/T1000-E" \
-                "/run/media/$USER/T1000-E" \
-                "$HOME/media/T1000-E" \
-                "/Volumes/T1000-E" \
-                "/mnt/T1000-E"; do
-                if [ -d "$cand" ]; then
-                    MOUNT="$cand"
-                    break
-                fi
-            done
-            if [ "$DRY_RUN" = 1 ]; then
-                echo "[dry-run] T1000-E UF2: enter the UF2 bootloader, copy .uf2 to T1000-E/"
-                run cp "$ARTIFACT" "${MOUNT:-/media/$USER/T1000-E}/"
-            else
-                if [ -z "$MOUNT" ]; then
-                    echo "T1000-E UF2 drive not found." >&2
-                    echo "Enter the UF2 bootloader (drive labelled T1000-E), then rerun." >&2
-                    exit 1
-                fi
-                echo "==> flashing $BOARD_ID via $MOUNT"
-                cp "$ARTIFACT" "$MOUNT/"
-                sync 2>/dev/null || true
-                sleep 2
-            fi
-            ;;
         esp32*)
             if [ -z "$PORT" ]; then
                 for cand in /dev/ttyUSB* /dev/ttyACM*; do

@@ -1,11 +1,10 @@
 """Built-in manager mode: file/app/WiFi API, HTTP server and boot runner.
 
 Manager mode is a separate recovery/provisioning surface.  It never runs at
-the same time as an installed app, owns BLE/HTTP itself, and requires a setup
-password before any file or app operation.  The UI source lives as regular
-files in manager/ (index.html, style.css, app.js).  Firmware builds embed them
-as a generated frozen asset module; release tooling also inlines them into a
-single offline mcmpy-manager.html for BLE-only boards.
+the same time as an installed app, owns the HTTP server itself, and requires a
+setup password before any file or app operation.  The UI source lives as
+regular files in manager/ (index.html, style.css, app.js).  Firmware builds
+embed them as a generated frozen asset module.
 """
 
 import binascii
@@ -17,7 +16,7 @@ from . import http
 from . import storage as _storage
 from ._config import ManagerConfig
 from ._constants import API_VERSION, VERSION
-from .util import _b64e, _run_until_complete, _sleep_ms, _spawn
+from .util import _b64e, _run_until_complete, _sleep_ms
 
 MANAGER_PORT = 80
 MAX_CHUNK = 16384
@@ -26,7 +25,6 @@ UPLOAD_SUFFIX = ".uploading"
 _STATIC_ASSETS = {
     "/": ("index", "text/html; charset=utf-8"),
     "/index.html": ("index", "text/html; charset=utf-8"),
-    "/manager.html": ("index", "text/html; charset=utf-8"),
     "/style.css": ("css", "text/css"),
     "/app.js": ("js", "application/javascript"),
     "/favicon.svg": ("favicon", "image/svg+xml"),
@@ -184,18 +182,16 @@ def _load_assets():
 
 
 class ManagerService:
-    """Pure request dispatcher shared by HTTP and BLE manager transports."""
+    """Pure request dispatcher for the manager HTTP API."""
 
     def __init__(
         self,
         root="/",
-        features=None,
         reset_fn=None,
         manager_port=MANAGER_PORT,
         config=None,
     ):
         self.root = "/" if root in ("", "/", None) else root.rstrip("/")
-        self.features = dict(features) if features is not None else _apps.detect_features()
         self.reset_fn = reset_fn or _default_reset
         self.manager_port = int(manager_port)
         self.pending_reboot = False
@@ -427,21 +423,10 @@ class ManagerService:
     # -- apps -----------------------------------------------------------------
 
     def list_apps(self):
-        apps = _apps.list_apps(self._apps_dir())
-        for app in apps:
-            if app.get("valid"):
-                try:
-                    _apps.validate_manifest(app["manifest"], app["id"], self.features)
-                    app["compatible"] = True
-                    app["compatibility_error"] = ""
-                except Exception as exc:
-                    app["compatible"] = False
-                    app["compatibility_error"] = str(exc)
         return {
             "ok": True,
-            "apps": apps,
+            "apps": _apps.list_apps(self._apps_dir()),
             "active": _apps.active_app_id(self._apps_dir()),
-            "features": dict(self.features),
             "api_version": API_VERSION,
         }
 
@@ -463,7 +448,6 @@ class ManagerService:
             self._apps_dir(),
             self._config_apps_dir(),
             restore_configs=restore_configs,
-            features=self.features,
         )
         active = _apps.active_app_id(self._apps_dir())
         return {
@@ -489,7 +473,7 @@ class ManagerService:
         return {"ok": True, "active": _apps.active_app_id(self._apps_dir())}
 
     def rollback_app(self, app_id):
-        manifest = _apps.rollback_app(app_id, self._apps_dir(), features=self.features)
+        manifest = _apps.rollback_app(app_id, self._apps_dir())
         active = _apps.active_app_id(self._apps_dir())
         return {
             "ok": True,
@@ -546,7 +530,6 @@ class ManagerService:
             "auth_required": self.initialized(),
             "authenticated": bool(authenticated),
             "device": board,
-            "features": dict(self.features),
             "storage": {"used_kb": used_kb, "total_kb": total_kb},
             "memory": _memory_info(),
             "network": {"status": self._network_status()},
@@ -797,32 +780,21 @@ async def start_manager_http(service, host="0.0.0.0", port=None):
     )
 
 
-async def run_manager(service=None, start_http=True, start_ble=True):
+async def run_manager(service=None):
     """Run manager mode until the device reboots (async)."""
     service = service or ManagerService()
     _apps.clear_boot_record()
-    if service.features.get("wifi"):
-        try:
-            from . import net
+    try:
+        from . import net
 
-            await net.start_saved()
-        except Exception as exc:
-            print("mcmpy manager: WiFi start failed (%s)" % (exc,))
-        if start_http:
-            try:
-                await start_manager_http(service)
-                print("mcmpy manager: HTTP UI on port %d" % service.manager_port)
-            except Exception as exc:
-                print("mcmpy manager: HTTP server failed (%s)" % (exc,))
-    if service.features.get("ble") and start_ble:
-        try:
-            from .ble_manager import BleManagerService
-
-            ble = BleManagerService(service)
-            _spawn(ble.run())
-            print("mcmpy manager: BLE service advertising")
-        except Exception as exc:
-            print("mcmpy manager: BLE service failed (%s)" % (exc,))
+        await net.start_saved()
+    except Exception as exc:
+        print("mcmpy manager: WiFi start failed (%s)" % (exc,))
+    try:
+        await start_manager_http(service)
+        print("mcmpy manager: HTTP UI on port %d" % service.manager_port)
+    except Exception as exc:
+        print("mcmpy manager: HTTP server failed (%s)" % (exc,))
     while True:
         await _sleep_ms(1000)
 

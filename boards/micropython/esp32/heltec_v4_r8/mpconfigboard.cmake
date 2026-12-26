@@ -9,7 +9,7 @@ set(SDKCONFIG_DEFAULTS
     ${CMAKE_CURRENT_LIST_DIR}/sdkconfig.board
 )
 
-# Custom 16 MB layout: 4 MB factory app (connected image ~1.9 MB) for
+# Custom 16 MB layout: 4 MB factory app (image ~1.9 MB) for
 # growth headroom; MicroPython auto-creates LittleFS on all remaining flash.
 file(WRITE "${CMAKE_BINARY_DIR}/sdkconfig.mcmpy_partition"
     "CONFIG_PARTITION_TABLE_CUSTOM=y\n"

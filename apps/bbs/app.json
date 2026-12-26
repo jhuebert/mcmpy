@@ -5,7 +5,6 @@
   "description": "Persistent direct-message bulletin board bot with post, read, latest and delete commands.",
   "api_version": 1,
   "entry": "main",
-  "features": [],
   "files": [
     {
       "path": "main.py"

@@ -7,14 +7,11 @@ The manager UI lives as ordinary source files:
     manager/app.js
     manager/favicon.svg
 
-This helper produces:
-  * a self-contained single HTML file for BLE-only use and release assets
-  * a frozen Python asset module for firmware images (generated at build time;
-    not committed to the repository)
+This helper produces a frozen Python asset module for firmware images
+(generated at build time; not committed to the repository).
 """
 
 import argparse
-import base64
 import os
 
 from _asset_gzip import compress as gzip_compress
@@ -51,32 +48,6 @@ def load_assets(manager_dir=None):
     return assets
 
 
-def single_file_html(manager_dir=None):
-    assets = load_assets(manager_dir)
-    html = assets["index.html"].replace(
-        STYLE_TAG, "<style>\n" + assets["style.css"] + "</style>"
-    )
-    html = html.replace(
-        SCRIPT_TAG, "<script>\n" + assets["app.js"] + "</script>"
-    )
-    favicon_b64 = base64.b64encode(assets["favicon.svg"].encode()).decode()
-    html = html.replace(
-        FAVICON_TAG,
-        '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,'
-        + favicon_b64
-        + '">',
-    )
-    return html
-
-
-def write_single_file(output_path, manager_dir=None):
-    html = single_file_html(manager_dir)
-    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-    with open(output_path, "w") as f:
-        f.write(html)
-    return output_path
-
-
 def write_assets_module(target_dir, manager_dir=None):
     """Write _manager_assets.py into target_dir (for freezing into firmware)."""
     assets = load_assets(manager_dir)
@@ -97,17 +68,14 @@ def write_assets_module(target_dir, manager_dir=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--output", "-o", help="write the standalone single-file HTML")
     parser.add_argument(
         "--assets-module-dir",
         help="write generated _manager_assets.py into this directory",
     )
     args = parser.parse_args(argv)
-    if args.output:
-        print(write_single_file(args.output))
     if args.assets_module_dir:
         print(write_assets_module(args.assets_module_dir))
-    if not args.output and not args.assets_module_dir:
+    else:
         parser.print_help()
     return 0
 

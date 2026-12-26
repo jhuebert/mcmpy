@@ -7,66 +7,54 @@ just want to install and use apps on a board, start with the
 
 ## Board image matrix
 
-| Board | MCU | Image | Artifact |
-|---|---|---|---|
-| `waveshare_rp2040_lora` | RP2040 | `kernel` | `mcmpy-waveshare_rp2040_lora-kernel.uf2` |
-| `heltec_v3` | ESP32-S3 | `connected` | `mcmpy-heltec_v3-connected.bin` |
-| `heltec_v4` | ESP32-S3 | `connected` | `mcmpy-heltec_v4-connected.bin` |
-| `heltec_v42` | ESP32-S3 | `connected` | `mcmpy-heltec_v42-connected.bin` |
-| `heltec_v43` | ESP32-S3 | `connected` | `mcmpy-heltec_v43-connected.bin` |
-| `heltec_v4_r8` | ESP32-S3 | `connected` | `mcmpy-heltec_v4_r8-connected.bin` |
-| `xiao_s3_wio` | ESP32-S3 | `connected` | `mcmpy-xiao_s3_wio-connected.bin` |
-| `t1000e` | nRF52840 | `connected` | `mcmpy-t1000e-connected.uf2` |
+| Board | MCU | Artifact |
+|---|---|---|
+| `heltec_v3` | ESP32-S3 | `mcmpy-heltec_v3.bin` |
+| `heltec_v4` | ESP32-S3 | `mcmpy-heltec_v4.bin` |
+| `heltec_v42` | ESP32-S3 | `mcmpy-heltec_v42.bin` |
+| `heltec_v43` | ESP32-S3 | `mcmpy-heltec_v43.bin` |
+| `heltec_v4_r8` | ESP32-S3 | `mcmpy-heltec_v4_r8.bin` |
+| `xiao_s3_wio` | ESP32-S3 | `mcmpy-xiao_s3_wio.bin` |
 
-Run `tools/build_image.sh --list` for the current board list. Connected images
-include manager mode and the frozen boot hook. Kernel images omit companion
-transports and networking. Board wiring, profile schema and measured footprints
-live in [docs/radio.md](radio.md) and [boards/README.md](../boards/README.md).
+Run `tools/build_image.sh --list` for the current board list. Every image
+includes manager mode, the frozen boot hook and the full SDK. Board wiring,
+profile schema and measured footprints live in [docs/radio.md](radio.md) and
+[boards/README.md](../boards/README.md).
 
 ## Build firmware
 
 Requirements are `gcc`, `make`, `python3` and `git`. ESP32 builds need ESP-IDF
-exported; nRF52840 builds need an Arm embedded toolchain. Builds are pinned to
-the MicroPython release in `micropython.version`, currently `v1.29.0`;
-`tools/_micropython.sh` clones that tag into `build/` or validates an existing
-`MICROPYTHON_DIR` checkout. The firmware CI uses ESP-IDF `v5.4.2`.
+exported. Builds are pinned to the MicroPython release in `micropython.version`,
+currently `v1.29.0`; `tools/_micropython.sh` clones that tag into `build/` or
+validates an existing `MICROPYTHON_DIR` checkout. The firmware CI uses ESP-IDF
+`v5.4.2`.
 
 ```bash
-# RP2040 kernel image
-tools/build_image.sh waveshare_rp2040_lora
-
-# ESP32-S3 connected image
 source "$IDF_PATH/export.sh"
-tools/build_image.sh xiao_s3_wio --image connected
-tools/build_image.sh heltec_v42 --image connected
-
-# nRF52840 T1000-E connected image (S140 7.3.0 downloaded if missing)
-tools/build_image.sh t1000e --image connected
+tools/build_image.sh xiao_s3_wio
+tools/build_image.sh heltec_v42
 ```
 
-Images are written to `dist/mcmpy-<board>-<image>.<ext>`. The selected board
-profile is embedded as `_mcmpy_board`, so no `/boards/*.json` file needs to be
-copied to the device. A single `/boards/*.json` file on the device still
-overrides the embedded profile.
+Images are written to `dist/mcmpy-<board>.bin`. The selected board profile is
+embedded as `_mcmpy_board`, so no `/boards/*.json` file needs to be copied to
+the device. A single `/boards/*.json` file on the device still overrides the
+embedded profile.
 
-Connected ESP32 images freeze the full SDK plus the micropython-lib networking
-bundle; nRF52840 connected images are BLE-only. Connected builds generate the
-frozen manager assets from `manager/` as gzip-compressed byte constants for
-the HTML, CSS and JS, with the favicon plain. `tools/build_app_bundles.py`
-builds the compiled installable app zips and the standalone BLE manager page
-into `dist/`.
+Images freeze the full SDK plus the micropython-lib networking bundle. Builds
+generate the frozen manager assets from `manager/` as gzip-compressed byte
+constants for the HTML, CSS and JS, with the favicon plain.
+`tools/build_app_bundles.py` builds the compiled installable app zips into
+`dist/`.
 
 ## Flash a board
 
 `tools/deploy.sh` finds a prebuilt `dist/` image or builds one with `--build`,
-flashes the board and resets it. It uses esptool for ESP32, a UF2 drive for
-T1000-E and RP2040, and `mpremote` when copying files.
+flashes the board and resets it. It uses esptool for ESP32 and `mpremote` when
+copying files.
 
 ```bash
 tools/deploy.sh xiao_s3_wio --port /dev/ttyACM0
 tools/deploy.sh heltec_v42 --port /dev/ttyUSB0
-tools/deploy.sh t1000e
-tools/deploy.sh waveshare_rp2040_lora
 ```
 
 Pass `--firmware FILE` to flash a downloaded release artifact directly.
@@ -78,14 +66,8 @@ erases ESP flash and wipes configs and apps. `--main FILE` copies a legacy
 Manual flashing works the same way:
 
 ```bash
-esptool.py --chip esp32s3 --port /dev/ttyACM0 write_flash 0x0 dist/mcmpy-xiao_s3_wio-connected.bin
+esptool.py --chip esp32s3 --port /dev/ttyACM0 write_flash 0x0 dist/mcmpy-xiao_s3_wio.bin
 ```
-
-Copy `dist/mcmpy-t1000e-connected.uf2` or
-`dist/mcmpy-waveshare_rp2040_lora-kernel.uf2` to the `T1000-E` or `RPI-RP2`
-drive respectively. The T1000-E UF2 starts at `0x27000` and preserves the
-factory SoftDevice/MBR and UF2 bootloader layout. If the SoftDevice region was
-erased, restore S140 7.3.0 before flashing the app.
 
 Board flashing notes:
 
@@ -97,23 +79,20 @@ Board flashing notes:
   plugging USB.
 - TinyUSB CDC builds ignore CDC line states. Hold the front B button by the
   USB-C port, tap R once, then release B to enter download mode.
-- RP2040 Waveshare LoRa uses BOOTSEL and the `RPI-RP2` drive. Kernel images
-  have no manager mode and use the legacy `/main.py` flow.
 
-After flashing a connected image, open manager mode as described in the
+After flashing, open manager mode as described in the
 [user guide](user-guide.md): connect to the `mcmpy-manager` setup AP at
-`http://192.168.4.1/` on WiFi boards (in STA-only mode the setup AP returns
-automatically while the saved home network is unreachable), or use the local
-`mcmpy-manager.html` page over BLE on T1000-E.
+`http://192.168.4.1/` (in STA-only mode the setup AP returns automatically
+while the saved home network is unreachable).
 
 ## Develop and package apps
 
 Apps are installable directories under [`apps/`](../apps/), each with an
 `app.json` manifest and its entry file. Required manifest fields are `id`,
-`name`, `version`, `api_version`, `entry` and `files`; `description` and
-`features` are optional. `entry` is extensionless, for example `main` for
-`main.py`; validation rejects `.py` and `.mpy` suffixes. `files` is the
-complete packaging list: each item is `{"path": "..."}`, optionally with
+`name`, `version`, `api_version`, `entry` and `files`; `description` is
+optional. `entry` is extensionless, for example `main` for `main.py`;
+validation rejects `.py` and `.mpy` suffixes. `files` is the complete
+packaging list: each item is `{"path": "..."}`, optionally with
 `"compress": true` for static assets served through `http.StaticFiles`.
 Unlisted files are never packaged. Starter apps can be installed as is or
 copied as a starting point. See [apps/README.md](../apps/README.md) for the
@@ -132,19 +111,18 @@ package source `.py` files. Files marked `compress: true` are stored as
 validation; uncompressed static files are also served with ETags. The manifest
 is unchanged either way and installed apps can contain `.py` or `.mpy` files.
 The tool builds the pinned MicroPython `mpy-cross` on demand; set `MPY_CROSS`
-to use a specific binary. Manager mode validates the manifest, required
-features, SDK API version and entry file before installing. App configs created
-through `mesh.Config` or node persistence are scoped under
-`/config/apps/<app-id>/`; device-wide radio, network and manager settings stay
-under `/config/radio/`, `/config/network/` and `/config/manager/`. Shared WiFi
-mode and credentials are provisioned in manager mode, and apps can consume
-them with `net.configure(**net.saved_config())` or `await net.start_saved()`.
+to use a specific binary. Manager mode validates the manifest, SDK API version
+and entry file before installing. App configs created through `mesh.Config` or
+node persistence are scoped under `/config/apps/<app-id>/`; device-wide radio,
+network and manager settings stay under `/config/radio/`,
+`/config/network/` and `/config/manager/`. Shared WiFi mode and credentials
+are provisioned in manager mode, and apps can consume them with
+`net.configure(**net.saved_config())` or `await net.start_saved()`.
 
-For kernel RP2040 images or legacy development without an active app, copy an
-entry to `/main.py`:
+For development without an active app, copy an entry to `/main.py`:
 
 ```bash
-tools/deploy.sh waveshare_rp2040_lora --main apps/repeater/main.py
+tools/deploy.sh xiao_s3_wio --main apps/repeater/main.py
 ```
 
 An active app under `/apps/<id>/` takes precedence over a legacy `/main.py`.
@@ -226,13 +204,10 @@ from manager mode, or copy `/main.py` for legacy deployments. Firmware updates
 use the same flash flow as installation without erasing:
 
 ```bash
-tools/deploy.sh xiao_s3_wio --firmware ~/Downloads/mcmpy-xiao_s3_wio-connected.bin \
+tools/deploy.sh xiao_s3_wio --firmware ~/Downloads/mcmpy-xiao_s3_wio.bin \
   --port /dev/ttyACM0
-tools/deploy.sh t1000e --firmware ~/Downloads/mcmpy-t1000e-connected.uf2
 ```
 
 Normal flashing preserves `/config` and LittleFS files. Do not use `--erase`
 or `erase_flash` unless you want a factory reset. Manager UI assets update with
-the firmware on WiFi boards; BLE-only boards should replace their local
-`mcmpy-manager.html` from the matching release. User-facing update steps are in
-[user-guide.md](user-guide.md).
+the firmware. User-facing update steps are in [user-guide.md](user-guide.md).

@@ -63,7 +63,6 @@ class BoardTests(unittest.TestCase):
     def test_xiao_s3_wio_profile(self):
         p = load_profile(os.path.join(BOARDS, "xiao_s3_wio.json"))
         self.assertEqual(p["mcu"], "esp32s3")
-        self.assertEqual(p["image"], "connected")
         self.assertEqual(p["flash_mb"], 8)
         self.assertEqual(p["ram_kb"], 512)
         self.assertTrue(p["psram"])
@@ -120,12 +119,10 @@ class BoardTests(unittest.TestCase):
         for board_id, (fem_type, control) in expected_fem.items():
             p = load_profile(os.path.join(BOARDS, board_id + ".json"))
             self.assertEqual(p["mcu"], "esp32s3")
-            self.assertEqual(p["image"], "connected")
             self.assertEqual(p["flash_mb"], 16)
             self.assertEqual(p["ram_kb"], 512)
             self.assertTrue(p["psram"])
             self.assertEqual(p["psram_mb"], 8 if board_id == "heltec_v4_r8" else 2)
-            self.assertEqual(p["radio"]["chip"], "sx1262")
             self.assertEqual(p["fem"]["type"], fem_type)
             self.assertIn(control, p["fem"]["pins"])
             self.assertEqual(
@@ -158,66 +155,6 @@ class BoardTests(unittest.TestCase):
             for name, want in p["fem"]["rx"].items():
                 self.assertEqual(res["fem_pins"][name].val, want)
 
-    def test_t1000e_lr1110_profile(self):
-        p = load_profile(os.path.join(BOARDS, "t1000e.json"))
-        self.assertEqual(p["mcu"], "nrf52840")
-        self.assertEqual(p["image"], "connected")
-        self.assertEqual(p["flash_mb"], 1)
-        self.assertEqual(p["ram_kb"], 256)
-        self.assertFalse(p["psram"])
-        self.assertEqual(p["psram_mb"], 0)
-        self.assertEqual(p["mpy_board"], "nrf/t1000e")
-        self.assertTrue(os.path.isdir(os.path.join(ROOT, "boards", "micropython", p["mpy_board"])))
-        self.assertEqual(p["radio"]["chip"], "lr1110")
-        self.assertEqual(p["radio"]["spi"]["baudrate"], 2000000)
-        self.assertEqual(p["radio"]["spi"]["sck"], 11)
-        self.assertEqual(p["radio"]["spi"]["mosi"], 41)
-        self.assertEqual(p["radio"]["spi"]["miso"], 40)
-        self.assertEqual(p["radio"]["spi"]["cs"], 12)
-        self.assertEqual(p["radio"]["pins"], {
-            "reset": 42, "busy": 7, "dio1": 33, "rxen": None, "txen": None,
-        })
-        cfg = radio_config(p)
-        self.assertEqual(cfg["chip"], "lr1110")
-        self.assertEqual(cfg["freq_hz"], 869618000)
-        self.assertEqual(cfg["bw_hz"], 62500)
-        self.assertEqual((cfg["sf"], cfg["cr"], cfg["preamble"]), (8, 5, 32))
-        self.assertEqual(cfg["tx_power"], 22)
-        self.assertEqual(cfg["tcxo_mv"], 1600)
-        self.assertEqual(cfg["tcxo_start_us"], 5000)
-        self.assertEqual(cfg["sync_word"], 0x12)
-        self.assertEqual(cfg["rx_boost"], 1)
-        self.assertEqual(
-            [cfg["rf_switch_enable"], cfg["rf_switch_standby"], cfg["rf_switch_rx"],
-             cfg["rf_switch_tx"], cfg["rf_switch_tx_hp"], cfg["rf_switch_gnss"]],
-            [15, 0, 9, 11, 10, 4],
-        )
-        self.assertNotIn("dio2_rf_switch", cfg)
-
-        fake_radio = FakeRadio()
-        res = init_radio(p, machine=FakeMachine, radio=fake_radio)
-        spi, cs, busy, kwargs = fake_radio.calls[0]
-        self.assertEqual(spi.bus, 1)
-        self.assertEqual(spi.kwargs["baudrate"], 2000000)
-        self.assertEqual(spi.kwargs["sck"].num, 11)
-        self.assertEqual(spi.kwargs["mosi"].num, 41)
-        self.assertEqual(spi.kwargs["miso"].num, 40)
-        self.assertEqual(cs.num, 12)
-        self.assertEqual(busy.num, 7)
-        self.assertEqual(res["reset"].num, 42)
-        self.assertIsNone(kwargs["antenna"])
-        self.assertEqual(kwargs["chip"], "lr1110")
-
-        import copy
-        bad = copy.deepcopy(p)
-        bad["radio"]["chip"] = "sx1263"
-        with self.assertRaises(ValueError):
-            validate_profile(bad)
-        bad = copy.deepcopy(p)
-        bad["radio"]["rf_switch_table"]["rx"] = 256
-        with self.assertRaises(ValueError):
-            validate_profile(bad)
-
     def test_preamble_defaults_follow_meshcore_sf_rule(self):
         self.assertEqual(preamble_for_sf(5), 32)
         self.assertEqual(preamble_for_sf(8), 32)
@@ -227,7 +164,6 @@ class BoardTests(unittest.TestCase):
     def test_load_example_profiles(self):
         p = load_profile(os.path.join(BOARDS, "heltec_v3.json"))
         self.assertEqual(p["id"], "heltec_v3")
-        self.assertEqual(p["image"], "connected")
         cfg = radio_config(p)
         self.assertEqual(cfg["freq_hz"], 869525000)
         self.assertEqual(cfg["bw_hz"], 62500)
@@ -238,13 +174,6 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(cfg["tcxo_mv"], 1800)
         self.assertEqual(cfg["dio2_rf_switch"], 1)
         self.assertEqual(cfg["rx_boost"], 1)
-
-        w = find_profile("waveshare_rp2040_lora", BOARDS)
-        self.assertEqual(w["mcu"], "rp2040")
-        self.assertEqual(w["image"], "kernel")
-        cfg = radio_config(w)
-        self.assertEqual(cfg["tx_power"], 22)
-        self.assertEqual(cfg["tcxo_mv"], 1800)
 
     def test_validation_errors(self):
         base = load_profile(os.path.join(BOARDS, "heltec_v3.json"))
@@ -257,7 +186,6 @@ class BoardTests(unittest.TestCase):
                 validate_profile(p)
 
         bad(lambda p: p.pop("id"))
-        bad(lambda p: p.__setitem__("image", "weird"))
         bad(lambda p: p.__setitem__("ram_kb", 0))
         bad(lambda p: p.__setitem__("psram_mb", -1))
         bad(lambda p: p["radio"]["spi"].__setitem__("sck", "nine"))
@@ -283,9 +211,7 @@ class BoardTests(unittest.TestCase):
         profile = {
             "id": "femtest",
             "mcu": "esp32s3",
-            "image": "connected",
             "radio": {
-                "chip": "sx1262",
                 "spi": {"bus": 2, "sck": 9, "mosi": 10, "miso": 11, "cs": 8},
                 "pins": {"busy": 13, "reset": None},
                 "tx_power_dbm": 22,
@@ -370,9 +296,7 @@ class BoardTests(unittest.TestCase):
             "id": "fake",
             "name": "Fake",
             "mcu": "esp32s3",
-            "image": "connected",
             "radio": {
-                "chip": "sx1262",
                 "spi": {"bus": 2, "sck": 9, "mosi": 10, "miso": 11, "cs": 8},
                 "pins": {"busy": 13, "reset": 12, "rxen": 17, "txen": 18},
                 "rf_switch": "dio2",

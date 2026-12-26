@@ -5,7 +5,7 @@ the mcmpy device loop can run in a background thread so the standard REPL stays
 interactive; ports without threads fall back to running in the foreground and
 dropping to a maintenance-mode REPL on Ctrl-C.
 
-Stock WebREPL (ESP32 connected images) can be started explicitly with
+Stock WebREPL (ESP32 images) can be started explicitly with
 ``start_webrepl(password, port)``; it is off by default because WebREPL grants
 full Python access over the network.
 """
@@ -51,7 +51,7 @@ def write_webrepl_config(password, path="webrepl_cfg.py"):
 
 
 def start_webrepl(password=None, port=8266, cfg_path="webrepl_cfg.py"):
-    """Start stock MicroPython WebREPL (ESP32 connected image).
+    """Start stock MicroPython WebREPL (ESP32 image).
 
     If ``password`` is provided it is written to ``cfg_path`` first (standard
     ``webrepl_cfg.py`` format). WebREPL is intentionally off by default.

@@ -1,4 +1,4 @@
-"""Optional async networking helpers for connected images.
+"""Optional async networking helpers for ESP32 devices.
 
 Thin wrappers around MicroPython's ``network``/``socket`` modules that keep
 user apps small.  WiFi station (STA), access point (AP), or both at once are

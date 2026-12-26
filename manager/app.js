@@ -1,9 +1,5 @@
 (function(){
 "use strict";
-const BLE_SERVICE_UUID="6D630001-B5A3-F393-E0A9-E50E24DCCA9E";
-const BLE_RX_UUID="6D630002-B5A3-F393-E0A9-E50E24DCCA9E";
-const BLE_TX_UUID="6D630003-B5A3-F393-E0A9-E50E24DCCA9E";
-const IS_HTTP=location.protocol==="http:"||location.protocol==="https:";
 const PW_KEY="mcmpy_manager_password";
 const MAX_EDIT=400000;
 const TEXT_EXT=[".txt",".json",".py",".js",".css",".html",".htm",".md",".conf",".cfg",".csv",".log",".xml",".ini",".yaml",".yml"];
@@ -14,7 +10,7 @@ const state={
   transport:null,
   info:null,
   view:"apps",
-  apps:{list:[],active:"",features:{},api_version:1},
+  apps:{list:[],active:"",api_version:1},
   files:{path:"/",history:["/"],entries:[],selected:new Set()},
   progress:null,
   modal:null,
@@ -104,9 +100,7 @@ function fail(err){
 
 class HttpTransport{
   constructor(){
-    this.kind="http";
     this.chunkSize=12288;
-    this.connected=true;
     this.password="";
     try{this.password=localStorage.getItem(PW_KEY)||"";}catch(e){}
   }
@@ -122,110 +116,13 @@ class HttpTransport{
     try{res=await fetch(path,opts);}
     catch(e){const err=new Error("Device is not reachable");err.network=true;throw err;}
     const bytes=new Uint8Array(await res.arrayBuffer());
-    return {status:res.status,body_b64:bytesToB64(bytes)};
-  }
-  disconnect(){this.connected=false;}
-}
-
-class BleTransport{
-  constructor(){
-    this.kind="ble";
-    this.chunkSize=512;
-    this.connected=false;
-    this.device=null;
-    this.rx=null;
-    this.tx=null;
-    this.buffer="";
-    this.pending=new Map();
-    this.nextId=1;
-    this.password="";
-    try{this.password=sessionStorage.getItem(PW_KEY)||"";}catch(e){}
-    this._onNotify=this._onNotify.bind(this);
-    this._onDisconnect=this._onDisconnect.bind(this);
-  }
-  async connect(){
-    if(!navigator.bluetooth)throw new Error("Web Bluetooth is not available in this browser. Use Chrome or Edge on desktop or Android.");
-    const device=await navigator.bluetooth.requestDevice({filters:[{services:[BLE_SERVICE_UUID]}],optionalServices:[BLE_SERVICE_UUID]});
-    this.device=device;
-    device.addEventListener("gattserverdisconnected",this._onDisconnect);
-    const server=await device.gatt.connect();
-    const service=await server.getPrimaryService(BLE_SERVICE_UUID);
-    this.rx=await service.getCharacteristic(BLE_RX_UUID);
-    this.tx=await service.getCharacteristic(BLE_TX_UUID);
-    await this.tx.startNotifications();
-    this.tx.addEventListener("characteristicvaluechanged",this._onNotify);
-    this.buffer="";
-    this.connected=true;
-    return device.name||"mcmpy device";
-  }
-  _onDisconnect(){
-    this.connected=false;
-    this.pending.forEach(function(p){clearTimeout(p.timer);p.reject(new Error("Bluetooth connection lost"));});
-    this.pending.clear();
-    if(!state.rebooting){
-      toast("Bluetooth connection lost","err");
-      setTimeout(function(){if(!state.rebooting&&!state.transport.connected)renderConnect("Bluetooth connection lost. Reconnect to continue.");},250);
-    }
-  }
-  _onNotify(event){
-    const value=event.target.value;
-    const bytes=new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
-    this.buffer+=utf8Decode(bytes);
-    let idx;
-    while((idx=this.buffer.indexOf("\n"))>=0){
-      const line=this.buffer.slice(0,idx);
-      this.buffer=this.buffer.slice(idx+1);
-      if(!line.trim())continue;
-      let doc;
-      try{doc=JSON.parse(line);}catch(e){continue;}
-      const p=this.pending.get(doc.id);
-      if(p){
-        this.pending.delete(doc.id);
-        clearTimeout(p.timer);
-        p.resolve(doc);
-      }
-    }
-  }
-  async request(method,path,body){
-    if(!this.connected)throw new Error("Not connected over Bluetooth");
-    const id=this.nextId++;
-    const headers={};
-    if(this.password)headers["x-mcmpy-password"]=this.password;
-    const line=JSON.stringify({id:id,method:method,path:path,headers:headers,body:body===undefined?null:body})+"\n";
-    const bytes=utf8Encode(line);
-    const self=this;
-    const promise=new Promise(function(resolve,reject){
-      const timer=setTimeout(function(){self.pending.delete(id);reject(new Error("Device did not respond in time"));},60000);
-      self.pending.set(id,{resolve:resolve,reject:reject,timer:timer});
-    });
-    try{
-      for(let off=0;off<bytes.length;off+=this.chunkSize){
-        const chunk=bytes.slice(off,off+this.chunkSize);
-        try{
-          if(typeof this.rx.writeValueWithoutResponse==="function"){
-            await this.rx.writeValueWithoutResponse(chunk);
-          }else{
-            await this.rx.writeValue(chunk);
-          }
-        }catch(e){
-          await this.rx.writeValue(chunk);
-        }
-      }
-    }catch(err){
-      const p=this.pending.get(id);
-      if(p){this.pending.delete(id);clearTimeout(p.timer);p.reject(new Error("Bluetooth write failed: "+err.message));}
-    }
-    return await promise;
-  }
-  disconnect(){
-    this.connected=false;
-    try{if(this.device&&this.device.gatt&&this.device.gatt.connected)this.device.gatt.disconnect();}catch(e){}
+    return {status:res.status,bytes:bytes};
   }
 }
 
 async function api(method,path,body){
   const res=await state.transport.request(method,path,body);
-  const payload=res.body_b64?b64ToBytes(res.body_b64):new Uint8Array(0);
+  const payload=res.bytes||new Uint8Array(0);
   let doc=null;
   if(payload.length){
     try{doc=JSON.parse(utf8Decode(payload));}catch(e){doc=null;}
@@ -240,50 +137,18 @@ async function api(method,path,body){
 }
 
 function storedPassword(){
-  try{return state.transport.kind==="http"?(localStorage.getItem(PW_KEY)||""):(sessionStorage.getItem(PW_KEY)||"");}catch(e){return "";}
+  try{return localStorage.getItem(PW_KEY)||"";}catch(e){return "";}
 }
 function savePassword(pw){
   state.transport.password=pw||"";
-  try{
-    if(state.transport.kind==="http")localStorage.setItem(PW_KEY,pw||"");
-    else sessionStorage.setItem(PW_KEY,pw||"");
-  }catch(e){}
+  try{localStorage.setItem(PW_KEY,pw||"");}catch(e){}
 }
-function clearPassword(){state.transport.password="";try{localStorage.removeItem(PW_KEY);}catch(e){}try{sessionStorage.removeItem(PW_KEY);}catch(e){}}
+function clearPassword(){state.transport.password="";try{localStorage.removeItem(PW_KEY);}catch(e){}}
 
 /* ---------- auth screens ---------- */
 
 function authBrand(){
   return '<div class="brand"><span class="mark">m</span><div><h1>mcmpy</h1><p>Manager</p></div></div>';
-}
-
-function renderConnect(error){
-  $("#appShell").classList.add("hidden");
-  $("#authScreen").classList.remove("hidden");
-  $("#authCard").innerHTML=authBrand()+
-    '<h2>Connect to your device</h2>'+
-    '<p class="lead">Open this page in Chrome or Edge on desktop or Android, then connect over Bluetooth to manage apps and files.</p>'+
-    (error?'<div class="msg err">'+esc(error)+'</div>':'')+
-    '<button class="btn primary" id="bleConnectBtn" type="button" style="width:100%">'+icon("bluetooth")+'Connect via Bluetooth</button>'+
-    '<div class="help" style="margin-top:12px">No internet connection is needed. The setup password is checked by the device before any operation.</div>';
-  $("#bleConnectBtn").onclick=async function(){
-    const btn=$("#bleConnectBtn");
-    btn.disabled=true;
-    try{
-      const name=await state.transport.connect();
-      state.transport.password=storedPassword();
-      const info=await api("GET","/api/info");
-      state.transport.password=storedPassword();
-      if(!info.initialized){renderSetup();return;}
-      if(state.transport.password){
-        try{await enterShell();return;}catch(e){if(e.status!==401){throw e;}}
-      }
-      renderLogin();
-    }catch(err){
-      btn.disabled=false;
-      renderConnect(err.message||"Could not connect");
-    }
-  };
 }
 
 function renderSetup(){
@@ -322,10 +187,7 @@ function renderLogin(message){
       '<div class="field"><label for="loginPw">Password</label><input id="loginPw" type="password" required autocomplete="current-password" autofocus></div>'+
       '<div id="loginMsg">'+(message?'<div class="msg warn">'+esc(message)+'</div>':'')+'</div>'+
       '<button class="btn primary" type="submit" style="width:100%">'+icon("lock")+'Unlock</button>'+
-    '</form>'+
-    (state.transport.kind==="ble"?'<div class="help" style="margin-top:12px"><button class="btn ghost small" id="bleChangeBtn" type="button">Connect a different device</button></div>':'');
-  const change=$("#bleChangeBtn");
-  if(change)change.onclick=function(){state.transport.disconnect();renderConnect();};
+    '</form>';
   $("#loginForm").onsubmit=async function(ev){
     ev.preventDefault();
     const pw=$("#loginPw").value;
@@ -346,7 +208,6 @@ function renderLogin(message){
 async function enterShell(){
   const info=await api("GET","/api/state");
   state.info=info;
-  state.apps.features=info.features||{};
   state.apps.api_version=(info.device&&info.device.api_version)||1;
   $("#authScreen").classList.add("hidden");
   $("#appShell").classList.remove("hidden");
@@ -362,7 +223,7 @@ function updateHeader(){
   const dev=info.device||{};
   const storage=info.storage||{};
   const storageUsage=usage(Number(storage.used_kb||0)*1024,Number(storage.total_kb||0)*1024);
-  const conn=state.transport.kind==="http"?"WiFi":"BLE";
+  const conn="WiFi";
   $("#connText").textContent=conn;
   $("#sideConn").textContent=conn;
   $("#deviceText").textContent=dev.board||dev.machine||"mcmpy";
@@ -515,11 +376,9 @@ function renderApps(){
     }
     const activeCls=app.active?" active-app":"";
     const badges=[];if(app.active)badges.push('<span class="badge active">Active</span>');
-    if(!app.compatible)badges.push('<span class="badge err">Incompatible</span>');
     if(app.has_previous)badges.push('<span class="badge">Rollback available</span>');
-    const features=(app.features||[]).map(function(f){return '<span class="badge">'+esc(f)+'</span>';}).join("");
     const actions=[];
-    if(app.compatible&&!app.active){
+    if(!app.active){
       actions.push('<button class="btn small primary" data-app-action="activate" data-id="'+esc(id)+'" type="button">'+icon("play")+'Activate</button>');
     }
     actions.push('<button class="btn small" data-app-action="details" data-id="'+esc(id)+'" type="button">Details</button>');
@@ -532,8 +391,7 @@ function renderApps(){
       '<div class="app-head"><div class="app-icon">'+esc((app.name||id).slice(0,1).toUpperCase())+'</div>'+
       '<div class="app-title"><h3>'+esc(app.name||id)+'</h3><div class="meta">v'+esc(app.version)+' &middot; '+fmtBytes(app.size)+'</div></div></div>'+
       '<div class="app-desc">'+esc(app.description||"No description.")+'</div>'+
-      '<div class="app-badges">'+badges.join("")+features+'</div>'+
-      (app.compatible?'':'<div class="msg err">'+esc(app.compatibility_error||"Incompatible with this device")+'</div>')+
+      '<div class="app-badges">'+badges.join("")+'</div>'+
       '<div class="app-actions">'+actions.join("")+'</div></div>';
   }).join("");
 }
@@ -610,10 +468,8 @@ async function showAppDetails(id){
       '<dt>Version</dt><dd>'+esc(app.version)+'</dd>'+
       '<dt>SDK API</dt><dd>'+esc(app.api_version)+'</dd>'+
       '<dt>Entry</dt><dd class="mono">'+esc(app.entry)+'</dd>'+
-      '<dt>Features</dt><dd>'+esc((app.features||[]).join(", ")||"none")+'</dd>'+
       '<dt>Size</dt><dd>'+fmtBytes(app.size)+'</dd>'+
       '<dt>Status</dt><dd>'+(app.active?"Active":"Inactive")+(app.has_previous?" &middot; rollback available":"")+'</dd>'+
-      (app.compatible?'':'<dt>Compatibility</dt><dd>'+esc(app.compatibility_error)+'</dd>')+
     '</dl>';
   }
   await openModal({title:app.name||id,body:html,buttons:[{label:"Close",kind:"primary",value:null}]});
@@ -645,7 +501,7 @@ function validateManifestPath(path,label){
 }
 
 function validateAppManifest(manifest){
-  const allowed={id:1,name:1,version:1,description:1,api_version:1,entry:1,features:1,files:1};
+  const allowed={id:1,name:1,version:1,description:1,api_version:1,entry:1,files:1};
   if(!manifest||typeof manifest!=="object"||Array.isArray(manifest))throw new Error("app.json must be a JSON object");
   Object.keys(manifest).forEach(function(key){
     if(!allowed[key])throw new Error("Unknown app manifest field: "+key);
@@ -659,15 +515,6 @@ function validateAppManifest(manifest){
   if(typeof manifest.entry!=="string"||!manifest.entry)throw new Error("app.json needs entry");
   validateManifestPath(manifest.entry,"entry");
   if(/\.(py|mpy)$/.test(manifest.entry))throw new Error("app.json entry must omit the .py or .mpy extension");
-  const feats=manifest.features===undefined?[]:manifest.features;
-  if(!Array.isArray(feats))throw new Error("app.json features must be a list");
-  const seenFeats={};
-  feats.forEach(function(f){
-    if(typeof f!=="string"||(f!=="wifi"&&f!=="ble"))throw new Error("Unknown app feature: "+f);
-    if(seenFeats[f])throw new Error("Duplicate app feature: "+f);
-    if(!(state.apps.features[f]))throw new Error("App requires "+f+" support, which this device does not have");
-    seenFeats[f]=true;
-  });
   if(!Array.isArray(manifest.files)||!manifest.files.length)throw new Error("app.json files must be a non-empty list");
   const seenFiles={};
   manifest.files.forEach(function(item){
@@ -688,7 +535,6 @@ function validateAppManifest(manifest){
   });
   const entrySource=manifest.entry+".py";
   if(!seenFiles[entrySource])throw new Error("app.json files must include entry source "+entrySource);
-  return feats;
 }
 
 async function installAppArchive(file){
@@ -705,7 +551,7 @@ async function installAppArchive(file){
   const prefix=m.path.slice(0,-"app.json".length);
   let manifest;
   try{manifest=JSON.parse(utf8Decode(m.data));}catch(e){throw new Error("app.json is not valid JSON");}
-  const feats=validateAppManifest(manifest);
+  validateAppManifest(manifest);
   const entry=manifest.entry;
   const appFiles=[];
   entries.forEach(function(e){
@@ -722,7 +568,7 @@ async function installAppArchive(file){
     body:'<p><b>'+esc(manifest.name)+'</b> v'+esc(manifest.version)+'</p>'+
       (manifest.description?'<p>'+esc(manifest.description)+'</p>':'')+
       '<dl class="kv" style="margin-top:12px"><dt>App id</dt><dd class="mono">'+esc(manifest.id)+'</dd>'+
-      '<dt>Files</dt><dd>'+appFiles.length+'</dd><dt>Features</dt><dd>'+esc(feats.join(", ")||"none")+'</dd></dl>'+
+      '<dt>Files</dt><dd>'+appFiles.length+'</dd></dl>'+
       (installed?'<div class="msg warn">This replaces the installed version. Its configs are kept.</div>':''),
     buttons:[{label:"Cancel",value:null},{label:"Install",kind:"primary",value:true}]
   });
@@ -1407,7 +1253,6 @@ function syncWifiModeHelp(){
 function populateDevice(){
   const info=state.info||{};
   const dev=info.device||{};
-  const feats=info.features||{};
   const net=info.network||{};
   const appId=info.active_app||state.apps.active||"";
   const ramParts=[];
@@ -1421,22 +1266,16 @@ function populateDevice(){
     '<dt>RAM</dt><dd>'+esc(ramParts.join(" + ")||"unknown")+'</dd>'+
     '<dt>mcmpy version</dt><dd>'+esc(dev.version||"?")+'</dd>'+
     '<dt>SDK API</dt><dd>'+esc(dev.api_version||"?")+'</dd>'+
-    '<dt>Active app</dt><dd>'+(appId?esc(appId):"none")+'</dd>'+
-    '<dt>Features</dt><dd>'+esc(Object.keys(feats).filter(function(k){return feats[k];}).join(", ")||"none")+'</dd>';
-  const hasWifi=!!feats.wifi;
-  $("#wifiUnavailable").classList.toggle("hidden",hasWifi);
-  $("#wifiFormWrap").classList.toggle("hidden",!hasWifi);
-  if(hasWifi){
-    $("#wifiMode").value=net.mode||"sta_ap";
-    syncWifiModeHelp();
-    $("#apSsid").value=net.ap_ssid||"mcmpy-manager";
-    $("#staSsid").value=net.sta_ssid||"";
-    $("#staHostname").value=net.sta_hostname||"mcmpy-manager";
-    $("#apPassword").value="";
-    $("#staPassword").value="";
-    $("#apPassword").placeholder=net.ap_password_set?"Leave blank to keep current":"At least 8 characters";
-    $("#staPassword").placeholder=net.sta_password_set?"Leave blank to keep current":"Optional";
-  }
+    '<dt>Active app</dt><dd>'+(appId?esc(appId):"none")+'</dd>';
+  $("#wifiMode").value=net.mode||"sta_ap";
+  syncWifiModeHelp();
+  $("#apSsid").value=net.ap_ssid||"mcmpy-manager";
+  $("#staSsid").value=net.sta_ssid||"";
+  $("#staHostname").value=net.sta_hostname||"mcmpy-manager";
+  $("#apPassword").value="";
+  $("#staPassword").value="";
+  $("#apPassword").placeholder=net.ap_password_set?"Leave blank to keep current":"At least 8 characters";
+  $("#staPassword").placeholder=net.sta_password_set?"Leave blank to keep current":"Optional";
 }
 $("#wifiMode").addEventListener("change",syncWifiModeHelp);
 $("#passwordForm").addEventListener("submit",async function(ev){
@@ -1498,34 +1337,20 @@ async function rebootDevice(){
   const host=$("#modalHost");
   if(active){
     host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Rebooting into '+esc(active)+'</h2><div class="modal-body"><p>The device is restarting into the active app. This manager page will stop responding unless the app serves its own UI; to manage files again, use the app\'s Return to manager action, hold the boot button during startup, or call mesh.reboot_to_manager().</p></div></div></div>';
-    if(state.transport.kind==="ble"){
-      state.transport.disconnect();
-      state.rebooting=false;
-      await sleep(800);
-      renderConnect("The device rebooted into "+active+". Reconnect over Bluetooth only if manager mode is active.");
-    }else{
-      setTimeout(function(){location.reload();},12000);
-    }
+    setTimeout(function(){location.reload();},12000);
     return;
   }
   host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Rebooting...</h2><div class="modal-body"><p>The device is restarting. This can take a few seconds.</p></div></div></div>';
-  if(state.transport.kind==="http"){
-    const start=Date.now();
-    while(Date.now()-start<20000){
-      await sleep(1200);
-      try{
-        const res=await fetch("/api/info",{cache:"no-store"});
-        if(res.ok){location.reload();return;}
-      }catch(e){}
-    }
-    host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Manager did not come back</h2><div class="modal-body"><p>If the setup AP name or password changed, reconnect to the new access point and open http://192.168.4.1/ again.</p></div><div class="modal-actions"><button class="btn primary" id="rebootReload">Reload</button></div></div></div>';
-    $("#rebootReload").onclick=function(){location.reload();};
-  }else{
-    state.transport.disconnect();
-    state.rebooting=false;
-    await sleep(800);
-    renderConnect("Manager mode is restarting. Reconnect over Bluetooth once it is back.");
+  const start=Date.now();
+  while(Date.now()-start<20000){
+    await sleep(1200);
+    try{
+      const res=await fetch("/api/info",{cache:"no-store"});
+      if(res.ok){location.reload();return;}
+    }catch(e){}
   }
+  host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Manager did not come back</h2><div class="modal-body"><p>If the setup AP name or password changed, reconnect to the new access point and open http://192.168.4.1/ again.</p></div><div class="modal-actions"><button class="btn primary" id="rebootReload">Reload</button></div></div></div>';
+  $("#rebootReload").onclick=function(){location.reload();};
 }
 
 /* header controls */
@@ -1541,42 +1366,35 @@ function setTheme(theme){
 }
 $("#logoutBtn").onclick=function(){
   clearPassword();
-  if(state.transport.kind==="http")renderLogin("Manager locked. Enter the password to continue.");
-  else{state.transport.disconnect();renderConnect();}
+  renderLogin("Manager locked. Enter the password to continue.");
 };
 $$(".nav-btn").forEach(function(btn){
   btn.onclick=function(){switchView(btn.getAttribute("data-nav"));};
 });
 
 /* startup */
+function renderUnreachable(message){
+  $("#authScreen").classList.remove("hidden");
+  $("#authCard").innerHTML=authBrand()+'<h2>Device is not reachable</h2><p class="lead">'+esc(message)+'</p><button class="btn primary" id="retryHttpBtn" type="button" style="width:100%">Retry</button>';
+  $("#retryHttpBtn").onclick=function(){startup();};
+}
 async function startup(){
   try{
     const theme=localStorage.getItem("mcmpy_manager_theme")||"dark";
     document.documentElement.setAttribute("data-theme",theme);
   }catch(e){}
-  if(IS_HTTP){
-    state.transport=new HttpTransport();
-    try{
-      const info=await api("GET","/api/info");
-      if(!info.initialized){renderSetup();return;}
-      if(!state.transport.password){renderLogin();return;}
-      try{await enterShell();}
-      catch(err){
-        if(err.status===401){clearPassword();renderLogin("Enter the manager password.");}
-        else{
-          $("#authScreen").classList.remove("hidden");
-          $("#authCard").innerHTML=authBrand()+'<h2>Device is not reachable</h2><p class="lead">'+esc(err.message)+'</p><button class="btn primary" id="retryHttpBtn" type="button" style="width:100%">Retry</button>';
-          $("#retryHttpBtn").onclick=function(){startup();};
-        }
-      }
-    }catch(err){
-      $("#authScreen").classList.remove("hidden");
-      $("#authCard").innerHTML=authBrand()+'<h2>Device is not reachable</h2><p class="lead">'+esc(err.message)+'</p><button class="btn primary" id="retryHttpBtn" type="button" style="width:100%">Retry</button>';
-      $("#retryHttpBtn").onclick=function(){startup();};
+  state.transport=new HttpTransport();
+  try{
+    const info=await api("GET","/api/info");
+    if(!info.initialized){renderSetup();return;}
+    if(!state.transport.password){renderLogin();return;}
+    try{await enterShell();}
+    catch(err){
+      if(err.status===401){clearPassword();renderLogin("Enter the manager password.");}
+      else renderUnreachable(err.message);
     }
-  }else{
-    state.transport=new BleTransport();
-    renderConnect();
+  }catch(err){
+    renderUnreachable(err.message);
   }
 }
 startup();

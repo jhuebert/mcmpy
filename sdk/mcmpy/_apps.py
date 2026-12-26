@@ -19,7 +19,6 @@ MANIFEST_NAME = "app.json"
 ACTIVE_NAME = "active"
 STAGING_NAME = ".staging"
 PREVIOUS_NAME = ".previous"
-SUPPORTED_FEATURES = ("wifi", "ble")
 MAX_BOOT_FAILURES = 3
 
 _REQUIRED_MANIFEST = ("id", "name", "version", "api_version", "entry", "files")
@@ -30,7 +29,6 @@ _ALLOWED_MANIFEST_KEYS = (
     "description",
     "api_version",
     "entry",
-    "features",
     "files",
 )
 _ALLOWED_FILE_KEYS = ("path", "compress")
@@ -197,25 +195,6 @@ def resolve_entry_path(app_dir, entry):
     return None
 
 
-def detect_features():
-    """Return the device capabilities apps can require in their manifests."""
-    features = {"wifi": False, "ble": False}
-    try:
-        import network  # noqa: F401
-
-        features["wifi"] = hasattr(network, "STA_IF") or hasattr(network, "AP_IF")
-    except Exception:
-        pass
-    for name in ("bluetooth", "ubluetooth", "ubluepy"):
-        try:
-            __import__(name)
-            features["ble"] = True
-            break
-        except Exception:
-            continue
-    return features
-
-
 def load_manifest(app_dir):
     path = _join(app_dir, MANIFEST_NAME)
     if not _exists(path):
@@ -226,7 +205,7 @@ def load_manifest(app_dir):
     return doc
 
 
-def validate_manifest(manifest, app_id=None, features=None):
+def validate_manifest(manifest, app_id=None):
     if not isinstance(manifest, dict):
         raise ValueError("app manifest must be a JSON object")
     for key in _REQUIRED_MANIFEST:
@@ -256,18 +235,6 @@ def validate_manifest(manifest, app_id=None, features=None):
             % (api_version, API_VERSION)
         )
     entry = validate_entry(manifest.get("entry"))
-    required = manifest.get("features", [])
-    if not isinstance(required, list):
-        raise ValueError("app features must be a list")
-    out_features = []
-    for feature in required:
-        if not isinstance(feature, str) or feature not in SUPPORTED_FEATURES:
-            raise ValueError("unknown app feature %r" % (feature,))
-        if feature in out_features:
-            raise ValueError("duplicate app feature %r" % feature)
-        if features is not None and not features.get(feature):
-            raise ValueError("app requires %s support, which this device does not have" % feature)
-        out_features.append(feature)
     files = _validate_files(manifest.get("files"), entry)
     return {
         "id": mid,
@@ -276,7 +243,6 @@ def validate_manifest(manifest, app_id=None, features=None):
         "description": description,
         "api_version": api_version,
         "entry": entry,
-        "features": out_features,
         "files": files,
     }
 
@@ -352,7 +318,6 @@ def list_apps(apps_dir=APPS_DIR):
             "description": manifest.get("description", ""),
             "entry": manifest["entry"],
             "api_version": manifest["api_version"],
-            "features": manifest["features"],
             "active": name == active,
             "size": _tree_size(app_dir),
             "has_previous": _is_dir(_join(root, PREVIOUS_NAME + "/" + name)),
@@ -382,13 +347,13 @@ def stage_app(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_configs=F
     return {"app_dir": app_stage, "config_dir": cfg_stage}
 
 
-def install_staged(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_configs=False, features=None):
+def install_staged(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_configs=False):
     app_id = validate_app_id(app_id)
     root = _apps_root(apps_dir)
     staged = _join(_join(root, STAGING_NAME), app_id)
     if not _is_dir(staged):
         raise ValueError("no staged files for app %r" % (app_id,))
-    manifest = validate_manifest(load_manifest(staged), app_id, features)
+    manifest = validate_manifest(load_manifest(staged), app_id)
     entry_path = resolve_entry_path(staged, manifest["entry"])
     if not entry_path:
         raise ValueError("app entry %r is missing" % manifest["entry"])
@@ -428,14 +393,14 @@ def install_staged(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_conf
     return manifest
 
 
-def rollback_app(app_id, apps_dir=APPS_DIR, features=None):
+def rollback_app(app_id, apps_dir=APPS_DIR):
     app_id = validate_app_id(app_id)
     root = _apps_root(apps_dir)
     target = _join(root, app_id)
     previous = _join(_join(root, PREVIOUS_NAME), app_id)
     if not _is_dir(previous):
         raise ValueError("no previous version for app %r" % (app_id,))
-    manifest = validate_manifest(load_manifest(previous), app_id, features)
+    manifest = validate_manifest(load_manifest(previous), app_id)
     entry = resolve_entry_path(previous, manifest["entry"])
     if not entry:
         raise ValueError("previous app entry is missing")

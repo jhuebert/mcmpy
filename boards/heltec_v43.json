@@ -2,13 +2,11 @@
   "id": "heltec_v43",
   "name": "Heltec LoRa 32 V4.3 (KCT8103L FEM)",
   "mcu": "esp32s3",
-  "image": "connected",
   "flash_mb": 16,
   "ram_kb": 512,
   "psram": true,
   "psram_mb": 2,
   "radio": {
-    "chip": "sx1262",
     "spi": {
       "bus": 1,
       "sck": 9,
