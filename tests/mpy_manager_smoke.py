@@ -11,6 +11,8 @@ import mcmpy as mesh
 from mcmpy import _apps
 from mcmpy import _config as config_mod
 from mcmpy import _manager as manager_mod
+from mcmpy import storage
+from mcmpy._runtime import Runtime
 
 try:
     _suffix = bytes(os.urandom(4)).hex()
@@ -125,4 +127,13 @@ assert apps[0]["id"] == "smoke" and apps[0]["active"]
 
 config_mod._set_app_id(None)
 mesh.reset()
+
+rt = Runtime()
+assert "mcmpy" in rt.run_command("help")
+assert rt.run_command("mcmpy") == "mcmpy commands: manager boot"
+assert rt.run_command("mcmpy manager bogus").startswith("error: unknown mcmpy command")
+assert rt.run_command("mcmpy manager boot") == "OK - manager mode on next boot"
+assert storage.exists(ROOT + "/config/manager/manager.flag")
+dec = _apps.boot_decision(apps_dir=ROOT + "/apps", legacy_main=ROOT + "/none", check_button=False)
+assert dec["mode"] == "manager" and dec["reason"] == "flag"
 print("MicroPython manager smoke test: OK")

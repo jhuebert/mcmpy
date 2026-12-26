@@ -178,8 +178,9 @@ or uninstall apps.
 The WebUI app includes **Return to manager** in its sidebar, account menu and
 Configure -> Power and manager section. If an app has no in-app manager
 action, restart the board and hold the boot button during startup to select
-manager mode. Manager mode also takes over automatically when an app fails to
-start or hits repeated failed boots.
+manager mode, or run `mcmpy manager boot` from the companion or repeater CLI
+with admin access and then reboot. Manager mode also takes over automatically
+when an app fails to start or hits repeated failed boots.
 
 The WebUI app serves on port `8080`: open `http://<device-ip>:8080/` after
 activating it. When a WebUI password is configured, sign in on the formatted

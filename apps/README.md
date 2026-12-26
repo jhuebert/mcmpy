@@ -82,7 +82,9 @@ menu and Configure -> Power and manager section.
 
 Headless apps have no in-app surface. Document how users get back to manager:
 holding the board recovery button during startup, setting the boot flag with
-`mesh.reboot_to_manager()` from a script or REPL, or relying on the automatic
-fallback after an app exception or repeated failed boots. Normal restarts of a
-healthy app stay in the active app. Do not try to start manager mode
-in-process; it always runs as the boot decision on the next reset.
+`mesh.reboot_to_manager()` from a script or REPL, running `mcmpy manager boot`
+from the companion or repeater CLI with admin access and then rebooting, or
+relying on the automatic fallback after an app exception or repeated failed
+boots. Normal restarts of a healthy app stay in the active app. Do not try to
+start manager mode in-process; it always runs as the boot decision on the next
+reset.

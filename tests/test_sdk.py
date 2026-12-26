@@ -260,6 +260,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(rt.run_command("secret"), "error: admin required")
         self.assertEqual(rt.run_command("secret", admin=True), "ok")
         self.assertIn("stats", rt.run_command("help"))
+        self.assertIn("mcmpy", rt.run_command("help"))
 
         # New Config on same runtime picks up persisted values.
         cfg2 = mesh.Config("mqtt", topic=mesh.Str("default"), interval=mesh.Int(5))

@@ -517,6 +517,17 @@ def mark_app_healthy():
     return True
 
 
+def manager_mode_supported():
+    """Return True when this image has the boot hook for manager mode."""
+    try:
+        from . import boards
+
+        profile = boards.embedded_profile()
+    except Exception:
+        return True
+    return profile is None or profile.get("image") == "connected"
+
+
 def request_manager_boot(reset=True):
     """Set the boot flag so the next reset enters manager mode."""
     path = _manager_flag_path()

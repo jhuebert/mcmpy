@@ -8,12 +8,15 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh
+from mcmpy import _apps as apps_mod
 from mcmpy import _config as config_mod
+from mcmpy import boards as boards_mod
 from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_ADD_UPDATE_CONTACT,
@@ -176,6 +179,32 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get gps")[0][1:], b"> 1")
         self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set gps_interval 60")[0][1:], b"OK")
         self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get gps_interval")[0][1:], b"> 60")
+
+    def test_cli_mcmpy_manager_boot(self):
+        flag = os.path.join(self.tmp, "manager", "manager.flag")
+        self.assertEqual(
+            self.cmd(CMD_RUN_CLI_COMMAND, b"mcmpy")[0][1:],
+            b"mcmpy commands: manager boot",
+        )
+        self.assertTrue(
+            self.cmd(CMD_RUN_CLI_COMMAND, b"mcmpy manager bogus")[0][1:].startswith(
+                b"error: unknown mcmpy command"
+            )
+        )
+        with mock.patch.object(boards_mod, "embedded_profile", return_value={"image": "kernel"}):
+            f = self.cmd(CMD_RUN_CLI_COMMAND, b"mcmpy manager boot")[0]
+        self.assertEqual(f[1:], b"error: manager mode not available")
+        self.assertFalse(os.path.exists(flag))
+        f = self.cmd(CMD_RUN_CLI_COMMAND, b"mcmpy manager boot")[0]
+        self.assertEqual(f[1:], b"OK - manager mode on next boot")
+        self.assertTrue(os.path.exists(flag))
+        dec = apps_mod.boot_decision(
+            apps_dir=os.path.join(self.tmp, "apps"),
+            legacy_main="/nonexistent",
+            check_button=False,
+        )
+        self.assertEqual((dec["mode"], dec["reason"]), ("manager", "flag"))
+        self.assertFalse(os.path.exists(flag))
 
     def test_time_name_latlon(self):
         f = self.cmd(CMD_GET_DEVICE_TIME)[0]

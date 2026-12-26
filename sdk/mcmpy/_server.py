@@ -933,7 +933,7 @@ class RepeaterServer:
         if command.startswith("tempradio "):
             return "Error, invalid params"
         if command in ("help", "?"):
-            return "get/set/region/neighbors/advert/password/ver/board/role/clock/reboot"
+            return "get/set/region/neighbors/advert/password/ver/board/role/clock/reboot/mcmpy"
         out = rt._firmware_cli(command)
         if out is not None:
             return out

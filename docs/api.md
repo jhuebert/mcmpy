@@ -491,10 +491,13 @@ Apps with a browser UI, terminal/CLI or other user-facing control surface
 should provide a clear **Return to manager** action that confirms and calls
 `mesh.reboot_to_manager()`; the WebUI does this from its Device card. That call
 only sets the boot flag and resets: manager mode is not an app and never starts
-in-process. Headless apps should document the recovery button gesture during
-boot or the boot flag path. Ordinary restarts of a healthy app stay in the
-active app; the automatic manager fallback applies to missing or invalid active
-apps and repeated failed boots. See `apps/README.md` for app authoring
+in-process. Connected firmware also exposes the `mcmpy manager boot` CLI command
+on companions and repeaters; it sets the same boot flag without resetting, so a
+later reboot enters manager mode. The command uses the existing admin CLI access
+rules. Headless apps should document the recovery button gesture during boot,
+the boot flag path, or the CLI command. Ordinary restarts of a healthy app stay
+in the active app; the automatic manager fallback applies to missing or invalid
+active apps and repeated failed boots. See `apps/README.md` for app authoring
 guidance.
 
 ### Persistence & memory model

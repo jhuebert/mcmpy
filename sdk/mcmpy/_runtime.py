@@ -2015,9 +2015,24 @@ class Runtime:
             (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,
         )
 
+    def _mcmpy_cli(self, args):
+        if not args or args == "help":
+            return "mcmpy commands: manager boot"
+        if args == "manager boot":
+            from . import _apps
+
+            if not _apps.manager_mode_supported():
+                return "error: manager mode not available"
+            if not _apps.request_manager_boot(reset=False):
+                return "error: could not set manager boot flag"
+            return "OK - manager mode on next boot"
+        return "error: unknown mcmpy command %r" % (args,)
+
     def _firmware_cli(self, line, allow_secrets=False):
         """Firmware-style CLI commands, as on stock companion/repeater
         firmware serial consoles. Returns None if not a firmware command."""
+        if line == "mcmpy" or line.startswith("mcmpy "):
+            return self._mcmpy_cli(line[5:].strip())
         if line == "ver":
             return "mcmpy %s" % VERSION
         if line == "board":
@@ -2109,7 +2124,7 @@ class Runtime:
             caller_roles.add("admin")
 
         if name == "help":
-            cmds = ["help", "apps", "get", "set", "stats", "contacts", "channels", "hooks", "errors", "identity", "inbox", "advert"]
+            cmds = ["help", "apps", "get", "set", "stats", "contacts", "channels", "hooks", "errors", "identity", "inbox", "advert", "mcmpy"]
             cmds.extend(sorted(self._commands))
             return "commands: " + " ".join(cmds)
         if name in ("apps", "config"):

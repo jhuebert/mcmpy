@@ -315,6 +315,21 @@ class RepeaterProtocolTests(unittest.TestCase):
         )
         self.assertEqual(rpt2.runtime.preamble, 16)
 
+    def test_repeater_cli_mcmpy_manager_boot(self):
+        rpt = mesh.Repeater("manager-cli", lib_path=LIB)
+        self.assertIn("mcmpy", rpt.server.execute_cli("help"))
+        self.assertEqual(rpt.server.execute_cli("mcmpy"), "mcmpy commands: manager boot")
+        self.assertEqual(
+            rpt.server.execute_cli("mcmpy manager boot"),
+            "OK - manager mode on next boot",
+        )
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "manager", "manager.flag")))
+        self.assertTrue(
+            rpt.server.execute_cli("mcmpy manager bogus").startswith(
+                "error: unknown mcmpy command"
+            )
+        )
+
     def test_companion_private_key_import_validation(self):
         comp = mesh.Companion(
             "keys", port=None, ble=False, lib_path=LIB
