@@ -9,7 +9,7 @@
 ├──────────────────────────────────────────────────────────────────────┤
 │ mcmpy  (frozen Python SDK)                                           │
 │   device services · Repeater/Companion nodes · Packet/Contact/       │
-│   Channel handles · gates · timers · commands · config              │
+│   Channel handles · gates · timers · commands · config · OTA engine  │
 ├──────────────────────────────────────────────────────────────────────┤
 │ _mcmpy C module  (MicroPython)   │  ctypes backend (CPython/tests)  │
 ├──────────────────────────────────────────────────────────────────────┤
@@ -107,12 +107,13 @@ Measured from the current build:
   decrypted views over the raw frame.
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`):
-  - `xiao_s3_wio`: app 2,025,696 B of 3 MiB (1,120,032 B free); DIRAM
-    147,459 B used / 194,301 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 1,948,032 B of 4 MiB (2,246,272 B free); DIRAM
+  - `xiao_s3_wio`: app 2,020,720 B of a 2.5 MiB OTA slot (600,720 B free);
+    DIRAM 147,371 B used / 194,389 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `heltec_v42`: app 1,948,032 B of a 4 MiB OTA slot; DIRAM
     145,367 B used / 196,393 B free of 341,760 B; IRAM 16,383 / 1 B.
-  The `xiao_s3_wio` row includes manager mode and the frozen boot hook; the
-  Heltec row predates manager mode. See
+  The Heltec figure predates the OTA runtime and `_ota.py`; refresh it on the
+  next ESP-IDF image build. The `xiao_s3_wio` row includes manager mode and
+  the frozen boot hook; the Heltec row predates manager mode. See
   [docs/radio.md](radio.md#measured-image-footprints) for the full table.
 - Frozen modules execute from flash and use little heap; images store the
   manager UI HTML, CSS and JS as gzip bytes in the generated frozen asset
@@ -155,8 +156,9 @@ Planned per-port models:
   state, raw custom payloads, Ed25519 identity, X25519 ECDH, AES-128/HMAC
   encrypt-then-MAC, and the SDK message layer implements encrypted group text,
   direct messages with ACKs/path returns, signed adverts, channel data and
-  request/response futures. Companion protocol is implemented; region maps and
-  OTA are roadmap items.
+  request/response futures. Companion protocol is implemented; region maps are
+  a roadmap item. ESP32 firmware OTA uses the standard A/B OTA partitions and
+  ESP-IDF rollback.
 - Compatibility is a tool, not a straitjacket: anything that does not fit a
   hackable MCU runtime may be changed.
 
@@ -172,6 +174,9 @@ new fields saved with defaults) and autosave dirty changes with atomic write +
 `.bak` fallback. The device-global `RadioConfig` at
 `/config/radio/config.json` is the authoritative persisted radio tuning; node
 startup applies it over any radio fields carried in a kernel snapshot.
+`/config/firmware/state.json` is a narrow sidecar for OTA current/previous slot
+metadata and pending boot confirmation; firmware images and app files stay on
+flash partitions rather than in config files.
 Snapshots are validated completely before a kernel is modified; loading also
 clears transient dedup/outbound/event state. The identity seed stays inside the
 C kernel (never exposed as a Python bytes object except via explicit snapshot

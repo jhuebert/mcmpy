@@ -110,11 +110,13 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh"
           tools/build_image.sh "${{ matrix.board }}"
-      - name: Upload board image
+      - name: Upload board images
         uses: actions/upload-artifact@v7
         with:
           name: mcmpy-${{ matrix.board }}
-          path: dist/mcmpy-${{ matrix.board }}.bin
+          path: |
+            dist/mcmpy-${{ matrix.board }}.bin
+            dist/mcmpy-${{ matrix.board }}.ota
           if-no-files-found: error
 
   publish:

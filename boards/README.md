@@ -70,9 +70,12 @@ settings (native USB-CDC REPL, QIO 80 MHz flash, 8 MB octal PSRAM) and the
 Wio-SX1262 pinout (SPI 7/9/8 + CS41, RESET42, BUSY40, DIO1 39, RXEN 38, DIO2
 TX switch, 1.8 V TCXO). MicroPython auto-detects the physical flash size and
 uses all remaining flash for LittleFS; PSRAM is available to the split GC heap.
-ESP32-S3 boards (Heltec V3 and XIAO S3 WIO) carry a `partitions.csv` with a
-3 MB factory app partition (~1.1 MB growth headroom over the ~1.9 MB image);
-everything after the app partition becomes LittleFS.
+ESP32-S3 boards carry an OTA partition table (`otadata` plus `ota_0` and
+`ota_1`). 8 MB boards (Heltec V3, XIAO S3 WIO) use two 2.5 MB app slots and
+leave about 2.9 MB for LittleFS; 16 MB Heltec V4 family boards use two 4 MB
+slots and leave about 7.9 MiB for LittleFS. Moving an older non-OTA layout to
+this partition table requires one USB flash with erase; after that, USB and
+OTA updates preserve LittleFS.
 
 ## Status
 

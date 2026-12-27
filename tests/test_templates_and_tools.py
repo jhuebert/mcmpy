@@ -1,5 +1,6 @@
 import glob
 import gzip
+import hashlib
 import importlib.util
 import json
 import os
@@ -381,6 +382,78 @@ class ToolTests(unittest.TestCase):
         with open(os.path.join(ROOT, "tools", "build_image.sh"), "r") as f:
             build = f.read()
         self.assertIn('export MCMPY_PORT="$port"', build)
+        self.assertIn("package_ota.py", build)
+        self.assertIn(".ota", build)
+        with open(os.path.join(ROOT, ".github", "workflows", "release.yml"), "r") as f:
+            release = f.read()
+        self.assertIn("dist/mcmpy-${{ matrix.board }}.ota", release)
+
+    def test_package_ota_writes_header_and_payload(self):
+        sys.path.insert(0, os.path.join(ROOT, "sdk"))
+        from mcmpy import _ota_format
+
+        with tempfile.TemporaryDirectory() as tmp:
+            image = os.path.join(tmp, "micropython.bin")
+            payload = b"\xe9" + bytes(range(256)) * 12
+            with open(image, "wb") as f:
+                f.write(payload)
+            out = os.path.join(tmp, "mcmpy-xiao_s3_wio.ota")
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    os.path.join(ROOT, "tools", "package_ota.py"),
+                    "--board", "xiao_s3_wio",
+                    "--version", "1.2.3",
+                    "--image", image,
+                    "--output", out,
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            with open(out, "rb") as f:
+                data = f.read()
+            header_len = _ota_format.CORE_SIZE + data[9] + data[10]
+            parsed = _ota_format.parse_header(data[:header_len])
+            self.assertEqual(parsed["board"], "xiao_s3_wio")
+            self.assertEqual(parsed["version"], "1.2.3")
+            self.assertEqual(parsed["payload_size"], len(payload))
+            self.assertEqual(parsed["sha256"], hashlib.sha256(payload).digest())
+            self.assertEqual(data[parsed["header_size"]:], payload)
+
+            default_out = os.path.join(tmp, "default.ota")
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    os.path.join(ROOT, "tools", "package_ota.py"),
+                    "--board", "heltec_v4",
+                    "--image", image,
+                    "--output", default_out,
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            with open(default_out, "rb") as f:
+                data = f.read()
+            header_len = _ota_format.CORE_SIZE + data[9] + data[10]
+            parsed = _ota_format.parse_header(data[:header_len])
+            from mcmpy import _constants
+            self.assertEqual(parsed["version"], _constants.VERSION)
+
+            bad = os.path.join(tmp, "bad.bin")
+            with open(bad, "wb") as f:
+                f.write(b"not a firmware image")
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    os.path.join(ROOT, "tools", "package_ota.py"),
+                    "--board", "heltec_v4",
+                    "--image", bad,
+                    "--output", os.path.join(tmp, "bad.ota"),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("not an ESP32 app image", res.stderr)
 
     def test_bump_version_updates_constants_and_header(self):
         with tempfile.TemporaryDirectory() as tmp:

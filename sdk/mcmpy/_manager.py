@@ -12,6 +12,7 @@ import hashlib
 import os
 
 from . import _apps
+from . import _ota
 from . import http
 from . import storage as _storage
 from ._config import ManagerConfig
@@ -190,12 +191,14 @@ class ManagerService:
         reset_fn=None,
         manager_port=MANAGER_PORT,
         config=None,
+        ota=None,
     ):
         self.root = "/" if root in ("", "/", None) else root.rstrip("/")
         self.reset_fn = reset_fn or _default_reset
         self.manager_port = int(manager_port)
         self.pending_reboot = False
         self._config = config
+        self._firmware_ota = ota
 
     # -- config ---------------------------------------------------------------
 
@@ -483,6 +486,28 @@ class ManagerService:
             "reboot_required": bool(active == app_id),
         }
 
+    # -- firmware OTA ---------------------------------------------------------
+
+    def firmware_ota(self):
+        if self._firmware_ota is None:
+            self._firmware_ota = _ota.FirmwareOta()
+        return self._firmware_ota
+
+    def firmware_status(self):
+        return self.firmware_ota().status()
+
+    def firmware_begin(self, header):
+        return self.firmware_ota().begin(header)
+
+    def firmware_write(self, offset, data):
+        return self.firmware_ota().write_chunk(offset, data)
+
+    def firmware_abort(self):
+        return self.firmware_ota().abort()
+
+    def firmware_rollback(self):
+        return self.firmware_ota().rollback()
+
     # -- wifi / security / info -----------------------------------------------
 
     def _network_status(self):
@@ -694,9 +719,22 @@ class ManagerService:
                 })
             if method in ("GET", "HEAD") and path_only == "/api/wifi/scan":
                 return http.json_response(200, self.scan_wifi())
+            if method in ("GET", "HEAD") and path_only == "/api/firmware":
+                return http.json_response(200, self.firmware_status())
             if method != "POST":
                 return http.json_response(404, {"error": "not found: " + path_only})
             data = http.parse_json_body(body)
+            if path_only == "/api/firmware/begin":
+                header = _b64d(data.get("header_b64", ""))
+                return http.json_response(200, self.firmware_begin(header))
+            if path_only == "/api/firmware/write":
+                offset = http.want_int(data, "offset", default=0)
+                chunk = _b64d(data.get("data_b64", ""))
+                return http.json_response(200, self.firmware_write(offset, chunk))
+            if path_only == "/api/firmware/abort":
+                return http.json_response(200, self.firmware_abort())
+            if path_only == "/api/firmware/rollback":
+                return http.json_response(200, self.firmware_rollback())
             if path_only == "/api/apps/stage":
                 app_id = _apps.validate_app_id(data.get("id"))
                 return http.json_response(200, self.stage_app(app_id, bool(data.get("restore_configs"))))

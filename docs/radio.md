@@ -222,22 +222,25 @@ radio smoke test. SX1262 CAD is bench-validated on XIAO S3 WIO hardware.
 Board profiles map to MicroPython board directories under
 `boards/micropython/<port>/<board>/`:
 
-| Profile | MCU | MicroPython board dir | Artifact |
+| Profile | MCU | MicroPython board dir | Artifacts |
 |---|---|---|---|
-| `heltec_v3` | esp32s3 | `boards/micropython/esp32/heltec_v3` | `mcmpy-heltec_v3.bin` |
-| `heltec_v4`, `heltec_v42`, `heltec_v43` | esp32s3 | `boards/micropython/esp32/heltec_v4` | `.bin` |
-| `heltec_v4_r8` | esp32s3 | `boards/micropython/esp32/heltec_v4_r8` | `.bin` |
-| `xiao_s3_wio` | esp32s3 | `boards/micropython/esp32/xiao_s3_wio` | `.bin` |
+| `heltec_v3` | esp32s3 | `boards/micropython/esp32/heltec_v3` | `mcmpy-heltec_v3.bin`, `.ota` |
+| `heltec_v4`, `heltec_v42`, `heltec_v43` | esp32s3 | `boards/micropython/esp32/heltec_v4` | `mcmpy-<board>.bin`, `.ota` |
+| `heltec_v4_r8` | esp32s3 | `boards/micropython/esp32/heltec_v4_r8` | `mcmpy-heltec_v4_r8.bin`, `.ota` |
+| `xiao_s3_wio` | esp32s3 | `boards/micropython/esp32/xiao_s3_wio` | `mcmpy-xiao_s3_wio.bin`, `.ota` |
 
 Heltec V4/V4.2/V4.3 share the `heltec_v4` MicroPython board directory and
 select their FEM wiring via the embedded profile (`heltec_v4.json` /
 `heltec_v42.json` use GC1109; `heltec_v43.json` uses KCT8103L); `heltec_v4_r8`
 has its own board definition for octal 8 MB PSRAM and also uses KCT8103L.
-All Heltec V4 variants use 16 MB flash, native USB-CDC REPL and a 4 MB factory
-app partition. `xiao_s3_wio` uses native USB-CDC, 8 MB octal PSRAM and a 3 MB
-factory app partition (physical flash size 8/16 MB is auto-detected at boot);
-its board config disables WPA3-SAE so WPA2/WPA3 transition routers associate
-using WPA2.
+All Heltec V4 variants use 16 MB flash, native USB-CDC REPL and two 4 MB OTA
+app slots (about 7.9 MiB LittleFS). `xiao_s3_wio` uses native USB-CDC, 8 MB
+octal PSRAM and two 2.5 MB OTA app slots (about 2.9 MiB LittleFS; physical
+flash size 8/16 MB is auto-detected at boot); its board config disables
+WPA3-SAE so WPA2/WPA3 transition routers associate using WPA2. Heltec V3 uses
+the same two 2.5 MB OTA slots and about 2.9 MiB LittleFS. Partition tables
+include `otadata`, `ota_0` and `ota_1`; moving from the older single-slot
+layout requires one USB flash with erase.
 
 ```bash
 tools/build_image.sh --list
@@ -251,8 +254,9 @@ The script is pinned to the exact MicroPython tag in `micropython.version`
 (`v1.29.0`, managed by Renovate via `renovate.json` and enforced by
 `tools/_micropython.sh`). It clones MicroPython into `build/micropython-src` if
 needed, builds with `_mcmpy`, the frozen SDK, the embedded `_mcmpy_board`
-profile and `micropython/manifest.py`, and copies the artifact to
-`dist/mcmpy-<board>.bin`. Images freeze the full SDK plus
+profile and `micropython/manifest.py`, copies the USB image to
+`dist/mcmpy-<board>.bin`, and runs `tools/package_ota.py` over
+`micropython.bin` to write `dist/mcmpy-<board>.ota`. Images freeze the full SDK plus
 `bundle-networking`, `umqtt.simple`, `umqtt.robust`, `ntptime` and
 `webrepl`/`requests`. `.github/workflows/release.yml` builds the ESP32-S3
 matrix (Heltec V3/V4/V4.2/V4.3/V4-R8 + XIAO S3 WIO) on manual release
@@ -261,17 +265,18 @@ dispatch, bumps the version and attaches the board images to a GitHub release.
 ## Measured image footprints
 
 Clean build with pinned MicroPython `v1.29.0` (ESP-IDF `v5.4.2`). The
-`xiao_s3_wio` row includes manager mode and the frozen boot hook; the Heltec
-row predates manager mode and needs an ESP-IDF rebuild to refresh its figures:
+`xiao_s3_wio` row includes manager mode, the OTA runtime and the frozen boot
+hook; the Heltec row predates manager mode and the OTA runtime and needs an
+ESP-IDF rebuild to refresh its figures:
 
-| Board | Flash app used / free | Static RAM used / free |
+| Board | Flash app used / slot free | Static RAM used / free |
 |---|---|---|
-| `xiao_s3_wio` | 2,025,696 / 1,120,032 B of 3 MiB (full image 2,091,232 B) | DIRAM 147,459 / 194,301 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v42` | 1,948,032 / 2,246,272 B of 4 MiB (full image 2,013,568 B) | DIRAM 145,367 / 196,393 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,020,720 / 600,720 B of a 2.5 MiB OTA slot (full image 2,086,256 B) | DIRAM 147,371 / 194,389 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v42` | 1,948,032 / 2,246,272 B of a 4 MiB OTA slot (full image 2,013,568 B) | DIRAM 145,367 / 196,393 B of 341,760 B; IRAM 16,383 / 1 B |
 
 On ESP32-S3, "full image" includes bootloader + partition table and the app
 is `micropython.bin`; remaining physical flash is registered as LittleFS at
-runtime (`~4.9 MiB` on 8 MB XIAO, `~11.5 MiB` on 16 MB Heltec).
+runtime (`~2.9 MiB` on 8 MB boards, `~7.9 MiB` on 16 MB Heltec V4 boards).
 
 ## Not yet wired
 

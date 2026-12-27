@@ -7,14 +7,14 @@ just want to install and use apps on a board, start with the
 
 ## Board image matrix
 
-| Board | MCU | Artifact |
-|---|---|---|
-| `heltec_v3` | ESP32-S3 | `mcmpy-heltec_v3.bin` |
-| `heltec_v4` | ESP32-S3 | `mcmpy-heltec_v4.bin` |
-| `heltec_v42` | ESP32-S3 | `mcmpy-heltec_v42.bin` |
-| `heltec_v43` | ESP32-S3 | `mcmpy-heltec_v43.bin` |
-| `heltec_v4_r8` | ESP32-S3 | `mcmpy-heltec_v4_r8.bin` |
-| `xiao_s3_wio` | ESP32-S3 | `mcmpy-xiao_s3_wio.bin` |
+| Board | MCU | USB image | OTA package |
+|---|---|---|---|
+| `heltec_v3` | ESP32-S3 | `mcmpy-heltec_v3.bin` | `mcmpy-heltec_v3.ota` |
+| `heltec_v4` | ESP32-S3 | `mcmpy-heltec_v4.bin` | `mcmpy-heltec_v4.ota` |
+| `heltec_v42` | ESP32-S3 | `mcmpy-heltec_v42.bin` | `mcmpy-heltec_v42.ota` |
+| `heltec_v43` | ESP32-S3 | `mcmpy-heltec_v43.bin` | `mcmpy-heltec_v43.ota` |
+| `heltec_v4_r8` | ESP32-S3 | `mcmpy-heltec_v4_r8.bin` | `mcmpy-heltec_v4_r8.ota` |
+| `xiao_s3_wio` | ESP32-S3 | `mcmpy-xiao_s3_wio.bin` | `mcmpy-xiao_s3_wio.ota` |
 
 Run `tools/build_image.sh --list` for the current board list. Every image
 includes manager mode, the frozen boot hook and the full SDK. Board wiring,
@@ -35,10 +35,13 @@ tools/build_image.sh xiao_s3_wio
 tools/build_image.sh heltec_v42
 ```
 
-Images are written to `dist/mcmpy-<board>.bin`. The selected board profile is
-embedded as `_mcmpy_board`, so no `/boards/*.json` file needs to be copied to
-the device. A single `/boards/*.json` file on the device still overrides the
-embedded profile.
+Images are written to `dist/mcmpy-<board>.bin` (USB image) and
+`dist/mcmpy-<board>.ota` (manager OTA package). The OTA package is a small
+header with board id, version, size and SHA-256 plus the raw
+`micropython.bin`; `tools/package_ota.py` builds it directly from an app image.
+The selected board profile is embedded as `_mcmpy_board`, so no
+`/boards/*.json` file needs to be copied to the device. A single
+`/boards/*.json` file on the device still overrides the embedded profile.
 
 Images freeze the full SDK plus the micropython-lib networking bundle. Builds
 generate the frozen manager assets from `manager/` as gzip-compressed byte
@@ -79,6 +82,11 @@ Board flashing notes:
   plugging USB.
 - TinyUSB CDC builds ignore CDC line states. Hold the front B button by the
   USB-C port, tap R once, then release B to enter download mode.
+
+The partition table uses two OTA app slots (`ota_0`, `ota_1`) and `otadata`.
+Moving a device from an older single-slot image changes the LittleFS offset,
+so erase flash once for that migration after backing up apps and configs.
+Afterward, USB flashes without erase and OTA updates preserve LittleFS.
 
 After flashing, open manager mode as described in the
 [user guide](user-guide.md): connect to the `mcmpy-manager` setup AP at
@@ -201,13 +209,19 @@ adverts remain available.
 
 App-only changes do not need a firmware flash: install or update the app zip
 from manager mode, or copy `/main.py` for legacy deployments. Firmware updates
-use the same flash flow as installation without erasing:
+can run over HTTP from manager mode using the board `.ota` file, or over USB
+with the same flash flow as installation without erasing:
 
 ```bash
 tools/deploy.sh xiao_s3_wio --firmware ~/Downloads/mcmpy-xiao_s3_wio.bin \
   --port /dev/ttyACM0
 ```
 
-Normal flashing preserves `/config` and LittleFS files. Do not use `--erase`
-or `erase_flash` unless you want a factory reset. Manager UI assets update with
-the firmware. User-facing update steps are in [user-guide.md](user-guide.md).
+OTA writes the inactive slot, verifies the package SHA-256, and confirms the
+new image from the boot hook before app code runs; unconfirmed images roll back
+through the ESP-IDF bootloader. Manual rollback from the manager switches back
+to the previous slot. Normal flashing preserves `/config` and LittleFS files.
+Do not use `--erase` or `erase_flash` unless you want a factory reset or are
+migrating an older single-slot layout to the OTA partition table. Manager UI
+assets update with the firmware. User-facing update steps are in
+[user-guide.md](user-guide.md).

@@ -271,6 +271,7 @@ def make_manager_handler(fixture):
     state = fixture["state"]
     apps = fixture["apps"]
     files = fixture["files"]
+    firmware = fixture.get("firmware") or {"ok": True, "supported": False}
     scan = fixture.get("wifi_scan") or {"ok": True, "networks": []}
 
     class ManagerHandler(BaseHTTPRequestHandler):
@@ -300,6 +301,9 @@ def make_manager_handler(fixture):
                 return
             if path == "/api/wifi/scan":
                 _http_send(self, 200, "application/json", _json_payload(scan), head_only)
+                return
+            if path == "/api/firmware":
+                _http_send(self, 200, "application/json", _json_payload(firmware), head_only)
                 return
             _http_send(
                 self,

@@ -211,6 +211,20 @@
       ]
     }
   },
+  "firmware": {
+    "ok": true,
+    "supported": true,
+    "board": "xiao_s3_wio",
+    "version": "0.3.0",
+    "slot": "ota_0",
+    "previous": {
+      "version": "0.2.0",
+      "slot": "ota_1"
+    },
+    "pending": null,
+    "last_failed": null,
+    "upload": null
+  },
   "wifi_scan": {
     "ok": true,
     "networks": [

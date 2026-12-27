@@ -19,7 +19,8 @@ The manager has three sections:
   under `/apps/<id>/`, app configs under `/config/apps/<id>/`, and shared
   device settings under `/config/`.
 - **Device**: board, flash and RAM specs, software details, storage and heap
-  usage, manager password, shared WiFi settings and reboot.
+  usage, firmware OTA install and rollback, manager password, shared WiFi
+  settings and reboot.
 
 <p align="center">
   <img src="images/manager/apps.png" alt="mcmpy manager Apps page with installed apps" width="760">
@@ -32,13 +33,17 @@ You need:
 - A supported ESP32 board: XIAO S3 WIO or a Heltec V3/V4 family board.
 - A USB cable that supports data.
 - A phone, tablet or computer with a browser.
-- Release files from the GitHub releases page: the firmware image for your
-  board and the app zip bundles you want.
+- Release files from the GitHub releases page: the firmware files for your
+  board (USB `.bin` and OTA `.ota`) and the app zip bundles you want.
 
 ## Flash the firmware
 
-Download the release image matching your board. Normal updates preserve
-`/config` and installed apps. Use an erase only when you want a factory reset.
+Download the release image matching your board. Normal USB updates preserve
+`/config` and installed apps. Use an erase when you want a factory reset, and
+once when moving a device from an older single-slot layout to the OTA partition
+table. Back up apps and configs first in that case, then flash with erase and
+restore them after the new layout boots. Later USB and OTA updates preserve
+LittleFS.
 
 ESP32 boards flash over USB serial. The easiest path from a source checkout is
 `tools/deploy.sh`, which finds a prebuilt image in `dist/` or builds one:
@@ -211,14 +216,29 @@ kept. Activate the app if it is not active, then reboot. If the update causes a
 problem, use **Rollback** to swap back to the previous version. Take a backup
 before large updates when the app holds important data.
 
-### Update manager and firmware
+### Update manager and firmware over OTA
 
-The manager UI and boot hook are part of the firmware. To update them, flash a
-newer firmware image over USB as described in **Flash the firmware**. A normal
-flash without erasing preserves `/config`, your manager password, shared WiFi
-settings and installed apps. Reload `http://<device-ip>/` after flashing to
-get the new manager UI. Firmware updates currently require USB; there is no
-browser-based OTA update in this release.
+The manager UI and boot hook are part of the firmware. Boot the device into
+manager mode, open **Device**, and find the **Firmware** card.
+
+1. Download the `.ota` file matching your board from the release page.
+2. In **Firmware**, click **Install firmware** and choose the `.ota` file.
+3. Review the board, target version and image size, then confirm. Keep power
+   connected during the upload.
+4. Wait for the upload and SHA-256 verification to finish, then click
+   **Reboot device now** in the banner. The device boots into the new firmware
+   and confirms it during startup.
+5. If the new firmware does not reach the boot hook, the ESP32 bootloader
+   automatically returns to the previous slot on the next boot. If the update
+   booted but you want to switch back, use **Roll back firmware** in
+   **Firmware** and reboot. Apps and configs on LittleFS stay unchanged.
+
+An update writes the inactive slot and overwrites the previous rollback copy,
+so rollback returns to the firmware that was running before the update. USB
+flashing of the `.bin` image still works as described in **Flash the firmware**
+and preserves `/config`, your manager password, shared WiFi settings and
+installed apps. Reload `http://<device-ip>/` after a firmware change to get
+the new manager UI.
 
 ## Recovery and troubleshooting
 
@@ -233,6 +253,13 @@ select STA-only or AP + STA after connecting to the setup AP.
 Manager mode returns automatically after an app startup failure or repeated
 failed boots. Use **Apps** to activate another app, roll back, or edit files
 under `/apps/<id>/`.
+
+**A firmware update did not boot.**
+The ESP32 bootloader returns to the previous OTA slot if a newly installed
+firmware fails before confirming startup. Check the **Firmware** card for the
+last failed version and current slot. If the device is stuck, flash the USB
+`.bin` image over serial as described in **Flash the firmware**; use erase
+only if you also want to wipe `/config` and apps.
 
 **I need to leave a working app without a manager button.**
 Restart the board and hold the boot button during startup to enter manager
@@ -261,7 +288,9 @@ manager and `http://<device-ip>:8080/` for the WebUI app.
   companion access on a crowded device.
 - App backups contain secrets. Treat backup zips like passwords.
 - Manager mode and installed apps are owner-controlled code on your device.
-  Only install apps and firmware you trust.
+  Firmware OTA uses the manager password for uploads and verifies the package
+  board id, size and SHA-256, but packages are not cryptographically signed.
+  Only install apps and firmware from sources you trust.
 
 For technical details, app development, the SDK and building from source, see
 the [README](../README.md), [docs/quickstart.md](quickstart.md) and
