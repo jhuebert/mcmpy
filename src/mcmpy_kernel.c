@@ -60,6 +60,7 @@ struct mcmpy_kernel {
     uint8_t sf;
     uint8_t cr;
     uint16_t preamble_len;
+    int8_t tx_power_dbm;
 
     mcmpy_tx_fn tx_cb;
     void *tx_ctx;
@@ -145,6 +146,7 @@ mcmpy_kernel_t *mcmpy_kernel_init(void *mem, size_t size) {
     k->sf = 8;
     k->cr = 5;
     k->preamble_len = 32;
+    k->tx_power_dbm = 22;
     k->forwarding_enabled = 1;
     k->rx_event_mask = 0xFFFF;
     k->tx_events_enabled = 1;
@@ -318,6 +320,35 @@ void mcmpy_kernel_set_preamble(mcmpy_kernel_t *k, uint16_t preamble_len) {
         return;
     }
     k->preamble_len = preamble_len;
+}
+
+void mcmpy_kernel_set_tx_power(mcmpy_kernel_t *k, int8_t dbm) {
+    if (!kernel_valid(k)) {
+        return;
+    }
+    if (dbm < -9) {
+        dbm = -9;
+    }
+    if (dbm > 22) {
+        dbm = 22;
+    }
+    k->tx_power_dbm = dbm;
+}
+
+void mcmpy_kernel_get_radio(const mcmpy_kernel_t *k, mcmpy_radio_params_t *out) {
+    if (!out) {
+        return;
+    }
+    if (!kernel_valid(k)) {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    out->freq_khz = k->freq_khz;
+    out->bw_hz = k->bw_hz;
+    out->sf = k->sf;
+    out->cr = k->cr;
+    out->preamble_len = k->preamble_len;
+    out->tx_power_dbm = k->tx_power_dbm;
 }
 
 void mcmpy_kernel_set_tx_cb(mcmpy_kernel_t *k, mcmpy_tx_fn fn, void *ctx) {
@@ -1379,7 +1410,7 @@ void mcmpy_kernel_reset_stats(mcmpy_kernel_t *k) {
 
 /* State snapshot ----------------------------------------------------------- */
 
-#define MCMPY_SNAP_VERSION 5
+#define MCMPY_SNAP_VERSION 6
 #define MCMPY_SNAP_MAGIC "MCMP"
 
 typedef struct {
@@ -1489,7 +1520,7 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
             snap_put(c, k->ed_priv, MCMPY_CRYPTO_PRIV_SIZE) != 0 ||
             snap_put(c, k->name, MCMPY_NAME_SIZE) != 0 || snap_u32(c, k->freq_khz) != 0 ||
             snap_u32(c, k->bw_hz) != 0 || snap_u8(c, k->sf) != 0 || snap_u8(c, k->cr) != 0 ||
-            snap_u16(c, k->preamble_len) != 0 ||
+            snap_u16(c, k->preamble_len) != 0 || snap_u8(c, (uint8_t)k->tx_power_dbm) != 0 ||
             snap_u8(c, k->contact_count) != 0 || snap_u8(c, k->channel_count) != 0 ||
             snap_u8(c, k->kv_count) != 0) {
             return -1;
@@ -1529,7 +1560,7 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
     uint8_t name[MCMPY_NAME_SIZE];
     uint32_t freq = 0, bw = 0, last_seen = 0, last_advert = 0, sync_since = 0, lastmod = 0;
     int32_t lat = 0, lon = 0;
-    uint8_t sf = 0, cr = 0, cc = 0, hc = 0, kc = 0;
+    uint8_t sf = 0, cr = 0, cc = 0, hc = 0, kc = 0, tx_power = 0;
     uint16_t preamble = 0;
     if (snap_get(c, got_magic, 4) != 0 || memcmp(got_magic, magic, 4) != 0 ||
         snap_get_u8(c, &version) != 0 || version != MCMPY_SNAP_VERSION ||
@@ -1538,11 +1569,13 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
         snap_get(c, name, MCMPY_NAME_SIZE) != 0 ||
         snap_get_u32(c, &freq) != 0 || snap_get_u32(c, &bw) != 0 || snap_get_u8(c, &sf) != 0 ||
         snap_get_u8(c, &cr) != 0 || snap_get_u16(c, &preamble) != 0 ||
+        snap_get_u8(c, &tx_power) != 0 ||
         snap_get_u8(c, &cc) != 0 || snap_get_u8(c, &hc) != 0 || snap_get_u8(c, &kc) != 0) {
         return -1;
     }
+    int8_t tx_power_dbm = (int8_t)tx_power;
     if (hc > MCMPY_MAX_CHANNELS || kc > MCMPY_MAX_KV || bw == 0 || sf < 5 ||
-        sf > 12 || cr < 5 || cr > 8 || preamble == 0) {
+        sf > 12 || cr < 5 || cr > 8 || preamble == 0 || tx_power_dbm < -9 || tx_power_dbm > 22) {
         return -1;
     }
     if (has_priv) {
@@ -1596,12 +1629,13 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
         snap_get(c, dst->name, MCMPY_NAME_SIZE) != 0 ||
         snap_get_u32(c, &dst->freq_khz) != 0 || snap_get_u32(c, &dst->bw_hz) != 0 ||
         snap_get_u8(c, &dst->sf) != 0 || snap_get_u8(c, &dst->cr) != 0 ||
-        snap_get_u16(c, &dst->preamble_len) != 0 ||
+        snap_get_u16(c, &dst->preamble_len) != 0 || snap_get_u8(c, &tx_power) != 0 ||
         snap_get_u8(c, &dst->contact_count) != 0 || snap_get_u8(c, &dst->channel_count) != 0 ||
         snap_get_u8(c, &dst->kv_count) != 0) {
         return -1;
     }
     dst->name[MCMPY_NAME_SIZE - 1] = 0;
+    dst->tx_power_dbm = tx_power_dbm;
     if (!dst->has_priv) {
         memset(dst->ed_priv, 0, sizeof(dst->ed_priv));
     }

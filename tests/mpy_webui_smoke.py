@@ -85,7 +85,7 @@ assert doc["device"]["needs_setup"] is True
 assert doc["ble_id"] is None
 assert [n["id"] for n in doc["nodes"]] == ["repeater"]
 assert "channels" not in repeater and "contacts" not in repeater
-assert doc["radio"]["tx_duty_cycle"] == 50.0
+assert doc["radio"]["preset_count"] == 0 and not doc["radio"]["time_sharing"]
 assert doc["device"]["reboot_required"] is False
 
 status, ctype, body = mgr.dispatch("GET", "/api/state?compact=1")
@@ -170,10 +170,14 @@ status, ctype, body = mgr.dispatch(
 assert status == 200, body
 
 status, ctype, body = mgr.dispatch(
-    "POST", "/api/radio", json.dumps({"sf": 9, "tx_duty_cycle": 10}).encode()
+    "POST", "/api/nodes/c1/radio", json.dumps({"sf": 9, "tx_duty_cycle": 10}).encode()
 )
 assert status == 200 and json.loads(body)["ok"]
-assert json.loads(mgr.dispatch("GET", "/api/state")[2])["radio"]["tx_duty_cycle"] == 10.0
+doc = json.loads(mgr.dispatch("GET", "/api/state")[2])
+assert doc["radio"]["preset_count"] == 1
+assert doc["radio"]["presets"][0]["node_ids"] == ["c1"]
+assert doc["radio"]["presets"][0]["sf"] == 9
+assert doc["nodes"][1]["tx_duty_cycle"] == 10.0
 
 status, ctype, body = mgr.dispatch("POST", "/api/nodes/c1/command", json.dumps({"line": "help"}).encode())
 assert status == 200 and b"commands:" in body

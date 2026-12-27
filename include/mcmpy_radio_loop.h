@@ -17,8 +17,44 @@ extern "C" {
 
 #define MCMPY_RADIO_LOOP_TX_QUEUE 4
 #define MCMPY_RADIO_LOOP_MAX_KERNELS 8
+#define MCMPY_RADIO_LOOP_MAX_PRESETS 2
+#define MCMPY_RADIO_LOOP_RETUNE_MS 5u
+#define MCMPY_RADIO_LOOP_MIN_VISIT_MS 10u
 
 typedef struct mcmpy_radio_loop_s mcmpy_radio_loop_t;
+
+typedef struct {
+    uint32_t freq_khz;
+    uint32_t bw_hz;
+    uint8_t sf;
+    uint8_t cr;
+    uint16_t max_preamble;
+} mcmpy_radio_preset_t;
+
+typedef struct {
+    uint32_t freq_khz;
+    uint32_t bw_hz;
+    uint8_t sf;
+    uint8_t cr;
+    uint16_t preamble_len;
+    uint8_t valid;
+} mcmpy_radio_hw_t;
+
+typedef struct {
+    uint8_t preset_count;
+    uint8_t active_preset;
+    uint8_t time_sharing;
+    uint8_t lossy;
+    uint8_t overflow;
+    uint32_t visit_ms;
+    uint32_t retune_count;
+    uint32_t retune_failures;
+    uint32_t active_freq_khz;
+    uint32_t active_bw_hz;
+    uint16_t active_preamble;
+    uint8_t active_sf;
+    uint8_t active_cr;
+} mcmpy_radio_loop_status_t;
 
 typedef struct {
     mcmpy_radio_loop_t *loop;
@@ -36,6 +72,8 @@ struct mcmpy_radio_loop_s {
     uint8_t tx_frames[MCMPY_RADIO_LOOP_TX_QUEUE][MCMPY_MAX_FRAME];
     uint16_t tx_lens[MCMPY_RADIO_LOOP_TX_QUEUE];
     uint8_t tx_prios[MCMPY_RADIO_LOOP_TX_QUEUE];
+    /* Per-frame tuning captured from the sending kernel at queue time. */
+    mcmpy_radio_params_t tx_params[MCMPY_RADIO_LOOP_TX_QUEUE];
     /* Local loopback delivery mask (bit i = kernels[i]) and radio-TX
      * suppression flag per queued frame. Co-located kernels cannot hear
      * the shared radio's own transmissions, so queued frames are also
@@ -70,6 +108,23 @@ struct mcmpy_radio_loop_s {
     uint32_t noise_floor_next_ms;
     uint32_t noise_floor_window_end_ms;
     uint8_t noise_floor_samples;
+
+    /* Derived presets and automatic time-sharing scheduler. */
+    mcmpy_radio_params_t kernel_radio[MCMPY_RADIO_LOOP_MAX_KERNELS];
+    mcmpy_radio_preset_t presets[MCMPY_RADIO_LOOP_MAX_PRESETS];
+    uint8_t preset_count;
+    uint8_t preset_overflow;
+    uint8_t active_valid;
+    mcmpy_radio_preset_t active_preset;
+    uint8_t active_mode; /* 0 none, 1 resume_rx (duty), 2 continuous RX */
+    uint32_t visit_start_ms;
+    uint32_t visit_end_ms;
+    uint32_t visit_ms;
+    uint8_t lossy;
+    uint32_t retune_count;
+    uint32_t retune_failures;
+    mcmpy_radio_hw_t hw;
+    uint8_t hw_valid;
 };
 
 /* Wire the kernel's TX callback to the loop and ensure RX is active. */
@@ -88,6 +143,9 @@ int16_t mcmpy_radio_loop_noise_floor(const mcmpy_radio_loop_t *loop);
 /* Number of CAD scans that detected channel activity (upstream
  * getCADBusyCount, surfaced by the `get cad` CLI reply). */
 uint32_t mcmpy_radio_loop_cad_busy_count(const mcmpy_radio_loop_t *loop);
+
+/* Automatic preset scheduler diagnostics. */
+void mcmpy_radio_loop_status(const mcmpy_radio_loop_t *loop, mcmpy_radio_loop_status_t *out);
 
 #ifdef __cplusplus
 }

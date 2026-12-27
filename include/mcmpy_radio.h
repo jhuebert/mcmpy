@@ -113,6 +113,10 @@ typedef struct {
     int (*set_modem)(void *ctx, uint32_t bw_hz, uint8_t sf, uint8_t cr);
     int (*set_preamble)(void *ctx, uint16_t preamble_len);
     int (*set_tx_power)(void *ctx, int8_t dbm);
+    /* Stop RX and apply a complete LoRa configuration, leaving standby.
+     * Used by the radio loop at safe boundaries between presets and TX. */
+    int (*retune)(void *ctx, uint32_t freq_hz, uint32_t bw_hz, uint8_t sf, uint8_t cr,
+                  uint16_t preamble_len);
     int (*set_rx_duty_cycle)(void *ctx, uint32_t rx_ms, uint32_t sleep_ms);
     int (*start_tx)(void *ctx, const uint8_t *data, size_t len);
     uint16_t (*poll_irq)(void *ctx);
@@ -121,6 +125,8 @@ typedef struct {
     int (*sleep)(void *ctx, int warm_start);
     int (*standby)(void *ctx);
     int (*resume_rx)(void *ctx);
+    /* Continuous RX that temporarily bypasses a configured RX duty cycle. */
+    int (*rx_continuous)(void *ctx);
     int (*rx_active)(void *ctx);
     int (*tx_busy)(void *ctx);
     uint16_t (*last_irq)(void *ctx);
@@ -150,6 +156,9 @@ int mcmpy_sx1262_set_frequency(mcmpy_sx1262_t *dev, uint32_t freq_hz);
 int mcmpy_sx1262_set_modem(mcmpy_sx1262_t *dev, uint32_t bw_hz, uint8_t sf, uint8_t cr);
 int mcmpy_sx1262_set_preamble(mcmpy_sx1262_t *dev, uint16_t preamble_len);
 int mcmpy_sx1262_set_tx_power(mcmpy_sx1262_t *dev, int8_t dbm);
+int mcmpy_sx1262_retune(mcmpy_sx1262_t *dev, uint32_t freq_hz, uint32_t bw_hz, uint8_t sf, uint8_t cr,
+                        uint16_t preamble_len);
+int mcmpy_sx1262_rx_continuous(mcmpy_sx1262_t *dev);
 
 /* timeout_ms == 0 means continuous RX (0xFFFFFF). */
 int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms);

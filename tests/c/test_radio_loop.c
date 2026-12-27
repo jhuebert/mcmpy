@@ -37,6 +37,12 @@ typedef struct {
     int duty_count;
     int cad_count;
     uint8_t cad_params[7];
+    uint32_t freq_reg;
+    uint8_t mod_params[4];
+    uint8_t pkt_params[6];
+    uint8_t pa_duty;
+    uint8_t pa_hp;
+    int standby_count;
     uint32_t millis;
 } fake_t;
 
@@ -72,6 +78,28 @@ static void xfer(void *ctx, const uint8_t *tx, uint8_t *rx, size_t len) {
             case 0x82: /* SetRx */
                 f->rx_active = 1;
                 f->set_rx_count++;
+                break;
+            case 0x80: /* SetStandby */
+                f->rx_active = 0;
+                f->standby_count++;
+                break;
+            case 0x86: /* SetRfFrequency */
+                if (len >= 5) {
+                    f->freq_reg = ((uint32_t)tx[1] << 24) | ((uint32_t)tx[2] << 16) |
+                                  ((uint32_t)tx[3] << 8) | (uint32_t)tx[4];
+                }
+                break;
+            case 0x8B: /* SetModulationParams */
+                if (len >= 5) memcpy(f->mod_params, tx + 1, 4);
+                break;
+            case 0x8C: /* SetPacketParams */
+                if (len >= 7) memcpy(f->pkt_params, tx + 1, 6);
+                break;
+            case 0x95: /* SetPaConfig */
+                if (len >= 3) {
+                    f->pa_duty = tx[1];
+                    f->pa_hp = tx[2];
+                }
                 break;
             case 0x94: /* SetRxDutyCycle */
                 f->rx_active = 1;
@@ -190,7 +218,193 @@ static void fake_set_rx(fake_t *f, const uint8_t *data, size_t len, int8_t snr_r
     f->irq = MCMPY_IRQ_RX_DONE;
 }
 
+static uint32_t freq_reg_for(uint32_t freq_hz) {
+    return (uint32_t)(((uint64_t)freq_hz << 25) / 32000000ULL);
+}
+
+static void test_dual_presets(void) {
+    fake_t f;
+    memset(&f, 0, sizeof(f));
+    f.status = 0xA2;
+
+    mcmpy_radio_hal_t hal;
+    memset(&hal, 0, sizeof(hal));
+    hal.ctx = &f;
+    hal.spi_xfer = xfer;
+    hal.cs = cs;
+    hal.busy = busy;
+    hal.millis = millis_fn;
+    hal.delay_ms = delay_ms;
+
+    mcmpy_sx1262_config_t cfg;
+    mcmpy_sx1262_default_config(&cfg);
+    cfg.tcxo_mv = 0;
+    mcmpy_sx1262_t radio;
+    CHECK(mcmpy_sx1262_init(&radio, &hal, &cfg) == MCMPY_RADIO_OK);
+
+    mcmpy_kernel_t *k1 = mcmpy_kernel_create();
+    mcmpy_kernel_t *k2 = mcmpy_kernel_create();
+    uint8_t pub1[32], pub2[32];
+    memset(pub1, 0xAA, sizeof(pub1));
+    memset(pub2, 0xBB, sizeof(pub2));
+    mcmpy_kernel_set_identity(k1, pub1, "preset-a");
+    mcmpy_kernel_set_identity(k2, pub2, "preset-b");
+    mcmpy_kernel_set_radio(k2, 915000, 125000, 9, 6);
+    mcmpy_kernel_set_preamble(k2, 32);
+    mcmpy_kernel_set_tx_power(k2, 14);
+
+    mcmpy_radio_loop_t loop;
+    CHECK(mcmpy_radio_loop_init(&loop, &mcmpy_sx1262_radio_ops, &radio, k1) == 0);
+    CHECK(mcmpy_radio_loop_add_kernel(&loop, k2) == 0);
+
+    mcmpy_radio_loop_poll(&loop, 1000);
+    mcmpy_radio_loop_status_t st;
+    mcmpy_radio_loop_status(&loop, &st);
+    CHECK(st.preset_count == 2 && st.time_sharing == 1);
+    CHECK(st.overflow == 0 && st.lossy == 0 && st.retune_failures == 0);
+    CHECK(st.visit_ms == 66); /* equal visit for 32-symbol preambles at 4.096 ms */
+    CHECK(st.active_freq_khz == 869618 && st.active_bw_hz == 62500 && st.active_sf == 8);
+    CHECK(st.active_cr == 5 && st.active_preamble == 32);
+    CHECK(f.freq_reg == freq_reg_for(869618000));
+    CHECK(f.mod_params[0] == 8 && f.mod_params[1] == 3 && f.mod_params[2] == 1);
+    CHECK(f.pkt_params[0] == 0 && f.pkt_params[1] == 32);
+    CHECK(f.rx_active == 1 && f.standby_count >= 1);
+    uint32_t retunes = loop.retune_count;
+    int rx_before = f.set_rx_count;
+    mcmpy_radio_loop_poll(&loop, 1020);
+    CHECK(loop.retune_count == retunes);
+    CHECK(f.set_rx_count == rx_before);
+
+    /* One equal visit later the loop retunes to the second preset. */
+    mcmpy_radio_loop_poll(&loop, 1000 + (uint32_t)st.visit_ms + 1);
+    mcmpy_radio_loop_status(&loop, &st);
+    CHECK(st.active_freq_khz == 915000 && st.active_bw_hz == 125000 && st.active_sf == 9);
+    CHECK(st.active_cr == 6 && st.active_preamble == 32 && st.visit_ms == 66);
+    CHECK(f.freq_reg == freq_reg_for(915000000));
+    CHECK(f.mod_params[0] == 9 && f.mod_params[1] == 4 && f.mod_params[2] == 2);
+    CHECK(loop.retune_count == retunes + 1);
+
+    /* TX on the active preset uses that sender's TX power. */
+    uint8_t payload[2] = {1, 2};
+    f.tx_len = 0;
+    f.tx_count = 0;
+    f.set_tx_count = 0;
+    CHECK(mcmpy_kernel_send_packet(k2, 1100, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM,
+                                   payload, sizeof(payload), NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k2, 1100);
+    mcmpy_radio_loop_poll(&loop, 1100);
+    CHECK(f.set_tx_count == 1 && f.tx_count == 1 && loop.tx_in_flight == 1);
+    CHECK(f.freq_reg == freq_reg_for(915000000));
+    CHECK(f.pa_duty == 0x02 && f.pa_hp == 0x02); /* 14 dBm */
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 1110);
+    f.irq = 0;
+    CHECK(loop.tx_in_flight == 0 && f.rx_active == 1);
+    CHECK(f.freq_reg == freq_reg_for(915000000));
+    CHECK(loop.cad_busy_count == 0);
+
+    /* TX from the other preset retunes for TX, then returns to the visit. */
+    f.tx_len = 0;
+    f.tx_count = 0;
+    f.set_tx_count = 0;
+    CHECK(mcmpy_kernel_send_packet(k1, 1200, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM,
+                                   payload, sizeof(payload), NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k1, 1200);
+    mcmpy_radio_loop_poll(&loop, 1200);
+    CHECK(f.set_tx_count == 1 && f.tx_count == 1 && loop.tx_in_flight == 1);
+    CHECK(f.freq_reg == freq_reg_for(869618000));
+    CHECK(f.mod_params[0] == 8 && f.mod_params[1] == 3 && f.mod_params[2] == 1);
+    CHECK(f.pa_duty == 0x04 && f.pa_hp == 0x07); /* 22 dBm */
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 1210);
+    f.irq = 0;
+    CHECK(loop.tx_in_flight == 0 && f.rx_active == 1);
+    CHECK(f.freq_reg == freq_reg_for(915000000));
+    mcmpy_radio_loop_status(&loop, &st);
+    CHECK(st.active_freq_khz == 915000);
+
+    /* Reception filtering: an RX frame on the active preset reaches only
+     * its matching kernel, never the kernel on the other preset. */
+    mcmpy_packet_t pkt;
+    memset(&pkt, 0, sizeof(pkt));
+    pkt.header = (uint8_t)(MCMPY_ROUTE_FLOOD | (MCMPY_PAYLOAD_RAW_CUSTOM << 2));
+    pkt.payload_len = 2;
+    pkt.payload[0] = 7;
+    pkt.payload[1] = 8;
+    uint8_t frame[MCMPY_MAX_FRAME];
+    int flen = mcmpy_packet_write(&pkt, frame, sizeof(frame));
+    CHECK(flen > 0);
+    mcmpy_event_t ev;
+    while (mcmpy_kernel_pop_event(k1, &ev)) {
+    }
+    while (mcmpy_kernel_pop_event(k2, &ev)) {
+    }
+    fake_set_rx(&f, frame, (size_t)flen, -20, 80);
+    mcmpy_radio_loop_poll(&loop, 1300);
+    CHECK(mcmpy_kernel_pop_event(k1, &ev) == 0);
+    CHECK(mcmpy_kernel_pop_event(k2, &ev) == 1 && ev.type == MCMPY_EVENT_RX);
+
+    /* Per-preset RX uses the maximum preamble among member nodes, while TX
+     * applies the sending node's own preamble. */
+    mcmpy_kernel_set_preamble(k2, 48);
+    mcmpy_radio_loop_poll(&loop, 1400);
+    mcmpy_radio_loop_status(&loop, &st);
+    CHECK(st.active_preamble == 48);
+    CHECK(f.pkt_params[0] == 0 && f.pkt_params[1] == 48);
+    mcmpy_kernel_set_preamble(k1, 16);
+    mcmpy_kernel_set_preamble(k2, 32);
+    mcmpy_radio_loop_poll(&loop, 1500);
+    CHECK(f.pkt_params[1] == 32);
+    /* TX from k1 uses k1's own 16-symbol preamble. */
+    f.tx_len = 0;
+    f.tx_count = 0;
+    f.set_tx_count = 0;
+    CHECK(mcmpy_kernel_send_packet(k1, 1600, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM,
+                                   payload, sizeof(payload), NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k1, 1600);
+    mcmpy_radio_loop_poll(&loop, 1600);
+    CHECK(f.set_tx_count == 1 && f.tx_count == 1);
+    CHECK(f.pkt_params[0] == 0 && f.pkt_params[1] == 16);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 1610);
+    f.irq = 0;
+
+    /* Returning both kernels to one preset stops time-sharing. */
+    mcmpy_kernel_set_radio(k2, 869618, 62500, 8, 5);
+    mcmpy_kernel_set_preamble(k2, 32);
+    mcmpy_radio_loop_poll(&loop, 2000);
+    mcmpy_radio_loop_status(&loop, &st);
+    CHECK(st.preset_count == 1 && st.time_sharing == 0 && st.visit_ms == 0);
+    CHECK(st.active_freq_khz == 869618 && st.active_preamble == 32);
+    CHECK(f.pkt_params[1] == 32 && f.rx_active == 1);
+    retunes = loop.retune_count;
+    mcmpy_radio_loop_poll(&loop, 10000);
+    CHECK(loop.retune_count == retunes);
+    CHECK(f.freq_reg == freq_reg_for(869618000));
+
+    /* A third distinct preset is reported defensively even though the SDK
+     * rejects such updates before they reach the kernels. */
+    mcmpy_kernel_t *k3 = mcmpy_kernel_create();
+    uint8_t pub3[32];
+    memset(pub3, 0xCC, sizeof(pub3));
+    mcmpy_kernel_set_identity(k3, pub3, "preset-c");
+    mcmpy_kernel_set_radio(k2, 915000, 125000, 9, 6);
+    mcmpy_kernel_set_radio(k3, 433000, 125000, 9, 6);
+    CHECK(mcmpy_radio_loop_add_kernel(&loop, k3) == 0);
+    mcmpy_radio_loop_poll(&loop, 11000);
+    mcmpy_radio_loop_status(&loop, &st);
+    CHECK(st.preset_count == 2 && st.overflow == 1);
+
+    mcmpy_kernel_set_tx_cb(k1, NULL, NULL);
+    mcmpy_kernel_set_tx_cb(k2, NULL, NULL);
+    mcmpy_kernel_set_tx_cb(k3, NULL, NULL);
+    mcmpy_kernel_destroy(k1);
+    mcmpy_kernel_destroy(k2);
+    mcmpy_kernel_destroy(k3);
+}
+
 int main(void) {
+    test_dual_presets();
     fake_t f;
     memset(&f, 0, sizeof(f));
     f.status = 0xA2;

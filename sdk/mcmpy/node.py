@@ -1,9 +1,9 @@
 """Fundamental node API: BaseNode, Repeater, Companion.
 
-Nodes are logical MeshCore identities attached to the device-global radio.
-Radio tuning lives in ``mcmpy.radio.config()`` and shared lifecycle/timers/
-events in ``mcmpy`` (device-level).  A node owns its persistent config,
-identity, channels, contacts, messaging and node-local handlers/gates/commands.
+Nodes are logical MeshCore identities attached to the shared transceiver.
+Each node owns its radio settings through ``node.radio`` plus its persistent
+config, identity, channels, contacts, messaging and node-local handlers/gates/
+commands. Shared lifecycle/timers/events live in ``mcmpy`` (device-level).
 
     import mcmpy as mesh
 
@@ -64,6 +64,132 @@ def _flag(value):
     return 1 if value else 0
 
 
+_RADIO_SETTING_KEYS = ("freq_khz", "bw_hz", "sf", "cr", "tx_power", "preamble")
+
+
+class _RadioFieldHandle:
+    """Bound-field style handle for one radio setting on ``node.radio``."""
+
+    def __init__(self, radio, name):
+        self.radio = radio
+        self.name = name
+
+    @property
+    def kind(self):
+        return self.radio._node.config()._fields[self.name].definition.kind
+
+    def get(self):
+        return self.radio._node.config()._fields[self.name].get()
+
+    def set(self, value):
+        self.radio.set(**{self.name: value})
+        return self.get()
+
+    def schema(self):
+        return self.radio._node.config()._fields[self.name].schema()
+
+    def __repr__(self):
+        return "<RadioField %s=%r>" % (self.name, self.get())
+
+    def __str__(self):
+        return str(self.get())
+
+    def __bool__(self):
+        return bool(self.get())
+
+    def __eq__(self, other):
+        if isinstance(other, _RadioFieldHandle):
+            return self.get() == other.get()
+        return self.get() == other
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+
+class NodeRadio:
+    """Per-node persisted radio settings and automatic preset membership.
+
+    Each node owns its radio configuration; the core groups nodes with the
+    same frequency, bandwidth and spreading factor into one automatic preset
+    and time-shares the transceiver when two presets are present.
+    """
+
+    def __init__(self, node):
+        self._node = node
+        for key in _RADIO_SETTING_KEYS:
+            setattr(self, key, _RadioFieldHandle(self, key))
+
+    def _raw(self):
+        cfg = self._node.config()
+        return dict((key, int(cfg._fields[key].get())) for key in _RADIO_SETTING_KEYS)
+
+    def settings(self):
+        """Return configured field values (preamble 0 means automatic)."""
+        return self._raw()
+
+    def status(self):
+        """Return effective settings with the resolved preamble."""
+        rt = self._node.runtime
+        return {
+            "freq_khz": int(rt.freq_khz),
+            "bw_hz": int(rt.bw_hz),
+            "sf": int(rt.sf),
+            "cr": int(rt.cr),
+            "tx_power": int(rt.tx_power),
+            "preamble": int(rt.preamble),
+            "preamble_auto": bool(rt.preamble_auto),
+        }
+
+    def set(
+        self,
+        freq_khz=None,
+        bw_hz=None,
+        sf=None,
+        cr=None,
+        tx_power=None,
+        preamble=None,
+    ):
+        """Validate and apply a partial radio update for this node."""
+        updates = {}
+        for key, value in (
+            ("freq_khz", freq_khz),
+            ("bw_hz", bw_hz),
+            ("sf", sf),
+            ("cr", cr),
+            ("tx_power", tx_power),
+            ("preamble", preamble),
+        ):
+            if value is not None:
+                updates[key] = value
+        if not updates:
+            return self
+        cfg = self._node.config()
+        merged = self._raw()
+        for key, value in updates.items():
+            merged[key] = cfg._fields[key].definition.validate(value)
+        if not _radio._valid_params(
+            merged["freq_khz"], merged["bw_hz"], merged["sf"], merged["cr"], 150000
+        ):
+            raise ValueError("invalid radio parameters")
+        device = getattr(self._node, "_device", None)
+        if device is not None:
+            device.validate_radio_preset(
+                self._node,
+                _radio.preset_key(merged["freq_khz"], merged["bw_hz"], merged["sf"]),
+            )
+        if not self._node.runtime.configure_radio(
+            merged["freq_khz"],
+            merged["bw_hz"],
+            merged["sf"],
+            merged["cr"],
+            merged["tx_power"],
+            merged["preamble"],
+        ):
+            raise ValueError("invalid radio parameters")
+        self._node._sync_config()
+        return self
+
+
 class BaseNode:
     """Shared node implementation for Repeater and Companion (not instantiated directly)."""
 
@@ -101,7 +227,12 @@ class BaseNode:
                 ).digest()
         name = config.name.get() if "name" in config._fields else ""
         name = name or config.config_name or "mcmpy"
-        rs = _radio.status()
+        freq_khz = int(config.freq_khz.get())
+        bw_hz = int(config.bw_hz.get())
+        sf = int(config.sf.get())
+        cr = int(config.cr.get())
+        tx_power = int(config.tx_power.get())
+        preamble_setting = int(config.preamble.get())
         seed_for_init = self._seed
         if seed_for_init is None:
             seed_for_init = hashlib.sha256(
@@ -110,19 +241,20 @@ class BaseNode:
         self.runtime = Runtime(
             name=name,
             seed=seed_for_init,
-            freq_khz=rs["freq_khz"],
-            bw_hz=rs["bw_hz"],
-            sf=rs["sf"],
-            cr=rs["cr"],
+            freq_khz=freq_khz,
+            bw_hz=bw_hz,
+            sf=sf,
+            cr=cr,
             lib_path=lib_path,
         )
         self.runtime.config_path = getattr(config, "path", None)
         self.runtime._node = self
         if self._priv is not None:
             self.runtime.set_identity_private_key(self._priv, name)
-        self.runtime.tx_power = rs["tx_power"]
-        self.runtime.preamble = rs["preamble"]
-        self.runtime.preamble_auto = rs.get("preamble_auto", True)
+        self.runtime.tx_power = tx_power
+        self.runtime.preamble = preamble_setting or _radio.preamble_for_sf(sf)
+        self.runtime.preamble_auto = preamble_setting == 0
+        self.radio = NodeRadio(self)
         if self._adv_type is not None:
             self.runtime.adv_type = int(self._adv_type) & 0x0F
         if "multi_acks" in config._fields:
@@ -172,8 +304,17 @@ class BaseNode:
     def _mark_runtime_dirty(self):
         self._runtime_dirty = True
 
-    def _apply_radio_settings(self):
-        self.runtime.apply_radio_settings(_radio.status())
+    def _load_radio_settings(self):
+        cfg = self._config
+        self.runtime.configure_radio(
+            int(cfg.freq_khz.get()),
+            int(cfg.bw_hz.get()),
+            int(cfg.sf.get()),
+            int(cfg.cr.get()),
+            int(cfg.tx_power.get()),
+            int(cfg.preamble.get()),
+            mark_dirty=False,
+        )
 
     def _advert_blob_path(self):
         path = getattr(self._config, "path", None)
@@ -214,9 +355,9 @@ class BaseNode:
     def _load_node_settings(self, restored):
         cfg = self._config
         rt = self.runtime
-        # Radio settings are device-global and owned by radio.config(); always
-        # apply the active RadioConfig after a snapshot restore.
-        self._apply_radio_settings()
+        # This node's persisted radio settings are authoritative after a
+        # snapshot restore.
+        self._load_radio_settings()
         # Non-radio node settings stored as typed config fields. Every field
         # has a default, so all of them are applied on every load.
         for key, attr, conv in (
@@ -299,6 +440,12 @@ class BaseNode:
             # Restored state with a configured key: keep field intact.
             pass
         self._set_cfg("public_key", bytes(rt.pubkey))
+        self._set_cfg("freq_khz", int(rt.freq_khz))
+        self._set_cfg("bw_hz", int(rt.bw_hz))
+        self._set_cfg("sf", int(rt.sf))
+        self._set_cfg("cr", int(rt.cr))
+        self._set_cfg("tx_power", int(rt.tx_power))
+        self._set_cfg("preamble", 0 if rt.preamble_auto else int(rt.preamble))
         self._set_cfg("latitude", round(rt.latitude / 1000000.0, 6))
         self._set_cfg("longitude", round(rt.longitude / 1000000.0, 6))
         self._set_cfg("multi_acks", bool(rt.multi_acks))

@@ -63,30 +63,10 @@ try:
 except ValueError:
     pass
 
-# Device services and utilities.
-rcfg = mesh.radio.config()
-assert rcfg.path == BASE + "/radio/"
-assert rcfg.freq_khz.get() == 869618
-assert rcfg.bw_hz.get() == 62500
-assert rcfg.sf.get() == 8
-assert rcfg.cr.get() == 5
-assert rcfg.tx_power.get() == 22
-assert rcfg.preamble.get() == 0
-assert mesh.radio.status()["sf"] == 8
-assert mesh.radio.status()["cr"] == 5
-assert mesh.radio.status()["preamble"] == 32
-assert mesh.radio.status()["preamble_auto"] is True
-rcfg.sf.set(9)
-assert mesh.radio.status()["preamble"] == 16
-rcfg.sf.set(8)
-assert mesh.radio.status()["preamble"] == 32
-rcfg.preamble.set(12)
-assert mesh.radio.status()["preamble"] == 12
-assert mesh.radio.status()["preamble_auto"] is False
-rcfg.preamble.set(0)
-assert mesh.radio.status()["preamble"] == 32
-assert mesh.radio.status()["preamble_auto"] is True
-assert "config.json" in os.listdir(BASE + "/radio")
+# Device services and utilities. Radio tuning lives on nodes.
+assert not hasattr(mesh.radio, "config")
+assert mesh.radio.preamble_for_sf(8) == 32
+assert mesh.radio.preamble_for_sf(9) == 16
 battery.set_voltage_mv(3456)
 assert battery.voltage_mv() == 3456
 clock.set_unix(1700000000)
@@ -108,6 +88,17 @@ mesh.reset()
 rep = mesh.Repeater("hilltop")
 assert rep.name() == "hilltop"
 assert rep.config().name.get() == "hilltop"
+assert rep.radio.settings()["freq_khz"] == 869618
+assert rep.radio.status()["preamble"] == 32
+assert rep.radio.status()["preamble_auto"] is True
+rep.radio.sf.set(9)
+assert rep.radio.status()["preamble"] == 16
+rep.radio.sf.set(8)
+rep.radio.preamble.set(12)
+assert rep.radio.status()["preamble"] == 12
+assert rep.radio.status()["preamble_auto"] is False
+rep.radio.preamble.set(0)
+assert rep.radio.status()["preamble"] == 32
 rep.private_key(SEED)
 rep.set_position(45.5, -122.5)
 rep.add_region("#oma")

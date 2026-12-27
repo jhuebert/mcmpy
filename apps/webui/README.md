@@ -28,8 +28,9 @@ provisioning. Its **WiFi status** section is read-only.
 
 The Home destination shows station attention items (pending restart, first-run
 setup, unsynced clock, open access, recorded errors, pending nodes), RX/TX
-history, device radio settings and RF health, nodes on the shared radio with
-stats and companion inbox counts, storage and browser mirror counts, plus quick
+history, derived automatic radio presets and RF health, nodes on the shared
+transceiver with stats and companion inbox counts, storage and browser mirror
+counts, plus quick
 actions for advert, neighbour discovery, clock sync, advanced console and
 setup. Messages links and companion inbox rows appear only for companions.
 
@@ -84,10 +85,13 @@ and recorded device/node errors complete the diagnostics view.
 
 Configure groups station setup into focused sections:
 
-- **Radio**: device-wide frequency, bandwidth, spreading factor, coding rate,
-  TX power, preamble (0 = automatic) and TX duty cycle (default 50%, matching
-  upstream MeshCore), with RF health diagnostics. Saved values apply to the
-  hardware immediately.
+- **Radio**: per-node settings for the repeater and companions through a node
+  selector (frequency, bandwidth, spreading factor, coding rate, TX power,
+  preamble 0 = automatic, and TX duty cycle default 50% matching upstream
+  MeshCore), with a copy-values action between nodes. A read-only summary shows
+  the automatically derived presets, equal visit length when two presets are
+  time-shared, lossy timing, retune counts and RF health. Presets are never
+  created or assigned by hand.
 - **Repeater**: identity and position with browser geolocation fill, advert
   location policy, zero-hop and flood advert intervals in hours, path hash
   mode, forwarding and login switches, multi-ACK, passwords, plus zero-hop or
@@ -143,9 +147,10 @@ HTTP Basic Auth from version `1.0.0` is removed. API and SSE requests require
 Desired topology lives in `/config/apps/webui/state.json`, including the
 repeater switch, companion list, BLE pick, WebUI password and setup flag. Fresh
 state disables the repeater and starts with an empty companion list; existing
-saved state and companion entries are preserved. Node configs and learned state
-live under `/config/apps/webui/<name>/` because the app runs in its own config
-scope. Shared network settings live in the global `/config/network/config.json`
+saved state and companion entries are preserved. Node configs (including each
+node's radio settings) and learned state live under
+`/config/apps/webui/<name>/` because the app runs in its own config scope.
+Shared network settings live in the global `/config/network/config.json`
 managed by manager mode.
 
 The C kernel owns a fixed pool of node slots, so adding or removing companions,
@@ -183,6 +188,9 @@ channels, node configs and the configured WebUI password are left intact.
   they set a password and invalidate previous sessions. Backup import
   invalidates sessions. `device.reboot_required` reports pending structural
   changes.
+- Radio settings are per node. `POST /api/nodes/<id>/radio` replaces the
+  device-wide `POST /api/radio` endpoint; `/api/state` reports per-node radio
+  settings and the read-only derived preset summary.
 
 ## Install
 

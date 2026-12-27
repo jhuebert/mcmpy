@@ -198,8 +198,10 @@ class ConfigTests(unittest.TestCase):
             ccfg.min_snr = 1
         with self.assertRaises(TypeError):
             mesh.Companion(ccfg, lib_path=LIB)
-        with self.assertRaises(TypeError):
-            mesh.RadioConfig("r", extra=mesh.Int(1))
+        for key in ("freq_khz", "bw_hz", "sf", "cr", "tx_power", "preamble"):
+            self.assertIn(key, rcfg.schema())
+            self.assertIn(key, ccfg.schema())
+        self.assertFalse(hasattr(mesh, "RadioConfig"))
         mesh.reset()
 
 
@@ -276,73 +278,93 @@ class NodeApiTests(unittest.TestCase):
     def cfg_file(self, name):
         return os.path.join(self.tmp, name, "config.json")
 
-    def test_radio_is_global_settings(self):
+    def test_node_radio_settings(self):
+        self.assertFalse(hasattr(mesh.radio, "config"))
         self.assertFalse(hasattr(mesh.radio, "settings"))
-        cfg = mesh.radio.config()
-        self.assertIsInstance(cfg, mesh.RadioConfig)
-        self.assertEqual(cfg.path, os.path.join(self.tmp, "radio") + "/")
-        radio_file = os.path.join(self.tmp, "radio", "config.json")
-        self.assertFalse(os.path.exists(radio_file))  # construction writes nothing
-        self.assertEqual(cfg.freq_khz.get(), 869618)
-        self.assertEqual(cfg.bw_hz.get(), 62500)
-        self.assertEqual(cfg.sf.get(), 8)
-        self.assertEqual(cfg.cr.get(), 5)
-        self.assertEqual(cfg.tx_power.get(), 22)
-        self.assertEqual(cfg.preamble.get(), 0)  # 0 = automatic by SF
-        before = mesh.radio.status()
-        self.assertEqual(before["preamble"], 32)
-        self.assertTrue(before["preamble_auto"])
-        cfg.freq_khz.set(915000)
-        cfg.bw_hz.set(125000)
-        cfg.sf.set(9)
-        cfg.cr.set(6)
-        cfg.tx_power.set(17)
-        st = mesh.radio.status()
+        r = mesh.Repeater("rglob", lib_path=LIB)
+        self.assertEqual(r.radio.settings()["freq_khz"], 869618)
+        self.assertEqual(r.radio.settings()["bw_hz"], 62500)
+        self.assertEqual(r.radio.settings()["sf"], 8)
+        self.assertEqual(r.radio.settings()["cr"], 5)
+        self.assertEqual(r.radio.settings()["tx_power"], 22)
+        self.assertEqual(r.radio.settings()["preamble"], 0)
+        self.assertEqual(r.radio.status()["preamble"], 32)
+        self.assertTrue(r.radio.status()["preamble_auto"])
+        cfg = r.config()
+        self.assertEqual(cfg.path, os.path.join(self.tmp, "rglob") + "/")
+        radio_file = self.cfg_file("rglob")
+        self.assertFalse(os.path.exists(radio_file))
+        self.assertIs(r.radio.freq_khz.set(915000), 915000)
+        self.assertEqual(r.runtime.freq_khz, 915000)
+        r.radio.set(bw_hz=125000, sf=9, cr=6, tx_power=17)
+        st = r.radio.status()
         self.assertEqual(st["freq_khz"], 915000)
         self.assertEqual(st["cr"], 6)
         self.assertEqual(st["preamble"], 16)  # auto: SF>8 -> 16
         self.assertTrue(st["preamble_auto"])
         self.assertEqual(st["tx_power"], 17)
         self.assertTrue(os.path.exists(radio_file))
-        r = mesh.Repeater("rglob", lib_path=LIB)
-        self.assertEqual((r.runtime.freq_khz, r.runtime.sf), (915000, 9))
-        self.assertEqual(r.runtime.preamble, 16)
-        self.assertTrue(r.runtime.preamble_auto)
-        cfg.sf.set(7)
-        self.assertEqual(mesh.radio.status()["preamble"], 32)
-        self.assertEqual(r.runtime.preamble, 32)
+        with open(radio_file) as f:
+            saved = json.load(f)
+        self.assertEqual(saved["freq_khz"], 915000)
+        self.assertEqual(saved["bw_hz"], 125000)
+        self.assertEqual(saved["sf"], 9)
+        self.assertEqual(saved["tx_power"], 17)
         # Explicit override, then back to automatic with 0.
-        cfg.preamble.set(12)
-        self.assertEqual(mesh.radio.status()["preamble"], 12)
-        self.assertFalse(mesh.radio.status()["preamble_auto"])
-        self.assertEqual(r.runtime.preamble, 12)
-        self.assertFalse(r.runtime.preamble_auto)
-        cfg.sf.set(10)
-        self.assertEqual(mesh.radio.status()["preamble"], 12)  # pinned
-        self.assertEqual(r.runtime.preamble, 12)
-        cfg.preamble.set(0)
-        self.assertEqual(mesh.radio.status()["preamble"], 16)
-        self.assertTrue(mesh.radio.status()["preamble_auto"])
-        self.assertEqual(r.runtime.preamble, 16)
-        self.assertTrue(r.runtime.preamble_auto)
+        r.radio.preamble.set(12)
+        self.assertEqual(r.radio.status()["preamble"], 12)
+        self.assertFalse(r.radio.status()["preamble_auto"])
+        r.radio.sf.set(10)
+        self.assertEqual(r.radio.status()["preamble"], 12)
+        r.radio.preamble.set(0)
+        self.assertEqual(r.radio.status()["preamble"], 16)
+        self.assertTrue(r.radio.status()["preamble_auto"])
+        r.radio.sf.set(9)
         with self.assertRaises(ValueError):
-            cfg.sf.set(20)
+            r.radio.sf.set(20)
         with self.assertRaises(ValueError):
-            cfg.tx_power.set(30)
+            r.radio.tx_power.set(30)
         with self.assertRaises(ValueError):
-            cfg.preamble.set(-1)
-        # Config persistence across a reload of the config object.
-        mesh.radio._radio_config = None
-        cfg2 = mesh.radio.config()
-        self.assertEqual(cfg2.freq_khz.get(), 915000)
-        self.assertEqual(cfg2.bw_hz.get(), 125000)
-        self.assertEqual(cfg2.sf.get(), 10)
-        self.assertEqual(cfg2.cr.get(), 6)
-        self.assertEqual(cfg2.tx_power.get(), 17)
-        self.assertEqual(cfg2.preamble.get(), 0)
-        # Node snapshots no longer carry radio configuration in KV.
+            r.radio.preamble.set(-1)
+        with self.assertRaises(TypeError):
+            r.radio.sf.set("9")
+        self.assertEqual(r.radio.settings()["sf"], 9)
         self.assertIsNone(r.runtime.kv_get("sys.freq"))
         self.assertIsNone(r.runtime.kv_get("sys.tx_power"))
+        # Persisted fields reload with the node config.
+        mesh.reset()
+        r2 = mesh.Repeater("rglob", lib_path=LIB)
+        self.assertEqual(r2.radio.settings()["freq_khz"], 915000)
+        self.assertEqual(r2.radio.settings()["bw_hz"], 125000)
+        self.assertEqual(r2.radio.settings()["sf"], 9)
+        self.assertEqual(r2.radio.settings()["cr"], 6)
+        self.assertEqual(r2.radio.settings()["tx_power"], 17)
+        self.assertEqual(r2.radio.settings()["preamble"], 0)
+        self.assertEqual(r2.radio.status()["preamble"], 16)
+
+    def test_node_radio_rejects_third_preset(self):
+        r = mesh.Repeater("preset-r", lib_path=LIB)
+        c1 = mesh.Companion("preset-c1", lib_path=LIB)
+        c2 = mesh.Companion("preset-c2", lib_path=LIB)
+        c1.radio.set(freq_khz=915000)
+        with self.assertRaises(ValueError):
+            c2.radio.set(bw_hz=125000)
+        self.assertEqual(c2.radio.settings()["bw_hz"], 62500)
+        self.assertEqual(c2.radio.settings()["freq_khz"], 869618)
+        # Matching an existing preset is always allowed.
+        c2.radio.set(freq_khz=915000)
+        self.assertEqual(c2.radio.settings()["freq_khz"], 915000)
+        # Move one node back so the next change still leaves only two.
+        c2.radio.set(freq_khz=869618)
+        c1.radio.set(sf=9)
+        self.assertEqual(c1.radio.settings()["sf"], 9)
+        # A different third preset is rejected unchanged.
+        with self.assertRaises(ValueError):
+            c2.radio.set(bw_hz=125000)
+        self.assertEqual(c2.radio.settings()["bw_hz"], 62500)
+        with self.assertRaises(ValueError):
+            r.radio.set(freq_khz=433000)
+        self.assertEqual(r.radio.settings()["freq_khz"], 869618)
 
     def test_repeater_provisioning_autosave_and_reload(self):
         r = mesh.Repeater("hilltop", lib_path=LIB)

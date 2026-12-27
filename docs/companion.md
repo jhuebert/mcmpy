@@ -52,8 +52,8 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 | 8 | SET_ADVERT_NAME | updates node name, OK |
 | 9 | ADD_UPDATE_CONTACT | adds/updates core contact including path/lat-lon/timestamps, OK |
 | 10 | SYNC_NEXT_MESSAGE | returns next queued CONTACT_MSG_RECV[_V3], CHANNEL_MSG_RECV[_V3] or CHANNEL_DATA_RECV, else NO_MORE_MESSAGES |
-| 11 | SET_RADIO_PARAMS | validates frequency/bandwidth/SF/CR, optional repeat flag + allowed repeat frequency, updates global RadioConfig immediately and persists it, OK |
-| 12 | SET_RADIO_TX_POWER | validates and updates global RadioConfig power immediately and persists it, OK |
+| 11 | SET_RADIO_PARAMS | validates frequency/bandwidth/SF/CR, optional repeat flag + allowed repeat frequency, updates this companion node's persisted radio settings, OK; refused unchanged if it would create a third preset |
+| 12 | SET_RADIO_TX_POWER | validates and updates this companion node's persisted TX power, OK |
 | 13 | RESET_PATH | clears a contact's learned out_path, OK/NOT_FOUND |
 | 14 | SET_ADVERT_LATLON | stores microdegree lat/lon, OK |
 | 15 | REMOVE_CONTACT | removes by full pubkey, OK/NOT_FOUND |
@@ -129,9 +129,10 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
 
 - `GET_CHANNEL` returns channel secrets, matching MeshCore/OpenHop behavior.
   Companion endpoints are disabled by default (`port=None, ble=False`).
-  Radio tuning lives in the device-global persisted `RadioConfig`
-  (`/config/radio/config.json`), shared with co-located repeaters.
-  `admin` defaults to true; pass `admin=False` or configure
+  Radio tuning is per node in that node's persisted config. Companion commands
+  update only the companion that owns the session; co-located repeaters keep
+  their own settings. The core derives up to two presets automatically and
+  time-shares the transceiver when they differ. `admin` defaults to true; pass `admin=False` or configure
   `tls_cert`/`tls_key` and the ACL/read-only/allow-secrets options for
   untrusted networks.
 - Repeater forwarding enforces the upstream limits in the C kernel: a

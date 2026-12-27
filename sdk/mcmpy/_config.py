@@ -577,6 +577,17 @@ _NODE_FIELDS = {
     "name": Str("", max_len=31, help="node display name"),
     "private_key": Bytes(b"", min_len=0, max_len=64, secret=True, help="Ed25519 identity seed/private key"),
     "public_key": Bytes(b"", min_len=0, max_len=32, help="Ed25519 public key"),
+    "freq_khz": Int(869618, min=150000, max=2500000, help="node radio center frequency in kHz"),
+    "bw_hz": Int(62500, min=7000, max=500000, help="node radio LoRa bandwidth in Hz"),
+    "sf": Int(8, min=5, max=12, help="node radio spreading factor 5..12"),
+    "cr": Int(5, min=5, max=8, help="node radio coding rate 5..8 (4/5..4/8)"),
+    "tx_power": Int(22, min=-9, max=22, help="node radio TX power in dBm"),
+    "preamble": Int(
+        0,
+        min=0,
+        max=65535,
+        help="preamble symbols; 0 = automatic by SF (32 for SF<=8, 16 for SF>8)",
+    ),
     "latitude": Float(0.0, min=-90.0, max=90.0, help="node latitude in degrees"),
     "longitude": Float(0.0, min=-180.0, max=180.0, help="node longitude in degrees"),
     "multi_acks": Bool(False, help="send two ACKs for direct messages (multipart + final)"),
@@ -637,28 +648,6 @@ class CompanionConfig(_NodeConfig):
     """Fixed-schema configuration for a Companion node."""
 
     _FIXED_FIELDS = _node_fields()
-
-
-_RADIO_FIELDS = {
-    "freq_khz": Int(869618, min=150000, max=2500000, help="center frequency in kHz"),
-    "bw_hz": Int(62500, min=7000, max=500000, help="LoRa bandwidth in Hz"),
-    "sf": Int(8, min=5, max=12, help="spreading factor 5..12"),
-    "cr": Int(5, min=5, max=8, help="coding rate 5..8 (4/5..4/8)"),
-    "tx_power": Int(22, min=-9, max=22, help="TX power in dBm"),
-    "preamble": Int(
-        0,
-        min=0,
-        max=65535,
-        help="preamble symbols; 0 = automatic by SF (32 for SF<=8, 16 for SF>8)",
-    ),
-}
-
-
-class RadioConfig(Config):
-    """Fixed-schema configuration for the device-global radio."""
-
-    _GLOBAL = True
-    _FIXED_FIELDS = _RADIO_FIELDS
 
 
 _NETWORK_FIELDS = {

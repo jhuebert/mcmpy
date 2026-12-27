@@ -41,11 +41,18 @@ class VirtualMesh:
             return self._links[(src, dst)]
         return self._default_snr
 
+    def _radio_key(self, name):
+        rt = self.nodes[name]
+        return (int(rt.freq_khz), int(rt.bw_hz), int(rt.sf))
+
     def _on_tx(self, name, frame, airtime_ms):
         airtime = airtime_ms if airtime_ms > 0 else 1
         self.transmissions.append((self.now_ms, name, frame, airtime))
+        source_key = self._radio_key(name)
         for other in self.nodes:
             if other == name:
+                continue
+            if self._radio_key(other) != source_key:
                 continue
             snr = self.snr_for(name, other)
             if snr is None:

@@ -135,7 +135,6 @@ class WebUITests(unittest.TestCase):
         self.assertIn(b"Traffic", payload)
         self.assertIn(b"Configure", payload)
         self.assertNotIn(b'id="wifiForm"', payload)
-        self.assertNotIn(b"Radio preset", payload)
         self.assertNotIn(b"radioPreset", payload)
         self.assertNotIn(b"topologySvg", payload)
         self.assertNotIn(b"RX duty cycle", payload)
@@ -216,10 +215,11 @@ class WebUITests(unittest.TestCase):
         self.assertFalse(doc["compact"])
         self.assertEqual(self.companions(doc), [])
         self.assertIsNone(doc["ble_id"])
-        self.assertEqual(doc["radio"]["sf"], 8)
-        self.assertEqual(doc["radio"]["freq_khz"], 869618)
-        self.assertEqual(doc["radio"]["tx_duty_cycle"], 50.0)
-        self.assertNotIn("rx_duty", doc["radio"])
+        self.assertEqual(doc["radio"]["preset_count"], 0)
+        self.assertFalse(doc["radio"]["time_sharing"])
+        self.assertEqual(doc["radio"]["presets"], [])
+        self.assertNotIn("tx_duty_cycle", doc["radio"])
+        self.assertIsNone(repeater["radio"])
         self.assertNotIn("channels", repeater)
         self.assertNotIn("contacts", repeater)
         self.assertTrue(doc["features"]["sse"])
@@ -279,7 +279,7 @@ class WebUITests(unittest.TestCase):
 
         status, _ctype, payload = self.dispatch(
             "POST",
-            "/api/radio",
+            "/api/nodes/repeater/radio",
             {
                 "freq_mhz": 926.0,
                 "bw_hz": 500000,
@@ -290,24 +290,27 @@ class WebUITests(unittest.TestCase):
             },
         )
         self.assertEqual(status, 200, payload)
-        cfg = mesh.radio.config()
+        cfg = self.mgr.repeater.config()
         self.assertEqual(cfg.freq_khz.get(), 926000)
         self.assertEqual(cfg.sf.get(), 7)
         doc = self.state()
-        self.assertEqual(doc["radio"]["freq_khz"], 926000)
-        self.assertEqual(doc["radio"]["tx_duty_cycle"], 10.0)
-        for _nid, node, _kind, _entry in self.mgr._all_nodes():
-            self.assertAlmostEqual(node.runtime.airtime_factor, 9.0, places=3)
-            self.assertAlmostEqual(node.config().airtime_factor.get(), 9.0, places=3)
+        self.assertEqual(doc["radio"]["preset_count"], 1)
+        self.assertEqual(doc["radio"]["presets"][0]["freq_khz"], 926000)
+        self.assertEqual(doc["nodes"][0]["radio"]["freq_khz"], 926000)
+        self.assertEqual(doc["nodes"][0]["tx_duty_cycle"], 10.0)
+        self.assertAlmostEqual(self.mgr.repeater.runtime.airtime_factor, 9.0, places=3)
+        self.assertAlmostEqual(self.mgr.repeater.config().airtime_factor.get(), 9.0, places=3)
 
         status, _ctype, _payload = self.dispatch(
             "POST", "/api/radio-duty", {"rx_ms": 1000, "sleep_ms": 200}
         )
         self.assertEqual(status, 404)
         status, _ctype, _payload = self.dispatch(
-            "POST", "/api/radio", {"tx_duty_cycle": 0}
+            "POST", "/api/nodes/repeater/radio", {"tx_duty_cycle": 0}
         )
         self.assertEqual(status, 400)
+        status, _ctype, _payload = self.dispatch("POST", "/api/radio", {"sf": 8})
+        self.assertEqual(status, 404)
 
         # Disabling the repeater is a topology change: config flips, the
         # node keeps running until restart, and the snapshot tracks both.
@@ -323,6 +326,65 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(status, 200, payload)
         self.assertTrue(json.loads(payload)["reboot_required"])
         self.assertTrue(self.node(self.state(), "repeater")["enabled"])
+
+    def test_per_node_radio_and_derived_preset_summary(self):
+        self.boot_with_default_companions()
+        doc = self.state()
+        self.assertEqual(doc["radio"]["preset_count"], 1)
+        self.assertFalse(doc["radio"]["time_sharing"])
+        self.assertEqual(set(doc["radio"]["presets"][0]["node_ids"]), {"repeater", "c1", "c2"})
+        for node in doc["nodes"]:
+            self.assertEqual(node["radio"]["freq_khz"], 869618)
+            self.assertEqual(node["radio"]["preamble_setting"], 0)
+            self.assertEqual(node["radio"]["preamble"], 32)
+            self.assertTrue(node["radio"]["preamble_auto"])
+        status, _ctype, payload = self.dispatch(
+            "POST",
+            "/api/nodes/c1/radio",
+            {
+                "freq_mhz": 915.0,
+                "bw_hz": 125000,
+                "sf": 9,
+                "cr": 6,
+                "tx_power": 17,
+                "preamble": 16,
+            },
+        )
+        self.assertEqual(status, 200, payload)
+        doc = self.state()
+        self.assertEqual(doc["radio"]["preset_count"], 2)
+        self.assertTrue(doc["radio"]["time_sharing"])
+        preset_by_node = {}
+        for preset in doc["radio"]["presets"]:
+            for nid in preset["node_ids"]:
+                preset_by_node[nid] = preset
+        self.assertEqual(preset_by_node["c1"]["freq_khz"], 915000)
+        self.assertEqual(preset_by_node["c1"]["sf"], 9)
+        self.assertEqual(preset_by_node["c1"]["preamble"], 16)
+        self.assertEqual(set(preset_by_node["repeater"]["node_ids"]), {"repeater", "c2"})
+        c1 = self.node(doc, "c1")["radio"]
+        self.assertEqual((c1["freq_khz"], c1["bw_hz"], c1["sf"], c1["cr"], c1["tx_power"]), (915000, 125000, 9, 6, 17))
+        self.assertEqual(c1["preamble_setting"], 16)
+        self.assertFalse(c1["preamble_auto"])
+        # Another node can join the second preset with different CR/TX power.
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/nodes/c2/radio", {"freq_khz": 915000, "bw_hz": 125000, "sf": 9}
+        )
+        self.assertEqual(status, 200, payload)
+        doc = self.state()
+        self.assertEqual(doc["radio"]["preset_count"], 2)
+        group_c2 = None
+        for preset in doc["radio"]["presets"]:
+            if "c2" in preset["node_ids"]:
+                group_c2 = preset
+        self.assertEqual(set(group_c2["node_ids"]), {"c1", "c2"})
+        self.assertEqual(group_c2["preamble"], 16)
+        # A third distinct preset is rejected and leaves the node unchanged.
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/nodes/c2/radio", {"freq_khz": 433000}
+        )
+        self.assertEqual(status, 400, payload)
+        self.assertEqual(self.node(self.state(), "c2")["radio"]["freq_khz"], 915000)
 
     def test_mesh_channels_regions_contacts_neighbors_acl_terminal(self):
         self.boot_with_default_companions()

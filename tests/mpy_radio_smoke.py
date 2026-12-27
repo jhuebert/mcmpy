@@ -283,6 +283,20 @@ assert not rt.set_rx_duty_cycle(0, 100)
 assert rt.set_rx_duty_cycle(0, 0)
 assert _mcmpy.radio_status()[1] == 1
 
+# Automatic two-preset scheduling from per-node radio settings.
+rt2 = Runtime(name="radio-mpy-2", freq_khz=915000, bw_hz=125000, sf=9, cr=6)
+rt2.backend.set_preamble(32)
+rt.step(3000)
+sched = _mcmpy.radio_schedule()
+assert len(sched) == 12, sched
+assert sched[0] == 2 and sched[1] == 1 and sched[7] > 0 and sched[8] == 0, sched
+assert sched[2] in (869618000 // 1000, 915000), sched
+# Return both kernels to one preset: no more time-sharing.
+assert rt2.set_radio_params(869618, 62500, 8, 5)
+rt.step(4000)
+sched = _mcmpy.radio_schedule()
+assert sched[0] == 1 and sched[1] == 0 and sched[7] == 0, sched
+
 _mcmpy.radio_deinit()
 assert _mcmpy.radio_status()[0] == 0
 print("MicroPython radio smoke test: OK")

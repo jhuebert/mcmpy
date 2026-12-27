@@ -100,10 +100,11 @@ should not need to explore beyond them before making a change.
   `Packet`/`Message`/`Advert` helpers, persistence and memory model, apps and
   manager mode, and the companion protocol entry points. First stop for public
   API questions.
-- `docs/radio.md`: radio stack layers, SX1262 configuration, board wiring and
-  profile schema (FEM truth tables, PA cap, battery ADC), MicroPython glue,
-  simulated SPI test coverage, measured image footprint table, and the caveat
-  that tests validate driver logic, not RF.
+- `docs/radio.md`: radio stack layers, per-node radio settings, automatic
+  two-preset time-sharing, SX1262 configuration, board wiring and profile
+  schema (FEM truth tables, PA cap, battery ADC), MicroPython glue, simulated
+  SPI test coverage, measured image footprint table, and the caveat that tests
+  validate driver logic, not RF.
 - `docs/companion.md`: MeshCore companion binary protocol (`0x3C` in, `0x3E`
   out), supported commands and pushes, transports (TCP, BLE, in-memory),
   ACL/TLS/idle-timeout options, and remaining planned extensions.
@@ -201,13 +202,14 @@ Public surface:
   `Companion`, device decorators, constants, `run*`, `reboot_to_manager`),
   re-exported services.
 - `_constants.py`: MeshCore wire constants and `VERSION`/`API_VERSION`.
-- `node.py`: `BaseNode`, `Repeater`, `Companion`: identity, position, channels,
-  regions, contacts, messaging helpers, config binding, node-local handlers,
-  gates and commands. The Repeater's advert schedule lives here.
+- `node.py`: `BaseNode`, `Repeater`, `Companion`: identity, position, `node.radio`
+  tuning, channels, regions, contacts, messaging helpers, config binding,
+  node-local handlers, gates and commands. The Repeater's advert schedule lives
+  here.
 - `_device.py`: `Device`, device-level decorators (`@mesh.boot`,
   `@mesh.shutdown`, `@mesh.every`, `@mesh.after`, `@mesh.on("rx"|"tx"|"advert")`),
-  device loop/step, shared-radio RX fan-out, timer/event dispatch, app
-  healthy-boot marking.
+  device loop/step, preset-filtered RX fan-out and virtual preset isolation,
+  timer/event dispatch, app healthy-boot marking.
 - `_config.py`: typed `Config`, field types (`Str`, `Int`, `Float`, `Bool`,
   `Bytes`), bound handles (`get`/`set`/`schema`), validation, autosave, atomic
   load/save, app-scoped config roots, fixed
@@ -217,7 +219,9 @@ Public surface:
 - `messaging.py`: `Message`, `SendResult`, ACK/request futures, `Messenger`
   inbox, adverts, encrypted group/direct messaging, ACK/multi-ack handling,
   request/response, AEAD wire handling, and event emission.
-- `radio.py`, `clock.py`, `battery.py`: device-global services.
+- `radio.py`, `clock.py`, `battery.py`: device-global services. `radio` is the
+  physical hardware service and schedule diagnostics; per-node tuning lives in
+  `node.radio`.
 - `boards.py`: strict board profile validation and `init_radio()` helper that
   builds `machine.SPI`/`Pin` objects and calls `_mcmpy.radio_init`. Reads the
   embedded `_mcmpy_board` profile or a single `/boards/*.json` override.
@@ -373,17 +377,20 @@ Active development: mcmpy's own backwards compatibility is not a contract.
 - No hidden allocation in C hot paths and no hidden clock in the kernel: callers
   pass `now_ms`, and the host/device loop drives `tick()`. Keep the kernel
   portable C (no Arduino or port headers).
-- Device vs node split: `radio`, `clock`, `battery` are device-global
-  singletons; `@mesh.*` decorators are device-wide; `@node.*` decorators are
-  node-local. One `Repeater` max per device; multiple `Companion` nodes allowed;
-  one BLE-enabled companion max; one TCP port per companion; one connection slot
+- Device vs node split: `radio` (hardware init/diagnostics), `clock`, `battery`
+  are device-global services; radio tuning is per node through `node.radio`.
+  `@mesh.*` decorators are device-wide; `@node.*` decorators are node-local.
+  One `Repeater` max per device; multiple `Companion` nodes allowed; one
+  BLE-enabled companion max; one TCP port per companion; one connection slot
   per companion across transports. A bot/sensor is a headless `Companion`
   (`port=None, ble=False`); there is no `Bot` node type.
-- RX behavior: every parsed frame fans out to all nodes. C-side dedup drops
-  duplicates per kernel. `gate("forward")` skips relaying but still allows local
-  handling; `gate("rx")` drops both relay and local handling. C-side policy
-  rules run before Python gates. `Packet` objects are immutable/read-only and
-  share raw frame buffers across device consumers; `Message` decrypts per node.
+- RX behavior: the radio loop feeds each parsed frame only to kernels on the
+  listening preset; nodes on another preset never see it and no packet crosses
+  presets automatically. C-side dedup drops duplicates per kernel.
+  `gate("forward")` skips relaying but still allows local handling; `gate("rx")`
+  drops both relay and local handling. C-side policy rules run before Python
+  gates. `Packet` objects are immutable/read-only and share raw frame buffers
+  across device consumers; `Message` decrypts per node.
 - Repeater core owns its advert schedule: default zero-hop advert every 120 s,
   flood advert every 47 hours, no advert on boot. `advert_interval()` and
   `flood_advert_interval()` (0 disables) persist in core KV. Manual
@@ -419,10 +426,16 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   fields; user code uses node methods. User settings always live in separate
   `Config` objects. Standalone configs are not visible to node/companion `get`/
   `set` commands unless explicitly registered on the node runtime.
-- Radio settings are device-wide and not persisted in node configs; `/main.py`
-  declares them each boot. Radio defaults mirror MeshCore: CR 5, automatic
-  preamble length (32 symbols for SF <= 8, 16 for SF > 8), RX duty cycle
-  available. Changing `sf` adjusts automatic preamble accordingly.
+- Radio settings live in each node's fixed config and are edited through
+  `node.radio`; every node has the same defaults on every board (`869618` kHz,
+  `62500` Hz, SF 8, CR 5, 22 dBm, preamble 0). Preamble 0 resolves to 32
+  symbols for SF <= 8 and 16 for SF > 8; changing `sf` adjusts automatic
+  preamble. The C radio loop derives at most two automatic presets from
+  `(freq_khz, bw_hz, sf)`, gives equal listening visits when two exist, uses
+  the maximum resolved preamble per preset on RX, applies the sending node's
+  full tuning on TX, and rejects a node update that would create a third
+  preset. RX duty cycle is bypassed while time-sharing and restored when one
+  preset remains.
 
 ### Apps and manager mode
 
@@ -435,11 +448,13 @@ Active development: mcmpy's own backwards compatibility is not a contract.
 - Apps live under `/apps/<id>/` with `app.json` (`id`, `name`, `version`,
   `api_version`, `entry`, `files`) and one active pointer in `/apps/active`.
   Staging and previous trees are `/apps/.staging/<id>` and
-  `/apps/.previous/<id>`. App configs are scoped under `/config/apps/<id>/`.
-  Device-wide radio, network and manager configs stay at
-  `/config/radio/config.json`, `/config/network/config.json` and
-  `/config/manager/config.json` and are shared through their owning services
-  (`radio.config()`, `net.config()`). Manager mode is not an installed app.
+  `/apps/.previous/<id>`. App and node configs (including per-node radio
+  settings) are scoped under `/config/apps/<id>/` when launched as an app.
+  Device-wide network and manager configs stay at
+  `/config/network/config.json` and `/config/manager/config.json` and are
+  shared through `net.config()` and the manager service. Manager mode is not an
+  installed app and stays focused on platform concerns, not radio/node/app
+  controls.
 - Manager mode owns its HTTP transport while active. ESP32 boards serve the
   manager UI from the regular files in `manager/` (frozen generated copies in
   firmware). The setup password gates manager operations. Manager mode clears
@@ -468,9 +483,11 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   kernel or driver code. SX1262 is the only radio driver. Tests use simulated
   SPI to validate command sequences, register values and IRQ handling, not RF
   behavior.
-- `mcmpy_radio_loop_poll()` services IRQs, feeds RX to every attached kernel,
-  starts queued TX, counts queue drops and returns to RX when idle. Up to
-  `MCMPY_RADIO_LOOP_MAX_KERNELS` kernels share one loop.
+- `mcmpy_radio_loop_poll()` services IRQs, derives up to
+  `MCMPY_RADIO_LOOP_MAX_PRESETS` automatic presets from attached kernels, feeds
+  RX only to kernels on the listening preset, starts queued TX with captured
+  per-frame tuning, counts queue drops and runs equal visits when time-sharing.
+  Up to `MCMPY_RADIO_LOOP_MAX_KERNELS` kernels share one loop.
 - Board profiles are strict JSON validated by `mcmpy.boards.validate_profile`
   (required fields, MCU/radio schema, FEM truth table and PA cap, battery ADC
   calibration). The selected `boards/<id>.json` profile is embedded in each

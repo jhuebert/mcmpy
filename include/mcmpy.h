@@ -177,6 +177,15 @@ typedef struct {
 
 typedef struct mcmpy_kernel mcmpy_kernel_t;
 
+typedef struct {
+    uint32_t freq_khz;
+    uint32_t bw_hz;
+    uint8_t sf;
+    uint8_t cr;
+    uint16_t preamble_len;
+    int8_t tx_power_dbm;
+} mcmpy_radio_params_t;
+
 typedef void (*mcmpy_tx_fn)(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms,
                             uint8_t priority);
 typedef int (*mcmpy_gate_fn)(void *ctx, const uint8_t *frame, size_t len,
@@ -206,6 +215,8 @@ void mcmpy_kernel_set_name(mcmpy_kernel_t *k, const char *name);
 const char *mcmpy_kernel_get_name(mcmpy_kernel_t *k);
 void mcmpy_kernel_set_radio(mcmpy_kernel_t *k, uint32_t freq_khz, uint32_t bw_hz, uint8_t sf, uint8_t cr);
 void mcmpy_kernel_set_preamble(mcmpy_kernel_t *k, uint16_t preamble_len);
+void mcmpy_kernel_set_tx_power(mcmpy_kernel_t *k, int8_t dbm);
+void mcmpy_kernel_get_radio(const mcmpy_kernel_t *k, mcmpy_radio_params_t *out);
 void mcmpy_kernel_set_tx_cb(mcmpy_kernel_t *k, mcmpy_tx_fn fn, void *ctx);
 void mcmpy_kernel_set_gate_cb(mcmpy_kernel_t *k, mcmpy_gate_fn fn, void *ctx);
 /* Forwarding-only gate: called after the RX gate; DROP skips relay but still

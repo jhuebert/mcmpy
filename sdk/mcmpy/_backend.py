@@ -19,7 +19,7 @@ _KERNEL_BOUND = frozenset(
         "contact_add", "contacts", "contact_find", "contact_remove",
         "contact_set_meta", "contact_set_sync_since", "channels", "channel_find", "channel_add",
         "channel_remove", "channel_get_at", "channel_set_at", "set_name",
-        "get_name", "set_radio", "set_preamble", "kv_set", "kv_get", "kv_del", "kv_list",
+        "get_name", "set_radio", "set_preamble", "set_tx_power", "kv_set", "kv_get", "kv_del", "kv_list",
         "stats", "reset_stats", "save_state", "load_state", "pubkey",
         "can_sign", "sign", "shared_secret",
     )
@@ -260,24 +260,14 @@ class MicroPythonBackend:
 
     def set_radio_params(self, freq_khz, bw_hz, sf, cr):
         self._m.set_radio(freq_khz, bw_hz, sf, cr)
-        if self._m.radio_status()[0]:
-            rc = self._m.radio_set_frequency(freq_khz * 1000)
-            if rc != 0:
-                return False
-            rc = self._m.radio_set_modem(bw_hz, sf, cr)
-            if rc != 0:
-                return False
         return True
 
     def set_preamble(self, preamble_len):
         self._m.set_preamble(preamble_len)
-        if self._m.radio_status()[0]:
-            return self._m.radio_set_preamble(preamble_len) == 0
         return True
 
     def set_tx_power(self, dbm):
-        if self._m.radio_status()[0]:
-            return self._m.radio_set_tx_power(dbm) == 0
+        self._m.set_tx_power(dbm)
         return True
 
     def set_rx_duty_cycle(self, rx_ms, sleep_ms):

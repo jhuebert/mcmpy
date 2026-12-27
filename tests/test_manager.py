@@ -124,10 +124,7 @@ class ConfigScopingTests(ManagerBase):
             mesh.app_config_dir("hilltop"),
             os.path.join(self.root, "config", "apps", "webui", "hilltop") + "/",
         )
-        self.assertEqual(
-            mesh.radio.config().path,
-            os.path.join(self.root, "config", "radio") + "/",
-        )
+        self.assertFalse(hasattr(mesh.radio, "config"))
         from mcmpy import net
 
         self.assertEqual(
@@ -160,17 +157,19 @@ class ConfigScopingTests(ManagerBase):
         with open(saved) as f:
             self.assertEqual(json.load(f)["label"], "b")
 
-    def test_radio_and_network_configs_stay_global_with_app_context(self):
+    def test_network_config_stays_global_with_app_context(self):
         config_mod._set_app_id("webui")
-        mesh.radio.config().sf.set(9)
         from mcmpy import net
 
         net.config().ap_ssid.set("my-ap")
-        self.assertTrue(os.path.exists(os.path.join(self.root, "config", "radio", "config.json")))
         self.assertTrue(os.path.exists(os.path.join(self.root, "config", "network", "config.json")))
         config_mod._set_app_id(None)
-        self.assertEqual(mesh.radio.config().sf.get(), 9)
         self.assertEqual(net.config().ap_ssid.get(), "my-ap")
+        node = mesh.Companion("radio-node", port=None, ble=False, lib_path=os.path.join(ROOT, "build", "libmcmpy.so"))
+        config_mod._set_app_id("webui")
+        node.radio.sf.set(9)
+        self.assertEqual(node.radio.settings()["sf"], 9)
+        self.assertEqual(node.config().path, os.path.join(self.root, "config", "radio-node") + "/")
 
 
 class ManagerAuthAndFileTests(ManagerBase):

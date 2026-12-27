@@ -49,8 +49,8 @@ TX_DONE -> RX.
 
 ## Board wiring and hardware profiles
 
-Board profiles in `boards/` describe the hardware definition; runtime RF
-settings live in the device-global `RadioConfig` (`radio.config()`):
+Board profiles in `boards/` describe the hardware definition. Per-node mesh
+radio settings live in each node config and are edited through `node.radio`:
 
 - SPI: SCK, MOSI, MISO, CS (optional `bus`/`baudrate`)
 - control: BUSY, DIO1, RESET (optional)
@@ -58,8 +58,9 @@ settings live in the device-global `RadioConfig` (`radio.config()`):
   via the `antenna` callback
 - radio hardware options: `tx_power_dbm` (-9..22), `tcxo_voltage`,
   `tcxo_start_us`, `sync_word`, `crc_on`, `invert_iq`, `rx_boosted_gain`
-- defaults: `freq_mhz`, `bw_khz`, `sf`, `cr`, optional `preamble` (symbols;
-  automatic by default: 32 for SF<=8, 16 for SF>8, matching MeshCore)
+- defaults: `freq_mhz`, `bw_khz`, `sf`, `cr`, optional `preamble` for hardware
+  bring-up; all boards share the same node defaults (`869618` kHz, `62500` Hz,
+  SF 8, CR 5, 22 dBm, automatic preamble: 32 for SF<=8, 16 for SF>8)
 - optional `fem` (front-end/LNA/PA) truth table and limits:
 
   ```json
@@ -104,9 +105,11 @@ boards can also override the embedded image profile by copying one
   stores the SPI/Pin objects as GC roots, runs the SX1262 init sequence and
   starts continuous RX. `_mcmpy.tick(now_ms)` services the radio loop, so
   `mesh.run()`/`mesh.step()` drive RX/TX automatically.
-- `_mcmpy.radio_status()`, `radio_set_frequency()`, `radio_set_modem()`,
-  `radio_set_preamble()`, `radio_set_tx_power()`, `radio_sleep()`,
-  `radio_standby()`, `radio_deinit()`.
+- `_mcmpy.radio_status()`, `radio_schedule()`, `radio_set_frequency()`,
+  `radio_set_modem()`, `radio_set_preamble()`, `radio_set_tx_power()`,
+  `radio_sleep()`, `radio_standby()`, `radio_deinit()`. `radio_schedule()`
+  reports derived preset count, current listening preset, equal visit length,
+  lossy timing, retune counts and overflow diagnostics.
 - On ports with `machine.SPI` (`MICROPY_PY_MACHINE_SPI` /
   `MICROPY_PY_MACHINE_SOFTSPI`), `_mcmpy` uses a **native C SPI fast path**:
   it calls the MicroPython SPI protocol `transfer()` directly with no Python
@@ -116,58 +119,83 @@ boards can also override the embedded image profile by copying one
 - CS/BUSY/RESET still use `Pin.value()` calls; a future port-specific HAL can
   replace those with direct GPIO register writes if needed.
 
-Radio is a device-wide singleton service imported as `radio`; nodes never
-create, own or persist it. Tuning lives in one fixed-schema `RadioConfig`
-at `/config/radio/config.json`, returned by `radio.config()`:
+Node radio settings live on each node, not in a device-global config. Every
+`Repeater` and `Companion` owns a `NodeRadio` handle and persists its fields in
+the node config:
 
 ```python
-from mcmpy import radio
-
-cfg = radio.config()
-cfg.freq_khz.set(869618)
-cfg.bw_hz.set(62500)
-cfg.sf.set(8)
-cfg.cr.set(5)
-cfg.tx_power.set(22)
-# preamble 0 = automatic by SF (SF<=8 -> 32 symbols, SF>8 -> 16 symbols)
-cfg.preamble.set(0)
-cfg.preamble.set(16)  # pinned override
+rpt.radio.set(freq_khz=869618, bw_hz=62500, sf=8, cr=5, tx_power=22)
+rpt.radio.sf.set(9)
+rpt.radio.preamble.set(0)  # automatic by SF
+rpt.radio.status()         # effective fields with resolved preamble
 ```
 
-Defaults are `869618` kHz, `62500` Hz, SF 8, CR 5, 22 dBm and `preamble=0`.
-Field changes validate, persist atomically, and apply immediately to hardware
-and every node runtime. Construction and reads write nothing. Repeaters and
-companions have no radio fields in their node configs; repeater CLI
-`set radio`/`set freq`/`set tx` and companion `SET_RADIO_PARAMS` /
-`SET_RADIO_TX_POWER` update the same `RadioConfig`.
+Defaults are `869618` kHz, `62500` Hz, SF 8, CR 5, 22 dBm and `preamble=0`
+on every board. Field changes validate, persist atomically, update only that
+node's kernel settings, and let the radio loop react at a safe boundary.
+Repeater CLI `set radio`/`set freq`/`set tx` and companion
+`SET_RADIO_PARAMS` / `SET_RADIO_TX_POWER` update only the node that owns the
+command or session.
 
-An explicit preamble is validated (1..65535 symbols) and applied live via
-`mcmpy_sx1262_set_preamble()` (re-writes packet params and restarts the
-configured RX mode). Tracking the SF when automatic matches upstream MeshCore;
-the C kernel stores the resolved preamble and includes it in LoRa airtime
-estimates used for forwarding delays and TX statistics. Changing preamble is a
-network-wide compatibility decision: all nodes on the mesh must use the same
-value. `radio.status()` reports the effective `preamble` and derives
-`preamble_auto` from `config().preamble == 0`.
+The kernel stores the resolved preamble and uses it in LoRa airtime estimates
+for forwarding delays and TX statistics. Within one network all nodes should
+use the same preamble; when nodes share a preset with different preambles, the
+SX1262 RX configuration uses the maximum effective preamble across that
+preset, while each TX applies the sending node's own preamble. That mixed
+preamble path is covered by simulated SPI tests and still needs on-air
+validation.
+
+### Automatic presets and time-sharing
+
+The radio loop derives up to two presets from all attached kernels. Preset
+identity is the exact effective `(freq_khz, bw_hz, sf)` triple. Coding rate,
+TX power and preamble stay per node: coding rate is carried in the explicit
+header, TX power is transmit-only, and preamble uses the preset maximum on RX.
+All nodes sharing one triple produce one preset with continuous RX and no
+time-sharing.
+
+Two distinct triples activate time-sharing automatically. The loop gives both
+presets equal visits calculated from symbol time, preamble capture time and a
+5 ms retune guard, and marks timing `lossy` when the pair cannot satisfy both
+capture and preamble-survival bounds. Visits never switch during TX, CAD or a
+reception in progress. Each queued TX frame captures the sending kernel's full
+tuning at queue time; TX retunes to that frame's preset, applies its coding
+rate, preamble and TX power, and then returns to the scheduled RX visit. A
+node update that would produce a third distinct preset is rejected before
+saving. `radio.status()["schedule"]` exposes diagnostics only; there is no
+primary/secondary configuration.
+
+RX frames are delivered only to kernels matching the listening preset, and
+co-located local loopback is copied only to kernels on the sender's preset.
+Forwarding, adverts, ACKs, path returns and request tracking therefore stay on
+the sender's preset. There is no automatic crossing between presets; an app
+can bridge explicitly by receiving on one node and sending through another.
 
 `mesh.run()` lazily initializes the configured SX1262 radio from a single
 board profile in `/boards/`, or from the profile embedded in the
 firmware image (`_mcmpy_board`) when `/boards/` is absent
 (`radio.init(profile=...)` remains available for explicit/multi-profile
-setups). The active `RadioConfig` is applied immediately to hardware and to all
-existing node runtimes. Underneath, `mcmpy.boards` validates board profiles,
-derives hardware bring-up settings and builds the `machine.SPI`/`Pin` objects
-and antenna/FEM callback (`find_profile`, `init_radio`, `radio_config`).
+setups). Board profile defaults only bring up the hardware; the radio loop then
+tunes to the live nodes' derived presets. Underneath, `mcmpy.boards` validates
+board profiles, derives hardware bring-up settings and builds the
+`machine.SPI`/`Pin` objects and antenna/FEM callback (`find_profile`,
+`init_radio`, `radio_config`).
 
 On the C side, each logical node owns a kernel handle while the radio loop
-fans out each received frame to all kernels and services one shared TX queue
-(`mcmpy_radio_loop_add_kernel()`); a companion kernel has forwarding disabled
-so only the repeater relays.
+fans RX out only to kernels on the active preset and services one shared TX
+queue with captured per-frame tuning (`mcmpy_radio_loop_add_kernel()`); a
+companion kernel has forwarding disabled so only the repeater relays. The
+SX1262 driver adds an atomic `retune` operation (standby, frequency, modem,
+packet params, IRQ clear, RX left off) and a continuous-RX entry that bypasses
+a saved RX duty cycle during two-preset sharing without discarding it.
 
 `tests/mpy_radio_smoke.py` runs this glue on the MicroPython unix port with
 fake SPI/Pin objects and a simulated SX1262: init sequence, RX -> kernel
 forwarding -> TX, TX-done -> RX, local send, CRC error ignore, runtime modem/
-frequency/power changes and deinit.
+frequency/power changes, automatic two-preset schedule diagnostics and deinit.
+`tests/c/test_radio_loop.c` covers equal visits, per-preset RX, per-node TX
+retuning, per-node TX power/preamble, maximum preset preamble, isolation and
+returning to single-preset mode against simulated SPI.
 
 ## Low-power RX duty cycle
 
@@ -180,8 +208,10 @@ re-enter the duty cycle via `mcmpy_sx1262_resume_rx()` instead of continuous
 RX.
 
 From MicroPython: `radio.set_rx_duty_cycle(rx_ms, sleep_ms)` (or the internal
-`_mcmpy.radio_set_rx_duty_cycle`). Tested against simulated SPI in
-`tests/c/test_sx1262.c`, `tests/c/test_radio_loop.c` and
+`_mcmpy.radio_set_rx_duty_cycle`). While two presets are time-shared the loop
+uses continuous RX for visits and preserves the saved duty-cycle configuration
+so it resumes automatically when only one preset remains. Tested against
+simulated SPI in `tests/c/test_sx1262.c`, `tests/c/test_radio_loop.c` and
 `tests/mpy_radio_smoke.py`; wake-on-radio / GPIO interrupt wake from deep
 sleep remains future work.
 
@@ -204,7 +234,8 @@ frame in the non-blocking radio loop, mirroring upstream Dispatcher
   `SetCadParams` (2 symbols, OpenHop SF detPeak table 22/22/24/25/26/30
   for SF7-12, detMin 10, exit to standby) then `SetCad`. Completion arrives
   as `CAD_DONE`/`CAD_DETECTED` IRQ bits through the normal poll.
-- Busy verdicts defer TX 200 ms with the radio back in RX between
+- TX retunes to the queued frame's preset and tuning before CAD. Busy verdicts
+  defer TX 200 ms and the RX scheduler restores the current visit between
   probes; after 4 s continuous busy the frame transmits anyway
   (upstream `getCADFailMaxDuration`). A scan with no completion within
   500 ms counts as clear, and CAD errors transmit anyway (OpenHop host
@@ -264,15 +295,14 @@ dispatch, bumps the version and attaches the board images to a GitHub release.
 
 ## Measured image footprints
 
-Clean build with pinned MicroPython `v1.29.0` (ESP-IDF `v5.4.2`). The
-`xiao_s3_wio` row includes manager mode, the OTA runtime and the frozen boot
-hook; the Heltec row predates manager mode and the OTA runtime and needs an
-ESP-IDF rebuild to refresh its figures:
+Clean build with pinned MicroPython `v1.29.0` (ESP-IDF `v5.4.2`). Both rows
+include manager mode, the OTA runtime, the frozen boot hook and the per-node
+radio scheduler:
 
 | Board | Flash app used / slot free | Static RAM used / free |
 |---|---|---|
-| `xiao_s3_wio` | 2,020,720 / 600,720 B of a 2.5 MiB OTA slot (full image 2,086,256 B) | DIRAM 147,371 / 194,389 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v42` | 1,948,032 / 2,246,272 B of a 4 MiB OTA slot (full image 2,013,568 B) | DIRAM 145,367 / 196,393 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,026,864 / 594,576 B of a 2.5 MiB OTA slot (full image 2,092,400 B) | DIRAM 147,651 / 194,109 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v42` | 2,069,008 / 2,125,296 B of a 4 MiB OTA slot (full image 2,134,544 B) | DIRAM 145,727 / 196,033 B of 341,760 B; IRAM 16,383 / 1 B |
 
 On ESP32-S3, "full image" includes bootloader + partition table and the app
 is `micropython.bin`; remaining physical flash is registered as LittleFS at
@@ -290,8 +320,9 @@ runtime (`~2.9 MiB` on 8 MB boards, `~7.9 MiB` on 16 MB Heltec V4 boards).
   embedded profile (custom boards/rev changes), or pass a profile id/dict to
   `radio.init(...)`. User code is not baked into firmware; copy only the files
   your `main.py` imports.
-- On-air validation on real ESP32-S3 boards (radio IRQ/TX/RX, TCP companion,
-  BLE companion, WiFi STA/AP, TLS)
+- On-air validation on real ESP32-S3 boards (radio IRQ/TX/RX, automatic
+  two-preset visit timing and retune latency, mixed-preamble reception, TCP
+  companion, BLE companion, WiFi STA/AP, TLS)
 - Region enforcement in the kernel (duty-cycle budget is implemented)
 - Deep-sleep wake-on-radio (RX duty cycle is implemented)
 - Direct-register GPIO fast path (SPI is already native C on machine.SPI ports)

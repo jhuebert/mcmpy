@@ -1,24 +1,17 @@
-"""Device-global radio service.
+"""Physical radio hardware service.
 
-The radio is a singleton: nobody creates it, and all nodes on the device share
-its fixed-schema ``RadioConfig`` stored at ``/config/radio/config.json``::
-
-    from mcmpy import radio
-    radio.config().freq_khz.set(869618)
-
-Hardware is initialized lazily when the device loop starts (or explicitly via
-``radio.init(profile=...)`` for advanced multi-profile setups).
+Nodes own their radio settings through ``node.radio``; this module initializes
+the single transceiver and reports hardware diagnostics and the automatic
+preset schedule. Hardware is initialized lazily when the device loop starts
+(or explicitly via ``radio.init(profile=...)`` for advanced setups).
 """
 
 import os
 
-from . import _config as _config_mod
 from . import boards as _boards
-from ._config import RadioConfig
 
 DEFAULT_BOARDS_DIR = "/boards"
 
-_radio_config = None
 _profile = None
 _board_id = ""
 board = ""
@@ -64,86 +57,58 @@ def _auto_profile(boards_dir):
     )
 
 
-def _effective():
-    cfg = _ensure_config()
-    sf = int(cfg.sf.get())
-    preamble_setting = int(cfg.preamble.get())
-    return {
-        "freq_khz": int(cfg.freq_khz.get()),
-        "bw_hz": int(cfg.bw_hz.get()),
-        "sf": sf,
-        "cr": int(cfg.cr.get()),
-        "tx_power": int(cfg.tx_power.get()),
-        "preamble": preamble_setting or preamble_for_sf(sf),
-        "preamble_auto": preamble_setting == 0,
-    }
-
-
-def _on_config_changed(cfg, name, value):
-    _apply_hardware()
-    _propagate()
-
-
-def _ensure_config():
-    global _radio_config
-    path = _config_mod._default_path("radio", True)
-    if _radio_config is None or _radio_config.path != path:
-        cfg = RadioConfig("radio")
-        cfg.add_listener(_on_config_changed)
-        _radio_config = cfg
-    return _radio_config
-
-
-def config():
-    """Return the device-global fixed-schema RadioConfig."""
-    return _ensure_config()
-
-
-def _apply_hardware():
-    mod = _mod
-    if not _initialized or mod is None:
-        return
-    try:
-        if not mod.radio_status()[0]:
-            return
-        st = _effective()
-        mod.radio_set_frequency(st["freq_khz"] * 1000)
-        mod.radio_set_modem(st["bw_hz"], st["sf"], st["cr"])
-        if hasattr(mod, "radio_set_preamble"):
-            mod.radio_set_preamble(st["preamble"])
-        mod.radio_set_tx_power(st["tx_power"])
-    except Exception:
-        pass
-
-
-def _propagate():
-    try:
-        from . import _device
-
-        dev = _device.get_device()
-        if dev is not None:
-            dev._apply_radio_settings()
-    except Exception:
-        pass
+def preset_key(freq_khz, bw_hz, sf):
+    """Return the preset identity used by the automatic radio schedule."""
+    return (int(freq_khz), int(bw_hz), int(sf))
 
 
 def status():
-    out = _effective()
-    out["board"] = _board_id
-    out["initialized"] = _initialized
-    noise_floor = 0
-    cad_busy = 0
+    out = {
+        "board": _board_id,
+        "initialized": _initialized,
+        "noise_floor_dbm": 0,
+        "cad_busy_count": 0,
+        "schedule": {
+            "preset_count": 0,
+            "time_sharing": False,
+            "current": None,
+            "visit_ms": 0,
+            "lossy": False,
+            "retune_count": 0,
+            "retune_failures": 0,
+            "overflow": False,
+        },
+    }
     if _mod is not None and hasattr(_mod, "radio_status"):
         try:
             st = _mod.radio_status()
             if len(st) > 6:
-                noise_floor = int(st[6])
+                out["noise_floor_dbm"] = int(st[6])
             if len(st) > 7:
-                cad_busy = int(st[7])
+                out["cad_busy_count"] = int(st[7])
         except Exception:
             pass
-    out["noise_floor_dbm"] = noise_floor
-    out["cad_busy_count"] = cad_busy
+    if _mod is not None and hasattr(_mod, "radio_schedule"):
+        try:
+            s = _mod.radio_schedule()
+            out["schedule"] = {
+                "preset_count": int(s[0]),
+                "time_sharing": bool(s[1]),
+                "current": {
+                    "freq_khz": int(s[2]),
+                    "bw_hz": int(s[3]),
+                    "sf": int(s[4]),
+                    "preamble": int(s[5]),
+                    "cr": int(s[6]),
+                } if s[0] else None,
+                "visit_ms": int(s[7]),
+                "lossy": bool(s[8]),
+                "retune_count": int(s[9]),
+                "retune_failures": int(s[10]),
+                "overflow": bool(s[11]),
+            }
+        except Exception:
+            pass
     return out
 
 
@@ -176,7 +141,6 @@ def init(profile=None, boards_dir=DEFAULT_BOARDS_DIR, machine=None, radio=None):
     _parts = parts
     _mod = radio_mod
     _initialized = True
-    _apply_hardware()
     # Board-profile battery ADC configuration (if any).
     try:
         from . import battery

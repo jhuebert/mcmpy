@@ -121,8 +121,8 @@ is unchanged either way and installed apps can contain `.py` or `.mpy` files.
 The tool builds the pinned MicroPython `mpy-cross` on demand; set `MPY_CROSS`
 to use a specific binary. Manager mode validates the manifest, SDK API version
 and entry file before installing. App configs created through `mesh.Config` or
-node persistence are scoped under `/config/apps/<app-id>/`; device-wide radio,
-network and manager settings stay under `/config/radio/`,
+node persistence are scoped under `/config/apps/<app-id>/`, including each
+node's radio settings; device-wide network and manager settings stay under
 `/config/network/` and `/config/manager/`. Shared WiFi mode and credentials
 are provisioned in manager mode, and apps can consume them with
 `net.configure(**net.saved_config())` or `await net.start_saved()`.

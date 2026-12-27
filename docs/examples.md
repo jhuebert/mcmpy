@@ -784,10 +784,12 @@ node selectors:
   payload and raw hex inspector) with search, type/route filters and stream
   pause; metric band (packet count, payload types, routes, signal), RF context
   pulse chart, recent adverts and combined activity/error list.
-- **Configure**: focused settings sections: Radio (frequency, bandwidth, SF,
-  CR, TX power, preamble 0 = auto, TX duty cycle percentage default 50%
-  matching upstream MeshCore, applied through `radio.config()` and the runtime
-  duty-cycle setting, with RF health); Repeater (name, position with browser
+- **Configure**: focused settings sections: Radio (per-node selector for the
+  repeater and companions with frequency, bandwidth, SF, CR, TX power,
+  preamble 0 = auto, per-node TX duty cycle percentage default 50% matching
+  upstream MeshCore, copy-values action, read-only automatic preset grouping
+  and equal-visit schedule diagnostics, and RF health); Repeater (name,
+  position with browser
   geolocation fill, owner info, guest/read-only/admin passwords,
   allow-read-only, repeat, advert location policy, zero-hop and flood advert
   intervals in hours, path hash mode, multi-ACK, enabled switch, zero-hop or

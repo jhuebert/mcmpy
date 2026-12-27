@@ -178,7 +178,8 @@ directory after a warning.
 
 App updates are safe to install over an existing app: app configs are kept,
 and the previous version stays available for rollback. Device-wide settings
-such as WiFi and radio configuration are not part of app backups.
+such as WiFi configuration are not part of app backups. Node radio settings
+live in each node config.
 
 ## Use the Files tab
 
@@ -202,9 +203,9 @@ You can:
 - Select multiple items to copy, move or delete in bulk.
 
 Changing files under `/apps/<id>/` takes effect the next time that app starts.
-Changing `/config/network/config.json` or `/config/radio/config.json` from the
-editor is possible, but the **Device** page and app UIs are safer for normal
-changes.
+Changing `/config/network/config.json` or a node config under `/config/` from
+the editor is possible, but the **Device** page and app UIs are safer for
+normal changes.
 
 ## Update apps and firmware
 

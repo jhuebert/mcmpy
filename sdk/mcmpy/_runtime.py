@@ -1071,8 +1071,8 @@ class Runtime:
     def restore(self, data):
         ok = self.backend.restore(data)
         if ok:
-            # A snapshot restores identity, name and radio parameters in C;
-            # node startup applies the global RadioConfig afterwards.
+            # A snapshot restores identity and name in C; node startup applies
+            # its persisted radio settings afterwards.
             self.pubkey = bytes(self.backend.get_pubkey())
             self.name = self.backend.get_name()
             self._seed = None
@@ -1419,8 +1419,34 @@ class Runtime:
         self.longitude = int(longitude)
         self.mark_dirty()
 
+    def configure_radio(self, freq_khz, bw_hz, sf, cr, tx_power, preamble, mark_dirty=True):
+        """Apply one node's complete radio setting set to its kernel."""
+        if not _radio._valid_params(freq_khz, bw_hz, sf, cr, 150000):
+            return False
+        if isinstance(preamble, bool) or not isinstance(preamble, int) or not (0 <= preamble <= 65535):
+            return False
+        if isinstance(tx_power, bool) or not isinstance(tx_power, int) or not (-9 <= tx_power <= 22):
+            return False
+        if not self.backend.set_radio_params(freq_khz, bw_hz, sf, cr):
+            return False
+        resolved = preamble or _radio.preamble_for_sf(sf)
+        if not self.backend.set_preamble(resolved):
+            return False
+        if not self.backend.set_tx_power(tx_power):
+            return False
+        self.freq_khz = int(freq_khz)
+        self.bw_hz = int(bw_hz)
+        self.sf = int(sf)
+        self.cr = int(cr)
+        self.preamble = int(resolved)
+        self.preamble_auto = preamble == 0
+        self.tx_power = int(tx_power)
+        if mark_dirty:
+            self.mark_dirty()
+        return True
+
     def set_radio_params(self, freq_khz, bw_hz, sf, cr):
-        if not _radio._valid_params(freq_khz, bw_hz, sf, cr):
+        if not _radio._valid_params(freq_khz, bw_hz, sf, cr, 150000):
             return False
         if not self.backend.set_radio_params(freq_khz, bw_hz, sf, cr):
             return False
@@ -1436,21 +1462,36 @@ class Runtime:
         return True
 
     def apply_radio_settings(self, st):
-        self.freq_khz = st["freq_khz"]
-        self.bw_hz = st["bw_hz"]
-        self.sf = st["sf"]
-        self.cr = st["cr"]
-        self.preamble = st["preamble"]
-        self.preamble_auto = st.get("preamble_auto", True)
-        self.tx_power = st["tx_power"]
-        try:
-            self.backend.set_radio_params(
-                self.freq_khz, self.bw_hz, self.sf, self.cr
-            )
-            self.backend.set_preamble(self.preamble)
-            self.backend.set_tx_power(self.tx_power)
-        except Exception:
-            pass
+        preamble = 0 if st.get("preamble_auto", True) else int(st["preamble"])
+        return self.configure_radio(
+            int(st["freq_khz"]),
+            int(st["bw_hz"]),
+            int(st["sf"]),
+            int(st["cr"]),
+            int(st["tx_power"]),
+            preamble,
+            mark_dirty=False,
+        )
+
+    def _set_radio_node(self, **kwargs):
+        node = getattr(self, "_node", None)
+        if node is not None and hasattr(node, "radio"):
+            node.radio.set(**kwargs)
+            return True
+        raw = 0 if self.preamble_auto else int(self.preamble)
+        current = {
+            "freq_khz": self.freq_khz,
+            "bw_hz": self.bw_hz,
+            "sf": self.sf,
+            "cr": self.cr,
+            "tx_power": self.tx_power,
+            "preamble": raw,
+        }
+        current.update(kwargs)
+        return self.configure_radio(
+            current["freq_khz"], current["bw_hz"], current["sf"], current["cr"],
+            current["tx_power"], current["preamble"],
+        )
 
     def set_preamble(self, preamble_len):
         auto = False
@@ -1522,12 +1563,11 @@ class Runtime:
     # repeater/room remote CLI in _server.py) --------------------------
 
     def _fw_radio_text(self):
-        st = _radio.status()
         return "> %s,%s,%d,%d" % (
-            _fw_ftoa(st["freq_khz"] / 1000.0),
-            _fw_ftoa3(st["bw_hz"] / 1000.0),
-            int(st["sf"]),
-            int(st["cr"]),
+            _fw_ftoa(self.freq_khz / 1000.0),
+            _fw_ftoa3(self.bw_hz / 1000.0),
+            int(self.sf),
+            int(self.cr),
         )
 
     def _fw_set_radio(self, text):
@@ -1543,15 +1583,10 @@ class Runtime:
             return "Error, invalid radio params"
         if not _radio._valid_params(freq_khz, bw_hz, sf, cr, 150000):
             return "Error, invalid radio params"
-        cfg = _radio.config()
         try:
-            cfg.freq_khz.set(freq_khz)
-            cfg.bw_hz.set(bw_hz)
-            cfg.sf.set(sf)
-            cfg.cr.set(cr)
-        except (TypeError, ValueError):
-            return "Error, invalid radio params"
-        self.apply_radio_settings(_radio.status())
+            self._set_radio_node(freq_khz=freq_khz, bw_hz=bw_hz, sf=sf, cr=cr)
+        except (TypeError, ValueError) as exc:
+            return "Error, %s" % (exc,)
         return "OK"
 
     def set_clock(self, epoch):
@@ -1570,9 +1605,9 @@ class Runtime:
         if key == "radio":
             return self._fw_radio_text()
         if key == "freq":
-            return "> %s" % _fw_ftoa(_radio.status()["freq_khz"] / 1000.0)
+            return "> %s" % _fw_ftoa(self.freq_khz / 1000.0)
         if key == "tx":
-            return "> %d" % int(_radio.status()["tx_power"])
+            return "> %d" % int(self.tx_power)
         if key == "af":
             return "> %s" % _fw_ftoa(getattr(rt, "airtime_factor", 1.0))
         if key == "dutycycle":
@@ -1753,20 +1788,18 @@ class Runtime:
                 freq_khz = int(round(float(value) * 1000))
             except Exception:
                 return "Error, invalid frequency"
-            cfg = _radio.config()
             if not _radio._valid_params(
                 freq_khz,
-                int(cfg.bw_hz.get()),
-                int(cfg.sf.get()),
-                int(cfg.cr.get()),
+                int(rt.bw_hz),
+                int(rt.sf),
+                int(rt.cr),
                 150000,
             ):
                 return "Error, invalid frequency"
             try:
-                cfg.freq_khz.set(freq_khz)
-            except (TypeError, ValueError):
-                return "Error, invalid frequency"
-            rt.apply_radio_settings(_radio.status())
+                rt._set_radio_node(freq_khz=freq_khz)
+            except (TypeError, ValueError) as exc:
+                return "Error, %s" % (exc,)
             return "OK"
         if key == "tx":
             try:
@@ -1776,10 +1809,9 @@ class Runtime:
             if not (-9 <= power <= 22):
                 return "Error, invalid tx power"
             try:
-                _radio.config().tx_power.set(power)
-            except (TypeError, ValueError):
-                return "Error, invalid tx power"
-            rt.apply_radio_settings(_radio.status())
+                rt._set_radio_node(tx_power=power)
+            except (TypeError, ValueError) as exc:
+                return "Error, %s" % (exc,)
             return "OK"
         if key == "af":
             af = _fw_parse_float(value, -1.0)

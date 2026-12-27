@@ -3,8 +3,8 @@
 Public API:
   * ``radio``, ``clock``, ``battery``: device-global hardware services.
   * ``Config`` (generic typed schema); nodes create fixed-schema configs
-    internally and expose them through ``node.config()``; ``radio.config()``
-    exposes the device-global fixed-schema ``RadioConfig``.
+    internally and expose them through ``node.config()``. Each node owns its
+    persisted radio settings through ``node.radio``.
   * ``BaseNode`` with ``Repeater`` and ``Companion`` nodes sharing one radio.
   * Device-level decorators: ``@mesh.boot``, ``@mesh.shutdown``,
     ``@mesh.every``, ``@mesh.after``, ``@mesh.on("rx"|"tx"|"advert")``.
@@ -110,7 +110,6 @@ from ._config import (
     Field,
     Float,
     Int,
-    RadioConfig,
     RepeaterConfig,
     Str,
     app_config_dir,
@@ -169,7 +168,6 @@ __all__ = [
     "RESP_SERVER_LOGIN_OK",
     "Config",
     "app_config_dir",
-    "RadioConfig",
     "RepeaterConfig",
     "CompanionConfig",
     "Str",

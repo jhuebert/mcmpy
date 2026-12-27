@@ -35,18 +35,65 @@
     },
     "wifi_configured_ssid": "HomeMesh",
     "radio": {
-      "freq_khz": 869618,
-      "freq_mhz": 869.618,
-      "bw_hz": 62500,
-      "sf": 8,
-      "cr": 5,
-      "tx_power": 22,
-      "preamble": 32,
-      "preamble_auto": true,
+      "board": "xiao_s3_wio",
       "initialized": true,
       "noise_floor_dbm": -112,
       "cad_busy_count": 3,
-      "tx_duty_cycle": 50.0
+      "preset_count": 2,
+      "time_sharing": true,
+      "presets": [
+        {
+          "freq_khz": 869618,
+          "freq_mhz": 869.618,
+          "bw_hz": 62500,
+          "sf": 8,
+          "cr": 5,
+          "preamble": 32,
+          "node_ids": [
+            "repeater",
+            "c2"
+          ],
+          "nodes": [
+            {
+              "id": "repeater",
+              "name": "Hilltop Repeater"
+            },
+            {
+              "id": "c2",
+              "name": "Companion 2"
+            }
+          ]
+        },
+        {
+          "freq_khz": 915000,
+          "freq_mhz": 915.0,
+          "bw_hz": 125000,
+          "sf": 9,
+          "cr": 6,
+          "preamble": 16,
+          "node_ids": [
+            "c1"
+          ],
+          "nodes": [
+            {
+              "id": "c1",
+              "name": "Companion 1"
+            }
+          ]
+        }
+      ],
+      "current": {
+        "freq_khz": 869618,
+        "bw_hz": 62500,
+        "sf": 8,
+        "preamble": 32,
+        "cr": 5
+      },
+      "visit_ms": 66,
+      "lossy": false,
+      "retune_count": 12,
+      "retune_failures": 0,
+      "overflow": false
     },
     "compact": false,
     "nodes": [
@@ -109,7 +156,19 @@
             "last_timestamp": 1797963900,
             "out_path_len": 255
           }
-        ]
+        ],
+        "radio": {
+          "freq_khz": 869618,
+          "freq_mhz": 869.618,
+          "bw_hz": 62500,
+          "sf": 8,
+          "cr": 5,
+          "tx_power": 22,
+          "preamble": 32,
+          "preamble_setting": 0,
+          "preamble_auto": true
+        },
+        "tx_duty_cycle": 50.0
       },
       {
         "id": "c1",
@@ -168,7 +227,19 @@
           }
         ],
         "neighbors": [],
-        "acl_clients": []
+        "acl_clients": [],
+        "radio": {
+          "freq_khz": 915000,
+          "freq_mhz": 915.0,
+          "bw_hz": 125000,
+          "sf": 9,
+          "cr": 6,
+          "tx_power": 17,
+          "preamble": 16,
+          "preamble_setting": 16,
+          "preamble_auto": false
+        },
+        "tx_duty_cycle": 50.0
       },
       {
         "id": "c2",
@@ -211,7 +282,19 @@
         ],
         "contacts": [],
         "neighbors": [],
-        "acl_clients": []
+        "acl_clients": [],
+        "radio": {
+          "freq_khz": 869618,
+          "freq_mhz": 869.618,
+          "bw_hz": 62500,
+          "sf": 8,
+          "cr": 5,
+          "tx_power": 20,
+          "preamble": 32,
+          "preamble_setting": 0,
+          "preamble_auto": true
+        },
+        "tx_duty_cycle": 50.0
       }
     ],
     "ble_id": "c1",

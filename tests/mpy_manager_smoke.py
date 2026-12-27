@@ -100,14 +100,14 @@ assert status == 200 and json.loads(payload)["manifest"]["id"] == "smoke"
 status, payload = call("POST", "/api/apps/activate", {"id": "smoke"}, auth)
 assert status == 200 and json.loads(payload)["reboot_required"]
 
-# App config scope applies to Config and node configs, while radio stays global.
+# App config scope applies to Config while shared network config stays global.
 dec = _apps.boot_decision(apps_dir=ROOT + "/apps", legacy_main=ROOT + "/none", check_button=False)
 assert dec["mode"] == "app" and dec["app"] == "smoke"
 config_mod._set_app_id("smoke")
 assert mesh.Config("settings").path == ROOT + "/config/apps/smoke/settings/"
 assert mesh.app_config_dir() == ROOT + "/config/apps/smoke/"
 assert mesh.app_config_dir("settings") == ROOT + "/config/apps/smoke/settings/"
-assert mesh.radio.config().path == ROOT + "/config/radio/"
+assert not hasattr(mesh.radio, "config")
 from mcmpy import net
 
 assert net.config().path == ROOT + "/config/network/"

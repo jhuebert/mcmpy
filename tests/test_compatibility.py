@@ -288,7 +288,7 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertEqual(rpt.server.execute_cli("get radio"), "> 915.0,125,9,6")
         self.assertEqual(rpt.server.execute_cli("set tx 17"), "OK")
         self.assertEqual(rpt.server.execute_cli("get tx"), "> 17")
-        cfg = mesh.radio.config()
+        cfg = rpt.config()
         self.assertEqual(
             (
                 cfg.freq_khz.get(),
@@ -299,9 +299,9 @@ class RepeaterProtocolTests(unittest.TestCase):
             ),
             (915000, 125000, 9, 6, 17),
         )
-        self.assertTrue(os.path.exists(os.path.join(self.tmp, "radio", "config.json")))
+        self.assertEqual(rpt.radio.settings()["preamble"], 0)
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "radio-cli", "config.json")))
         mesh.reset()
-        mesh.radio._radio_config = None
         rpt2 = mesh.Repeater("radio-cli", lib_path=LIB)
         self.assertEqual(
             (
@@ -376,20 +376,19 @@ class RepeaterProtocolTests(unittest.TestCase):
         )
         self.assertEqual(comp.channels()[0].name, "Public")
         self.assertIsNone(comp.runtime.kv_get("sys.freq"))
-        self.assertTrue(os.path.exists(os.path.join(self.tmp, "radio", "config.json")))
-        # RadioConfig plus persisted node state survive a reboot.
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "persist", "config.json")))
+        # Node-persisted radio settings plus node state survive a reboot.
         mesh.reset()
-        mesh.radio._radio_config = None
         comp2 = mesh.Companion("persist", port=None, ble=False, lib_path=LIB)
         rt = comp2.runtime
         self.assertEqual(comp2.name(), "mynode")
         self.assertEqual((rt.freq_khz, rt.bw_hz, rt.sf, rt.cr, rt.tx_power), (869495, 125000, 9, 6, 17))
         self.assertEqual(
-            (mesh.radio.config().freq_khz.get(),
-             mesh.radio.config().bw_hz.get(),
-             mesh.radio.config().sf.get(),
-             mesh.radio.config().cr.get(),
-             mesh.radio.config().tx_power.get()),
+            (comp2.config().freq_khz.get(),
+             comp2.config().bw_hz.get(),
+             comp2.config().sf.get(),
+             comp2.config().cr.get(),
+             comp2.config().tx_power.get()),
             (869495, 125000, 9, 6, 17),
         )
         self.assertTrue(rt.repeat_en)

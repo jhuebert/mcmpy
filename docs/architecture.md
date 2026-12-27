@@ -46,7 +46,9 @@ handles on demand; PSKs are never returned to Python.
 
 ## RX path and gates
 
-1. Radio (or simulator) delivers a frame to `mcmpy_kernel_rx_frame()`.
+1. Radio (or simulator) delivers a frame only to kernels on the listening
+   preset (`mcmpy_kernel_rx_frame()`). Nodes on a different preset never see
+   it; there is no automatic packet crossing between presets.
 2. Kernel parses the MeshCore wire format and checks the 160-slot dedup ring.
    Duplicates never forward or reach node handlers; an RX event flagged
    `DUPLICATE` still reaches runtime listeners such as the companion RX log.
@@ -65,10 +67,11 @@ handles on demand; PSKs are never returned to Python.
    event.
 7. Co-located nodes cannot hear the shared radio's own transmissions, so the
    radio loop also delivers each queued TX frame directly to the other
-   attached kernels like over-air RX. Frames positively addressed to a
-   co-located kernel (direct first-hop hash match, or zero-hop direct
-   datagram destination match) skip LoRa TX entirely; flood frames still
-   transmit and are copied locally. The Python device simulator mirrors
+   attached kernels on the sender's preset like over-air RX. Kernels on a
+   different preset never receive the copy. Frames positively addressed to a
+   co-located kernel on that preset (direct first-hop hash match, or zero-hop
+   direct datagram destination match) skip LoRa TX entirely; flood frames
+   still transmit and are copied locally. The Python device simulator mirrors
    this when `simulate_air` is enabled.
 
 Outbound frames are marked in the dedup ring too, so an echo of our own packet
@@ -107,13 +110,12 @@ Measured from the current build:
   decrypted views over the raw frame.
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`):
-  - `xiao_s3_wio`: app 2,020,720 B of a 2.5 MiB OTA slot (600,720 B free);
-    DIRAM 147,371 B used / 194,389 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 1,948,032 B of a 4 MiB OTA slot; DIRAM
-    145,367 B used / 196,393 B free of 341,760 B; IRAM 16,383 / 1 B.
-  The Heltec figure predates the OTA runtime and `_ota.py`; refresh it on the
-  next ESP-IDF image build. The `xiao_s3_wio` row includes manager mode and
-  the frozen boot hook; the Heltec row predates manager mode. See
+  - `xiao_s3_wio`: app 2,026,864 B of a 2.5 MiB OTA slot (594,576 B free);
+    DIRAM 147,651 B used / 194,109 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `heltec_v42`: app 2,069,008 B of a 4 MiB OTA slot (2,125,296 B free);
+    DIRAM 145,727 B used / 196,033 B free of 341,760 B; IRAM 16,383 / 1 B.
+  Both rows include manager mode, the OTA runtime, the frozen boot hook and
+  the per-node radio scheduler. See
   [docs/radio.md](radio.md#measured-image-footprints) for the full table.
 - Frozen modules execute from flash and use little heap; images store the
   manager UI HTML, CSS and JS as gzip bytes in the generated frozen asset
@@ -171,12 +173,12 @@ radio config, contacts (with out_path/location/advert metadata), channels
 The internal runtime engine and `node.save()` expose persistence; node config
 files are flat JSON key/value documents (unknown/deleted keys ignored on load,
 new fields saved with defaults) and autosave dirty changes with atomic write +
-`.bak` fallback. The device-global `RadioConfig` at
-`/config/radio/config.json` is the authoritative persisted radio tuning; node
-startup applies it over any radio fields carried in a kernel snapshot.
-`/config/firmware/state.json` is a narrow sidecar for OTA current/previous slot
-metadata and pending boot confirmation; firmware images and app files stay on
-flash partitions rather than in config files.
+`.bak` fallback. Each node's persisted radio fields (`freq_khz`, `bw_hz`, `sf`,
+`cr`, `tx_power`, `preamble`) are authoritative and are applied over any radio
+fields carried in a kernel snapshot at node startup. There is no device-global
+radio config. `/config/firmware/state.json` is a narrow sidecar for OTA
+current/previous slot metadata and pending boot confirmation; firmware images
+and app files stay on flash partitions rather than in config files.
 Snapshots are validated completely before a kernel is modified; loading also
 clears transient dedup/outbound/event state. The identity seed stays inside the
 C kernel (never exposed as a Python bytes object except via explicit snapshot
@@ -187,9 +189,13 @@ roadmap.
 
 The SX1262 driver (`src/mcmpy_sx1262.c`) sits behind a tiny HAL of
 SPI/CS/BUSY/reset/clock/antenna callbacks and a generic `mcmpy_radio_ops_t`
-vtable. `mcmpy_radio_loop` wires the kernel's TX callback to the radio TX
-queue and feeds RX_DONE frames into `mcmpy_kernel_rx_frame()`, returning to
-continuous RX when idle. See [radio.md](radio.md).
+vtable. `mcmpy_radio_loop` derives up to two automatic presets from the
+attached kernels' frequency, bandwidth and spreading factor. With one preset it
+runs continuous RX (preserving a configured RX duty cycle) and feeds RX_DONE
+frames only to matching kernels. With two presets it alternates equal visits
+with safe-boundary retunes, captures per-frame tuning for TX, uses each
+preset's maximum preamble on RX, and keeps a single preset's no-visit fast
+path. See [radio.md](radio.md).
 
 ## Companion service
 

@@ -69,6 +69,11 @@ class Device:
             for existing in self.nodes:
                 if getattr(existing, "ble", False):
                     raise ValueError("a device may have only one BLE-enabled companion")
+        rt = getattr(node, "runtime", None)
+        if rt is not None:
+            self.validate_radio_preset(
+                node, _radio.preset_key(rt.freq_khz, rt.bw_hz, rt.sf)
+            )
         self.nodes.append(node)
         node._device = self
         try:
@@ -118,10 +123,57 @@ class Device:
             if adv is not None:
                 self._dispatch("advert", adv)
 
-    def _apply_radio_settings(self):
-        st = _radio.status()
+    # -- automatically derived radio presets -------------------------------
+
+    def _radio_key(self, node):
+        rt = getattr(node, "runtime", None)
+        if rt is None:
+            return None
+        return _radio.preset_key(rt.freq_khz, rt.bw_hz, rt.sf)
+
+    def validate_radio_preset(self, node, key):
+        keys = set([key])
+        for other in self.nodes:
+            if other is node:
+                continue
+            other_key = self._radio_key(other)
+            if other_key is not None:
+                keys.add(other_key)
+        if len(keys) > 2:
+            raise ValueError("at most two radio presets are supported")
+
+    def radio_preset_groups(self):
+        groups = []
         for node in self.nodes:
-            node.runtime.apply_radio_settings(st)
+            rt = getattr(node, "runtime", None)
+            if rt is None:
+                continue
+            key = _radio.preset_key(rt.freq_khz, rt.bw_hz, rt.sf)
+            group = None
+            for existing in groups:
+                if existing["key"] == key:
+                    group = existing
+                    break
+            if group is None:
+                group = {
+                    "key": key,
+                    "freq_khz": int(rt.freq_khz),
+                    "bw_hz": int(rt.bw_hz),
+                    "sf": int(rt.sf),
+                    "cr": int(rt.cr),
+                    "preamble": int(rt.preamble),
+                    "nodes": [],
+                }
+                groups.append(group)
+            if int(rt.preamble) > group["preamble"]:
+                group["preamble"] = int(rt.preamble)
+            group["nodes"].append(node)
+        return groups
+
+    def _same_radio_preset(self, a, b):
+        key_a = self._radio_key(a)
+        key_b = self._radio_key(b)
+        return key_a is not None and key_a == key_b
 
     # -- registration decorators -----------------------------------------
 
@@ -235,7 +287,6 @@ class Device:
             _radio._ensure_init()
         except Exception:
             pass
-        self._apply_radio_settings()
         for spec in self._timer_specs:
             if spec[3] is None:
                 self._register_timer(spec)
@@ -278,7 +329,7 @@ class Device:
         self._delivery_seq += 1
         self._deliveries.append(
             (now + airtime, self._delivery_seq, source_node, bytes(frame),
-             self.default_snr_db, -80)
+             self.default_snr_db, -80, self._radio_key(source_node))
         )
 
     def _is_local_direct(self, pkt, source):
@@ -291,7 +342,10 @@ class Device:
         """
         if pkt is None or pkt.route not in (ROUTE_DIRECT, ROUTE_TRANSPORT_DIRECT):
             return False
-        others = [n for n in self.nodes if n is not source]
+        others = [
+            n for n in self.nodes
+            if n is not source and self._same_radio_preset(source, n)
+        ]
         if not others:
             return False
 
@@ -352,9 +406,27 @@ class Device:
         adv["rssi"] = pkt.rssi
         return adv
 
-    def inject_rx(self, frame, snr_db=-5.0, rssi=-60, source=None):
-        """Offer one received radio frame to the device and all its nodes."""
+    def inject_rx(self, frame, snr_db=-5.0, rssi=-60, source=None, preset=None):
+        """Offer one received radio frame to matching nodes on the device.
+
+        With ``source`` the frame is treated as transmitted on that node's
+        preset, so only nodes sharing its (freq, bw, sf) preset receive it.
+        With ``preset`` only nodes on that explicit preset receive it. With
+        neither, all nodes are offered the frame.
+        """
         now = self.now_ms
+        targets = []
+        for node in list(self.nodes):
+            if source is not None and node is source:
+                continue
+            if preset is not None:
+                if self._radio_key(node) != preset:
+                    continue
+            elif source is not None and not self._same_radio_preset(source, node):
+                continue
+            targets.append(node)
+        if not targets and (source is not None or preset is not None):
+            return None
         pkt = None
         try:
             pkt = Packet(frame, int(round(snr_db * 4)), rssi, now)
@@ -368,9 +440,7 @@ class Device:
                 if adv is not None:
                     self._dispatch("advert", adv)
         snr_q4 = int(round(snr_db * 4))
-        for node in list(self.nodes):
-            if source is not None and node is source:
-                continue
+        for node in targets:
             rt = node.runtime
             rt.now_ms = now
             try:
@@ -385,8 +455,8 @@ class Device:
             return
         self._deliveries = [d for d in self._deliveries if d[0] > now]
         due.sort(key=lambda d: (d[0], d[1]))
-        for _due, _seq, src, frame, snr_db, rssi in due:
-            self.inject_rx(frame, snr_db, rssi, source=src)
+        for _due, _seq, src, frame, snr_db, rssi, preset in due:
+            self.inject_rx(frame, snr_db, rssi, source=src, preset=preset)
 
     # -- stepping ---------------------------------------------------------
 

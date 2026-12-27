@@ -527,6 +527,26 @@ static void test_rx_duty_cycle(void) {
     CHECK(mcmpy_sx1262_resume_rx(&dev) == MCMPY_RADIO_OK);
     CHECK(find_cmd(&f, 0x94, 0) >= 0);
 
+    /* Continuous RX bypasses duty cycle for time-sharing while keeping the
+     * saved duty configuration for when the radio returns to one preset. */
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_rx_continuous(&dev) == MCMPY_RADIO_OK);
+    CHECK(find_cmd(&f, 0x82, 0) >= 0 && find_cmd(&f, 0x94, 0) < 0);
+    CHECK(dev.rx_active == 1 && dev.rx_duty_rx_ms == 500 && dev.rx_duty_sleep_ms == 4500);
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_retune(&dev, 915000000, 125000, 9, 6, 24) == MCMPY_RADIO_OK);
+    CHECK(find_cmd(&f, 0x80, 0) >= 0 && find_cmd(&f, 0x86, 0) >= 0);
+    CHECK(find_cmd(&f, 0x8B, 0) >= 0 && find_cmd(&f, 0x8C, 0) >= 0);
+    CHECK(dev.rx_active == 0 && dev.tx_busy == 0 && dev.cad_active == 0);
+    CHECK(dev.cfg.freq_hz == 915000000 && dev.cfg.bw_hz == 125000);
+    CHECK(dev.cfg.sf == 9 && dev.cfg.cr == 6 && dev.cfg.preamble_len == 24);
+    CHECK(dev.rx_duty_rx_ms == 500 && dev.rx_duty_sleep_ms == 4500);
+    CHECK(mcmpy_sx1262_retune(NULL, 915000000, 125000, 9, 6, 24) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_sx1262_retune(&dev, 915000000, 125000, 9, 6, 0) == MCMPY_RADIO_ERR_ARG);
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_resume_rx(&dev) == MCMPY_RADIO_OK);
+    CHECK(find_cmd(&f, 0x94, 0) >= 0 && dev.rx_active == 1);
+
     /* Clamping very long periods to 24-bit ticks. */
     f.log_count = 0;
     CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 1000000, 1000000) == MCMPY_RADIO_OK);

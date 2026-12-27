@@ -1065,6 +1065,30 @@ static mp_obj_t mpy_radio_status(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_radio_status_obj, mpy_radio_status);
 
+static mp_obj_t mpy_radio_schedule(void) {
+    mcmpy_radio_loop_status_t st;
+    memset(&st, 0, sizeof(st));
+    if (g_radio_ready) {
+        mcmpy_radio_loop_status(&g_radio_loop, &st);
+    }
+    mp_obj_t items[12] = {
+        mp_obj_new_int(st.preset_count),
+        mp_obj_new_int(st.time_sharing),
+        mp_obj_new_int_from_uint(st.active_freq_khz),
+        mp_obj_new_int_from_uint(st.active_bw_hz),
+        mp_obj_new_int(st.active_sf),
+        mp_obj_new_int(st.active_preamble),
+        mp_obj_new_int(st.active_cr),
+        mp_obj_new_int_from_uint(st.visit_ms),
+        mp_obj_new_int(st.lossy),
+        mp_obj_new_int_from_uint(st.retune_count),
+        mp_obj_new_int_from_uint(st.retune_failures),
+        mp_obj_new_int(st.overflow),
+    };
+    return mp_obj_new_tuple(12, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpy_radio_schedule_obj, mpy_radio_schedule);
+
 static mp_obj_t mpy_radio_set_frequency(mp_obj_t freq_obj) {
     if (!g_radio_ready) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
@@ -1163,6 +1187,13 @@ static mp_obj_t mpy_set_preamble(mp_obj_t preamble_obj) {
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_preamble_obj, mpy_set_preamble);
+
+static mp_obj_t mpy_set_tx_power_kernel(mp_obj_t dbm_obj) {
+    require_kernel();
+    mcmpy_kernel_set_tx_power(g_kernel, (int8_t)mp_obj_get_int(dbm_obj));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_tx_power_kernel_obj, mpy_set_tx_power_kernel);
 
 static mp_obj_t mpy_channel_get_at(mp_obj_t idx_obj) {
     require_kernel();
@@ -1494,6 +1525,7 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_radio_init), MP_ROM_PTR(&mpy_radio_init_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_deinit), MP_ROM_PTR(&mpy_radio_deinit_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_status), MP_ROM_PTR(&mpy_radio_status_obj) },
+    { MP_ROM_QSTR(MP_QSTR_radio_schedule), MP_ROM_PTR(&mpy_radio_schedule_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_set_frequency), MP_ROM_PTR(&mpy_radio_set_frequency_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_set_modem), MP_ROM_PTR(&mpy_radio_set_modem_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_set_preamble), MP_ROM_PTR(&mpy_radio_set_preamble_obj) },
@@ -1505,6 +1537,7 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_get_name), MP_ROM_PTR(&mpy_get_name_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_radio), MP_ROM_PTR(&mpy_set_radio_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_preamble), MP_ROM_PTR(&mpy_set_preamble_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_tx_power), MP_ROM_PTR(&mpy_set_tx_power_kernel_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel_get_at), MP_ROM_PTR(&mpy_channel_get_at_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel_set_at), MP_ROM_PTR(&mpy_channel_set_at_obj) },
     { MP_ROM_QSTR(MP_QSTR_policy_add), MP_ROM_PTR(&mpy_policy_add_obj) },

@@ -9,10 +9,13 @@ radio fast path and protocol state, a frozen `mcmpy` SDK provides `Repeater`,
 manager for files, apps and shared WiFi settings.
 
 One radio can run a repeater, multiple companions, and headless bots or
-sensors at the same time. Every received frame fans out to each node, and each
-node decides what to decrypt, handle or forward. Underneath, nodes speak
-MeshCore wire framing and the companion protocol over TCP and BLE, so existing
-MeshCore clients and other nodes can join the same mesh.
+sensors at the same time. Each node owns its radio settings; nodes that match
+share one preset, and two distinct presets are time-shared automatically with
+equal listening visits and no packet crossing. Every received frame fans out
+only to nodes on that preset, and each node decides what to decrypt, handle or
+forward. Underneath, nodes speak MeshCore wire framing and the companion
+protocol over TCP and BLE, so existing MeshCore clients and other nodes can
+join the same mesh.
 
 <p align="center">
   <img src="docs/images/manager/apps.png" alt="mcmpy manager showing installed apps" width="360">
@@ -31,8 +34,10 @@ MeshCore clients and other nodes can join the same mesh.
   (AP only, STA only with fallback AP, or AP + STA), and apps reuse them.
 - **Build your own app.** Write Python with the mcmpy SDK, package it as a zip,
   and install it from the manager.
-- **Share one radio across nodes.** Run a repeater next to a companion, keep a
-  private channel local, or add a sensor or bot with no network endpoint.
+- **Share one radio across nodes.** Give each node its own radio settings; the
+  core time-shares two automatic presets when needed and keeps their packets
+  isolated. Run a repeater next to a companion, keep a private channel local,
+  or add a sensor or bot with no network endpoint.
 - **Works offline.** Manager assets are served by the device, with no CDN or
   internet connection required.
 
@@ -90,9 +95,10 @@ authoring guidance.
 | [`apps/repeater_companion/`](apps/repeater_companion/) | Starter repeater and companion sharing one radio |
 | [`apps/repeater_remote_admin/`](apps/repeater_remote_admin/) | Starter repeater with password-gated admin commands |
 
-App configs are scoped by app id under `/config/apps/<id>/`, so apps do not
-collide. Device-wide radio, network and manager settings stay directly under
-`/config/` and are shared with manager mode.
+App and node configs (including per-node radio settings) are scoped by app id
+under `/config/apps/<id>/`, so apps do not collide. Device-wide network and
+manager settings stay directly under `/config/` and are shared with manager
+mode.
 
 ## How updates work
 
@@ -180,9 +186,11 @@ deployments and client connection steps.
   KV, dedup, forwarding policy, outbound queue, timers, event ring and stats.
   No hidden clock or hot-path allocation. See
   [docs/architecture.md](docs/architecture.md).
-- **Radio layer**: the SX1262 driver sits behind one HAL and radio loop, with
-  board profiles for SPI pins, RF switches, FEM truth tables, PA limits and
-  battery ADC calibration. See [docs/radio.md](docs/radio.md).
+- **Radio layer**: the SX1262 driver sits behind one HAL and radio loop that
+  derives up to two automatic presets from node settings and time-shares them
+  with safe-boundary retunes. Board profiles cover SPI pins, RF switches, FEM
+  truth tables, PA limits and battery ADC calibration. See
+  [docs/radio.md](docs/radio.md).
 - **Frozen SDK**: `Repeater`, `Companion`, `Config`, `Packet`, `Message` and
   device decorators live in `sdk/mcmpy/` and are frozen into firmware. Apps
   live under `/apps/<id>/` on LittleFS, and firmware freezes the boot hook plus

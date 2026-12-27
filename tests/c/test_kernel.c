@@ -437,6 +437,8 @@ static void test_snapshot(void) {
     memset(pub, 0x42, sizeof(pub));
     mcmpy_kernel_set_identity(k, pub, "snap-node");
     mcmpy_kernel_set_radio(k, 915000, 125000, 9, 6);
+    mcmpy_kernel_set_preamble(k, 24);
+    mcmpy_kernel_set_tx_power(k, 17);
     uint8_t cpub[32];
     memset(cpub, 0x99, sizeof(cpub));
     CHECK(mcmpy_kernel_contact_add(k, cpub, "bob", 2, 1, 12345) == 0);
@@ -454,6 +456,10 @@ static void test_snapshot(void) {
 
     mcmpy_kernel_t *k2 = mcmpy_kernel_create();
     CHECK(mcmpy_kernel_load(k2, buf, (size_t)need) == 0);
+    mcmpy_radio_params_t rp;
+    mcmpy_kernel_get_radio(k2, &rp);
+    CHECK(rp.freq_khz == 915000 && rp.bw_hz == 125000 && rp.sf == 9 && rp.cr == 6);
+    CHECK(rp.preamble_len == 24 && rp.tx_power_dbm == 17);
     mcmpy_contact_t c;
     CHECK(mcmpy_kernel_contact_count(k2) == 1);
     CHECK(mcmpy_kernel_contact_get(k2, 0, &c) == 0);

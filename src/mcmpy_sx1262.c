@@ -412,10 +412,7 @@ int mcmpy_sx1262_set_tx_power(mcmpy_sx1262_t *dev, int8_t dbm) {
     return set_tx_params(dev);
 }
 
-int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
-    if (!dev || !dev->initialized) {
-        return MCMPY_RADIO_ERR_ARG;
-    }
+static int start_rx_raw(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
     int rc = set_standby_mode(dev, 1);
     if (rc != MCMPY_RADIO_OK) return rc;
     rc = set_buffer_base(dev, 0xFF, 0x00);
@@ -437,10 +434,58 @@ int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
     dev->cad_active = 0;
     dev->rx_activity_at = 0;
     dev->rx_header_seen = 0;
-    dev->rx_duty_rx_ms = 0;
-    dev->rx_duty_sleep_ms = 0;
     set_antenna(dev, 0);
     return MCMPY_RADIO_OK;
+}
+
+int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
+    if (!dev || !dev->initialized) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    dev->rx_duty_rx_ms = 0;
+    dev->rx_duty_sleep_ms = 0;
+    return start_rx_raw(dev, timeout_ms);
+}
+
+int mcmpy_sx1262_rx_continuous(mcmpy_sx1262_t *dev) {
+    if (!dev || !dev->initialized) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    return start_rx_raw(dev, 0);
+}
+
+int mcmpy_sx1262_retune(mcmpy_sx1262_t *dev, uint32_t freq_hz, uint32_t bw_hz, uint8_t sf, uint8_t cr,
+                        uint16_t preamble_len) {
+    if (!dev || !dev->initialized || freq_hz == 0 || bw_code(bw_hz) < 0 || sf < 5 || sf > 12 ||
+        cr < 5 || cr > 8 || preamble_len == 0) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    if (dev->tx_busy) {
+        return MCMPY_RADIO_ERR_BUSY;
+    }
+    int rc = set_standby_mode(dev, 1);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    dev->rx_active = 0;
+    dev->tx_busy = 0;
+    dev->cad_active = 0;
+    dev->rx_activity_at = 0;
+    dev->rx_header_seen = 0;
+    set_antenna(dev, 0);
+    dev->cfg.freq_hz = freq_hz;
+    dev->cfg.bw_hz = bw_hz;
+    dev->cfg.sf = sf;
+    dev->cfg.cr = cr;
+    dev->cfg.preamble_len = preamble_len;
+    rc = set_rf_frequency(dev, freq_hz);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_modulation_params(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_packet_params(dev, 0xFF);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_buffer_base(dev, 0xFF, 0x00);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    uint8_t clear[2] = {0xFF, 0xFF};
+    return cmd_write(dev, SX1262_CMD_CLR_IRQ_STATUS, clear, 2);
 }
 
 static int start_rx_duty_cycle_raw(mcmpy_sx1262_t *dev, uint32_t rx_ms, uint32_t sleep_ms) {
@@ -491,7 +536,7 @@ int mcmpy_sx1262_resume_rx(mcmpy_sx1262_t *dev) {
     if (dev->rx_duty_rx_ms && dev->rx_duty_sleep_ms) {
         return start_rx_duty_cycle_raw(dev, dev->rx_duty_rx_ms, dev->rx_duty_sleep_ms);
     }
-    return mcmpy_sx1262_start_rx(dev, 0);
+    return start_rx_raw(dev, 0);
 }
 
 int mcmpy_sx1262_start_tx(mcmpy_sx1262_t *dev, const uint8_t *data, size_t len) {
@@ -817,6 +862,10 @@ static int sx_op_set_preamble(void *ctx, uint16_t preamble) {
 static int sx_op_set_tx_power(void *ctx, int8_t dbm) {
     return mcmpy_sx1262_set_tx_power((mcmpy_sx1262_t *)ctx, dbm);
 }
+static int sx_op_retune(void *ctx, uint32_t freq_hz, uint32_t bw_hz, uint8_t sf, uint8_t cr,
+                        uint16_t preamble_len) {
+    return mcmpy_sx1262_retune((mcmpy_sx1262_t *)ctx, freq_hz, bw_hz, sf, cr, preamble_len);
+}
 static int sx_op_set_rx_duty_cycle(void *ctx, uint32_t rx_ms, uint32_t sleep_ms) {
     return mcmpy_sx1262_set_rx_duty_cycle((mcmpy_sx1262_t *)ctx, rx_ms, sleep_ms);
 }
@@ -838,6 +887,9 @@ static int sx_op_standby(void *ctx) {
 }
 static int sx_op_resume_rx(void *ctx) {
     return mcmpy_sx1262_resume_rx((mcmpy_sx1262_t *)ctx);
+}
+static int sx_op_rx_continuous(void *ctx) {
+    return mcmpy_sx1262_rx_continuous((mcmpy_sx1262_t *)ctx);
 }
 static int sx_op_rx_active(void *ctx) {
     return ((mcmpy_sx1262_t *)ctx)->rx_active;
@@ -872,6 +924,7 @@ const mcmpy_radio_ops_t mcmpy_sx1262_radio_ops = {
     .set_modem = sx_op_set_modem,
     .set_preamble = sx_op_set_preamble,
     .set_tx_power = sx_op_set_tx_power,
+    .retune = sx_op_retune,
     .set_rx_duty_cycle = sx_op_set_rx_duty_cycle,
     .start_tx = sx_op_start_tx,
     .poll_irq = sx_op_poll_irq,
@@ -879,6 +932,7 @@ const mcmpy_radio_ops_t mcmpy_sx1262_radio_ops = {
     .sleep = sx_op_sleep,
     .standby = sx_op_standby,
     .resume_rx = sx_op_resume_rx,
+    .rx_continuous = sx_op_rx_continuous,
     .rx_active = sx_op_rx_active,
     .tx_busy = sx_op_tx_busy,
     .last_irq = sx_op_last_irq,

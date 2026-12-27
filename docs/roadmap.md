@@ -11,14 +11,16 @@ Done:
 - Generic radio ops vtable + radio loop with an SX1262 driver, tested against
   simulated SPI (`tests/c/test_sx1262.c`, `tests/c/test_radio_loop.c`).
 - `_mcmpy` MicroPython C module + ctypes backend for CPython; per-node kernel
-  handles share one global radio through the radio loop.
+  handles share one transceiver through the radio loop.
 - Public SDK around abstract `BaseNode` with `Repeater` and `Companion`:
-  - one global radio shared by all nodes, RX fan-out; one repeater max,
-    multiple companions allowed; headless companions (`port=None, ble=False`)
-    act as bots/sensors.
+  - per-node radio settings through `node.radio`; the core derives up to two
+    presets from each node's frequency/bandwidth/spreading factor, time-shares
+    equal visits automatically when two presets exist, applies RX duty cycle
+    only in single-preset mode, and keeps packets isolated per preset. One
+    repeater max; multiple companions allowed; headless companions
+    (`port=None, ble=False`) act as bots/sensors.
   - typed standalone `Config` plus fixed node config schemas returned by
-    `node.config()`, and device-global `RadioConfig` returned by
-    `radio.config()`.
+    `node.config()`, including each node's persisted radio fields.
   - device decorators `@mesh.boot`, `@mesh.shutdown`, `@mesh.every`,
     `@mesh.after`, `@mesh.on("rx"|"tx"|"advert")`; node handlers/gates/commands
     with named roles (`role=`, `roles=`, `admin=True` alias).
@@ -34,9 +36,9 @@ Done:
   outbound queues. BLE transport uses MicroPython `bluetooth`/`ubluetooth`.
 - Persistence: C kernel identity/channel/contact/KV snapshot, atomic JSON node
   config autosave with `.bak` fallback, embedded `_mcmpy_board` profile.
-- Radio defaults match MeshCore: CR 5 and a single preamble setting (0 =
-  automatic: 32 symbols for SF<=8, 16 for SF>8; explicit override supported),
-  persisted in the device-global `RadioConfig`; RX duty cycle.
+- Radio defaults match MeshCore on every board: `869618` kHz, `62500` Hz,
+  SF 8, CR 5, 22 dBm and preamble 0 (automatic: 32 symbols for SF<=8, 16 for
+  SF>8; explicit override supported), persisted per node; RX duty cycle.
 - ESP32 networking: Wi-Fi STA/AP/STA+AP modes with shared manager config,
   STA-only fallback AP and reconnect supervision, and NTP helpers (`mcmpy.net`),
   async MQTT client (`mcmpy.mqtt`), frozen micropython-lib networking bundle.
@@ -99,9 +101,12 @@ Remaining validation and follow-ups:
 - Real-hardware validation: Wi-Fi STA/AP and TLS on ESP32, SX1262 on Heltec V4
   family/XIAO, BLE companion over `bluetooth`/`ubluetooth`
   (connection/advertising/notifications/MTU), and on-air interoperability with
-  MeshCore nodes/apps. Manager mode host tests cover file/app/firmware APIs and
-  boot decisions; hardware still needs manager HTTP serving on ESP32 and the
-  per-board recovery button gesture validated.
+  MeshCore nodes/apps. Automatic two-preset time-sharing (visit timing,
+  retune latency, maximize-preamble reception and isolation) is covered by
+  simulated SPI and virtual-mesh tests only and still needs on-air validation.
+  Manager mode host tests cover file/app/firmware APIs and boot decisions;
+  hardware still needs manager HTTP serving on ESP32 and the per-board recovery
+  button gesture validated.
 - App catalog in the manager UI (one-click install from release bundles) and
   optional device-wide backup; manual app bundles are implemented.
 - Verify all firmware build matrix targets in CI (Heltec V3/V4/V4.2/V4.3/V4-R8
@@ -121,8 +126,8 @@ Remaining validation and follow-ups:
 - **Non-ESP32 ports and other radios.** nRF52840, RP2040/RP2350, LR1110,
   kernel-only image flavors and BLE manager access were removed to keep one
   ESP32-S3 + SX1262 stack. On-air MeshCore wire format stays compatible.
-- **Radio2 / time-sliced retuning.** It complicates every radio operation and
-  app-visible timing. Revisit only if it can be completely hidden from apps.
+- **More than two time-shared presets.** The core automatically derives at
+  most two presets; a node update that would create a third is rejected.
 - **REPL over LoRa.** Use a line-oriented remote shell if remote commands are
   wanted; app upload belongs to manager mode or development tooling.
 - **Full MeshCore parity for its own sake.** Keep wire forwarding compatible;

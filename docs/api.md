@@ -10,25 +10,37 @@ from mcmpy import battery, clock, http, radio, util
 
 ## Simple node API (the fundamental path)
 
-A device has one global radio and zero or more logical nodes. One `Repeater`
-maximum; multiple `Companion`s allowed (including headless bots/sensors with
-`port=None, ble=False`). RX frames fan out to all nodes; each node decrypts,
-filters, handles and (for a repeater) forwards independently.
+A device has one physical transceiver and zero or more logical nodes. One
+`Repeater` maximum; multiple `Companion`s allowed (including headless
+bots/sensors with `port=None, ble=False`). Each node owns its own persisted
+radio settings through `node.radio`. RX frames fan out only to nodes sharing
+the active preset; each node decrypts, filters, handles and (for a repeater)
+forwards independently. Packets never cross between presets automatically;
+apps can bridge explicitly by receiving on one node and sending through another.
+
+### Automatic presets
+
+The core derives up to two presets from live nodes. A preset is the exact
+effective `(freq_khz, bw_hz, sf)` triple. Nodes with the same triple share one
+preset and receive continuous RX with no time-sharing. When two distinct
+triples are present, the radio loop automatically alternates equal listening
+visits between them; there is no user-facing primary/secondary control. A node
+update that would create a third distinct preset is rejected unchanged.
+
+A node always transmits with its own frequency, bandwidth, spreading factor,
+coding rate, TX power and resolved preamble. For each preset, receive uses the
+largest resolved preamble among its member nodes (SX1262 preamble timeout
+guidance); coding rate is carried in the explicit LoRa header and TX power is
+transmit-only. RX duty cycle is preserved but bypassed while time-sharing two
+presets.
 
 ### Device services
 
-- **`radio`**: global singleton, never created by user code:
-  - `radio.config()` -> fixed-schema `RadioConfig` stored at
-    `/config/radio/config.json` with fields `freq_khz` (default 869618),
-    `bw_hz` (62500), `sf` (8), `cr` (5), `tx_power` (22), and `preamble`
-    (0 = automatic by SF: 32 symbols for SF<=8, 16 for SF>8; 1..65535 pins
-    an explicit length). Field changes validate, apply immediately to hardware
-    and every node, and autosave. Construction and reads do not write flash.
-    Radio settings are device-wide and owned only here; repeaters and
-    companions do not keep separate radio fields or `sys.*` KV keys.
-  - `radio.status()` -> dict with `board`, `initialized`, and effective values
-    (`preamble` is resolved, `preamble_auto` is derived from
-    `config().preamble == 0`)
+- **`radio`**: physical hardware service, never created by user code:
+  - `radio.status()` -> dict with `board`, `initialized`, `noise_floor_dbm`,
+    `cad_busy_count` and `schedule` (`preset_count`, `time_sharing`, `current`
+    listening preset, `visit_ms`, `lossy`, `retune_count`,
+    `retune_failures`, `overflow`).
   - `radio.board` -> board profile id string
   - `radio.init(profile=None, boards_dir="/boards", machine=None, radio=None)`
     advanced explicit hardware init; normal `mesh.run()` initializes from the
@@ -38,7 +50,8 @@ filters, handles and (for a repeater) forwards independently.
     S3 WIO; see [radio.md](radio.md).
   - `radio.set_rx_duty_cycle(rx_ms, sleep_ms)`, `radio.deinit()`.
   - Companion `SET_RADIO_PARAMS`/`SET_RADIO_TX_POWER` and repeater CLI
-    `set radio`/`set freq`/`set tx` update the same `RadioConfig` immediately.
+    `set radio`/`set freq`/`set tx` update the node that owns the session or
+    CLI only.
 - **`clock`** — shared device clock:
   - `clock.now_ms()`, `clock.now_seconds()`, `clock.set_unix(epoch)`,
     `clock.adjust(seconds)`, `clock.uptime_seconds()`
@@ -193,8 +206,8 @@ wrapper or metadata header:
   `/config/<name>/` outside an app; when started by the app launcher the root
   is `/config/apps/<app-id>/`, so standalones land in
   `/config/apps/<app-id>/<name>/`); duplicate config field names/methods
-  rejected. Device-global configs (`RadioConfig`, `net.config()`, manager
-  settings) stay directly under `/config/`. `mesh.app_config_dir(name=None)`
+  rejected. Device-global configs (`net.config()`, manager settings) stay
+  directly under `/config/`. Radio settings live in each node config. `mesh.app_config_dir(name=None)`
   returns the active app's scoped config root with trailing `/` (or the
   matching config directory when `name` is given); outside an app it returns
   the global config root with trailing `/`.
@@ -214,13 +227,12 @@ wrapper or metadata header:
   `allow_read_only`, `owner_info`, `default_scope_*`, and `state`. Fresh
   configs take schema defaults directly (for example Repeater `repeat=True`,
   `advert_loc_policy=2`, `direct_tx_delay_factor=0.3`; a fresh node's display
-  name defaults to the config name). Core node implementations own writes to
-  those fields; user code uses node methods. User-specific settings always use
+  name defaults to the config name). Node schemas also include radio fields
+  `freq_khz`, `bw_hz`, `sf`, `cr`, `tx_power` and `preamble`; use
+  `node.radio` to update them. Core node implementations own writes to those
+  fields; user code uses node methods. User-specific settings always use
   separate generic `Config` objects. Passing a config object to a node
   constructor raises `TypeError`; pass the config name string instead.
-- `RadioConfig` is the device-global fixed schema returned by `radio.config()`
-  and stored at `/config/radio/config.json`; see the radio service above.
-  Radio tuning is not stored in node configs.
 
 ### Nodes
 
@@ -253,13 +265,30 @@ cfg = bot.config()                      # fixed-schema config object
   companion (SELF_INFO and the built-in `advert` CLI command use it).
   Companions never auto-advertise.
 - Construction loads persisted node state from the config (`state` snapshot,
-  position, identity, regions, contacts, channels); missing fields take their
-  defaults. Autosave persists mutations; `node.start()` flushes
-  dirty/generated state.
+  position, identity, regions, contacts, channels, radio settings); missing
+  fields take their defaults. Autosave persists mutations; `node.start()`
+  flushes dirty/generated state.
 
 Common methods on `BaseNode`:
 
 - `config()` returns the node's fixed-schema config object.
+- `radio` is the node's `NodeRadio` handle:
+  - `node.radio.settings()` returns configured raw fields (`freq_khz`,
+    `bw_hz`, `sf`, `cr`, `tx_power`, `preamble`; 0 means automatic).
+  - `node.radio.status()` returns effective fields with resolved `preamble`
+    and `preamble_auto`.
+  - `node.radio.set(freq_khz=..., bw_hz=..., sf=..., cr=..., tx_power=...,
+    preamble=...)` validates the complete update, applies it to the node
+    kernel, autosaves the node config, and lets the automatic scheduler react
+    at a safe boundary. Raises `ValueError`/`TypeError` and changes nothing if
+    invalid or if it would create a third preset.
+  - Field handles mirror config API: `node.radio.freq_khz.set(915000)`,
+    `node.radio.sf.set(9)`, `node.radio.preamble.set(0)` (0 restores automatic
+    preamble by SF), and `.get()`/`.schema()` on each handle.
+  - `NodeRadio` uses one consistent default across all boards: `869618` kHz,
+    `62500` Hz, SF 8, CR 5, 22 dBm and automatic preamble (32 symbols for
+    SF<=8, 16 for SF>8). Board profile defaults do not change node radio
+    settings.
 - Identity: `name()` getter / `name("hilltop")` setter; `private_key(key)`
   setter only (32-byte seed or 64-byte MeshCore Ed25519 private key);
   `pubkey` read-only bytes property; `position()` getter returning
@@ -499,11 +528,11 @@ guidance.
 - Node config directories hold an atomic flat JSON key/value document at
   `<config-dir>/config.json` (`.tmp` → rename with `.bak` fallback via
   `mcmpy.storage`). Under an app, `<config-dir>` is
-  `/config/apps/<app-id>/<name>/`. Radio tuning lives in its own fixed
-  `RadioConfig` at `/config/radio/config.json`; node configs no longer carry
-  radio `sys.*` KV entries. Device-global network settings live at
-  `/config/network/config.json` and manager settings at
-  `/config/manager/config.json`. Autosave is default; snapshot state includes identity
+  `/config/apps/<app-id>/<name>/`. Radio tuning is stored in each node's
+  config fields; node configs no longer carry radio `sys.*` KV entries.
+  Device-global network settings live at `/config/network/config.json` and
+  manager settings at `/config/manager/config.json`. Autosave is default;
+  snapshot state includes identity
   seed/pubkey, name, contacts + learned paths/meta, channels/PSKs,
   KV/regions/admin verifier. Own position is stored in config fields and
   re-applied on load. Contact advert blobs for companion export/share are

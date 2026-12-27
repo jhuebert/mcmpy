@@ -6,7 +6,7 @@
 # the browser you can:
 #   * view live device, radio, node, packet and message activity (SSE with
 #     polling fallback; browser localStorage mirrors history per device)
-#   * configure the repeater and radio (applied to running nodes immediately)
+#   * configure the repeater and per-node radio settings (applied live)
 #   * manage channels, regions, contacts, neighbours and repeater ACL
 #     clients for every node
 #   * chat (channel and direct messages) from the browser. The WebUI is an
@@ -697,6 +697,8 @@ class WebUIManager:
                 "pending_inbox": 0,
                 "status": "pending reboot",
             }
+            snap["radio"] = None
+            snap["tx_duty_cycle"] = None
             if not compact:
                 snap["regions"] = []
                 snap["neighbors"] = []
@@ -806,6 +808,25 @@ class WebUIManager:
             "path_hash_mode": int(node.path_hash_mode()) if hasattr(node, "path_hash_mode") else 0,
             "multi_acks": bool(node.multi_acks()) if hasattr(node, "multi_acks") else False,
         }
+        try:
+            raw = node.radio.settings()
+            eff = node.radio.status()
+            af = float(getattr(node.runtime, "airtime_factor", 1.0) or 0.0)
+            snap["radio"] = {
+                "freq_khz": int(raw["freq_khz"]),
+                "freq_mhz": raw["freq_khz"] / 1000.0,
+                "bw_hz": int(raw["bw_hz"]),
+                "sf": int(raw["sf"]),
+                "cr": int(raw["cr"]),
+                "tx_power": int(raw["tx_power"]),
+                "preamble": int(eff["preamble"]),
+                "preamble_setting": int(raw["preamble"]),
+                "preamble_auto": bool(eff["preamble_auto"]),
+            }
+            snap["tx_duty_cycle"] = round(100.0 / (af + 1.0), 2)
+        except Exception:
+            snap["radio"] = None
+            snap["tx_duty_cycle"] = None
         if not compact:
             snap["regions"] = regions
             snap["neighbors"] = neighbors
@@ -823,13 +844,57 @@ class WebUIManager:
             snap["enabled"] = bool(entry.get("enabled", True))
         return snap
 
-    def _tx_duty_cycle_percent(self):
-        for _nid, node, _kind, _entry in self._all_nodes():
-            rt = getattr(node, "runtime", None)
-            if rt is not None:
-                af = float(getattr(rt, "airtime_factor", 1.0) or 0.0)
-                return round(100.0 / (af + 1.0), 2)
-        return 50.0
+    def _radio_summary(self, st):
+        id_by_node = {}
+        name_by_node = {}
+        for nid, node, _kind, _entry in self._all_nodes():
+            id_by_node[node] = nid
+            try:
+                name_by_node[node] = node.name()
+            except Exception:
+                name_by_node[node] = nid
+        groups = []
+        try:
+            raw_groups = mesh.get_device().radio_preset_groups()
+        except Exception:
+            raw_groups = []
+        for group in raw_groups:
+            node_ids = []
+            nodes = []
+            for node in group.get("nodes") or []:
+                nid = id_by_node.get(node)
+                if nid is None:
+                    continue
+                node_ids.append(nid)
+                nodes.append({"id": nid, "name": name_by_node.get(node, nid)})
+            groups.append(
+                {
+                    "freq_khz": int(group["freq_khz"]),
+                    "freq_mhz": group["freq_khz"] / 1000.0,
+                    "bw_hz": int(group["bw_hz"]),
+                    "sf": int(group["sf"]),
+                    "cr": int(group["cr"]),
+                    "preamble": int(group["preamble"]),
+                    "node_ids": node_ids,
+                    "nodes": nodes,
+                }
+            )
+        sched = st.get("schedule") or {}
+        return {
+            "board": st.get("board") or "",
+            "initialized": bool(st.get("initialized")),
+            "noise_floor_dbm": int(st.get("noise_floor_dbm", 0) or 0),
+            "cad_busy_count": int(st.get("cad_busy_count", 0) or 0),
+            "preset_count": len(groups),
+            "time_sharing": len(groups) > 1,
+            "presets": groups,
+            "current": sched.get("current"),
+            "visit_ms": int(sched.get("visit_ms", 0) or 0),
+            "lossy": bool(sched.get("lossy", False)),
+            "retune_count": int(sched.get("retune_count", 0) or 0),
+            "retune_failures": int(sched.get("retune_failures", 0) or 0),
+            "overflow": bool(sched.get("overflow", False)),
+        }
 
     def snapshot(self, compact=False):
         if not self.history:
@@ -902,20 +967,7 @@ class WebUIManager:
             },
             "wifi": wifi,
             "wifi_configured_ssid": self.effective_wifi()[0],
-            "radio": {
-                "freq_khz": st["freq_khz"],
-                "freq_mhz": st["freq_khz"] / 1000.0,
-                "bw_hz": st["bw_hz"],
-                "sf": st["sf"],
-                "cr": st["cr"],
-                "tx_power": st["tx_power"],
-                "preamble": st["preamble"],
-                "preamble_auto": bool(st["preamble_auto"]),
-                "initialized": bool(st["initialized"]),
-                "noise_floor_dbm": int(st.get("noise_floor_dbm", 0) or 0),
-                "cad_busy_count": int(st.get("cad_busy_count", 0) or 0),
-                "tx_duty_cycle": self._tx_duty_cycle_percent(),
-            },
+            "radio": self._radio_summary(st),
             "compact": bool(compact),
             "nodes": nodes,
             "ble_id": self.state.get("ble_id"),
@@ -996,30 +1048,35 @@ class WebUIManager:
             node.admin_password(admin_pw)
         return {"ok": True, "reboot_required": reboot_required}
 
-    def apply_radio(self, data):
-        cfg = radio.config()
+    def apply_node_radio(self, node_id, data):
+        _nid, node, _kind, _entry = self.node_by_id(node_id)
+        updates = {}
         freq_khz = http.want_int(data, "freq_khz", min=150000, max=2500000)
         freq_mhz = http.want_float(data, "freq_mhz", min=150.0, max=2500.0)
         if freq_mhz is not None:
             freq_khz = int(round(freq_mhz * 1000))
         if freq_khz is not None:
-            cfg.freq_khz.set(freq_khz)
-        for key, field, lo, hi in (
-            ("bw_hz", cfg.bw_hz, 7000, 500000),
-            ("sf", cfg.sf, 5, 12),
-            ("cr", cfg.cr, 5, 8),
-            ("tx_power", cfg.tx_power, -9, 22),
-            ("preamble", cfg.preamble, 0, 65535),
+            updates["freq_khz"] = freq_khz
+        for key, lo, hi in (
+            ("bw_hz", 7000, 500000),
+            ("sf", 5, 12),
+            ("cr", 5, 8),
+            ("tx_power", -9, 22),
+            ("preamble", 0, 65535),
         ):
             value = http.want_int(data, key, min=lo, max=hi)
             if value is not None:
-                field.set(value)
+                updates[key] = value
+        if updates:
+            try:
+                node.radio.set(**updates)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(str(exc) or "invalid radio settings")
         duty = http.want_float(data, "tx_duty_cycle", min=1.0, max=100.0)
         if duty is not None:
-            for _nid, node, _kind, _entry in self._all_nodes():
-                reply = node.run_command("set dutycycle %s" % duty, role="owner")
-                if isinstance(reply, str) and reply.startswith("ERROR"):
-                    raise ValueError(reply)
+            reply = node.run_command("set dutycycle %s" % duty, role="owner")
+            if isinstance(reply, str) and reply.startswith("ERROR"):
+                raise ValueError(reply)
         return {"ok": True, "reboot_required": False}
 
     # -- mutations: companions ---------------------------------------------------------
@@ -1204,7 +1261,9 @@ class WebUIManager:
         if repeater_data:
             result = self.apply_repeater(dict(repeater_data))
         if any(k in data for k in ("freq_mhz", "freq_khz", "bw_hz", "sf", "cr", "tx_power", "preamble")):
-            self.apply_radio(data)
+            if self.repeater is None:
+                raise ValueError("repeater is disabled; reboot to enable it first")
+            self.apply_node_radio("repeater", data)
         if "webui_password" in data:
             security = self.set_security(data)
             if security.get("token"):
@@ -1713,6 +1772,8 @@ class WebUIManager:
                 return http.json_response(200, self._node_trace(node_id, data))
             if action == "ble-pin":
                 return http.json_response(200, self.set_ble_pin(node_id, data))
+            if action == "radio":
+                return http.json_response(200, self.apply_node_radio(node_id, data))
         if len(parts) == 5 and parts[0] == "api" and parts[1] == "nodes" and parts[3] == "neighbors" and parts[4] == "remove":
             return http.json_response(200, self._node_neighbor_remove(parts[2], data))
         if len(parts) == 5 and parts[0] == "api" and parts[1] == "nodes" and parts[3] == "acl" and parts[4] == "remove":
@@ -1724,7 +1785,6 @@ class WebUIManager:
             return http.json_response(200, self.remove_companion(parts[2]))
         routes = {
             "/api/repeater": self.apply_repeater,
-            "/api/radio": self.apply_radio,
             "/api/companions": self.add_companion,
             "/api/ble": self.set_ble,
             "/api/security": self.set_security,

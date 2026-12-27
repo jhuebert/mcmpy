@@ -153,6 +153,8 @@ class CtypesBackend:
         lib.mcmpy_kernel_set_radio.restype = None
         lib.mcmpy_kernel_set_preamble.argtypes = [c.c_void_p, c.c_uint16]
         lib.mcmpy_kernel_set_preamble.restype = None
+        lib.mcmpy_kernel_set_tx_power.argtypes = [c.c_void_p, c.c_int8]
+        lib.mcmpy_kernel_set_tx_power.restype = None
         lib.mcmpy_kernel_set_name.argtypes = [c.c_void_p, c.c_char_p]
         lib.mcmpy_kernel_set_name.restype = None
         lib.mcmpy_kernel_get_name.argtypes = [c.c_void_p]
@@ -706,6 +708,7 @@ class CtypesBackend:
         return True
 
     def set_tx_power(self, dbm):
+        self.lib.mcmpy_kernel_set_tx_power(self.k, int(dbm))
         return True
 
     def set_rx_duty_cycle(self, rx_ms, sleep_ms):
