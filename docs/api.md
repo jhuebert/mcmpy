@@ -5,7 +5,7 @@ virtual mesh). See [docs/examples.md](examples.md) for complete focused apps.
 
 ```python
 import mcmpy as mesh
-from mcmpy import battery, clock, http, radio, util
+from mcmpy import battery, clock, http, log, radio, util
 ```
 
 ## Simple node API (the fundamental path)
@@ -50,6 +50,20 @@ filters, handles and (for a repeater) forwards independently.
   machine=None)` for an ADC divider; board profiles can declare
   `battery: {adc_pin, multiplier, offset_mv, vref_mv}` and `radio.init()`
   configures it automatically.
+- **`log`**: optional per-app file logging:
+  - `log.debug(message)`, `log.info(message)`, `log.warn(message)` and
+    `log.error(message)`.
+  - Disabled by default. Enable logging and choose the minimum level in the
+    manager **Developer** view; the settings live in
+    `/config/manager/config.json` and apply when an app next starts.
+  - When enabled, output goes to `/logs/<app-id>/current.log` with the older
+    segment in `previous.log`. Each segment is 16 KB, 32 KB total per app.
+    Starting a logged run rotates the current segment to the previous one.
+  - Calls are no-ops when disabled. File or rotation errors disable logging
+    for that run without raising into app code. Uncaught boot exceptions and
+    runtime handler errors are recorded automatically.
+  - Logs survive app updates, are excluded from app backups, and are deleted
+    when the app is uninstalled. Inspect them in manager mode **Files**.
 - **`net`**: optional WiFi/NTP helpers for ESP32 devices:
   - Modes: `ap` (AP only), `sta` (STA only with fallback AP while
     disconnected), or `sta_ap` (AP and STA together, default).
@@ -472,6 +486,11 @@ requires a setup password stored in `/config/manager/config.json`.
 Shared WiFi mode and credentials are provisioned in manager mode; apps read
 them through `net.config()`/`net.saved_config()` and starter apps do not
 duplicate WiFi setup UI.
+The manager **Developer** view creates an app from id, name, version,
+description and entry fields, fills in the current `api_version` and `files`
+list automatically, and generates a starter entry file. Generated starters
+call `log.info` on start and return to manager after 30 seconds so logs can be
+inspected in **Files** under `/logs/<id>/`.
 `tools/package_app.py` builds installable zips from the manifest `files` list
 only, with no directory scan or implicit exclusions. It compiles listed `.py`
 files to `.mpy` by default and leaves the manifest unchanged; pass `--no-mpy`
@@ -503,8 +522,10 @@ guidance.
   `RadioConfig` at `/config/radio/config.json`; node configs no longer carry
   radio `sys.*` KV entries. Device-global network settings live at
   `/config/network/config.json` and manager settings at
-  `/config/manager/config.json`. Autosave is default; snapshot state includes identity
-  seed/pubkey, name, contacts + learned paths/meta, channels/PSKs,
+  `/config/manager/config.json`. App logs are written to `/logs/<app-id>/`
+  only when logging is enabled in the manager Developer view. Autosave is
+  default; snapshot state includes identity seed/pubkey, name, contacts +
+  learned paths/meta, channels/PSKs,
   KV/regions/admin verifier. Own position is stored in config fields and
   re-applied on load. Contact advert blobs for companion export/share are
   stored in `<config-dir>/adverts.json` (pubkey hex → raw advert hex) so

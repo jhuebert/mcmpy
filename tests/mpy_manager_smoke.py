@@ -11,6 +11,7 @@ import mcmpy as mesh
 from mcmpy import _apps
 from mcmpy import _config as config_mod
 from mcmpy import _manager as manager_mod
+from mcmpy import log as log_mod
 
 try:
     _suffix = bytes(os.urandom(4)).hex()
@@ -22,6 +23,7 @@ ROOT = "/tmp/mcmpy-mpy-manager-" + _suffix
 os.mkdir(ROOT)
 config_mod._CONFIG_ROOT = ROOT + "/config"
 config_mod._set_app_id(None)
+log_mod._LOG_ROOT = ROOT + "/logs"
 
 calls = []
 svc = manager_mod.ManagerService(
@@ -40,6 +42,7 @@ def call(method, path, body=None, headers=None):
 
 status, payload = call("GET", "/")
 assert status == 200 and b"mcmpy Manager" in payload and b"style.css" in payload
+assert b"Developer" in payload and b"createAppForm" in payload
 status, payload = call("GET", "/style.css")
 assert status == 200 and b".file-shell" in payload
 result = svc.dispatch("GET", "/style.css", b"", {})
@@ -51,6 +54,7 @@ status, payload = call("GET", "/favicon.svg")
 assert status == 200 and b"<svg" in payload
 status, payload = call("GET", "/app.js")
 assert status == 200 and b"HttpTransport" in payload and b"Web Bluetooth" not in payload
+assert b"createAppForm" in payload and b"loggingForm" in payload
 status, payload = call("GET", "/api/info")
 assert status == 200 and json.loads(payload)["initialized"] is False
 status, _ = call("GET", "/api/files/list?path=/")
@@ -99,6 +103,41 @@ status, payload = call("POST", "/api/apps/install", {"id": "smoke"}, auth)
 assert status == 200 and json.loads(payload)["manifest"]["id"] == "smoke"
 status, payload = call("POST", "/api/apps/activate", {"id": "smoke"}, auth)
 assert status == 200 and json.loads(payload)["reboot_required"]
+
+# Developer view creates a starter app and logging writes to /logs/<id>/.
+status, payload = call("POST", "/api/logging", {"enabled": True, "level": "debug"}, auth)
+assert status == 200 and json.loads(payload)["logging"]["enabled"] is True, payload
+status, payload = call("POST", "/api/apps/create", {
+    "id": "created", "name": "Created", "version": "1.0.0",
+    "description": "Smoke create", "entry": "main",
+}, auth)
+created = json.loads(payload)
+assert status == 200 and created["manifest"]["entry"] == "main", payload
+assert created["manifest"]["api_version"] == mesh.API_VERSION
+content = (
+    b"from mcmpy import log\n"
+    b"from mcmpy.util import _record_error\n"
+    b"log.info('smoke log line')\n"
+    b"_record_error([], 'handler', ValueError('mpy-boom'))\n"
+)
+status, payload = call("POST", "/api/files/write", {
+    "path": "/apps/created/main.py", "offset": 0, "total_size": len(content),
+    "data_b64": binascii.b2a_base64(content).decode().strip(),
+}, auth)
+assert status == 200, payload
+_apps.run_app_manifest("created", ROOT + "/apps")
+status, payload = call("GET", "/api/files/read?path=/logs/created/current.log&offset=0&length=4096", None, auth)
+assert status == 200, payload
+logged = binascii.a2b_base64(json.loads(payload)["data_b64"]).decode()
+assert "smoke log line" in logged, logged
+assert "mpy-boom" in logged, logged
+status, payload = call("POST", "/api/apps/uninstall", {"id": "created"}, auth)
+assert status == 200, payload
+try:
+    os.stat(ROOT + "/logs/created")
+    raise AssertionError("app logs were not removed")
+except OSError:
+    pass
 
 # App config scope applies to Config and node configs, while radio stays global.
 dec = _apps.boot_decision(apps_dir=ROOT + "/apps", legacy_main=ROOT + "/none", check_button=False)

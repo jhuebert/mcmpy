@@ -15,6 +15,7 @@ const state={
   files:{path:"/",history:["/"],entries:[],selected:new Set()},
   progress:null,
   modal:null,
+  createdApp:null,
   rebooting:false
 };
 
@@ -214,6 +215,7 @@ async function enterShell(){
   $("#appShell").classList.remove("hidden");
   updateHeader();
   populateDevice();
+  populateDeveloper();
   await loadApps();
   switchView(state.view||"apps");
   if(state.files.entries.length===0)await goFiles(state.files.path||"/",{push:false});
@@ -242,15 +244,18 @@ function updateHeader(){
   $("#deviceMemoryText").textContent="Heap: "+heap.text+(heap.total>0?" ("+heap.pct+"% used)":"");
 }
 
-function switchView(name){
+function switchView(name,opts){
+  opts=opts||{};
   state.view=name;
   setNavActive(name);
   showSection(name);
   if(name==="apps")setViewTitle("Apps","Install, update and switch device apps.");
   else if(name==="files")setViewTitle("Files","Browse, upload, download and edit device files.");
+  else if(name==="developer")setViewTitle("Developer","Create apps, run them and configure app logging.");
   else setViewTitle("Device","Board, flash, RAM, storage and device settings.");
-  if(name==="apps")loadApps().catch(fail);
-  else if(name==="files")goFiles(state.files.path||"/",{push:false}).catch(fail);
+  if(name==="apps"){if(!opts.skipLoad)loadApps().catch(fail);}
+  else if(name==="files"){if(!opts.skipLoad)goFiles(state.files.path||"/",{push:false}).catch(fail);}
+  else if(name==="developer")populateDeveloper();
   else if(name==="device"){
     populateDevice();
     loadFirmware().catch(fail);
@@ -352,7 +357,9 @@ function createProgress(title){
 async function loadApps(){
   const doc=await api("GET","/api/apps");
   state.apps=doc;
+  if(doc.api_version)state.apps.api_version=doc.api_version;
   renderApps();
+  if(state.createdApp)renderCreatedApp();
 }
 function renderApps(){
   const grid=$("#appsGrid");
@@ -414,6 +421,10 @@ $("#appsGrid").addEventListener("click",function(ev){
   else if(action==="details")showAppDetails(id);
 });
 $("#refreshAppsBtn").onclick=function(){loadApps().catch(fail);};
+$("#newAppBtn").onclick=function(){
+  switchView("developer");
+  setTimeout(function(){const f=$("#devAppId");if(f)f.focus();},30);
+};
 $("#appsRebootBtn").onclick=function(){rebootDevice();};
 $("#installAppBtn").onclick=function(){$("#appZipInput").click();};
 $("#restoreBackupBtn").onclick=function(){$("#appZipInput").click();};
@@ -1071,6 +1082,7 @@ async function refreshInfo(){
   state.info=info;
   updateHeader();
   populateDevice();
+  populateDeveloper();
 }
 async function bulkCopyMove(mode){
   const paths=Array.from(state.files.selected);
@@ -1368,6 +1380,108 @@ $("#firmwareInput").addEventListener("change",async function(ev){
   if(!file)return;
   try{await installFirmwareFile(file);}catch(err){fail(err);}
 });
+
+/* ---------- developer ---------- */
+
+function populateDeveloper(){
+  const info=state.info||{};
+  const apiVersion=state.apps.api_version||(info.device&&info.device.api_version)||1;
+  $("#devApiVersion").textContent=apiVersion;
+  const logging=info.logging||{};
+  $("#loggingEnabled").checked=!!logging.enabled;
+  const level=$("#loggingLevel");
+  if(level&&logging.level)level.value=logging.level;
+  if(state.createdApp)renderCreatedApp();
+}
+function renderCreatedApp(){
+  const created=state.createdApp;
+  const card=$("#devCreatedCard");
+  if(!created){card.classList.add("hidden");return;}
+  card.classList.remove("hidden");
+  const app=findApp(created.id);
+  const name=(app&&app.name)||created.name||created.id;
+  $("#devCreatedTitle").textContent="Created "+name;
+  $("#devCreatedLead").textContent="/apps/"+created.id+"/app.json and /apps/"+created.id+"/"+created.entry+".py are ready.";
+  const runBtn=$("#devRunApp");
+  const active=!!(app&&app.active);
+  runBtn.disabled=active;
+  runBtn.innerHTML=icon("play")+(active?"Active":"Run app");
+}
+async function openFileInFiles(path,edit){
+  switchView("files",{skipLoad:true});
+  await goFiles(parentPath(path),{push:false});
+  if(edit)await openEditor(path);
+}
+async function openLogsInFiles(id){
+  const path="/logs/"+id;
+  try{
+    await api("GET","/api/files/stat?path="+encodeURIComponent(path));
+  }catch(err){
+    if(err.status===404){toast("No logs yet for "+id+". Enable app logging and run the app.","err");return;}
+    throw err;
+  }
+  switchView("files",{skipLoad:true});
+  await goFiles(path,{push:false});
+}
+$("#createAppForm").addEventListener("submit",async function(ev){
+  ev.preventDefault();
+  const msg=$("#devCreateMsg");
+  msg.innerHTML="";
+  const body={
+    id:$("#devAppId").value.trim(),
+    name:$("#devAppName").value.trim(),
+    version:$("#devAppVersion").value.trim(),
+    description:$("#devAppDescription").value.trim(),
+    entry:$("#devAppEntry").value.trim()||"main"
+  };
+  const btn=ev.submitter||this.querySelector('button[type="submit"]');
+  if(btn)btn.disabled=true;
+  try{
+    const res=await api("POST","/api/apps/create",body);
+    state.createdApp={
+      id:res.id,
+      name:(res.manifest&&res.manifest.name)||body.name,
+      entry:(res.manifest&&res.manifest.entry)||body.entry
+    };
+    $("#devAppId").value="";
+    $("#devAppName").value="";
+    $("#devAppDescription").value="";
+    $("#devAppVersion").value="1.0.0";
+    $("#devAppEntry").value="main";
+    await loadApps();
+    await refreshInfo();
+    renderCreatedApp();
+    toast("Created app "+res.id,"ok");
+  }catch(err){
+    msg.innerHTML='<div class="msg err">'+esc(err.message)+'</div>';
+  }
+  if(btn)btn.disabled=false;
+});
+$("#loggingForm").addEventListener("submit",async function(ev){
+  ev.preventDefault();
+  try{
+    await api("POST","/api/logging",{enabled:$("#loggingEnabled").checked,level:$("#loggingLevel").value});
+    await refreshInfo();
+    toast("Logging settings saved","ok");
+  }catch(err){fail(err);}
+});
+$("#devOpenManifest").onclick=function(){
+  if(!state.createdApp)return;
+  openFileInFiles("/apps/"+state.createdApp.id+"/app.json",true).catch(fail);
+};
+$("#devOpenMain").onclick=function(){
+  if(!state.createdApp)return;
+  openFileInFiles("/apps/"+state.createdApp.id+"/"+state.createdApp.entry+".py",true).catch(fail);
+};
+$("#devOpenLogs").onclick=function(){
+  if(!state.createdApp)return;
+  openLogsInFiles(state.createdApp.id).catch(fail);
+};
+$("#devRunApp").onclick=async function(){
+  if(!state.createdApp)return;
+  await activateApp(state.createdApp.id);
+  renderCreatedApp();
+};
 
 /* ---------- device ---------- */
 

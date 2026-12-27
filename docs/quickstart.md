@@ -104,7 +104,11 @@ packaging list: each item is `{"path": "..."}`, optionally with
 `"compress": true` for static assets served through `http.StaticFiles`.
 Unlisted files are never packaged. Starter apps can be installed as is or
 copied as a starting point. See [apps/README.md](../apps/README.md) for the
-app format, return-to-manager guidance and the app table.
+app format, return-to-manager guidance and the app table. The manager
+**Developer** view can also create a starter app from a form and generate its
+`app.json` and entry file, then open them in the Files editor. Enable **App
+logging** there to write `mcmpy.log` output and runtime errors to
+`/logs/<id>/` for inspection in Files.
 
 ```bash
 cp -r apps/repeater my-app

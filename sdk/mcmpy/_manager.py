@@ -14,6 +14,7 @@ import os
 from . import _apps
 from . import _ota
 from . import http
+from . import log as _log
 from . import storage as _storage
 from ._config import ManagerConfig
 from ._constants import API_VERSION, VERSION
@@ -433,6 +434,34 @@ class ManagerService:
             "api_version": API_VERSION,
         }
 
+    def create_app(self, data):
+        if not isinstance(data, dict):
+            raise ValueError("request body must be a JSON object")
+        app_id = _apps.validate_app_id(
+            http.want_str(data, "id", max_len=48, required=True)
+        )
+        name = http.want_str(
+            data, "name", max_len=64, required=True, allow_empty=False
+        )
+        version = http.want_str(
+            data, "version", max_len=32, required=True, allow_empty=False
+        )
+        description = http.want_str(data, "description", default="", max_len=256)
+        entry = http.want_str(
+            data, "entry", default="main", max_len=128, allow_empty=False
+        )
+        manifest = _apps.create_app(
+            app_id, name, version, description, entry, self._apps_dir()
+        )
+        active = _apps.active_app_id(self._apps_dir())
+        return {
+            "ok": True,
+            "id": app_id,
+            "manifest": manifest,
+            "active": active,
+            "reboot_required": False,
+        }
+
     def stage_app(self, app_id, restore_configs=False):
         paths = _apps.stage_app(
             app_id,
@@ -472,6 +501,7 @@ class ManagerService:
             self._apps_dir(),
             self._config_apps_dir(),
             delete_configs=bool(delete_configs),
+            logs_dir=self.actual("/logs"),
         )
         return {"ok": True, "active": _apps.active_app_id(self._apps_dir())}
 
@@ -507,6 +537,32 @@ class ManagerService:
 
     def firmware_rollback(self):
         return self.firmware_ota().rollback()
+
+    # -- logging settings -----------------------------------------------------
+
+    def logging_settings(self):
+        cfg = self.config()
+        enabled = bool(cfg.app_logging.get())
+        level = cfg.app_log_level.get() or "info"
+        if level not in _log.LEVELS:
+            level = "info"
+        return {"enabled": enabled, "level": level, "levels": list(_log.LEVELS)}
+
+    def save_logging(self, data):
+        if not isinstance(data, dict):
+            raise ValueError("request body must be a JSON object")
+        enabled = http.want_bool(data, "enabled", required=True)
+        level = http.want_str(data, "level", max_len=8, required=True)
+        if level not in _log.LEVELS:
+            raise ValueError("level must be one of: %s" % ", ".join(_log.LEVELS))
+        cfg = self.config()
+        cfg.app_logging.set(enabled)
+        cfg.app_log_level.set(level)
+        try:
+            cfg.save()
+        except OSError as exc:
+            raise ValueError("could not save logging settings: %s" % exc)
+        return {"ok": True, "logging": self.logging_settings()}
 
     # -- wifi / security / info -----------------------------------------------
 
@@ -572,6 +628,7 @@ class ManagerService:
             })
             doc["active_app"] = _apps.active_app_id(self._apps_dir())
             doc["apps_root"] = "/apps"
+            doc["logging"] = self.logging_settings()
         return doc
 
     def save_wifi(self, data):
@@ -693,6 +750,8 @@ class ManagerService:
                 return http.json_response(200, self.info(authenticated=True))
             if method in ("GET", "HEAD") and path_only == "/api/apps":
                 return http.json_response(200, self.list_apps())
+            if method in ("GET", "HEAD") and path_only == "/api/logging":
+                return http.json_response(200, {"ok": True, "logging": self.logging_settings()})
             if method in ("GET", "HEAD") and path_only == "/api/files/list":
                 path = query.get("path", "/")
                 return http.json_response(200, {"ok": True, "path": self.virtual_path(path), "entries": self.list_dir(path)})
@@ -735,6 +794,8 @@ class ManagerService:
                 return http.json_response(200, self.firmware_abort())
             if path_only == "/api/firmware/rollback":
                 return http.json_response(200, self.firmware_rollback())
+            if path_only == "/api/apps/create":
+                return http.json_response(200, self.create_app(data))
             if path_only == "/api/apps/stage":
                 app_id = _apps.validate_app_id(data.get("id"))
                 return http.json_response(200, self.stage_app(app_id, bool(data.get("restore_configs"))))
@@ -770,6 +831,8 @@ class ManagerService:
                 sha = data.get("sha256") or None
                 chunk = _b64d(data.get("data_b64", ""))
                 return http.json_response(200, self.write_chunk(path, offset, chunk, total, sha))
+            if path_only == "/api/logging":
+                return http.json_response(200, self.save_logging(data))
             if path_only == "/api/security":
                 return http.json_response(200, self.change_password(data))
             if path_only == "/api/wifi":

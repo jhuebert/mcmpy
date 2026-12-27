@@ -11,13 +11,15 @@ no app is active or when recovery is needed. Manager mode owns files, apps and
 shared WiFi settings while it is running. Only one app runs at a time, and the
 manager never runs at the same time as an installed app.
 
-The manager has three sections:
+The manager has four sections:
 
 - **Apps**: install app zips, activate one app, back up and restore apps, roll
   back to a previous version, or uninstall an app.
 - **Files**: browse the device filesystem starting at `/`. Installed apps live
-  under `/apps/<id>/`, app configs under `/config/apps/<id>/`, and shared
-  device settings under `/config/`.
+  under `/apps/<id>/`, app configs under `/config/apps/<id>/`, shared device
+  settings under `/config/`, and app logs under `/logs/<id>/`.
+- **Developer**: create an app from a manifest form with a generated starter
+  entry file, and configure app logging.
 - **Device**: board, flash and RAM specs, software details, storage and heap
   usage, firmware OTA install and rollback, manager password, shared WiFi
   settings and reboot.
@@ -158,6 +160,36 @@ repeater (restart, then set its identity) or adding a companion. Other apps
 have their own interfaces or run headless, such as the room server, DM BBS and
 companion starters.
 
+## Create and debug an app
+
+Open the **Developer** tab to create a starter app without preparing a zip on
+a computer.
+
+1. Fill in **App id**, **Name**, **Version**, **Description** and **Entry**.
+   The entry is extensionless; `main` creates `main.py`. The manifest API
+   version and file list are filled in automatically.
+2. Click **Create app**. The manager validates and installs
+   `/apps/<id>/app.json` and the starter entry file.
+3. Use **Edit manifest** or **Edit entry file** to open them in the Files
+   editor, or **View logs** to open `/logs/<id>/` in Files.
+4. Click **Run app** to activate the new app, then click **Reboot device now**
+   in the banner. Running does not reboot by itself.
+
+The generated starter prints a start message, logs it when app logging is
+enabled, and returns to manager after 30 seconds so you can inspect logs
+without holding the boot button. Remove the `@mesh.after(30)` timer once the
+app is ready to stay running.
+
+App logging is off by default. Under **App logging** in Developer, enable it
+and choose the minimum level (`debug`, `info`, `warn` or `error`). The setting
+applies the next time an app starts. While an app runs, calls to `mcmpy.log`
+write to `/logs/<id>/current.log`; the older segment is kept in
+`previous.log`, with two rotating 16 KB files per app (32 KB total). Uncaught
+boot exceptions and runtime handler errors are recorded automatically. Log
+writes never raise into app code; a write failure disables logging for that
+run. Inspect logs in Files, clear them by deleting the files, or uninstall the
+app to remove its logs.
+
 ## Manage apps and backups
 
 Each app card offers actions for the selected app:
@@ -166,11 +198,12 @@ Each app card offers actions for the selected app:
 - **Details**: view app id, version, SDK API version, entry module and size.
 - **Backup**: download one zip containing the app files plus everything under
   `/config/apps/<id>/`. Backups include node keys, channel PSKs, admin
-  password hashes and other credentials, so store them securely.
+  password hashes and other credentials, so store them securely. App logs
+  under `/logs/<id>/` are not included.
 - **Rollback**: swap back to the previous installed version of the app. The
   current version becomes the rollback copy.
-- **Uninstall**: remove the app from `/apps/<id>/`. You can choose whether to
-  also delete `/config/apps/<id>/`.
+- **Uninstall**: remove the app from `/apps/<id>/` and its logs from
+  `/logs/<id>/`. You can choose whether to also delete `/config/apps/<id>/`.
 
 **Restore backup** accepts an app backup zip or an app bundle zip. Restoring a
 backup replaces both the installed app and its `/config/apps/<id>/` config
@@ -183,7 +216,8 @@ such as WiFi and radio configuration are not part of app backups.
 ## Use the Files tab
 
 The **Files** tab opens at the device filesystem root `/`. Installed apps live
-under `/apps`, and configs and shared settings live under `/config`.
+under `/apps`, configs and shared settings live under `/config`, and app logs
+live under `/logs`.
 
 <p align="center">
   <img src="images/manager/files.png" alt="mcmpy manager Files page at the device root showing apps and config folders" width="760">
