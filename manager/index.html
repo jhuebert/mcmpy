@@ -12,6 +12,7 @@
 <symbol id="i-apps" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
 <symbol id="i-files" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
 <symbol id="i-device" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 6h6M9 10h6M9 14h4"/><circle cx="12" cy="18" r=".8" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6M14 4l-4 16"/></symbol>
 <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
 <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5"/></symbol>
 <symbol id="i-file-plus" viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5"/><path d="M12 11v6M9 14h6"/></symbol>
@@ -53,6 +54,7 @@
     <nav class="nav" aria-label="Manager sections">
       <button class="nav-btn active" data-nav="apps" type="button"><svg><use href="#i-apps"/></svg><span>Apps</span></button>
       <button class="nav-btn" data-nav="files" type="button"><svg><use href="#i-files"/></svg><span>Files</span></button>
+      <button class="nav-btn" data-nav="developer" type="button"><svg><use href="#i-code"/></svg><span>Developer</span></button>
       <button class="nav-btn" data-nav="device" type="button"><svg><use href="#i-device"/></svg><span>Device</span></button>
     </nav>
     <div class="sidebar-foot">
@@ -97,6 +99,7 @@
           <div class="toolbar-right">
             <button class="btn" id="refreshAppsBtn" type="button"><svg><use href="#i-refresh"/></svg>Refresh</button>
             <button class="btn" id="restoreBackupBtn" type="button"><svg><use href="#i-undo"/></svg>Restore backup</button>
+            <button class="btn" id="newAppBtn" type="button"><svg><use href="#i-code"/></svg>Create app</button>
             <button class="btn primary" id="installAppBtn" type="button"><svg><use href="#i-plus"/></svg>Install app</button>
           </div>
         </div>
@@ -135,6 +138,45 @@
           </div>
           <div class="file-list" id="fileList"></div>
           <div class="file-foot"><span id="fileFootPath">/</span><span id="fileFootInfo"></span></div>
+        </div>
+      </section>
+
+      <section class="view" data-view="developer" id="viewDeveloper">
+        <div class="card">
+          <div class="section-head"><div><h2>Create app</h2><p>Generate an app manifest and starter entry file, then edit and run them.</p></div></div>
+          <form id="createAppForm" autocomplete="off">
+            <div class="form-grid">
+              <div class="field"><label for="devAppId">App id</label><input id="devAppId" type="text" maxlength="48" pattern="[a-z0-9][a-z0-9_-]*" placeholder="my_app" required spellcheck="false"><div class="help">Lowercase letters, digits, underscore and hyphen. Used for /apps/&lt;id&gt; and app configs.</div></div>
+              <div class="field"><label for="devAppName">Name</label><input id="devAppName" type="text" maxlength="64" placeholder="My App" required></div>
+              <div class="field"><label for="devAppVersion">Version</label><input id="devAppVersion" type="text" maxlength="32" value="1.0.0" required></div>
+              <div class="field"><label for="devAppEntry">Entry</label><input id="devAppEntry" type="text" maxlength="128" value="main" required spellcheck="false"><div class="help">Extensionless entry path. <span class="mono">main</span> creates <span class="mono">main.py</span>.</div></div>
+              <div class="field full"><label for="devAppDescription">Description</label><input id="devAppDescription" type="text" maxlength="256" placeholder="Optional"></div>
+            </div>
+            <p class="help">Manifest API version <b id="devApiVersion">1</b> and the files list are filled in automatically. The starter entry file returns to manager after 30 seconds.</p>
+            <div id="devCreateMsg"></div>
+            <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-plus"/></svg>Create app</button></div>
+          </form>
+        </div>
+        <div class="card hidden" id="devCreatedCard">
+          <div class="section-head"><div><h2 id="devCreatedTitle">App created</h2><p id="devCreatedLead"></p></div></div>
+          <div class="form-actions" style="margin-top:0;padding-top:0;border-top:0;justify-content:flex-start;flex-wrap:wrap">
+            <button class="btn" id="devOpenManifest" type="button"><svg><use href="#i-edit"/></svg>Edit manifest</button>
+            <button class="btn" id="devOpenMain" type="button"><svg><use href="#i-edit"/></svg>Edit entry file</button>
+            <button class="btn" id="devOpenLogs" type="button"><svg><use href="#i-text"/></svg>View logs</button>
+            <button class="btn primary" id="devRunApp" type="button"><svg><use href="#i-play"/></svg>Run app</button>
+          </div>
+          <div class="msg" style="margin-bottom:0">Run activates the app without rebooting. Use <b>Reboot device now</b> in the banner, then return to manager to inspect logs in Files.</div>
+        </div>
+        <div class="card">
+          <div class="section-head"><div><h2>App logging</h2><p>Write output from the active app to <span class="mono">/logs/&lt;app-id&gt;/</span> for inspection in Files.</p></div></div>
+          <form id="loggingForm" autocomplete="off">
+            <div class="form-grid">
+              <div class="field"><label class="check"><input id="loggingEnabled" type="checkbox"><span>Enable app logging</span></label><div class="help">Off by default. Calls to mcmpy.log are no-ops when disabled.</div></div>
+              <div class="field"><label for="loggingLevel">Minimum level</label><select id="loggingLevel"><option value="debug">debug</option><option value="info">info</option><option value="warn">warn</option><option value="error">error</option></select><div class="help">Applies the next time an app starts.</div></div>
+            </div>
+            <p class="help">Each app keeps two rotating 16 KB files, 32 KB total. Logs are kept across app updates and removed when the app is uninstalled.</p>
+            <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Save logging settings</button></div>
+          </form>
         </div>
       </section>
 

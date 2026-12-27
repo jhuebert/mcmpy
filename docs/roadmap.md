@@ -47,11 +47,13 @@ Done:
   `/config/apps/<id>/`. ESP32 firmware boots into built-in manager mode (files,
   app install/switch/backup and shared WiFi settings) when no app is active or
   recovery is needed. Manager mode serves the UI over HTTP with selectable
-  AP-only, STA-only with fallback AP, or AP+STA modes. The manager is not a
-  BLE transport and apps carry no feature requirements. Legacy public
-  `Node`/`Bot`/`Runtime`, `mcmpy.sim` and JSON-lines companion sessions remain
-  removed. The public SDK is device/node-only; the internal engine lives in
-  `mcmpy._runtime` for tests.
+  AP-only, STA-only with fallback AP, or AP+STA modes. The manager Developer
+  view creates starter apps from a manifest form and configures bounded
+  per-app logging under `/logs/<id>/` with a public `mcmpy.log` API. The
+  manager is not a BLE transport and apps carry no feature requirements.
+  Legacy public `Node`/`Bot`/`Runtime`, `mcmpy.sim` and JSON-lines companion
+  sessions remain removed. The public SDK is device/node-only; the internal
+  engine lives in `mcmpy._runtime` for tests.
 - MicroPython pinned to `v1.29.0` in `micropython.version`; `renovate.json`
   tracks MicroPython GitHub releases and `tools/_micropython.sh` enforces the
   exact tag during image builds.

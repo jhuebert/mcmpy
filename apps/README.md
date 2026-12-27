@@ -2,7 +2,9 @@
 
 Each directory here is an installable app: an `app.json` manifest plus its
 files. The starter apps can be installed as is from manager mode, or copied
-and edited as a starting point for your own app.
+and edited as a starting point for your own app. The manager **Developer**
+view can also create a starter app from a form and configure app logging under
+`/logs/<id>/`.
 
 ```bash
 cp -r apps/repeater my-app
@@ -69,6 +71,15 @@ do not duplicate WiFi provisioning. If an app needs the network, consume the
 shared settings with `net.configure(**net.saved_config())` or
 `await net.start_saved()`, or read `net.config()`; an app that needs special
 behavior may still call `net.start_sta()`/`net.start_ap()` directly.
+
+## App logging
+
+Enable **App logging** in the manager Developer view and choose a minimum level
+to write `mcmpy.log` output and runtime errors to `/logs/<id>/current.log` and
+`/logs/<id>/previous.log`. Each segment is 16 KB, 32 KB total per app. Logging
+is off by default, and log writes never raise into app code. Logs are kept
+across app updates, excluded from app backups, and removed when the app is
+uninstalled. Inspect and clear them in manager mode **Files**.
 
 ## Returning to manager mode
 

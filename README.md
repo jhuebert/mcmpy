@@ -51,7 +51,8 @@ version:
    WiFi network and choose the WiFi mode. Reboot and reach the manager at its
    new IP address.
 5. **Open Apps**, choose **Install app**, pick a zip, activate it, and reboot.
-   The WebUI app serves at `http://<device-ip>:8080/`.
+   The WebUI app serves at `http://<device-ip>:8080/`. To start from scratch,
+   use **Developer** to create an app and logging settings.
 
 ## Manager mode
 
@@ -62,9 +63,13 @@ running, and never runs at the same time as an installed app.
 - **Apps**: install bundles, activate an app, back up app files plus configs,
   restore backups, roll back to the previous version, or uninstall with an
   option to keep or delete configs.
-- **Files**: browse one filesystem root, including `/apps` and `/config`.
-  Upload files or folders, edit text files, create folders, extract or download
-  zips, and copy, move or delete items in bulk.
+- **Files**: browse one filesystem root, including `/apps`, `/config` and
+  `/logs`. Upload files or folders, edit text files, create folders, extract
+  or download zips, and copy, move or delete items in bulk.
+- **Developer**: create an app from a manifest form with a generated starter
+  entry file, then edit it in Files and run it. App logging can be enabled
+  there with a minimum level; logs are written to `/logs/<id>/` for inspection
+  in Files.
 - **Device**: board and software details, storage usage, firmware OTA upload
   and rollback, manager password, shared WiFi mode, station and access-point
   settings, and reboot.

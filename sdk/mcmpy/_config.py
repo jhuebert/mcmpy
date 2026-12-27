@@ -680,6 +680,8 @@ class NetworkConfig(Config):
 
 _MANAGER_FIELDS = {
     "password": Str("", max_len=64, secret=True, help="manager setup password"),
+    "app_logging": Bool(False, help="write active app logs to /logs/<app-id>/"),
+    "app_log_level": Str("info", max_len=8, help="minimum app log level: debug, info, warn, error"),
 }
 
 

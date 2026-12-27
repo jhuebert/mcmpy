@@ -129,6 +129,12 @@ def _record_error(errors, where, exc, limit=16, prefix="mcmpy error"):
     if len(errors) > limit:
         errors.pop(0)
     try:
+        from . import log
+
+        log._exception(where, exc)
+    except Exception:
+        pass
+    try:
         sys.print_exception(exc)
     except Exception:
         try:

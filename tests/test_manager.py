@@ -20,6 +20,7 @@ from mcmpy import _apps  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy import _manager as manager_mod  # noqa: E402
 from mcmpy import boards as boards_mod  # noqa: E402
+from mcmpy import log as log_mod  # noqa: E402
 
 
 def b64(data):
@@ -184,11 +185,14 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertIn(b'<link rel="stylesheet" href="style.css">', html)
         self.assertIn(b'<script src="app.js"></script>', html)
         self.assertIn(b'<link rel="icon" type="image/svg+xml" href="/favicon.svg">', html)
-        for marker in (b"Apps", b"Files", b"Device", b"mcmpy Manager",
+        for marker in (b"Apps", b"Files", b"Developer", b"Device", b"mcmpy Manager",
+                       b'data-nav="developer"', b'id="newAppBtn"',
+                       b'id="createAppForm"', b'id="loggingForm"',
+                       b'id="loggingEnabled"', b'id="devCreatedCard"',
                        b"Restore backup", b"Extract zip", b'id="sideVersion"',
                        b'id="memoryText"', b'id="sideMemoryBar"', b'id="deviceMemoryBar"',
                        b"Storage and memory", b'id="newFileBtn"',
-                       b'id="i-rename"', b'id="i-file-plus"',
+                       b'id="i-rename"', b'id="i-file-plus"', b'id="i-code"',
                        b'id="wifiMode"', b"STA only (fallback AP)"):
             self.assertIn(marker, html)
         self.assertNotIn(b'data-nav="configs"', html)
@@ -214,6 +218,8 @@ class ManagerAuthAndFileTests(ManagerBase):
         for marker in (b"HttpTransport", b"readZipFile", b"backupApp", b"rebootDevice",
                        b"fmtCapacityKb", b"heapUsage", b"sideVersion",
                        b"async function newFile", b"name-rename", b'icon("rename")',
+                       b"populateDeveloper", b"renderCreatedApp", b"openLogsInFiles",
+                       b"createAppForm", b"loggingForm", b'$("#newAppBtn").onclick',
                        b'value=state.files.path||"/"'):
             self.assertIn(marker, js)
         self.assertNotIn(b"Manager port", js)
@@ -536,6 +542,212 @@ class ManagerAppTests(ManagerBase):
         # WiFi scan reports unavailable cleanly on CPython.
         status, _ct, _p = self.call("GET", "/api/wifi/scan")
         self.assertEqual(status, 400)
+
+
+class DeveloperTests(ManagerBase):
+    def setUp(self):
+        ManagerBase.setUp(self)
+        self._old_log_root = log_mod._LOG_ROOT
+        log_mod._LOG_ROOT = os.path.join(self.root, "logs")
+
+    def tearDown(self):
+        log_mod._reset()
+        log_mod._LOG_ROOT = self._old_log_root
+        ManagerBase.tearDown(self)
+
+    def test_create_app_generates_manifest_and_starter(self):
+        self.setup_password()
+        res = self.json_call("POST", "/api/apps/create", {
+            "id": "my_app",
+            "name": "My App",
+            "version": "0.1.0",
+            "description": "Starter app",
+            "entry": "main",
+        })
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["id"], "my_app")
+        self.assertFalse(res["reboot_required"])
+        manifest = res["manifest"]
+        self.assertEqual(manifest["api_version"], mesh.API_VERSION)
+        self.assertEqual(manifest["entry"], "main")
+        self.assertEqual(manifest["files"], [{"path": "main.py", "compress": False}])
+        app_dir = os.path.join(self.root, "apps", "my_app")
+        with open(os.path.join(app_dir, "app.json")) as f:
+            saved = json.load(f)
+        self.assertEqual(saved["id"], "my_app")
+        self.assertEqual(saved["name"], "My App")
+        self.assertEqual(saved["files"], [{"path": "main.py", "compress": False}])
+        source = read_text(os.path.join(app_dir, "main.py"))
+        self.assertIn("@mesh.after(30)", source)
+        self.assertIn("mesh.reboot_to_manager()", source)
+        self.assertIn("log.info", source)
+        self.assertNotIn('if __name__ == "__main__"', source)
+        compile(source, "main.py", "exec")
+        doc = self.json_call("GET", "/api/apps")
+        self.assertEqual([a["id"] for a in doc["apps"]], ["my_app"])
+        self.assertTrue(doc["apps"][0]["valid"])
+        # Duplicate ids are refused without touching the installed app.
+        self.json_call("POST", "/api/apps/create", {
+            "id": "my_app", "name": "Other", "version": "1.0.0",
+        }, expect=400)
+        self.assertEqual(read_text(os.path.join(app_dir, "main.py")), source)
+        # Nested entry paths are created under the app directory.
+        res = self.json_call("POST", "/api/apps/create", {
+            "id": "nested", "name": "Nested", "version": "1.0.0", "entry": "src/main",
+        })
+        self.assertEqual(res["manifest"]["entry"], "src/main")
+        self.assertEqual(res["manifest"]["files"], [{"path": "src/main.py", "compress": False}])
+        self.assertTrue(os.path.exists(os.path.join(self.root, "apps", "nested", "src", "main.py")))
+        for body in (
+            {"id": "Bad", "name": "Bad", "version": "1"},
+            {"id": "bad", "name": "", "version": "1"},
+            {"id": "bad", "name": "Bad", "version": ""},
+            {"id": "bad", "name": "Bad", "version": "1", "entry": "main.py"},
+            {"id": "bad", "name": "Bad", "version": "1", "entry": "../x"},
+            {"name": "Bad", "version": "1"},
+        ):
+            self.json_call("POST", "/api/apps/create", body, expect=400)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "apps", "bad")))
+
+    def test_logging_settings(self):
+        self.setup_password()
+        state = self.json_call("GET", "/api/state")
+        self.assertEqual(state["logging"], {
+            "enabled": False,
+            "level": "info",
+            "levels": ["debug", "info", "warn", "error"],
+        })
+        doc = self.json_call("GET", "/api/logging")
+        self.assertFalse(doc["logging"]["enabled"])
+        res = self.json_call("POST", "/api/logging", {"enabled": True, "level": "debug"})
+        self.assertTrue(res["logging"]["enabled"])
+        self.assertEqual(res["logging"]["level"], "debug")
+        state = self.json_call("GET", "/api/state")
+        self.assertTrue(state["logging"]["enabled"])
+        self.assertEqual(state["logging"]["level"], "debug")
+        saved = os.path.join(self.root, "config", "manager", "config.json")
+        with open(saved) as f:
+            doc = json.load(f)
+        self.assertTrue(doc["app_logging"])
+        self.assertEqual(doc["app_log_level"], "debug")
+        self.json_call("POST", "/api/logging", {"enabled": False, "level": "verbose"}, expect=400)
+        self.json_call("POST", "/api/logging", {"enabled": "yes", "level": "info"}, expect=400)
+        self.json_call("POST", "/api/logging", {"enabled": True}, expect=400)
+
+    def test_app_logging_disabled_writes_nothing(self):
+        self.setup_password()
+        self.json_call("POST", "/api/apps/create", {
+            "id": "demo", "name": "Demo", "version": "1.0.0",
+        })
+        self.write_chunk("/apps/demo/main.py", b"from mcmpy import log\nlog.error('hidden')\n")
+        _apps.run_app_manifest("demo", os.path.join(self.root, "apps"))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "logs", "demo")))
+
+    def test_app_logging_levels_rotation_and_errors(self):
+        self.setup_password()
+        self.json_call("POST", "/api/logging", {"enabled": True, "level": "info"})
+        self.json_call("POST", "/api/apps/create", {
+            "id": "demo", "name": "Demo", "version": "2.0.0",
+        })
+        source = (
+            "from mcmpy import log\n"
+            "from mcmpy.util import _record_error\n"
+            "log.debug('debug-hidden')\n"
+            "log.info('info-visible')\n"
+            "log.warn('warn-visible')\n"
+            "log.error('error-visible')\n"
+            "_record_error([], 'handler', ValueError('handler-boom'))\n"
+        )
+        self.write_chunk("/apps/demo/main.py", source.encode())
+        apps_dir = os.path.join(self.root, "apps")
+        _apps.run_app_manifest("demo", apps_dir)
+        current = os.path.join(self.root, "logs", "demo", "current.log")
+        previous = os.path.join(self.root, "logs", "demo", "previous.log")
+        text = read_text(current)
+        self.assertIn("=== demo v2.0.0 start ===", text)
+        self.assertNotIn("debug-hidden", text)
+        self.assertIn("INFO info-visible", text)
+        self.assertIn("WARN warn-visible", text)
+        self.assertIn("ERROR error-visible", text)
+        self.assertIn("ERROR handler: ValueError('handler-boom')", text)
+        self.assertIn("ValueError", text)
+        # A second run rotates the previous segment.
+        self.write_chunk("/apps/demo/main.py", b"from mcmpy import log\nlog.info('second-run')\n")
+        _apps.run_app_manifest("demo", apps_dir)
+        self.assertIn("info-visible", read_text(previous))
+        self.assertIn("second-run", read_text(current))
+        # Long runs stay within two 16 KB segments.
+        self.write_chunk("/apps/demo/main.py", (
+            "from mcmpy import log\n"
+            "for i in range(400):\n"
+            "    log.info('%04d ' % i + 'x' * 80)\n"
+        ).encode())
+        _apps.run_app_manifest("demo", apps_dir)
+        current_size = os.path.getsize(current)
+        previous_size = os.path.getsize(previous)
+        self.assertLessEqual(current_size, log_mod.SEGMENT_BYTES)
+        self.assertLessEqual(previous_size, log_mod.SEGMENT_BYTES)
+        self.assertGreater(current_size + previous_size, 0)
+        self.assertIn("0399", read_text(current))
+
+    def test_boot_exception_logged(self):
+        self.setup_password()
+        self.json_call("POST", "/api/logging", {"enabled": True, "level": "debug"})
+        self.json_call("POST", "/api/apps/create", {
+            "id": "broken", "name": "Broken", "version": "1.0.0",
+        })
+        self.write_chunk("/apps/broken/main.py", b"raise RuntimeError('boot-boom')\n")
+        apps_dir = os.path.join(self.root, "apps")
+        decision = {
+            "mode": "app",
+            "app": "broken",
+            "manifest": {
+                "id": "broken", "name": "Broken", "version": "1.0.0",
+                "api_version": mesh.API_VERSION, "entry": "main",
+                "files": [{"path": "main.py"}],
+            },
+            "app_dir": os.path.join(apps_dir, "broken"),
+            "apps_dir": apps_dir,
+        }
+        with mock.patch.object(_apps, "boot_decision", return_value=decision), \
+                mock.patch.object(_apps, "_run_manager_and_exit", side_effect=SystemExit(0)):
+            with self.assertRaises(SystemExit):
+                _apps.boot_entry()
+        text = read_text(os.path.join(self.root, "logs", "broken", "current.log"))
+        self.assertIn("ERROR boot: RuntimeError('boot-boom')", text)
+        self.assertIn("RuntimeError", text)
+        with open(os.path.join(self.root, "config", "manager", "boot.json")) as f:
+            self.assertEqual(json.load(f)["failures"], _apps.MAX_BOOT_FAILURES)
+
+    def test_logging_write_failure_never_raises(self):
+        self.setup_password()
+        self.json_call("POST", "/api/logging", {"enabled": True, "level": "debug"})
+        self.assertTrue(log_mod._start_run("demo", "1.0.0"))
+        with mock.patch.object(log_mod._storage, "ensure_parent", side_effect=OSError("disk full")):
+            log_mod.info("first")
+        self.assertTrue(log_mod._failed)
+        log_mod.info("second")
+        # A blocked log root disables logging without raising.
+        log_mod._reset()
+        blocked = os.path.join(self.root, "blocked")
+        with open(blocked, "w") as f:
+            f.write("x")
+        log_mod._LOG_ROOT = blocked
+        self.assertFalse(log_mod._start_run("demo", "1.0.0"))
+        log_mod.info("still safe")
+
+    def test_uninstall_removes_logs(self):
+        self.setup_password()
+        self.json_call("POST", "/api/logging", {"enabled": True, "level": "debug"})
+        self.json_call("POST", "/api/apps/create", {
+            "id": "demo", "name": "Demo", "version": "1.0.0",
+        })
+        self.write_chunk("/apps/demo/main.py", b"from mcmpy import log\nlog.info('bye')\n")
+        _apps.run_app_manifest("demo", os.path.join(self.root, "apps"))
+        logs_dir = os.path.join(self.root, "logs", "demo")
+        self.assertTrue(os.path.exists(logs_dir))
+        self.json_call("POST", "/api/apps/uninstall", {"id": "demo"})
+        self.assertFalse(os.path.exists(logs_dir))
 
 
 class AppLauncherTests(ManagerBase):

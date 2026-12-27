@@ -888,6 +888,28 @@ repeater with HTTP 400, and repeater snapshots omit those collections.
 Packet and message history on the device is bounded RAM only; the browser
 mirror is the durable copy, per browser.
 
+## App logging
+
+Enable **App logging** in manager mode **Developer** and choose a minimum level,
+then log from the app:
+
+```python
+from mcmpy import log
+
+log.info("app started")
+try:
+    value = int("not-a-number")
+except Exception as exc:
+    log.error("request failed: %r" % (exc,))
+```
+
+Logs go to `/logs/<app-id>/current.log` with the older segment in
+`previous.log`, two rotating 16 KB files per app (32 KB total). Uncaught boot
+exceptions and runtime handler errors are captured automatically. Calls are
+no-ops when logging is disabled, and log writes never raise into app code.
+Inspect and clear logs in manager mode **Files**; uninstalling the app removes
+its logs.
+
 ## MicroPython networking notes
 
 - **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use
