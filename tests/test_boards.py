@@ -189,6 +189,14 @@ class BoardTests(unittest.TestCase):
             self.assertLess(
                 int(b_off, 16) + int(b_size, 16), flash_mb * 1024 * 1024
             )
+            sdkconfig = os.path.join(
+                ROOT, "boards", "micropython", "esp32", board_dir, "sdkconfig.board"
+            )
+            with open(sdkconfig, "r") as f:
+                text = f.read()
+            self.assertIn(
+                'CONFIG_ESPTOOLPY_FLASHSIZE="%dMB"' % flash_mb, text
+            )
 
     def test_preamble_defaults_follow_meshcore_sf_rule(self):
         self.assertEqual(preamble_for_sf(5), 32)

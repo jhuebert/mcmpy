@@ -107,14 +107,13 @@ Measured from the current build:
   decrypted views over the raw frame.
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`):
-  - `xiao_s3_wio`: app 2,025,696 B of a 2.5 MiB OTA slot; DIRAM
-    147,459 B used / 194,301 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `xiao_s3_wio`: app 2,020,720 B of a 2.5 MiB OTA slot (600,720 B free);
+    DIRAM 147,371 B used / 194,389 B free of 341,760 B; IRAM 16,383 / 1 B.
   - `heltec_v42`: app 1,948,032 B of a 4 MiB OTA slot; DIRAM
     145,367 B used / 196,393 B free of 341,760 B; IRAM 16,383 / 1 B.
-  These figures predate the OTA runtime and `_ota.py`; refresh them on the
-  next ESP-IDF image build.
-  The `xiao_s3_wio` row includes manager mode and the frozen boot hook; the
-  Heltec row predates manager mode. See
+  The Heltec figure predates the OTA runtime and `_ota.py`; refresh it on the
+  next ESP-IDF image build. The `xiao_s3_wio` row includes manager mode and
+  the frozen boot hook; the Heltec row predates manager mode. See
   [docs/radio.md](radio.md#measured-image-footprints) for the full table.
 - Frozen modules execute from flash and use little heap; images store the
   manager UI HTML, CSS and JS as gzip bytes in the generated frozen asset

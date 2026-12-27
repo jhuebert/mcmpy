@@ -65,7 +65,11 @@ Done:
   upload and rollback endpoints with UI, boot-hook confirmation before app or
   manager code, automatic ESP-IDF rollback, manual slot rollback and narrow
   `/config/firmware/state.json` metadata. Host tests and MicroPython unix
-  smoke coverage use a fake partition backend.
+  smoke coverage use a fake partition backend. Hardware validation on XIAO S3
+  WIO (ESP32-S3, 8 MB flash) covered the one-time erase migration, manager
+  HTTP/UI upload and SHA-256 verification, alternating writes to both slots,
+  boot-hook confirmation, automatic rollback of an unconfirmed image, manual
+  rollback, and abort/reset mid-upload.
 - Measured image footprints (pinned MicroPython v1.29.0, ESP-IDF v5.4.2)
   recorded in `docs/radio.md` and summarized in `docs/architecture.md` for
   `xiao_s3_wio` and `heltec_v42`.
@@ -108,10 +112,8 @@ Remaining validation and follow-ups:
 - Companion extensions still open: optional USB serial transport and hardware
   validation of BLE pairing/PIN.
 - Low-power deep-sleep wake-on-radio (RX duty cycle is done).
-- Hardware validation of ESP32 A/B OTA: real partition writes, bootloader slot
-  selection and power-loss safety, automatic rollback before confirmation,
-  manual rollback, alternating updates across both slots, and the one-time
-  erase migration to the OTA partition layout.
+- Hardware validation of ESP32 A/B OTA on Heltec boards and true power-loss
+  safety during partition writes, boot selection, and state updates.
 - Browser/wasm simulator and broader virtual-mesh scenarios.
 
 ## Deliberately out of v1

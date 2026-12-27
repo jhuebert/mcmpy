@@ -265,15 +265,15 @@ dispatch, bumps the version and attaches the board images to a GitHub release.
 ## Measured image footprints
 
 Clean build with pinned MicroPython `v1.29.0` (ESP-IDF `v5.4.2`). The
-`xiao_s3_wio` row includes manager mode and the frozen boot hook; the Heltec
-row predates manager mode and needs an ESP-IDF rebuild to refresh its figures:
+`xiao_s3_wio` row includes manager mode, the OTA runtime and the frozen boot
+hook; the Heltec row predates manager mode and the OTA runtime and needs an
+ESP-IDF rebuild to refresh its figures:
 
 | Board | Flash app used / slot free | Static RAM used / free |
 |---|---|---|
-| `xiao_s3_wio` | 2,025,696 / 595,744 B of a 2.5 MiB OTA slot (full image 2,091,232 B) | DIRAM 147,459 / 194,301 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,020,720 / 600,720 B of a 2.5 MiB OTA slot (full image 2,086,256 B) | DIRAM 147,371 / 194,389 B of 341,760 B; IRAM 16,383 / 1 B |
 | `heltec_v42` | 1,948,032 / 2,246,272 B of a 4 MiB OTA slot (full image 2,013,568 B) | DIRAM 145,367 / 196,393 B of 341,760 B; IRAM 16,383 / 1 B |
 
-These rows predate the OTA runtime and need an ESP-IDF rebuild to refresh.
 On ESP32-S3, "full image" includes bootloader + partition table and the app
 is `micropython.bin`; remaining physical flash is registered as LittleFS at
 runtime (`~2.9 MiB` on 8 MB boards, `~7.9 MiB` on 16 MB Heltec V4 boards).
