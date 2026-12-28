@@ -27,7 +27,7 @@ gate_seen = []
 async_seen = []
 
 
-@rt.gate("rx", types=mesh.RAW_CUSTOM, budget_ms=20)
+@rt.gate("rx", types=mesh.RAW_CUSTOM)
 def filter_pkt(pkt):
     gate_seen.append(pkt.payload)
     return mesh.DROP if pkt.payload == b"drop" else mesh.PASS

@@ -119,7 +119,7 @@ class BackendTests(unittest.TestCase):
         rt.set_tx_hook(lambda frame, airtime: tx.append((frame, airtime)))
         decisions = []
 
-        @rt.gate("rx", types=mesh.RAW_CUSTOM, budget_ms=50)
+        @rt.gate("rx", types=mesh.RAW_CUSTOM)
         def gate(pkt):
             decisions.append(pkt.payload)
             return mesh.DROP if pkt.payload == b"drop" else mesh.PASS
@@ -143,11 +143,11 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(len(tx), 1)
         self.assertTrue(tx[0][1] > 0)
 
-    def test_gate_budget_and_exception(self):
+    def test_gate_stays_active_and_exception(self):
         rt = make_rt("node2")
         calls = []
 
-        @rt.gate("rx", budget_ms=1)
+        @rt.gate("rx")
         def slow(pkt):
             calls.append(1)
             time.sleep(0.01)
@@ -162,8 +162,7 @@ class BackendTests(unittest.TestCase):
         rt.backend.inject_rx(raw, 0, -50, 0)
         raw2 = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"y")
         rt.backend.inject_rx(raw2, 0, -50, 10)
-        self.assertEqual(len(calls), 1)  # slow gate disabled after first overrun
-        self.assertTrue(any(e[0] == "gate_budget" for e in rt.errors()))
+        self.assertEqual(len(calls), 2)  # a slow gate stays registered
         self.assertTrue(any(e[0] == "gate" for e in rt.errors()))
 
     def test_c_side_event_mask(self):
@@ -328,7 +327,7 @@ class RuntimeTests(unittest.TestCase):
         sim.disconnect("alice", "carol")
         seen = []
 
-        @b.gate("rx", types=mesh.RAW_CUSTOM, budget_ms=5)
+        @b.gate("rx", types=mesh.RAW_CUSTOM)
         def gate(pkt):
             return mesh.DROP if pkt.payload == b"spam" else mesh.PASS
 

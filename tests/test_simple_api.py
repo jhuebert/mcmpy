@@ -746,7 +746,7 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(len(mesh.get_device().transmissions), before_tx)
         self.assertTrue(any(h == ops_hash for h in gate_seen))
 
-    def test_forward_gate_terminal_forward_and_budget(self):
+    def test_forward_gate_terminal_forward(self):
         r = mesh.Repeater("fg",
                           lib_path=LIB)
         calls = []

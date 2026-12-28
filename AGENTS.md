@@ -55,6 +55,12 @@ These rules apply to every change, including documentation-only changes.
   clever; write what the project's maintainers would have written. Comments
   explain why (invariants, wire quirks, memory constraints), not what. Choose
   solutions that stay workable so later features are easy to add.
+- **Prefer MicroPython and existing mcmpy facilities.** Use the platform's
+  regex, collections, time, hashing, asyncio, networking and storage APIs where
+  they meet the requirement, and keep their actual semantics visible. Write
+  custom code only where the platform or mcmpy has no suitable facility. Do not
+  add a compatibility layer that hides a platform limitation by making it
+  resemble another runtime.
 - **Minimize flash and RAM.** MCU images are tight on both. Keep protocol state
   and hot paths in C, use bounded static pools where they already exist, avoid
   large stack frames and per-frame heap churn, share implementations instead of
@@ -366,10 +372,10 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   copies; never mirror protocol state in the SDK.
 - Keep the fast path in C: parse, dedup, forwarding decision, airtime/delay
   scheduling and queueing happen without Python. Python gates run synchronously
-  with a hard `budget_ms` (default 2 ms); over-budget or failing gates are
-  disabled and logged. Async handlers run as asyncio tasks and must not block
-  the device loop. Sends enqueue and return; TX completion is observed through
-  `tx` events.
+  and stay active until removed; a slow gate holds up the receive path and is
+  the app author's responsibility. Failing gates are logged and skipped. Async
+  handlers run as asyncio tasks and must not block the device loop. Sends
+  enqueue and return; TX completion is observed through `tx` events.
 - No hidden allocation in C hot paths and no hidden clock in the kernel: callers
   pass `now_ms`, and the host/device loop drives `tick()`. Keep the kernel
   portable C (no Arduino or port headers).

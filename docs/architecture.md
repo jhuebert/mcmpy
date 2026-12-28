@@ -52,9 +52,9 @@ handles on demand; PSKs are never returned to Python.
    `DUPLICATE` still reaches runtime listeners such as the companion RX log.
 3. If a gate callback is registered, the kernel calls it synchronously with the
    raw frame and RX metadata. The SDK runs matching Python gate functions in
-   order with a per-gate budget; over-budget or failing gates are disabled and
-   logged. `DROP` stops forwarding; the RX event is flagged dropped and is not
-   delivered to app handlers.
+   order. A failing gate is logged and skipped; a gate stays registered until
+   the app removes it or the node stops. `DROP` stops forwarding; the RX event
+   is flagged dropped and is not delivered to app handlers.
 4. Flood route: kernel appends this node's pubkey prefix to the path, computes
    LoRa airtime and the MeshCore-style SNR-based forwarding delay, and queues
    the frame with priority based on hop count.
@@ -76,9 +76,10 @@ is never forwarded back into the mesh.
 
 ### Sync vs async
 
-- **Gates (`def`)**: synchronous, no `await`, hard `budget_ms` (default 2 ms).
-  Intended for cheap allow/drop/modify policy. Returning `mesh.DROP` stops
-  forwarding. Exceptions are isolated; repeated overruns disable the gate.
+- **Gates (`def`)**: synchronous, no `await`. Intended for allow/drop/modify
+  policy, including pattern matching. Returning `mesh.DROP` stops forwarding.
+  Exceptions are isolated. A slow gate holds up the receive path and stays
+  active; choosing affordable rules is the app author's responsibility.
 - **Observers (`def` or `async def`)**: event-driven. `async def` handlers are
   scheduled as asyncio tasks; an `await` on MQTT/HTTP/sensor I/O does not block
   the C kernel's forwarding path.

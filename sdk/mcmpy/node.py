@@ -735,15 +735,13 @@ class BaseNode:
         wrapper = getattr(self, "_handler_wrappers", {}).pop(fn, fn)
         return self.runtime.remove_handler(wrapper, event)
 
-    def gate(self, event="forward", fn=None, types=None, channel=None, budget_ms=2):
+    def gate(self, event="forward", fn=None, types=None, channel=None):
         if callable(event) and fn is None:
             fn = event
             event = "forward"
         if fn is None:
-            return lambda f: self.gate(
-                event, f, types=types, channel=channel, budget_ms=budget_ms
-            )
-        return self.runtime.gate(event, fn, types, channel, budget_ms)
+            return lambda f: self.gate(event, f, types=types, channel=channel)
+        return self.runtime.gate(event, fn, types, channel)
 
     def command(self, name, fn=None, role=None, roles=None, admin=False):
         if fn is None:

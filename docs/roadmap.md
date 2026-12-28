@@ -23,7 +23,7 @@ Done:
     `@mesh.after`, `@mesh.on("rx"|"tx"|"advert")`; node handlers/gates/commands
     with named roles (`role=`, `roles=`, `admin=True` alias).
   - node-local message/advert/request/response/ack/path/control/trace events,
-    forwarding/rx gates with budget, typed telemetry, companion CLI commands.
+    forwarding/rx gates, typed telemetry, companion CLI commands.
   - repeater core owns default advert schedule (zero-hop off, flood 47 h, no
     boot advert); manual `send_advert()` calls and custom `@mesh.every` /
     `@mesh.after` advert timers remain supported; companions never

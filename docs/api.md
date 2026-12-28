@@ -371,7 +371,7 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   `rssi`, `raw`, `is_flood`, and `anon` for ANON_REQ. Built-in owner-info/
   status/telemetry replies are sent automatically unless a `request` handler
   returns `True` (the handler then owns the response, e.g. room-server login).
-- **`@node.gate(event="forward", fn=None, types=None, channel=None, budget_ms=2)`**
+- **`@node.gate(event="forward", fn=None, types=None, channel=None)`**
   - `"forward"` decides relaying only. The handler receives a node-local
     read-only `Packet` view with decrypted `channel`, `sender`, `text` when
     this node has the keys and the traffic is decryptable group traffic
@@ -379,8 +379,9 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
     Return `mesh.PASS` (continue), `mesh.DROP` (skip relay; local handlers
     still run), or `mesh.FORWARD` (relay and skip remaining forward gates).
   - `"rx"` drops both forwarding and local processing (classic gate).
-  - Over-budget gates are disabled; exceptions logged; local forwarding rules
-    are plain Python, no filter framework object.
+  - Gates stay active until the app removes them or the node stops; slow
+    handlers are the app author's responsibility. Exceptions are logged.
+    Local forwarding rules are plain Python, no filter framework object.
 - **`@node.dm`** / **`@node.dm(contact=...)`** — decorator for direct messages
   (shortcut for `on("message", kind="contact", ...)`). `contact` filters by
   `Contact` handle, contact name, or pubkey prefix. DMs only decrypt when the

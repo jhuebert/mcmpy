@@ -39,7 +39,7 @@ from ._constants import (
 from ._model import OUT_PATH_UNKNOWN, Channel, Contact, Packet, decode_path_len, encode_path_len
 from .messaging import Messenger, TXT_TYPE_PLAIN, _channel_secret32
 from . import storage as _storage
-from .util import _elapsed as _elapsed_ms
+
 from .util import _mono_ms as _now_ms
 from .util import _normalize_types
 from .util import _record_error
@@ -193,7 +193,7 @@ class Runtime:
         self.now_ms = 0
         self.started = False
         self._handlers = []  # (event, fn, types, channel)
-        self._gates = []  # [fn, types, channel, budget_ms, enabled, errors]
+        self._gates = []  # [fn, types, channel, errors]
         self._forward_gates = []  # same shape, runs before relaying
         self._regions = {}  # region name -> 16-byte key (used for Packet.region)
         self._channel_psk_cache = None
@@ -245,15 +245,15 @@ class Runtime:
             self._sync_event_mask()
         return removed
 
-    def gate(self, event="rx", fn=None, types=None, channel=None, budget_ms=2):
+    def gate(self, event="rx", fn=None, types=None, channel=None):
         if callable(event) and fn is None:
             fn = event
             event = "rx"
         if fn is None:
-            return lambda f: self.gate(event, f, types, channel, budget_ms)
+            return lambda f: self.gate(event, f, types, channel)
         if event not in ("rx", "forward"):
             raise ValueError("gates only support the 'rx' and 'forward' events")
-        entry = [fn, _normalize_types(types), channel, budget_ms, True, 0]
+        entry = [fn, _normalize_types(types), channel, 0]
         if event == "rx":
             self._gates.append(entry)
         else:
@@ -759,23 +759,14 @@ class Runtime:
 
     def _run_gate_list(self, gates, pkt, forward=False):
         for g in gates:
-            if not g[4]:
-                continue
             if not self._match(g[1], g[2], pkt):
                 continue
-            start = _now_ms()
             try:
                 res = g[0](pkt)
             except Exception as exc:
-                g[5] += 1
+                g[3] += 1
                 self._log_error("gate", exc)
                 continue
-            elapsed = _elapsed_ms(start, _now_ms())
-            if elapsed > g[3]:
-                g[4] = False
-                self._errors.append(("gate_budget", "disabled after %dms (budget %dms)" % (elapsed, g[3])))
-                if len(self._errors) > 16:
-                    self._errors.pop(0)
             if res is not None and hasattr(res, "send") and not isinstance(res, (bytes, bytearray, str)):
                 try:
                     res.close()
@@ -1508,7 +1499,7 @@ class Runtime:
         for event, fn, types, channel in self._handlers:
             out.append(("on", event, getattr(fn, "__name__", "?"), types))
         for g in self._gates:
-            out.append(("gate", "rx", getattr(g[0], "__name__", "?"), g[4]))
+            out.append(("gate", "rx", getattr(g[0], "__name__", "?"), True))
         for tid, (fn, periodic) in self._timers.items():
             out.append(("timer", "every" if periodic else "after", getattr(fn, "__name__", "?"), tid))
         return out

@@ -96,7 +96,7 @@ def sample_periodically():
     sample_battery()
 
 
-@rpt.gate("forward", budget_ms=1)
+@rpt.gate("forward")
 def battery_gate(pkt):
     return mesh.DROP if switch.active else mesh.PASS
 ```
@@ -157,7 +157,7 @@ BLOCKED_SENDERS = {"SpamBot", "BeaconBot"}
 BAD_SRC = (0xA7, 0x11)
 
 
-@rpt.gate("forward", budget_ms=2)
+@rpt.gate("forward")
 def forward_filters(pkt):
     # allowlist rule first; FORWARD is terminal
     if pkt.channel == "#weather" and pkt.sender == "WeatherStation":
