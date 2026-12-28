@@ -94,8 +94,10 @@ COMPANION_HEARTBEAT_S = 15
 # -- state -------------------------------------------------------------------
 
 
-def _state_path():
-    return mesh.app_config_dir() + "state.json"
+def _state_path(app=None):
+    if app is not None:
+        return app.config_dir() + "state.json"
+    return "/config/apps/webui/state.json"
 
 
 def _default_state():
@@ -244,9 +246,12 @@ def _error_dicts(errors):
 class WebUIManager:
     """Owns desired state, live nodes, observers, rings and HTTP dispatch."""
 
-    def __init__(self, state, state_path, reset_fn=None, webui_port=WEBUI_PORT, asset_dir=None):
+    def __init__(self, state, state_path, reset_fn=None, webui_port=WEBUI_PORT, asset_dir=None, app=None):
         self.state = state
         self.state_path = state_path
+        self.app = app
+        root = state_path.rsplit("/", 1)[0] if "/" in state_path else ""
+        self.config_root = app.config_dir() if app is not None else (root + "/" if root else "/")
         self.reset_fn = reset_fn or _default_reset
         self.webui_port = int(webui_port)
         self.asset_dir = asset_dir or _default_asset_dir()
@@ -297,10 +302,14 @@ class WebUIManager:
         self.nodes = {}
         rpt_cfg = self.state.get("repeater") or {}
         if rpt_cfg.get("enabled"):
-            self.repeater = mesh.Repeater(rpt_cfg.get("config_name") or "repeater")
+            if self.app is not None:
+                self.repeater = self.app.Repeater(rpt_cfg.get("config_name") or "repeater")
+            else:
+                self.repeater = mesh.Repeater(rpt_cfg.get("config_name") or "repeater")
         ble_id = self.state.get("ble_id")
         for entry in self.state.get("companions", []):
-            node = mesh.Companion(
+            make_companion = self.app.Companion if self.app is not None else mesh.Companion
+            node = make_companion(
                 entry.get("config_name") or entry.get("id"),
                 port=entry.get("port"),
                 ble=bool(ble_id and entry.get("id") == ble_id),
@@ -322,7 +331,7 @@ class WebUIManager:
     # -- filtering policies ----------------------------------------------------
 
     def _filter_path(self, node_id):
-        return mesh.app_config_dir() + "filters/" + str(node_id) + ".json"
+        return self.config_root + "filters/" + str(node_id) + ".json"
 
     def _filter_store(self, node_id):
         return flt.FilterFile(
@@ -572,14 +581,16 @@ class WebUIManager:
                     node.listen(event, fn)
                 except Exception:
                     pass
+        register = self.app.listen if self.app is not None else mesh.listen
+        every = self.app.every if self.app is not None else mesh.every
         try:
-            mesh.listen(flt.Events.DEVICE_RX, lambda ctx: self._capture_packet(ctx.source, "rx"))
-            mesh.listen(flt.Events.DEVICE_TX, lambda ctx: self._capture_packet(ctx.source, "tx"))
-            mesh.listen(flt.Events.DEVICE_ADVERT, lambda ctx: self._capture_advert(ctx.source))
+            register(flt.Events.DEVICE_RX, lambda ctx: self._capture_packet(ctx.source, "rx"))
+            register(flt.Events.DEVICE_TX, lambda ctx: self._capture_packet(ctx.source, "tx"))
+            register(flt.Events.DEVICE_ADVERT, lambda ctx: self._capture_advert(ctx.source))
         except Exception:
             pass
         try:
-            mesh.every(5, self.sample_history)
+            every(5, self.sample_history)
         except Exception:
             pass
 
@@ -1060,7 +1071,9 @@ class WebUIManager:
             snap["ble"] = bool(ble_id and entry["id"] == ble_id and snap["live"])
             nodes.append(snap)
         try:
-            device_errors = _error_dicts(mesh.get_device().errors())
+            device_errors = _error_dicts(
+                self.app.errors() if self.app is not None else mesh.get_device().errors()
+            )
         except Exception:
             device_errors = []
         needs_setup = not bool(self.state.get("setup_done")) and (
@@ -1943,10 +1956,12 @@ def _sse_events(manager, method, path, headers, writer):
     return None
 
 
-def make_webui(state_path=None, reset_fn=None, webui_port=WEBUI_PORT, asset_dir=None):
+def make_webui(state_path=None, reset_fn=None, webui_port=WEBUI_PORT, asset_dir=None, app=None):
     """Load desired state and build live nodes from it."""
-    path = state_path or _state_path()
-    manager = WebUIManager(_load_state(path), path, reset_fn, webui_port, asset_dir=asset_dir)
+    path = state_path or _state_path(app)
+    manager = WebUIManager(
+        _load_state(path), path, reset_fn, webui_port, asset_dir=asset_dir, app=app
+    )
     manager.build_nodes()
     return manager
 
@@ -1985,12 +2000,14 @@ async def start_web(manager):
         print("mcmpy WebUI: asyncio unavailable on this port")
         return None
     try:
-        await net.start_saved(hostname=HOSTNAME, timeout_ms=20000)
+        await net.ensure_started(hostname=HOSTNAME, timeout_ms=20000)
     except Exception as exc:
         print("mcmpy WebUI: WiFi start failed (%s)" % (exc,))
-    server = await asyncio.start_server(
-        lambda r, w: handle_client(manager, r, w), "0.0.0.0", manager.webui_port
-    )
+    handler = lambda r, w: handle_client(manager, r, w)
+    if manager.app is not None:
+        server = await manager.app.start_server("0.0.0.0", manager.webui_port, handler)
+    else:
+        server = await asyncio.start_server(handler, "0.0.0.0", manager.webui_port)
     status = net.wifi_status()
     sta = status.get("sta") or {}
     ap = status.get("ap") or {}
@@ -2004,12 +2021,11 @@ async def start_web(manager):
     return server
 
 
-MANAGER = make_webui()
+def setup(app):
+    manager = make_webui(asset_dir=app.app_dir, app=app)
 
+    @app.boot
+    async def start_webui():
+        await start_web(manager)
 
-@mesh.boot
-async def _boot_webui():
-    await start_web(MANAGER)
-
-
-mesh.run()
+    return manager

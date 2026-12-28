@@ -57,10 +57,13 @@ def _load_posts(path):
     return out
 
 
-def make_bbs(posts_path=None):
+def make_bbs(posts_path=None, app=None):
     if posts_path is None:
-        posts_path = mesh.app_config_dir("bbs") + "posts.json"
-    node = mesh.Companion("bbs")
+        if app is not None:
+            posts_path = app.config_dir("bbs") + "posts.json"
+        else:
+            posts_path = "/config/apps/bbs/bbs/posts.json"
+    node = app.Companion("bbs") if app is not None else mesh.Companion("bbs")
 
     posts = _load_posts(posts_path)
     state = {"next_id": max([p["id"] for p in posts] + [0]) + 1}
@@ -170,5 +173,6 @@ def make_bbs(posts_path=None):
     return node
 
 
-make_bbs()
-mesh.run()
+
+def setup(app):
+    make_bbs(app=app)

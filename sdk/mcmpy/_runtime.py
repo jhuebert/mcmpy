@@ -211,6 +211,7 @@ class Runtime:
         self._tx_hook = None
         self._companion_session = None
         self._listeners = []
+        self._defer_coros = False
         self.messaging = Messenger(self)
         self.telemetry = TelemetryService(self)
 
@@ -547,6 +548,9 @@ class Runtime:
         return res
 
     def _schedule_coro(self, coro):
+        if self._defer_coros:
+            self._pending_coros.append(coro)
+            return
         _launch_coro(coro, self._pending_coros)
 
     def _drain_pending(self):
@@ -795,6 +799,68 @@ class Runtime:
     def stop(self):
         """Ask a running/background runtime loop to stop."""
         self._running = False
+
+    def dispose(self):
+        """Release every registration and kernel resource owned by this node."""
+        self._running = False
+        for sub in list(self._subscriptions):
+            try:
+                sub.close()
+            except Exception:
+                pass
+        self._subscriptions = []
+        for stage in list(self._stage_policies.keys()):
+            try:
+                self.remove_policy(stage)
+            except Exception:
+                self._stage_policies.pop(stage, None)
+        try:
+            self._sync_gate_callback()
+        except Exception:
+            pass
+        for provider in list(self._providers):
+            provider.active = False
+        self._providers = []
+        self._state_fns = {}
+        self._responders = []
+        for sub in list(self._commands.values()):
+            sub.active = False
+        self._commands = {}
+        for event, fn in list(self._lifecycle):
+            try:
+                if event == "shutdown":
+                    self._invoke(fn)
+            except Exception:
+                pass
+        self._lifecycle = []
+        for tid, entry in list(self._timers.items()):
+            try:
+                self.backend.timer_cancel(tid)
+            except Exception:
+                pass
+        self._timers = {}
+        for tid in list(self._internal_timers.keys()):
+            try:
+                self.backend.timer_cancel(tid)
+            except Exception:
+                pass
+        self._internal_timers = {}
+        self._timer_specs = []
+        for fn in list(self._listeners):
+            try:
+                self.remove_event_listener(fn)
+            except Exception:
+                pass
+        self._listeners = []
+        self._tx_hook = None
+        try:
+            self.telemetry.clear()
+        except Exception:
+            pass
+        self._pending_observations = {}
+        self._channel_psk_cache = None
+        self._channel_cache = {}
+        self._companion_session = None
 
     def is_running(self):
         return bool(self._running)

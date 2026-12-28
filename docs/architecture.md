@@ -4,7 +4,7 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ /apps/<id>/ installed apps (or legacy /main.py for development)      │
+│ /apps/<id>/ standalone app packages (AppContext, several per boot)  │
 │   decorators · async handlers · Config · commands · sensors · net    │
 ├──────────────────────────────────────────────────────────────────────┤
 │ mcmpy  (frozen Python SDK)                                           │
@@ -141,8 +141,30 @@ Measured from the current build:
   [docs/radio.md](radio.md#measured-image-footprints) for the full table.
 - Frozen modules execute from flash and use little heap; images store the
   manager UI HTML, CSS and JS as gzip bytes in the generated frozen asset
-  module. User apps live as Python/`.mpy` files on LittleFS so they can be
+  module. User apps live as Python/`.mpy` packages on LittleFS so they can be
   updated without reflashing.
+
+## Apps runtime model
+
+- Apps are standalone Python packages under `/apps/<id>/` loaded as
+  `<id>.<entry>` with `setup(app)` receiving an explicit `AppContext`.
+- Any number of apps can be enabled in `/config/manager/apps.json`; enabling
+  or disabling applies on the next boot. The boot hook loads all enabled apps
+  into one shared device loop, radio loop, MicroPython VM, heap and asyncio
+  loop.
+- `AppContext` scopes app configs and nodes under `/config/apps/<id>/` and
+  owns device listeners, timers, hooks, providers, tasks and servers. Node
+  disposal clears node listeners, commands, stage policies, responders,
+  telemetry providers and timers. A setup or startup failure rolls back only
+  that app and continues with the remaining apps; repeated failures quarantine
+  the app until re-enabled, reinstalled or rolled back.
+- Shared platform services stay device-global: `radio`, `clock`, `battery`
+  and a single on-demand network startup (`net.ensure_started`) shared by
+  concurrent callers. One repeater, one BLE companion and the kernel node slot
+  pool remain device-wide limits; a conflicting app fails its own startup.
+- Apps cannot import or reach another app's files or nodes. One blocking
+  callback or fatal memory exhaustion still affects the shared VM; this is
+  packaging/state isolation, not process isolation.
 
 Design rules for future work:
 

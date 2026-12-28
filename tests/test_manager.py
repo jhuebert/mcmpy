@@ -39,7 +39,7 @@ def make_manifest(app_id="demo", **overrides):
         "description": "Test app",
         "api_version": 1,
         "entry": "main",
-        "files": [{"path": "main.py"}],
+        "files": [{"path": "__init__.py"}, {"path": "main.py"}],
     }
     doc.update(overrides)
     return json.dumps(doc).encode()
@@ -49,10 +49,8 @@ class ManagerBase(unittest.TestCase):
     def setUp(self):
         mesh.reset()
         self._old_config_root = config_mod._CONFIG_ROOT
-        self._old_app_id = config_mod._get_app_id()
         self.root = tempfile.mkdtemp(prefix="mcmpy-manager-")
         config_mod._CONFIG_ROOT = os.path.join(self.root, "config")
-        config_mod._set_app_id(None)
         self.reset_calls = []
         self.svc = manager_mod.ManagerService(
             root=self.root,
@@ -63,7 +61,6 @@ class ManagerBase(unittest.TestCase):
 
     def tearDown(self):
         mesh.reset()
-        config_mod._set_app_id(self._old_app_id)
         config_mod._CONFIG_ROOT = self._old_config_root
         shutil.rmtree(self.root, ignore_errors=True)
 
@@ -104,24 +101,27 @@ class ManagerBase(unittest.TestCase):
         if manifest is None:
             manifest = make_manifest(app_id)
         self.write_chunk("/apps/.staging/%s/app.json" % app_id, manifest)
-        for path, data in (files or {"main.py": b"import mcmpy as mesh\n"}).items():
-            self.write_chunk("/apps/.staging/%s/%s" % (app_id, path), data)
+        data = dict(files or {"main.py": b"def setup(app):\n    pass\n"})
+        if "__init__.py" not in data and "__init__.mpy" not in data:
+            data["__init__.py"] = b""
+        for path, content in data.items():
+            self.write_chunk("/apps/.staging/%s/%s" % (app_id, path), content)
         return self.json_call("POST", "/api/apps/install", {"id": app_id})
 
 
 class ConfigScopingTests(ManagerBase):
     def test_app_scoped_and_global_config_paths(self):
-        config_mod._set_app_id("webui")
+        ctx = mesh.AppContext("webui", os.path.join(self.root, "apps", "webui"))
         self.assertEqual(
-            mesh.Config("hilltop").path,
+            ctx.config("hilltop").path,
             os.path.join(self.root, "config", "apps", "webui", "hilltop") + "/",
         )
         self.assertEqual(
-            mesh.app_config_dir(),
+            ctx.config_dir(),
             os.path.join(self.root, "config", "apps", "webui") + "/",
         )
         self.assertEqual(
-            mesh.app_config_dir("hilltop"),
+            ctx.config_dir("hilltop"),
             os.path.join(self.root, "config", "apps", "webui", "hilltop") + "/",
         )
         self.assertEqual(
@@ -138,37 +138,31 @@ class ConfigScopingTests(ManagerBase):
             self.svc.config().path,
             os.path.join(self.root, "config", "manager") + "/",
         )
-        cfg = mesh.Config("settings", label=mesh.Str("a"))
+        cfg = ctx.config("settings", label=mesh.Str("a"))
         cfg.label.set("b")
         saved = os.path.join(self.root, "config", "apps", "webui", "settings", "config.json")
         self.assertTrue(os.path.exists(saved))
-        config_mod._set_app_id("other")
-        self.assertEqual(mesh.Config("settings", label=mesh.Str("")).label.get(), "")
-        config_mod._set_app_id(None)
+        other = mesh.AppContext("other", os.path.join(self.root, "apps", "other"))
+        self.assertEqual(other.config("settings", label=mesh.Str("")).label.get(), "")
         self.assertEqual(
             mesh.Config("settings").path,
-            os.path.join(self.root, "config", "settings") + "/",
-        )
-        self.assertEqual(
-            mesh.app_config_dir(),
-            os.path.join(self.root, "config") + "/",
-        )
-        self.assertEqual(
-            mesh.app_config_dir("settings"),
             os.path.join(self.root, "config", "settings") + "/",
         )
         with open(saved) as f:
             self.assertEqual(json.load(f)["label"], "b")
 
     def test_radio_and_network_configs_stay_global_with_app_context(self):
-        config_mod._set_app_id("webui")
+        ctx = mesh.AppContext("webui", os.path.join(self.root, "apps", "webui"))
+        self.assertEqual(
+            ctx.config("local").path,
+            os.path.join(self.root, "config", "apps", "webui", "local") + "/",
+        )
         mesh.radio.config().sf.set(9)
         from mcmpy import net
 
         net.config().ap_ssid.set("my-ap")
         self.assertTrue(os.path.exists(os.path.join(self.root, "config", "radio", "config.json")))
         self.assertTrue(os.path.exists(os.path.join(self.root, "config", "network", "config.json")))
-        config_mod._set_app_id(None)
         self.assertEqual(mesh.radio.config().sf.get(), 9)
         self.assertEqual(net.config().ap_ssid.get(), "my-ap")
 
@@ -280,7 +274,7 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertEqual(status, 200, payload)
         state = json.loads(payload)
         self.assertTrue(state["authenticated"])
-        self.assertEqual(state["active_app"], "")
+        self.assertEqual(state["enabled_apps"], [])
         self.assertIn("sta_ssid", state["network"])
         info_public = self.json_call("GET", "/api/info", auth=False)
         self.assertFalse(info_public["authenticated"])
@@ -288,7 +282,7 @@ class ManagerAuthAndFileTests(ManagerBase):
         info_auth = self.json_call("GET", "/api/info")
         self.assertTrue(info_auth["authenticated"])
         self.assertIn("sta_ssid", info_auth["network"])
-        self.assertEqual(info_auth["active_app"], "")
+        self.assertEqual(info_auth["enabled_apps"], [])
         self.json_call("POST", "/api/security", {"current": "no", "new_password": "newsecret"}, expect=400)
         self.json_call("POST", "/api/security", {"current": self.password, "new_password": "newsecret"})
         status, _ct, _p = self.svc.dispatch(
@@ -372,45 +366,52 @@ class ManagerAuthAndFileTests(ManagerBase):
 
 
 class ManagerAppTests(ManagerBase):
-    def test_install_activate_rollback_uninstall_and_configs(self):
+    def test_install_enable_disable_rollback_uninstall_and_configs(self):
         self.setup_password()
         res = self.install_app("demo")
         self.assertTrue(res["ok"])
-        self.assertEqual(res["active"], "")
+        self.assertEqual(res["enabled"], [])
         self.assertFalse(res["reboot_required"])
         doc = self.json_call("GET", "/api/apps")
         self.assertEqual([a["id"] for a in doc["apps"]], ["demo"])
         app = doc["apps"][0]
         self.assertTrue(app["valid"])
         self.assertEqual(app["manifest"]["entry"], "main")
-        self.assertFalse(app["active"])
+        self.assertFalse(app["enabled"])
         self.assertFalse(os.path.exists(os.path.join(self.root, "apps", ".staging", "demo")))
-        # Stage an app config file and activate.
         self.write_chunk("/config/apps/demo/node1/config.json", b'{"x": 1}\n')
-        res = self.json_call("POST", "/api/apps/activate", {"id": "demo"})
+        res = self.json_call("POST", "/api/apps/enable", {"id": "demo"})
         self.assertTrue(res["reboot_required"])
-        self.assertEqual(res["active"], "demo")
-        self.assertEqual(
-            read_text(os.path.join(self.root, "apps", "active")).strip(), "demo"
-        )
+        self.assertEqual(res["enabled_apps"], ["demo"])
+        self.assertTrue(res["enabled"])
+        registry = json.loads(read_text(os.path.join(self.root, "config", "manager", "apps.json")))
+        self.assertEqual(registry["enabled"], ["demo"])
         # Upgrade with a second version, keep config and previous copy.
         self.json_call("POST", "/api/apps/stage", {"id": "demo"})
         self.write_chunk("/apps/.staging/demo/app.json", make_manifest(version="2.0.0"))
-        self.write_chunk("/apps/.staging/demo/main.py", b"print('v2')\n")
+        self.write_chunk("/apps/.staging/demo/__init__.py", b"")
+        self.write_chunk("/apps/.staging/demo/main.py", b"def setup(app):\n    pass\n")
         res = self.json_call("POST", "/api/apps/install", {"id": "demo"})
         self.assertTrue(res["reboot_required"])
         self.assertTrue(os.path.exists(os.path.join(self.root, "apps", ".previous", "demo", "main.py")))
-        self.assertEqual(read_text(os.path.join(self.root, "apps", "demo", "main.py")), "print('v2')\n")
+        self.assertEqual(read_text(os.path.join(self.root, "apps", "demo", "main.py")), "def setup(app):\n    pass\n")
         self.assertEqual(read_text(os.path.join(self.root, "config", "apps", "demo", "node1", "config.json")), '{"x": 1}\n')
         doc = self.json_call("GET", "/api/apps")
         self.assertTrue(doc["apps"][0]["has_previous"])
         res = self.json_call("POST", "/api/apps/rollback", {"id": "demo"})
-        self.assertEqual(read_text(os.path.join(self.root, "apps", "demo", "main.py")), "import mcmpy as mesh\n")
+        self.assertEqual(read_text(os.path.join(self.root, "apps", "demo", "main.py")), "def setup(app):\n    pass\n")
         self.assertTrue(os.path.exists(os.path.join(self.root, "apps", ".previous", "demo", "main.py")))
+        # A second app can be enabled independently.
+        other = self.install_app("other")
+        self.assertTrue(other["ok"])
+        res = self.json_call("POST", "/api/apps/enable", {"id": "other"})
+        self.assertEqual(res["enabled_apps"], ["demo", "other"])
+        res = self.json_call("POST", "/api/apps/disable", {"id": "demo"})
+        self.assertEqual(res["enabled_apps"], ["other"])
         # Uninstall without configs keeps data.
         self.json_call("POST", "/api/apps/uninstall", {"id": "demo", "delete_configs": False})
         self.assertFalse(os.path.exists(os.path.join(self.root, "apps", "demo")))
-        self.assertEqual(self.json_call("GET", "/api/apps")["active"], "")
+        self.assertEqual(self.json_call("GET", "/api/apps")["enabled"], ["other"])
         self.assertTrue(os.path.exists(os.path.join(self.root, "config", "apps", "demo", "node1", "config.json")))
         # Reinstall and uninstall with configs.
         self.install_app("demo")
@@ -422,6 +423,7 @@ class ManagerAppTests(ManagerBase):
         # Missing API version field.
         self.json_call("POST", "/api/apps/stage", {"id": "bad"})
         self.write_chunk("/apps/.staging/bad/app.json", json.dumps({"id": "bad", "name": "Bad", "version": "1"}).encode())
+        self.write_chunk("/apps/.staging/bad/__init__.py", b"")
         self.write_chunk("/apps/.staging/bad/main.py", b"x=1\n")
         self.json_call("POST", "/api/apps/install", {"id": "bad"}, expect=400)
         # Too new API.
@@ -439,26 +441,28 @@ class ManagerAppTests(ManagerBase):
         # Missing entry file.
         self.write_chunk("/apps/.staging/bad/app.json", make_manifest("bad", entry="missing"))
         self.json_call("POST", "/api/apps/install", {"id": "bad"}, expect=400)
-        # Invalid active/uninstall ids.
-        self.json_call("POST", "/api/apps/activate", {"id": "../x"}, expect=400)
+        # Greedy/hyphenated app ids are invalid package names.
+        self.json_call("POST", "/api/apps/enable", {"id": "../x"}, expect=400)
+        self.json_call("POST", "/api/apps/disable", {"id": "bad-id"}, expect=400)
         # Valid install + config, stage a backup as the UI would.
         self.install_app("demo")
         self.write_chunk("/config/apps/demo/settings/config.json", b'{"keep": true}\n')
         self.json_call("POST", "/api/apps/stage", {"id": "demo", "restore_configs": True})
         self.write_chunk("/apps/.staging/demo/app.json", make_manifest(version="9.0.0"))
-        self.write_chunk("/apps/.staging/demo/main.py", b"print('restored')\n")
+        self.write_chunk("/apps/.staging/demo/__init__.py", b"")
+        self.write_chunk("/apps/.staging/demo/main.py", b"def setup(app):\n    pass\n")
         self.write_chunk("/config/apps/.staging/demo/settings/config.json", b'{"keep": false}\n')
         res = self.json_call("POST", "/api/apps/install", {"id": "demo", "restore_configs": True})
         self.assertEqual(res["manifest"]["version"], "9.0.0")
-        self.assertEqual(read_text(os.path.join(self.root, "apps", "demo", "main.py")), "print('restored')\n")
+        self.assertEqual(read_text(os.path.join(self.root, "apps", "demo", "main.py")), "def setup(app):\n    pass\n")
         self.assertEqual(
             read_text(os.path.join(self.root, "config", "apps", "demo", "settings", "config.json")),
             '{"keep": false}\n',
         )
 
-    def test_install_accepts_compiled_entry(self):
+    def test_install_accepts_compiled_package(self):
         self.setup_password()
-        res = self.install_app("demo", files={"main.mpy": b"compiled"})
+        res = self.install_app("demo", files={"__init__.mpy": b"", "main.mpy": b"compiled"})
         self.assertTrue(res["ok"])
         self.assertEqual(res["manifest"]["entry"], "main")
         doc = self.json_call("GET", "/api/apps")
@@ -539,90 +543,87 @@ class ManagerAppTests(ManagerBase):
 
 
 class AppLauncherTests(ManagerBase):
-    def _app_files(self, app_id, main_source):
-        return {"main.py": main_source.encode()}
-
-    def test_boot_decision_legacy_active_failures_flag_and_run_app(self):
+    def _write_app(self, app_id, source, version="1.0.0"):
         apps_dir = os.path.join(self.root, "apps")
-        legacy = os.path.join(self.root, "main.py")
-        config_mod._set_app_id(None)
-        os.makedirs(apps_dir)
-        # No app and no legacy main: manager.
-        dec = _apps.boot_decision(apps_dir=apps_dir, legacy_main=legacy, check_button=False)
+        app_dir = os.path.join(apps_dir, app_id)
+        os.makedirs(app_dir, exist_ok=True)
+        manifest = {
+            "id": app_id, "name": app_id, "version": version,
+            "api_version": 1, "entry": "main",
+            "files": [{"path": "__init__.py"}, {"path": "main.py"}],
+        }
+        with open(os.path.join(app_dir, "app.json"), "w") as f:
+            json.dump(manifest, f)
+        with open(os.path.join(app_dir, "__init__.py"), "w") as f:
+            f.write("")
+        with open(os.path.join(app_dir, "main.py"), "w") as f:
+            f.write(source)
+        return apps_dir
+
+    def test_boot_decision_flag_failures_and_quarantine(self):
+        apps_dir = self._write_app("demo", "def setup(app):\n    pass\n")
+        _apps.set_app_enabled("demo", True, apps_dir)
+        dec = _apps.boot_decision(apps_dir=apps_dir, check_button=False)
+        self.assertEqual(dec["mode"], "apps")
+        self.assertEqual([a["app"] for a in dec["apps"]], ["demo"])
+        self.assertEqual(dec["apps"][0]["manifest"]["id"], "demo")
+        self.assertEqual(_apps.app_boot_state("demo")["failures"], 1)
+        _apps.mark_app_healthy("demo")
+        self.assertEqual(_apps.app_boot_state("demo")["failures"], 0)
+        # Three failed starts quarantine only that app.
+        for _ in range(3):
+            dec = _apps.boot_decision(apps_dir=apps_dir, check_button=False)
+            self.assertEqual(dec["mode"], "apps")
+            _apps.record_app_failure("demo", "boom")
+        state = _apps.app_boot_state("demo")
+        self.assertTrue(state["faulted"])
+        self.assertEqual(state["failures"], _apps.MAX_BOOT_FAILURES)
+        self.assertEqual(state["error"], "boom")
+        dec = _apps.boot_decision(apps_dir=apps_dir, check_button=False)
         self.assertEqual(dec["mode"], "manager")
-        self.assertEqual(dec["reason"], "no_app")
-        with open(legacy, "w") as f:
-            f.write("print('legacy')\n")
-        dec = _apps.boot_decision(apps_dir=apps_dir, legacy_main=legacy, check_button=False)
-        self.assertEqual(dec["mode"], "legacy")
-        # Stage and install an app directly (as manager would).
-        config_apps_dir = os.path.join(self.root, "config", "apps")
-        _apps.stage_app("demo", apps_dir, config_apps_dir)
-        manifest = make_manifest("demo")
-        with open(os.path.join(apps_dir, ".staging", "demo", "app.json"), "wb") as f:
-            f.write(manifest)
-        with open(os.path.join(apps_dir, ".staging", "demo", "main.py"), "w") as f:
-            f.write("print('hello from app')\n")
-        _apps.install_staged("demo", apps_dir, config_apps_dir)
-        _apps.set_active_app("demo", apps_dir)
-        dec = _apps.boot_decision(apps_dir=apps_dir, legacy_main=legacy, check_button=False)
-        self.assertEqual(dec["mode"], "app")
-        self.assertEqual(dec["app"], "demo")
-        self.assertEqual(dec["manifest"]["id"], "demo")
-        # Increment failure record across attempts; healthy clears it.
-        dec2 = _apps.boot_decision(apps_dir=apps_dir, legacy_main=legacy, check_button=False)
-        self.assertEqual(dec2["mode"], "app")
-        _apps.boot_decision(apps_dir=apps_dir, legacy_main=legacy, check_button=False)
-        dec4 = _apps.boot_decision(apps_dir=apps_dir, legacy_main=legacy, check_button=False)
-        self.assertEqual(dec4["mode"], "manager")
-        self.assertEqual(dec4["reason"], "boot_failures")
-        _apps.clear_boot_record()
-        dec = _apps.boot_decision(apps_dir=apps_dir, legacy_main=legacy, check_button=False)
-        self.assertEqual(dec["mode"], "app")
-        config_mod._set_app_id("demo")
-        _apps.mark_app_healthy()
-        config_mod._set_app_id(None)
-        self.assertFalse(os.path.exists(os.path.join(self.root, "config", "manager", "boot.json")))
-        # Explicit boot flag wins and is consumed.
+        self.assertEqual(dec["reason"], "boot_failures")
+        # Re-enabling clears quarantine.
+        _apps.set_app_enabled("demo", True, apps_dir)
+        self.assertFalse(_apps.app_boot_state("demo")["faulted"])
+        # Flag wins and is consumed.
         self.assertTrue(_apps.request_manager_boot(reset=False))
-        dec = _apps.boot_decision(apps_dir=apps_dir, legacy_main=legacy, check_button=False)
+        dec = _apps.boot_decision(apps_dir=apps_dir, check_button=False)
         self.assertEqual(dec["mode"], "manager")
         self.assertEqual(dec["reason"], "flag")
-        dec = _apps.boot_decision(apps_dir=apps_dir, legacy_main=legacy, check_button=False)
-        self.assertEqual(dec["mode"], "app")
-        # Broken active app goes to manager.
-        active_path = os.path.join(apps_dir, "active")
-        with open(active_path, "w") as f:
-            f.write("missing-app")
-        dec = _apps.boot_decision(apps_dir=apps_dir, legacy_main=legacy, check_button=False)
-        self.assertEqual(dec["mode"], "manager")
-        self.assertEqual(dec["reason"], "invalid_active")
+        dec = _apps.boot_decision(apps_dir=apps_dir, check_button=False)
+        self.assertEqual(dec["mode"], "apps")
 
-    def test_run_app_sets_scoped_config_and_healthy_record(self):
-        apps_dir = os.path.join(self.root, "apps")
-        config_apps_dir = os.path.join(self.root, "config", "apps")
-        _apps.stage_app("demo", apps_dir, config_apps_dir)
-        with open(os.path.join(apps_dir, ".staging", "demo", "app.json"), "wb") as f:
-            f.write(make_manifest("demo"))
-        with open(os.path.join(apps_dir, ".staging", "demo", "main.py"), "w") as f:
-            f.write(
-                "import mcmpy as mesh\n"
-                "from mcmpy import _config\n"
-                "out = _config._get_app_id() + '|' + mesh.Config('probe').path\n"
-                "with open('/tmp/mcmpy-app-probe.txt', 'w') as fh:\n"
-                "    fh.write(out)\n"
-            )
-        _apps.install_staged("demo", apps_dir, config_apps_dir)
-        _apps.set_active_app("demo", apps_dir)
-        dec = _apps.boot_decision(apps_dir=apps_dir, legacy_main="/nonexistent", check_button=False)
-        self.assertEqual(dec["mode"], "app")
-        _apps.run_app_manifest("demo", apps_dir)
-        with open("/tmp/mcmpy-app-probe.txt") as f:
-            text = f.read()
-        os.remove("/tmp/mcmpy-app-probe.txt")
-        self.assertIn("demo|", text)
-        self.assertIn(os.path.join("config", "apps", "demo", "probe"), text)
-        self.assertFalse(os.path.exists(os.path.join(self.root, "config", "manager", "boot.json")))
+    def test_load_app_scopes_config_and_rolls_back_failed_setup(self):
+        apps_dir = self._write_app(
+            "demo",
+            "import mcmpy as mesh\n"
+            "def setup(app):\n"
+            "    cfg = app.config('probe', label=mesh.Str('x'))\n"
+            "    cfg.label.set('ok')\n"
+            "    app.Companion('bot')\n",
+        )
+        ctx, manifest = _apps.load_app("demo", apps_dir)
+        self.assertEqual(ctx.id, "demo")
+        self.assertEqual(manifest["id"], "demo")
+        self.assertEqual(
+            ctx.config("probe").path,
+            os.path.join(self.root, "config", "apps", "demo", "probe") + "/",
+        )
+        self.assertEqual(ctx.config("probe", label=mesh.Str("x")).label.get(), "ok")
+        self.assertEqual(len(mesh.get_device().nodes), 1)
+        ctx.dispose()
+        self.assertEqual(len(mesh.get_device().nodes), 0)
+        # Failed setup removes partial nodes and listeners.
+        bad_dir = self._write_app(
+            "bad",
+            "import mcmpy as mesh\n"
+            "def setup(app):\n"
+            "    app.Companion('partial')\n"
+            "    raise RuntimeError('broken setup')\n",
+        )
+        with self.assertRaises(RuntimeError):
+            _apps.load_app("bad", bad_dir)
+        self.assertEqual(len(mesh.get_device().nodes), 0)
 
 
 class ManagerHttpTests(ManagerBase):

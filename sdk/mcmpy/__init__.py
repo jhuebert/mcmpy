@@ -187,6 +187,7 @@ from .messaging import (
     TXT_TYPE_PLAIN,
     TXT_TYPE_SIGNED_PLAIN,
 )
+from ._app import AppContext
 from ._config import (
     Bool,
     BoundField,
@@ -199,7 +200,6 @@ from ._config import (
     RadioConfig,
     RepeaterConfig,
     Str,
-    app_config_dir,
 )
 from ._device import get_device, reset_device
 from .node import (
@@ -351,8 +351,8 @@ __all__ = [
     "REQ_TYPE_GET_TELEMETRY_DATA",
     "REQ_TYPE_GET_OWNER_INFO",
     "RESP_SERVER_LOGIN_OK",
+    "AppContext",
     "Config",
-    "app_config_dir",
     "RadioConfig",
     "RepeaterConfig",
     "CompanionConfig",

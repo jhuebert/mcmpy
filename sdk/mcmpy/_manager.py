@@ -428,7 +428,7 @@ class ManagerService:
         return {
             "ok": True,
             "apps": _apps.list_apps(self._apps_dir()),
-            "active": _apps.active_app_id(self._apps_dir()),
+            "enabled": _apps.enabled_app_ids(self._apps_dir()),
             "api_version": API_VERSION,
         }
 
@@ -451,19 +451,30 @@ class ManagerService:
             self._config_apps_dir(),
             restore_configs=restore_configs,
         )
-        active = _apps.active_app_id(self._apps_dir())
+        enabled = _apps.enabled_app_ids(self._apps_dir())
         return {
             "ok": True,
             "id": app_id,
             "manifest": manifest,
-            "active": active,
-            "reboot_required": bool(active == app_id),
+            "enabled": enabled,
+            "reboot_required": bool(app_id in enabled),
         }
 
-    def activate_app(self, app_id):
-        active = _apps.set_active_app(app_id, self._apps_dir())
-        _apps.clear_boot_record()
-        return {"ok": True, "active": active, "reboot_required": True}
+    def set_app_enabled(self, app_id, enabled):
+        enabled_ids = _apps.set_app_enabled(app_id, bool(enabled), self._apps_dir())
+        return {
+            "ok": True,
+            "id": app_id,
+            "enabled": app_id in enabled_ids,
+            "enabled_apps": enabled_ids,
+            "reboot_required": True,
+        }
+
+    def enable_app(self, app_id):
+        return self.set_app_enabled(app_id, True)
+
+    def disable_app(self, app_id):
+        return self.set_app_enabled(app_id, False)
 
     def uninstall_app(self, app_id, delete_configs=False):
         _apps.uninstall_app(
@@ -472,17 +483,17 @@ class ManagerService:
             self._config_apps_dir(),
             delete_configs=bool(delete_configs),
         )
-        return {"ok": True, "active": _apps.active_app_id(self._apps_dir())}
+        return {"ok": True, "enabled": _apps.enabled_app_ids(self._apps_dir())}
 
     def rollback_app(self, app_id):
         manifest = _apps.rollback_app(app_id, self._apps_dir())
-        active = _apps.active_app_id(self._apps_dir())
+        enabled = _apps.enabled_app_ids(self._apps_dir())
         return {
             "ok": True,
             "id": app_id,
             "manifest": manifest,
-            "active": active,
-            "reboot_required": bool(active == app_id),
+            "enabled": enabled,
+            "reboot_required": bool(app_id in enabled),
         }
 
     # -- firmware OTA ---------------------------------------------------------
@@ -569,7 +580,7 @@ class ManagerService:
                 "ap_password_set": ap_set,
                 "error": net_error,
             })
-            doc["active_app"] = _apps.active_app_id(self._apps_dir())
+            doc["enabled_apps"] = _apps.enabled_app_ids(self._apps_dir())
             doc["apps_root"] = "/apps"
         return doc
 
@@ -740,9 +751,12 @@ class ManagerService:
             if path_only == "/api/apps/install":
                 app_id = _apps.validate_app_id(data.get("id"))
                 return http.json_response(200, self.install_app(app_id, bool(data.get("restore_configs"))))
-            if path_only == "/api/apps/activate":
+            if path_only == "/api/apps/enable":
                 app_id = _apps.validate_app_id(data.get("id"))
-                return http.json_response(200, self.activate_app(app_id))
+                return http.json_response(200, self.enable_app(app_id))
+            if path_only == "/api/apps/disable":
+                app_id = _apps.validate_app_id(data.get("id"))
+                return http.json_response(200, self.disable_app(app_id))
             if path_only == "/api/apps/uninstall":
                 app_id = _apps.validate_app_id(data.get("id"))
                 return http.json_response(200, self.uninstall_app(app_id, bool(data.get("delete_configs"))))
@@ -820,7 +834,6 @@ async def start_manager_http(service, host="0.0.0.0", port=None):
 async def run_manager(service=None):
     """Run manager mode until the device reboots (async)."""
     service = service or ManagerService()
-    _apps.clear_boot_record()
     try:
         from . import net
 

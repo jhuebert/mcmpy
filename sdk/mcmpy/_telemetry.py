@@ -313,6 +313,14 @@ class TelemetryService:
     def entries(self):
         return [entry for entry in self._entries if entry.active]
 
+    def clear(self):
+        """Remove every provider and subscription owned by this node."""
+        for entry in list(self._entries):
+            entry.active = False
+        self._entries = []
+        self.subscriptions = {}
+        self._cancel_sampler()
+
     # -- payloads ---------------------------------------------------------
 
     @staticmethod

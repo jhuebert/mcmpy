@@ -46,13 +46,17 @@ Done:
   async MQTT client (`mcmpy.mqtt`), frozen micropython-lib networking bundle.
 - Hardware profiles and MicroPython board definitions for `heltec_v3`,
   `heltec_v4`, `heltec_v42`, `heltec_v43`, `heltec_v4_r8` and `xiao_s3_wio`.
-- Apps are plain owner-installed directories under `/apps/<id>/` with an
-  `app.json` manifest, active pointer and app-scoped configs under
-  `/config/apps/<id>/`. ESP32 firmware boots into built-in manager mode (files,
-  app install/switch/backup and shared WiFi settings) when no app is active or
-  recovery is needed. Manager mode serves the UI over HTTP with selectable
-  AP-only, STA-only with fallback AP, or AP+STA modes. The manager is not a
-  BLE transport and apps carry no feature requirements. Legacy public
+- Apps are standalone owner-installed Python packages under `/apps/<id>/`
+  with an `app.json` manifest, `__init__.py`, an entry module defining
+  `setup(app)` and an explicit `AppContext`. Any number can be enabled in
+  `/config/manager/apps.json` and run together on one shared device loop,
+  radio, VM and heap; configs and nodes scope under `/config/apps/<id>/`.
+  Failed app startup rolls back only that app and repeated failures quarantine
+  it; manager mode starts when no runnable app remains. Manager mode serves
+  the UI over HTTP with selectable AP-only, STA-only with fallback AP, or
+  AP+STA modes, app enable/disable/install/backup and shared WiFi settings.
+  There is no legacy `/main.py` boot path. The manager is not a BLE transport
+  and apps carry no feature requirements. Legacy public
   `Node`/`Bot`/`Runtime`, `mcmpy.sim` and JSON-lines companion sessions remain
   removed. The public SDK is device/node-only; the internal engine lives in
   `mcmpy._runtime` for tests.
@@ -80,10 +84,10 @@ Done:
 - Shared SDK helpers: `mcmpy.http` (HTTP server/dispatch, strict JSON field
   validation, auth, static files, SSE, gzip precompressed static responses and
   ETag validation), saved WiFi helpers
-  `net.start_saved()`/`net.connect_saved()`/`net.start_saved_ap()`, JSON
-  helpers `storage.exists()`/`load_json()`/`save_json()`, public
-  `mesh.app_config_dir()` and `mesh.format_path`; manager mode and the WebUI
-  app use them.
+  `net.start_saved()`/`net.ensure_started()`/`net.connect_saved()`/
+  `net.start_saved_ap()`, JSON helpers `storage.exists()`/`load_json()`/
+  `save_json()`, public `mesh.format_path` and the app-scoped
+  `AppContext.config_dir()`; manager mode and the WebUI app use them.
 - SDK filtering toolkit (`mcmpy.filtering`): tri-state composable conditions
   using MicroPython `re` captures, event/stage descriptors, stage policies with
   mandatory guards and adaptive checks, responder policies/templates,

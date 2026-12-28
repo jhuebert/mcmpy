@@ -70,14 +70,15 @@ class BaseNode:
     _config_type = None
     _adv_type = None
 
-    def __init__(self, config_name=None, lib_path=None):
+    def __init__(self, config_name=None, lib_path=None, _app_id=None):
         if type(self) is BaseNode:
             raise TypeError("BaseNode is abstract; create a Repeater or Companion")
         if not isinstance(config_name, str) or not config_name:
             raise TypeError(
                 "%s config name must be a non-empty string" % type(self).__name__
             )
-        config = self._config_type(config_name)
+        self._app_id = _app_id
+        config = self._config_type(config_name, _app_id=_app_id)
         self._config = config
         config._node = self
         self._runtime_dirty = False
@@ -1000,6 +1001,20 @@ class BaseNode:
         self.runtime.stop()
         return self
 
+    def _dispose(self):
+        try:
+            self.stop()
+        except Exception:
+            pass
+        try:
+            self.runtime.dispose()
+        except Exception:
+            pass
+        device = getattr(self, "_device", None)
+        if device is not None:
+            device.remove_node(self)
+        self._device = None
+
 
 class Repeater(BaseNode):
     """Forwarding repeater node (at most one per device).
@@ -1020,8 +1035,8 @@ class Repeater(BaseNode):
     _KV_ADVERT_INTERVAL = "sys.advert_interval"
     _KV_FLOOD_ADVERT_INTERVAL = "sys.advert_flood"
 
-    def __init__(self, config_name="repeater", lib_path=None):
-        super().__init__(config_name, lib_path=lib_path)
+    def __init__(self, config_name="repeater", lib_path=None, _app_id=None):
+        super().__init__(config_name, lib_path=lib_path, _app_id=_app_id)
         self._advert_interval = self._load_interval(
             self._KV_ADVERT_INTERVAL, self.DEFAULT_ADVERT_INTERVAL_S
         )
@@ -1145,6 +1160,7 @@ class Companion(BaseNode):
         role=None,
         lib_path=None,
         adv_type=None,
+        _app_id=None,
     ):
         if adv_type is not None:
             self._adv_type = int(adv_type) & 0x0F
@@ -1162,7 +1178,7 @@ class Companion(BaseNode):
         self._server = None
         self._ble_service = None
         self._ble_task = None
-        super().__init__(config_name, lib_path=lib_path)
+        super().__init__(config_name, lib_path=lib_path, _app_id=_app_id)
         self.runtime.set_forwarding(bool(self.runtime.repeat_en))
         if not self.runtime.channels():
             self.runtime.add_channel(
@@ -1240,6 +1256,12 @@ class Companion(BaseNode):
         if self._ble_service is not None:
             self._ble_service.stop()
             self._ble_service = None
+        if self._ble_task is not None:
+            try:
+                self._ble_task.cancel()
+            except Exception:
+                pass
+            self._ble_task = None
         if self._server is not None:
             self._server.close()
             self._server = None

@@ -25,13 +25,18 @@ from _helpers import load_module  # noqa: E402
 class ExampleCompileTests(unittest.TestCase):
     def test_all_examples_compile(self):
         paths = sorted(glob.glob(os.path.join(ROOT, "examples", "*.py")))
-        paths += sorted(glob.glob(os.path.join(ROOT, "apps", "*", "main.py")))
-        self.assertGreaterEqual(len(paths), 4)
+        self.assertGreaterEqual(len(paths), 1)
         for path in paths:
             with open(path, "r") as f:
                 source = f.read()
             compile(source, path, "exec")
             self.assertIn("mesh.run()", source)
+        for path in sorted(glob.glob(os.path.join(ROOT, "apps", "*", "main.py"))):
+            with open(path, "r") as f:
+                source = f.read()
+            compile(source, path, "exec")
+            self.assertIn("def setup(app)", source)
+            self.assertNotIn("mesh.run()", source)
 
     def test_webui_directory_assets_exist_and_are_offline(self):
         webui = os.path.join(ROOT, "apps", "webui")

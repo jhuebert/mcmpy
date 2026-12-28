@@ -151,10 +151,8 @@ class OtaControllerTests(unittest.TestCase):
     def setUp(self):
         mesh.reset()
         self._old_root = config_mod._CONFIG_ROOT
-        self._old_app = config_mod._get_app_id()
         self.root = tempfile.mkdtemp(prefix="mcmpy-ota-")
         config_mod._CONFIG_ROOT = os.path.join(self.root, "config")
-        config_mod._set_app_id(None)
         self.backend = FakeOtaBackend()
         self.ota = _ota.FirmwareOta(
             backend=self.backend, board_id=BOARD, version="0.4.0"
@@ -164,7 +162,6 @@ class OtaControllerTests(unittest.TestCase):
     def tearDown(self):
         mesh.reset()
         config_mod._CONFIG_ROOT = self._old_root
-        config_mod._set_app_id(self._old_app)
         shutil.rmtree(self.root, ignore_errors=True)
 
     def _state(self):
@@ -365,10 +362,8 @@ class OtaManagerTests(unittest.TestCase):
     def setUp(self):
         mesh.reset()
         self._old_root = config_mod._CONFIG_ROOT
-        self._old_app = config_mod._get_app_id()
         self.root = tempfile.mkdtemp(prefix="mcmpy-ota-manager-")
         config_mod._CONFIG_ROOT = os.path.join(self.root, "config")
-        config_mod._set_app_id(None)
         self.backend = FakeOtaBackend()
         self.ota = _ota.FirmwareOta(
             backend=self.backend, board_id=BOARD, version="0.4.0"
@@ -385,7 +380,6 @@ class OtaManagerTests(unittest.TestCase):
     def tearDown(self):
         mesh.reset()
         config_mod._CONFIG_ROOT = self._old_root
-        config_mod._set_app_id(self._old_app)
         shutil.rmtree(self.root, ignore_errors=True)
 
     def call(self, method, path, body=None, auth=True):
@@ -477,21 +471,20 @@ class OtaManagerTests(unittest.TestCase):
 class OtaBootHookTests(unittest.TestCase):
     def setUp(self):
         self._old_root = config_mod._CONFIG_ROOT
-        self._old_app = config_mod._get_app_id()
         self.root = tempfile.mkdtemp(prefix="mcmpy-ota-boot-")
         config_mod._CONFIG_ROOT = os.path.join(self.root, "config")
-        config_mod._set_app_id(None)
 
     def tearDown(self):
         config_mod._CONFIG_ROOT = self._old_root
-        config_mod._set_app_id(self._old_app)
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def test_boot_hook_confirms_pending_firmware_before_returning(self):
-        with mock.patch.object(_apps, "boot_decision", return_value={"mode": "legacy"}), \
+    def test_boot_hook_confirms_pending_firmware_before_manager_fallback(self):
+        with mock.patch.object(_apps, "boot_decision", return_value={"mode": "manager", "reason": "flag"}), \
+                mock.patch.object(_apps, "_run_manager_and_exit") as manager, \
                 mock.patch.object(_ota, "confirm_boot", return_value=True) as confirm:
             _apps.boot_entry()
         self.assertEqual(confirm.call_count, 1)
+        self.assertEqual(manager.call_count, 1)
 
 
 if __name__ == "__main__":

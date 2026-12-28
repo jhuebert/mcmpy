@@ -43,47 +43,35 @@ def config_file_path(path, filename=CONFIG_FILENAME):
 
 
 _CONFIG_ROOT = "/config"
-_APP_ID = None
 
 
-def _set_app_id(app_id):
-    """Scope subsequent non-global configs under /config/apps/<app_id>."""
-    global _APP_ID
-    _APP_ID = app_id or None
-
-
-def _get_app_id():
-    return _APP_ID
-
-
-def _app_root():
-    """Return the active app's config root, or the global config root."""
+def app_root(app_id):
+    """Return the private config root for an app, with no trailing slash."""
     root = _CONFIG_ROOT.rstrip("/")
-    app_id = _APP_ID
     if not app_id:
         return root or "/"
     return (root or "") + "/apps/" + app_id
 
 
-def _default_path(name, global_root=False):
+def app_config_dir(app_id, name=None):
+    """Return an app's config directory, with a trailing slash."""
+    if name:
+        return _default_path(name, app_id=app_id)
+    root = app_root(app_id)
+    return root if root.endswith("/") else root + "/"
+
+
+def _default_path(name, global_root=False, app_id=None):
     if not name:
         return None
-    root = _CONFIG_ROOT if global_root else _app_root()
+    if global_root:
+        root = _CONFIG_ROOT
+    elif app_id:
+        root = app_root(app_id)
+    else:
+        root = _CONFIG_ROOT
     root = (root or "").rstrip("/")
     return (root or "") + "/" + name + "/"
-
-
-def app_config_dir(name=None):
-    """Return the scoped config directory for the active app, with trailing ``/``.
-
-    With ``name``, returns the config directory matching ``Config(name).path``.
-    When no app is active, returns the global config root used by standalone
-    configs and scripts.
-    """
-    if name:
-        return _default_path(name)
-    root = _app_root()
-    return root if root.endswith("/") else root + "/"
 
 
 class Field:
@@ -378,7 +366,7 @@ class Config:
 
     _FIXED_FIELDS = None
 
-    def __init__(self, name=None, autosave=True, **fields):
+    def __init__(self, name=None, autosave=True, _app_id=None, **fields):
         object.__setattr__(self, "_fields", {})
         object.__setattr__(self, "_values", {})
         object.__setattr__(self, "_listeners", [])
@@ -410,7 +398,13 @@ class Config:
 
         object.__setattr__(self, "config_name", config_name)
         object.__setattr__(
-            self, "_path", _default_path(config_name, getattr(type(self), "_GLOBAL", False))
+            self,
+            "_path",
+            _default_path(
+                config_name,
+                getattr(type(self), "_GLOBAL", False),
+                app_id=_app_id,
+            ),
         )
         object.__setattr__(self, "_autosave", bool(autosave))
 

@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# Build/find a firmware image, flash it, and copy /main.py to the device.
+# Build/find a firmware image, flash it, and optionally copy files to the device.
 #
-#   tools/deploy.sh heltec_v3 --main main.py --port /dev/ttyUSB0
+#   tools/deploy.sh heltec_v3 --file apps/repeater/main.py:apps/repeater/main.py --port /dev/ttyUSB0
 #   tools/deploy.sh xiao_s3_wio --firmware mcmpy-xiao_s3_wio.bin --port /dev/ttyACM0
 #   tools/deploy.sh xiao_s3_wio --port /dev/ttyACM0   # flash only; then manager mode
 #
 # Uses a prebuilt dist/mcmpy-<board>.bin when present; otherwise (or with
 # --build) runs tools/build_image.sh.  --firmware FILE flashes a specific
-# release artifact and (without --main) updates firmware only, preserving
-# /main.py and /config.  Board profiles are embedded in the image by the build
-# script, so no /boards copy is required.
+# release artifact and updates firmware only, preserving /config and apps.
+# Installed apps are packages under /apps/<id>/ managed from manager mode.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,12 +16,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/tools/_board_profile.sh"
 
 usage() {
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 BOARD_ID=""
 PORT="${ESPPORT:-}"
-MAIN=""
 FIRMWARE=""
 declare -a EXTRA_FILES=()
 BUILD=0
@@ -32,7 +30,6 @@ DRY_RUN=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --main) MAIN="$2"; shift 2 ;;
         --firmware) FIRMWARE="$2"; shift 2 ;;
         --file) EXTRA_FILES+=("$2"); shift 2 ;;
         --port) PORT="$2"; shift 2 ;;
@@ -141,7 +138,7 @@ if [ "$NO_FLASH" = 0 ]; then
 fi
 
 copy_needed=0
-if [ -n "$MAIN" ] || [ "${#EXTRA_FILES[@]}" -gt 0 ]; then
+if [ "${#EXTRA_FILES[@]}" -gt 0 ]; then
     copy_needed=1
 fi
 
@@ -174,14 +171,6 @@ if [ "$copy_needed" = 1 ]; then
         done
     }
 
-    if [ -n "$MAIN" ]; then
-        if [ ! -f "$MAIN" ] && [ "$DRY_RUN" = 0 ]; then
-            echo "main file not found: $MAIN" >&2
-            exit 1
-        fi
-        echo "==> copying $MAIN -> /main.py"
-        run_mp cp "$MAIN" :main.py
-    fi
     for spec in "${EXTRA_FILES[@]}"; do
         src="${spec%%:*}"
         if [ "$src" = "$spec" ]; then

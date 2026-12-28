@@ -80,7 +80,13 @@ filters, handles and (for a repeater) forwards independently.
     dict for `net.configure(**net.saved_config())`. `await
     net.start_saved(hostname=None, timeout_ms=15000, sync_ntp=True)` starts the
     saved mode immediately, including STA-only fallback AP and background
-    reconnect supervision. `await net.connect_saved(hostname=None,
+    reconnect supervision. `await net.ensure_started(hostname=None,
+    timeout_ms=15000, sync_ntp=True)` is the shared on-demand network startup
+    for apps: the first caller starts the saved mode and waits for the initial
+    connection, concurrent callers receive the same result or error, later
+    callers reuse the ready state, and LoRa-only apps never trigger WiFi.
+    An error is returned to each caller, which decides whether startup fails.
+    `await net.connect_saved(hostname=None,
     timeout_ms=15000, sync_ntp=True)` connects the saved STA settings only
     (using the saved hostname unless overridden) and returns the IP or `""`
     when no STA SSID is configured. `net.start_saved_ap(channel=None)` starts
@@ -190,14 +196,13 @@ wrapper or metadata header:
 - Autosave defaults on: field changes write atomically; explicit `.save()` is
   only needed for immediate durability or standalone configs without a loop.
 - `cfg.config_name`, `cfg.path` (always `<root>/<name>/`, default
-  `/config/<name>/` outside an app; when started by the app launcher the root
-  is `/config/apps/<app-id>/`, so standalones land in
-  `/config/apps/<app-id>/<name>/`); duplicate config field names/methods
-  rejected. Device-global configs (`RadioConfig`, `net.config()`, manager
-  settings) stay directly under `/config/`. `mesh.app_config_dir(name=None)`
-  returns the active app's scoped config root with trailing `/` (or the
-  matching config directory when `name` is given); outside an app it returns
-  the global config root with trailing `/`.
+  `/config/<name>/` for standalone use outside an app; `app.config(name, ...)`
+  creates configs under `/config/apps/<app-id>/<name>/`); duplicate config
+  field names/methods rejected. Device-global configs (`RadioConfig`,
+  `net.config()`, manager settings) stay directly under `/config/`. The
+  explicit `AppContext` exposes `app.config_dir()` for its config root with
+  trailing `/` and `app.config_dir("name")` for a named directory; there is no
+  global current-app state.
 - `cfg` standalone does not require any node. A node's CLI/companion `get`/
   `set` config commands only see configs explicitly registered on the low-level
   runtime (for example `rpt.runtime.register_config(SETTINGS)`); device-level
@@ -237,10 +242,11 @@ bot = mesh.Companion("bot_config")      # headless defaults
 cfg = bot.config()                      # fixed-schema config object
 ```
 
-- `Repeater("name")` and `Companion("name")` take the config name string;
-  configs live under `/config/<name>/` for legacy `/main.py` boots, or
-  `/config/apps/<app-id>/<name>/` when launched as an app. Construction does
-  not write flash by itself.
+- `app.Repeater("name")` and `app.Companion("name")` create app-owned nodes
+  whose configs live under `/config/apps/<app-id>/<name>/`. Direct
+  `mesh.Repeater("name")`/`mesh.Companion("name")` constructors are for
+  tests, REPL work and standalone usage and use `/config/<name>/`. Construction
+  does not write flash by itself.
 - `Companion` defaults to **`admin=True, port=None, ble=False`**, so
   `Companion("bot")` is an admin-capable headless bot/sensor with no network
   endpoint. Pass `admin=False` for client-only sessions. Set `port=5000` for TCP
@@ -398,19 +404,23 @@ listeners, responders or policies.
 
 ### Device-level lifecycle, timers and events
 
-Lifecycle and timers are device-wide, not tied to a repeater:
+Lifecycle and timers are device-wide, not tied to a repeater. Inside an app
+use the app-scoped `@app.boot`, `@app.shutdown`, `@app.every(seconds)` and
+`@app.after(seconds)` so rollback can remove them. The global `mesh.*`
+equivalents are for standalone scripts, REPL work and tests:
 
 ```python
-@mesh.boot
-@mesh.shutdown
-@mesh.every(seconds=30)
-@mesh.after(seconds=2.5)
+@app.boot
+@app.shutdown
+@app.every(seconds=30)
+@app.after(seconds=2.5)
 def tick():
     ...
 ```
 
-Typed device observers use `@mesh.listen(event, when=None)` or
-`mesh.listen(event, handler, when=None)`. Device events are
+Typed device observers in an app use `@app.listen(event, when=None)` or
+`app.listen(event, handler, when=None)` (the global `mesh.listen` form is for
+standalone scripts and tests). Device events are
 `filtering.Events.DEVICE_RX`, `DEVICE_TX` and `DEVICE_ADVERT`. `DEVICE_RX` is
 the pre-node-filter raw frame observer and
 also sees duplicate frames; `DEVICE_TX` carries `Packet.origin`;
@@ -447,8 +457,8 @@ and can perform ordinary async I/O and sending after an await.
 
 Fact providers supply application fields without precomputing values on every
 frame. `node.add_provider(event, fields, fn)` or
-`mesh.get_device().add_provider(event, fields, fn)` registers a read-only
-provider. Providers run only when an active condition on that event references
+`app.add_provider(event, fields, fn)` registers a read-only provider. Providers
+run only when an active condition on that event references
 one of their fields. A provider exception leaves those fields unknown and is
 recorded in `node.errors()`.
 
@@ -599,8 +609,8 @@ Every decision is also dispatched as an observation-only `DECISION` event with
 
 `node.add_provider`, `node.add_state_provider`, `node.add_responder` and
 `node.set_policy` return handles or fields that can be passed to their matching
-remove methods. Lifecycle callbacks remain `@mesh.boot`, `@mesh.shutdown`,
-`@mesh.every` and `@mesh.after`.
+remove methods. Lifecycle callbacks inside apps use `@app.boot`,
+`@app.shutdown`, `@app.every` and `@app.after`.
 
 ### Filtering toolkit
 
@@ -667,7 +677,7 @@ files store stable readable names, never numeric constant values.
 from mcmpy import filtering as flt
 
 store = flt.FilterFile(
-    mesh.app_config_dir() + "filters/repeater.json",
+    app.config_dir() + "filters/repeater.json",
     "filters.node",
     flt.NodeFilterDocument,
 )
@@ -716,31 +726,78 @@ node.set_policy(
 
 ### Apps and manager mode
 
-Firmware images run apps from `/apps/<id>/` (one active app at a time,
-selected by `/apps/active`) through a frozen boot hook; legacy `/main.py`
-still boots normally when no app is active. An app directory has `app.json`
-and its entry file. Manifest fields are `id`, `name`, `version`, `description`
-(optional), `api_version`, `entry` and `files`. Unknown fields are rejected. `entry` is a
-required extensionless path such as `main`; mcmpy resolves it to `main.py` or
-`main.mpy`, preferring source when both exist. `files` is a required non-empty
-list of `{"path": "..."}` objects with an optional boolean `compress` flag
-(default false). Paths are relative regular files, unique, and must include
-`<entry>.py`; generated files such as `.mpy`, `.pyc`, `.pyo` and temporary
-files are rejected, as is `compress: true` on Python files or an existing
-`.gz` path. `app.json` itself is always included implicitly. `api_version` is
-the minimum SDK API level the app requires; manager validation rejects
-manifests newer than the platform `mesh.API_VERSION` but accepts older
-values, so a version 1 app is allowed on a platform at API version 2. That is
-a one-sided gate, not a compatibility guarantee: during active development
-mcmpy's own backwards compatibility is not a contract. Configs created while an
-app runs are scoped under `/config/apps/<id>/`; radio, network and manager
-configs remain device-global. `mesh.reboot_to_manager()` sets the boot flag and
-resets into manager mode, which handles files, app install/activate/rollback/
-uninstall and shared WiFi settings over device-served HTTP. Manager mode
-requires a setup password stored in `/config/manager/config.json`.
-Shared WiFi mode and credentials are provisioned in manager mode; apps read
-them through `net.config()`/`net.saved_config()` and starter apps do not
-duplicate WiFi setup UI.
+Apps are standalone Python packages under `/apps/<id>/` with an `app.json`
+manifest and an `__init__.py` marker. Any number of installed apps can be
+enabled in the manager; enabling or disabling takes effect on the next boot.
+A frozen boot hook loads all enabled apps into one shared device loop. There
+is no legacy `/main.py` boot path: with no runnable enabled app the device
+enters manager mode. An app manifest has `id`, `name`, `version`,
+`description` (optional), `api_version`, `entry` and `files`. Unknown fields
+are rejected. `id` must be a valid lowercase Python package identifier (`a-z`,
+`0-9`, `_`, starting with a letter). `entry` is a required extensionless
+Python module path such as `main` for `main.py`; mcmpy imports the app as
+`<id>.<entry>` and resolves the installed source or compiled file, preferring
+source when both exist. `files` is a required non-empty list of
+`{"path": "..."}` objects with an optional boolean `compress` flag (default
+false). Paths are relative regular files, unique, and must include both
+`__init__.py` and `<entry>.py`; generated files such as `.mpy`, `.pyc`,
+`.pyo` and temporary files are rejected, as is `compress: true` on Python
+files or an existing `.gz` path. `app.json` itself is always included
+implicitly. `api_version` is the minimum SDK API level the app requires;
+manager validation rejects manifests newer than the platform
+`mesh.API_VERSION` but accepts older values, so a version 1 app is allowed on
+a platform at API version 2. That is a one-sided gate, not a compatibility
+guarantee: during active development mcmpy's own backwards compatibility is
+not a contract.
+
+Each app's entry module defines `setup(app)`, called with an explicit
+`mesh.AppContext` (`app`). Apps never call `mesh.run()`, use global
+`app_config_dir`, or enumerate other apps. App-scoped APIs:
+
+- `app.id`, `app.name`, `app.version`, `app.app_dir`
+- `app.config_dir(name=None)` -> `/config/apps/<id>/` with trailing `/`
+- `app.config(name=None, autosave=True, **fields)` -> typed `Config` rooted
+  in the app's private config directory
+- `app.Repeater(config_name, ...)` and `app.Companion(config_name, ...)`:
+  create app-owned nodes; node persistence and node configs scope under the
+  app directory
+- `app.listen(event, handler=None, when=None)` and
+  `app.add_provider(event, fields, fn=None, name=None)` for device-wide typed
+  listeners and fact providers
+- `app.every(seconds)`, `app.after(seconds)`, `app.boot(fn)`,
+  `app.shutdown(fn)` for app-owned timers and lifecycle hooks
+- `app.create_task(coro)`, `await app.start_server(host, port, handler)` and
+  `app.track_server(server)` for app-owned async work
+- `app.errors()` returns recent shared device-loop errors for diagnostics
+
+Nodes created through `app` expose the full node API (`node.listen`,
+`node.command`, `node.set_policy`, `node.add_responder`, telemetry providers,
+messages, channels, contacts and so on). Helper modules import within their
+own package (`from <id> import helper` or relative imports), so two apps can
+both have `main.py`, `helper.py` or `utils.py` without collisions. The
+packaging tool rejects imports outside the app package or frozen
+SDK/platform modules.
+
+Radio, network and manager configs remain device-global. Shared WiFi mode and
+credentials are provisioned in manager mode; apps request shared startup with
+`await net.ensure_started(...)` and do not duplicate provisioning. One
+repeater, one BLE-enabled companion and the kernel node slot pool are
+device-wide limits; a conflicting app fails during startup and is skipped
+while other apps keep running.
+
+Enabled apps, per-app failure counts, quarantine state and last errors live in
+`/config/manager/apps.json`. If setup or startup of an app fails, the runtime
+rolls back everything that app registered (device listeners, timers, hooks,
+providers, tasks, servers and nodes with node listeners, commands, stage
+policies, responders and telemetry) and continues with the remaining apps.
+After `MAX_BOOT_FAILURES` failed starts the app is quarantined and skipped on
+later boots until it is re-enabled, reinstalled or rolled back. Manager mode
+starts when no runnable app remains, when the boot flag is set, or when the
+recovery button gesture is seen. Manager mode handles files, app
+enable/disable/install/rollback/uninstall and shared WiFi settings over
+device-served HTTP and requires a setup password stored in
+`/config/manager/config.json`.
+
 `tools/package_app.py` builds installable zips from the manifest `files` list
 only, with no directory scan or implicit exclusions. It compiles listed `.py`
 files to `.mpy` by default and leaves the manifest unchanged; pass `--no-mpy`
@@ -748,8 +805,8 @@ to package source files instead. A `compress: true` file is gzipped into
 `<path>.gz` and the original is omitted; `http.StaticFiles` resolves the
 logical name to the compressed file and serves it with `Content-Encoding:
 gzip`, a content ETag and conditional requests. Both source and compiled
-entries run on supported MicroPython firmware. Installed manifests from before
-the `files` field are invalid and require reinstalling the app. See
+packages run on supported MicroPython firmware. Installed manifests from
+before the `files` field are invalid and require reinstalling the app. See
 `docs/user-guide.md` for the user flow and `apps/webui/README.md` for the
 WebUI app.
 
@@ -758,10 +815,8 @@ should provide a clear **Return to manager** action that confirms and calls
 `mesh.reboot_to_manager()`; the WebUI does this from its Device card. That call
 only sets the boot flag and resets: manager mode is not an app and never starts
 in-process. Headless apps should document the recovery button gesture during
-boot or the boot flag path. Ordinary restarts of a healthy app stay in the
-active app; the automatic manager fallback applies to missing or invalid active
-apps and repeated failed boots. See `apps/README.md` for app authoring
-guidance.
+boot or the boot flag path. Ordinary restarts of healthy apps stay with the
+enabled apps. See `apps/README.md` for app authoring guidance.
 
 ### Persistence & memory model
 
