@@ -24,14 +24,18 @@ def make_source_app(app_dir, marker):
     with open(os.path.join(app_dir, "app.json"), "w") as f:
         f.write(
             '{"id":"demo","name":"Demo","version":"1.0","api_version":1,'
-            '"entry":"main","files":[{"path":"main.py"},'
+            '"entry":"main","files":[{"path":"__init__.py"},{"path":"main.py"},'
             '{"path":"helper.py"}]}'
         )
+    with open(os.path.join(app_dir, "__init__.py"), "w") as f:
+        f.write("")
     with open(os.path.join(app_dir, "main.py"), "w") as f:
         f.write(
-            "import helper\n"
-            "with open(%r, 'w') as fh:\n"
-            "    fh.write('%%s|%%s|%%s' %% (__name__, helper.VALUE, __file__))\n"
+            "from demo import helper\n"
+            "def setup(app):\n"
+            "    app.cfg_dir = app.config_dir()\n"
+            "    with open(%r, 'w') as fh:\n"
+            "        fh.write('%%s|%%s|%%s' %% (__name__, helper.VALUE, __file__))\n"
             % marker
         )
     with open(os.path.join(app_dir, "helper.py"), "w") as f:
@@ -88,11 +92,11 @@ def main():
             with zipfile.ZipFile(zip_path) as zf:
                 names = set(zf.namelist())
                 if kind == "mpy":
-                    assert "main.mpy" in names and "helper.mpy" in names, names
-                    assert "main.py" not in names and "helper.py" not in names, names
+                    assert "__init__.mpy" in names and "main.mpy" in names and "helper.mpy" in names, names
+                    assert "__init__.py" not in names and "main.py" not in names and "helper.py" not in names, names
                 else:
-                    assert "main.py" in names and "helper.py" in names, names
-                    assert "main.mpy" not in names and "helper.mpy" not in names, names
+                    assert "__init__.py" in names and "main.py" in names and "helper.py" in names, names
+                    assert "__init__.mpy" not in names and "main.mpy" not in names and "helper.mpy" not in names, names
             apps_dir = os.path.join(case_dir, "apps")
             extract_zip(zip_path, apps_dir)
             config_root = os.path.join(case_dir, "config")

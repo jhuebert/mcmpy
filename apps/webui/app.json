@@ -7,6 +7,9 @@
   "entry": "main",
   "files": [
     {
+      "path": "__init__.py"
+    },
+    {
       "path": "main.py"
     },
     {

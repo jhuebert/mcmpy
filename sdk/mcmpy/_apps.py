@@ -1,25 +1,34 @@
-"""Internal app layout, validation, installer and launcher helpers.
+"""App installation, registry, validation, loading and shared boot runner.
 
-Apps are directories under /apps/<id>/ with a small app.json manifest.  Only
-one app is active at a time; /apps/active holds its id.  App-owned configs
-live under /config/apps/<id>/ (see _config._set_app_id), while device-global
-configs stay directly under /config.  Manager mode is a built-in recovery and
-file-management surface, not an installed app.
+Apps are standalone Python packages under ``/apps/<id>/`` with an ``app.json``
+manifest and an entry module exposing ``setup(app)``.  Each app gets a private
+:class:`mcmpy._app.AppContext` and private config volume under
+``/config/apps/<id>/``.  Any number of installed apps can be enabled; the boot
+hook loads them all into one shared device loop.  Enabled apps, boot failures
+and quarantine state live in one atomic ``/config/manager/apps.json`` registry.
+Manager mode is a built-in recovery surface, not an installed app.
 """
 
 import os
 import sys
 
+try:
+    from ujson import dumps as _json_dumps
+except ImportError:
+    from json import dumps as _json_dumps
+
 from . import _config
 from . import storage as _storage
+from ._app import AppContext
 from ._constants import API_VERSION
 
 APPS_DIR = "/apps"
 MANIFEST_NAME = "app.json"
-ACTIVE_NAME = "active"
+REGISTRY_FILENAME = "apps.json"
 STAGING_NAME = ".staging"
 PREVIOUS_NAME = ".previous"
 MAX_BOOT_FAILURES = 3
+PACKAGE_INIT = "__init__.py"
 
 _REQUIRED_MANIFEST = ("id", "name", "version", "api_version", "entry", "files")
 _ALLOWED_MANIFEST_KEYS = (
@@ -118,17 +127,31 @@ def _tree_size(path):
     return total
 
 
+def _is_identifier_char(ch, first=False):
+    if ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ch == "_":
+        return True
+    return not first and ("0" <= ch <= "9")
+
+
+def _valid_identifier(text):
+    if not text or not _is_identifier_char(text[0], first=True):
+        return False
+    for ch in text[1:]:
+        if not _is_identifier_char(ch):
+            return False
+    return True
+
+
 def validate_app_id(app_id):
     if not isinstance(app_id, str) or not app_id:
         raise ValueError("app id must be a non-empty string")
     if len(app_id) > 48:
         raise ValueError("app id is too long")
-    first = app_id[0]
-    if not (("a" <= first <= "z") or ("0" <= first <= "9")):
-        raise ValueError("app id must start with a lowercase letter or digit")
+    if not ("a" <= app_id[0] <= "z"):
+        raise ValueError("app id must start with a lowercase letter")
     for ch in app_id:
-        if not (("a" <= ch <= "z") or ("0" <= ch <= "9") or ch in ("_", "-")):
-            raise ValueError("app id may only contain a-z, 0-9, '_' and '-'")
+        if not (("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "_"):
+            raise ValueError("app id may only contain a-z, 0-9 and '_'")
     return app_id
 
 
@@ -147,7 +170,14 @@ def validate_entry(entry):
     entry = _validate_relative_path(entry, "app entry")
     if entry.endswith(".py") or entry.endswith(".mpy"):
         raise ValueError("app entry must omit the .py or .mpy extension")
+    for part in entry.split("/"):
+        if not _valid_identifier(part):
+            raise ValueError("app entry must be a Python module path")
     return entry
+
+
+def entry_module_name(entry):
+    return entry.replace("/", ".")
 
 
 def _validate_files(files, entry):
@@ -180,6 +210,8 @@ def _validate_files(files, entry):
             raise ValueError("app file %r is already compressed" % path)
         seen[path] = True
         out.append({"path": path, "compress": compress})
+    if PACKAGE_INIT not in seen:
+        raise ValueError("app files must include %s" % PACKAGE_INIT)
     entry_source = entry + ".py"
     if entry_source not in seen:
         raise ValueError("app files must include entry source %r" % entry_source)
@@ -251,39 +283,153 @@ def _apps_root(apps_dir):
     return apps_dir.rstrip("/") or "/"
 
 
-def active_app_id(apps_dir=APPS_DIR):
-    path = _join(_apps_root(apps_dir), ACTIVE_NAME)
-    if not _exists(path):
-        return ""
-    try:
-        app_id = _storage.read_file(path).decode().strip()
-    except Exception:
-        return ""
-    return app_id
+# -- enabled app registry / boot failures -----------------------------------
+
+def _registry_path():
+    return _config._CONFIG_ROOT.rstrip("/") + "/manager/" + REGISTRY_FILENAME
 
 
-def set_active_app(app_id, apps_dir=APPS_DIR):
-    root = _apps_root(apps_dir)
-    path = _join(root, ACTIVE_NAME)
-    if not app_id:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
-        return ""
+def _manager_flag_path():
+    return _config._CONFIG_ROOT.rstrip("/") + "/manager/manager.flag"
+
+
+def _normalize_registry(doc):
+    registry = {"version": 1, "enabled": [], "apps": {}}
+    if not isinstance(doc, dict):
+        return registry
+    raw_enabled = doc.get("enabled")
+    if isinstance(raw_enabled, list):
+        for app_id in raw_enabled:
+            if not isinstance(app_id, str) or app_id in registry["enabled"]:
+                continue
+            try:
+                validate_app_id(app_id)
+            except ValueError:
+                continue
+            registry["enabled"].append(app_id)
+    raw_apps = doc.get("apps")
+    if isinstance(raw_apps, dict):
+        for app_id, record in raw_apps.items():
+            if not isinstance(record, dict):
+                continue
+            try:
+                validate_app_id(app_id)
+            except ValueError:
+                continue
+            try:
+                failures = int(record.get("failures", 0) or 0)
+            except Exception:
+                failures = 0
+            if failures < 0:
+                failures = 0
+            error = record.get("error", "")
+            if not isinstance(error, str):
+                error = str(error)
+            registry["apps"][app_id] = {
+                "failures": failures,
+                "faulted": bool(record.get("faulted", False)),
+                "error": error[:256],
+            }
+    return registry
+
+
+def read_registry():
+    doc = _read_json(_registry_path(), {})
+    return _normalize_registry(doc)
+
+
+def write_registry(registry):
+    path = _registry_path()
+    registry = _normalize_registry(registry)
+    _storage.ensure_parent(path)
+    _storage.atomic_write(path, _json_dumps(registry).encode() + b"\n")
+    return registry
+
+
+def _app_record(registry, app_id):
+    record = registry["apps"].get(app_id)
+    if record is None:
+        record = {"failures": 0, "faulted": False, "error": ""}
+        registry["apps"][app_id] = record
+    return record
+
+
+def enabled_app_ids(apps_dir=APPS_DIR):
+    return list(read_registry()["enabled"])
+
+
+def set_app_enabled(app_id, enabled, apps_dir=APPS_DIR):
     app_id = validate_app_id(app_id)
-    app_dir = _join(root, app_id)
-    if not _is_dir(app_dir):
-        raise ValueError("app %r is not installed" % (app_id,))
-    validate_manifest(load_manifest(app_dir), app_id)
-    _ensure_dir(root)
-    _storage.atomic_write(path, app_id.encode())
-    return app_id
+    app_dir = _join(_apps_root(apps_dir), app_id)
+    if enabled:
+        if not _is_dir(app_dir):
+            raise ValueError("app %r is not installed" % (app_id,))
+        validate_manifest(load_manifest(app_dir), app_id)
+    registry = read_registry()
+    if enabled:
+        if app_id not in registry["enabled"]:
+            registry["enabled"].append(app_id)
+        registry["apps"][app_id] = {"failures": 0, "faulted": False, "error": ""}
+    else:
+        try:
+            registry["enabled"].remove(app_id)
+        except ValueError:
+            pass
+        registry["apps"].pop(app_id, None)
+    write_registry(registry)
+    return list(registry["enabled"])
+
+
+def begin_app_attempt(app_id):
+    registry = read_registry()
+    record = _app_record(registry, app_id)
+    record["failures"] = int(record.get("failures", 0)) + 1
+    write_registry(registry)
+    return record["failures"]
+
+
+def record_app_failure(app_id, error):
+    registry = read_registry()
+    record = _app_record(registry, app_id)
+    if int(record.get("failures", 0)) < 1:
+        record["failures"] = 1
+    record["error"] = str(error)[:256]
+    record["faulted"] = int(record["failures"]) >= MAX_BOOT_FAILURES
+    write_registry(registry)
+    return record
+
+
+def mark_app_healthy(app_id):
+    registry = read_registry()
+    if app_id not in registry["apps"]:
+        return False
+    record = registry["apps"][app_id]
+    if not record["failures"] and not record["faulted"] and not record["error"]:
+        return False
+    registry["apps"][app_id] = {"failures": 0, "faulted": False, "error": ""}
+    write_registry(registry)
+    return True
+
+
+def clear_app_failure(app_id):
+    return mark_app_healthy(app_id)
+
+
+def clear_boot_record():
+    registry = read_registry()
+    registry["apps"] = {}
+    write_registry(registry)
+    return True
+
+
+def app_boot_state(app_id):
+    return dict(_app_record(read_registry(), app_id))
 
 
 def list_apps(apps_dir=APPS_DIR):
     root = _apps_root(apps_dir)
-    active = active_app_id(root)
+    registry = read_registry()
+    enabled = registry["enabled"]
     out = []
     if not _is_dir(root):
         return out
@@ -297,20 +443,25 @@ def list_apps(apps_dir=APPS_DIR):
         app_dir = _join(root, name)
         if not _is_dir(app_dir):
             continue
+        record = registry["apps"].get(name) or {
+            "failures": 0, "faulted": False, "error": ""
+        }
+        base = {
+            "id": name,
+            "enabled": name in enabled,
+            "faulted": bool(record.get("faulted", False)),
+            "failures": int(record.get("failures", 0)),
+            "last_error": record.get("error", ""),
+            "size": _tree_size(app_dir),
+            "has_previous": _is_dir(_join(root, PREVIOUS_NAME + "/" + name)),
+        }
         try:
             manifest = validate_manifest(load_manifest(app_dir), name)
         except ValueError as exc:
-            out.append({
-                "id": name,
-                "valid": False,
-                "error": str(exc),
-                "active": name == active,
-                "size": _tree_size(app_dir),
-                "has_previous": _is_dir(_join(root, PREVIOUS_NAME + "/" + name)),
-            })
+            base.update({"valid": False, "error": str(exc)})
+            out.append(base)
             continue
-        out.append({
-            "id": name,
+        base.update({
             "valid": True,
             "manifest": manifest,
             "name": manifest["name"],
@@ -318,10 +469,8 @@ def list_apps(apps_dir=APPS_DIR):
             "description": manifest.get("description", ""),
             "entry": manifest["entry"],
             "api_version": manifest["api_version"],
-            "active": name == active,
-            "size": _tree_size(app_dir),
-            "has_previous": _is_dir(_join(root, PREVIOUS_NAME + "/" + name)),
         })
+        out.append(base)
     return out
 
 
@@ -357,6 +506,8 @@ def install_staged(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_conf
     entry_path = resolve_entry_path(staged, manifest["entry"])
     if not entry_path:
         raise ValueError("app entry %r is missing" % manifest["entry"])
+    if not (_exists(_join(staged, "__init__.py")) or _exists(_join(staged, "__init__.mpy"))):
+        raise ValueError("app package is missing __init__.py")
     cfg_stage = None
     if restore_configs:
         if not config_apps_dir:
@@ -386,10 +537,10 @@ def install_staged(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_conf
         if _exists(cfg_target):
             _remove_tree(cfg_target)
         _move_path(cfg_stage, cfg_target)
-    # A fresh install clears stale boot failure records for this app.
-    boot = _read_boot_record()
-    if boot.get("app") == app_id:
-        _write_boot_record({})
+    # A fresh install clears stale failure/quarantine state for this app.
+    registry = read_registry()
+    registry["apps"].pop(app_id, None)
+    write_registry(registry)
     return manifest
 
 
@@ -404,6 +555,8 @@ def rollback_app(app_id, apps_dir=APPS_DIR):
     entry = resolve_entry_path(previous, manifest["entry"])
     if not entry:
         raise ValueError("previous app entry is missing")
+    if not (_exists(_join(previous, "__init__.py")) or _exists(_join(previous, "__init__.mpy"))):
+        raise ValueError("previous app package is missing __init__.py")
     temp = _join(_join(root, STAGING_NAME), app_id + ".swap")
     if _exists(temp):
         _remove_tree(temp)
@@ -418,6 +571,9 @@ def rollback_app(app_id, apps_dir=APPS_DIR):
         raise
     if _exists(temp):
         _move_path(temp, previous)
+    registry = read_registry()
+    registry["apps"].pop(app_id, None)
+    write_registry(registry)
     return manifest
 
 
@@ -427,59 +583,18 @@ def uninstall_app(app_id, apps_dir=APPS_DIR, config_apps_dir=None, delete_config
     removed = _remove_tree(_join(root, app_id))
     _remove_tree(_join(_join(root, PREVIOUS_NAME), app_id))
     _remove_tree(_join(_join(root, STAGING_NAME), app_id))
-    if active_app_id(root) == app_id:
-        try:
-            os.remove(_join(root, ACTIVE_NAME))
-        except OSError:
-            pass
+    registry = read_registry()
+    try:
+        registry["enabled"].remove(app_id)
+    except ValueError:
+        pass
+    registry["apps"].pop(app_id, None)
+    write_registry(registry)
     if delete_configs and config_apps_dir:
         cfg_root = config_apps_dir.rstrip("/")
         _remove_tree(_join(cfg_root, app_id))
         _remove_tree(_join(_join(cfg_root, STAGING_NAME), app_id))
     return removed
-
-
-# -- boot state / launcher --------------------------------------------------
-
-
-def _boot_state_path():
-    return _config._CONFIG_ROOT.rstrip("/") + "/manager/boot.json"
-
-
-def _manager_flag_path():
-    return _config._CONFIG_ROOT.rstrip("/") + "/manager/manager.flag"
-
-
-def _read_boot_record():
-    doc = _read_json(_boot_state_path(), {})
-    if not isinstance(doc, dict):
-        doc = {}
-    return doc
-
-
-def _write_boot_record(doc):
-    path = _boot_state_path()
-    try:
-        if not doc:
-            if _exists(path):
-                os.remove(path)
-            return
-        _storage.save_json(path, doc)
-    except OSError:
-        pass
-
-
-def clear_boot_record():
-    _write_boot_record({})
-    return True
-
-
-def mark_app_healthy():
-    """Called by the device loop once an active app has actually started."""
-    if not _config._get_app_id():
-        return False
-    _write_boot_record({})
-    return True
 
 
 def request_manager_boot(reset=True):
@@ -548,13 +663,12 @@ def _button_gesture(wait_ms=700, hold_ms=200):
             pass
 
 
-def boot_decision(apps_dir=APPS_DIR, legacy_main="/main.py", check_button=True):
-    """Decide what the frozen boot hook should start.
+def boot_decision(apps_dir=APPS_DIR, check_button=True):
+    """Choose enabled runnable apps for boot, or manager mode.
 
-    Returns ``{"mode": "manager"|"app"|"legacy", ...}``.  Manager mode wins for
-    the explicit boot flag, the recovery button gesture, a broken active app,
-    or repeated boot failures.  With no active app, an existing /main.py keeps
-    the legacy CLI-deployed behavior; otherwise first boot goes to manager.
+    Manager mode wins for the explicit boot flag, the recovery button gesture,
+    or when no enabled app is left to start.  Faulted apps are quarantined and
+    skipped.  Each runnable app gets one boot attempt recorded in the registry.
     """
     flag = _manager_flag_path()
     if _exists(flag):
@@ -565,75 +679,163 @@ def boot_decision(apps_dir=APPS_DIR, legacy_main="/main.py", check_button=True):
         return {"mode": "manager", "reason": "flag"}
     if check_button and _button_gesture():
         return {"mode": "manager", "reason": "button"}
-    active = active_app_id(apps_dir)
-    if active:
-        app_dir = _join(_apps_root(apps_dir), active)
+    registry = read_registry()
+    enabled = list(registry["enabled"])
+    if not enabled:
+        return {"mode": "manager", "reason": "no_app"}
+    root = _apps_root(apps_dir)
+    candidates = []
+    for app_id in enabled:
+        record = registry["apps"].get(app_id) or {}
+        if record.get("faulted"):
+            continue
+        app_dir = _join(root, app_id)
+        begin_app_attempt(app_id)
         try:
-            manifest = validate_manifest(load_manifest(app_dir))
-            if manifest["id"] != active:
-                raise ValueError("manifest id mismatch")
+            if not _is_dir(app_dir):
+                raise ValueError("app %r is not installed" % (app_id,))
+            manifest = validate_manifest(load_manifest(app_dir), app_id)
+            entry_path = resolve_entry_path(app_dir, manifest["entry"])
+            if not entry_path:
+                raise ValueError("app entry %r is missing" % manifest["entry"])
+            if not (
+                _exists(_join(app_dir, "__init__.py"))
+                or _exists(_join(app_dir, "__init__.mpy"))
+            ):
+                raise ValueError("app package is missing __init__.py")
         except Exception as exc:
-            return {"mode": "manager", "reason": "invalid_active", "error": str(exc)}
-        boot = _read_boot_record()
-        failures = 0
-        if boot.get("app") == active:
+            record_app_failure(app_id, str(exc))
             try:
-                failures = int(boot.get("failures", 0))
+                sys.print_exception(exc)
             except Exception:
-                failures = 0
-        if failures >= MAX_BOOT_FAILURES:
-            return {"mode": "manager", "reason": "boot_failures"}
-        _write_boot_record({"app": active, "failures": failures + 1})
-        return {
-            "mode": "app",
-            "app": active,
+                print("mcmpy app error: %r" % (exc,))
+            continue
+        candidates.append({
+            "app": app_id,
             "manifest": manifest,
             "app_dir": app_dir,
-            "apps_dir": _apps_root(apps_dir),
-        }
-    if legacy_main and _exists(legacy_main):
-        return {"mode": "legacy"}
-    return {"mode": "manager", "reason": "no_app"}
+        })
+    if not candidates:
+        return {"mode": "manager", "reason": "boot_failures"}
+    return {
+        "mode": "apps",
+        "apps": candidates,
+        "apps_dir": root,
+    }
 
 
-def _run_mpy_entry(app_dir, entry_path):
-    entry_dir = _storage.dirname(entry_path)
-    name = entry_path.rsplit("/", 1)[-1]
-    if name.endswith(".mpy"):
-        name = name[:-4]
-    for path in (app_dir, entry_dir):
-        if path and path not in sys.path:
-            sys.path.insert(0, path)
+# -- package loading and shared boot runner ---------------------------------
+
+def clear_app_modules(app_id):
     modules = getattr(sys, "modules", None)
-    if modules is not None:
-        try:
-            if name in modules:
+    if modules is None:
+        return
+    prefix = app_id + "."
+    for name in list(modules.keys()):
+        if name == app_id or name.startswith(prefix):
+            try:
                 del modules[name]
-        except Exception:
-            pass
-    __import__(name)
+            except Exception:
+                pass
 
 
-def run_app_manifest(app_id, apps_dir=APPS_DIR):
-    """Run an installed app's entry script with its config scope applied."""
+def _ensure_apps_path(apps_dir):
+    root = _apps_root(apps_dir)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+
+
+def load_app_module(app_id, apps_dir, manifest):
+    clear_app_modules(app_id)
+    _ensure_apps_path(apps_dir)
+    fullname = app_id + "." + entry_module_name(manifest["entry"])
+    __import__(fullname)
+    modules = getattr(sys, "modules", None)
+    module = modules.get(fullname) if modules is not None else None
+    if module is None:
+        package = sys.modules.get(app_id) if modules is not None else None
+        module = package
+        for part in entry_module_name(manifest["entry"]).split("."):
+            module = getattr(module, part)
+    return module
+
+
+def load_app(app_id, apps_dir=APPS_DIR):
+    """Import one installed app package and call setup(app)."""
     app_id = validate_app_id(app_id)
     app_dir = _join(_apps_root(apps_dir), app_id)
-    manifest = validate_manifest(load_manifest(app_dir))
-    entry_path = resolve_entry_path(app_dir, manifest["entry"])
-    if not entry_path:
-        raise ValueError("app entry missing: %s" % manifest["entry"])
-    _config._set_app_id(app_id)
-    if app_dir not in sys.path:
-        sys.path.insert(0, app_dir)
-    if entry_path.endswith(".mpy"):
-        _run_mpy_entry(app_dir, entry_path)
-    else:
-        with open(entry_path, "r") as f:
-            source = f.read()
-        code = compile(source, entry_path, "exec")
-        env = {"__name__": "__main__", "__file__": entry_path}
-        exec(code, env)
-    mark_app_healthy()
+    manifest = validate_manifest(load_manifest(app_dir), app_id)
+    context = AppContext(
+        app_id,
+        app_dir,
+        name=manifest.get("name", app_id),
+        version=manifest.get("version", ""),
+    )
+    try:
+        module = load_app_module(app_id, apps_dir, manifest)
+        setup = getattr(module, "setup", None)
+        if not callable(setup):
+            raise ValueError("app entry must define setup(app)")
+        setup(context)
+    except Exception:
+        context.dispose()
+        clear_app_modules(app_id)
+        raise
+    return context, manifest
+
+
+def load_boot_apps(decision):
+    """Load every runnable app from a boot decision, recording failures."""
+    loaded = []
+    apps_dir = decision.get("apps_dir", APPS_DIR)
+    for entry in decision.get("apps", []):
+        app_id = entry["app"]
+        try:
+            context, manifest = load_app(app_id, apps_dir)
+        except Exception as exc:
+            clear_app_modules(app_id)
+            record_app_failure(app_id, str(exc))
+            try:
+                sys.print_exception(exc)
+            except Exception:
+                print("mcmpy app error %s: %r" % (app_id, exc))
+            continue
+        loaded.append((context, manifest))
+    return loaded
+
+
+async def start_loaded_apps(loaded):
+    """Start the shared device and app startup hooks, skipping failed apps."""
+    from . import _device
+
+    device = _device.get_device()
+    device.start(run_boot=False)
+    started = []
+    for context, manifest in loaded:
+        try:
+            # Node runtime lifecycle hooks may return startup coroutines
+            # (TCP/TLS/BLE server setup); await them while this app is still
+            # attributable and rollback-able.
+            for node in list(context._nodes):
+                pending = getattr(node.runtime, "_pending_coros", None)
+                if pending:
+                    delayed = list(pending)
+                    del pending[:]
+                    for coro in delayed:
+                        await coro
+            await context.run_boot_hooks()
+        except Exception as exc:
+            context.dispose()
+            clear_app_modules(context.id)
+            record_app_failure(context.id, str(exc))
+            try:
+                sys.print_exception(exc)
+            except Exception:
+                print("mcmpy app error %s: %r" % (context.id, exc))
+            continue
+        mark_app_healthy(context.id)
+        started.append(context)
+    return started
 
 
 def _run_manager_and_exit():
@@ -643,12 +845,31 @@ def _run_manager_and_exit():
     raise SystemExit(0)
 
 
-def boot_entry():
-    """Frozen boot hook entry point.
+def run_apps(decision, step_ms=5):
+    """Load, start and run all enabled apps on one shared device loop."""
+    loaded = load_boot_apps(decision)
+    if not loaded:
+        _run_manager_and_exit()
+    from . import _device
+    from .util import _run_until_complete
 
-    Returns for legacy /main.py boots (MicroPython then runs main.py) and
-    raises SystemExit after starting an active app or manager mode.
-    """
+    device = _device.get_device()
+
+    async def _run():
+        started = await start_loaded_apps(loaded)
+        if not started:
+            return False
+        device._running = True
+        await device._loop_after_started(step_ms)
+        return True
+
+    if not _run_until_complete(_run()):
+        _run_manager_and_exit()
+    raise SystemExit(0)
+
+
+def boot_entry():
+    """Frozen boot hook entry point (no legacy /main.py boot path)."""
     decision = boot_decision()
     try:
         from . import _ota
@@ -656,25 +877,7 @@ def boot_entry():
         _ota.confirm_boot()
     except Exception:
         pass
-    if decision["mode"] == "legacy":
-        return
     if decision["mode"] == "manager":
-        _config._set_app_id(None)
         _run_manager_and_exit()
-    app_id = decision["app"]
-    try:
-        run_app_manifest(app_id, decision["apps_dir"])
-        raise SystemExit(0)
-    except SystemExit:
-        raise
-    except Exception as exc:
-        try:
-            sys.print_exception(exc)
-        except Exception:
-            print("mcmpy app error: %r" % (exc,))
-        try:
-            _write_boot_record({"app": app_id, "failures": MAX_BOOT_FAILURES})
-        except Exception:
-            pass
-        _config._set_app_id(None)
-        _run_manager_and_exit()
+        return
+    run_apps(decision)

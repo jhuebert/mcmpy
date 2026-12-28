@@ -21,7 +21,6 @@ except Exception:
 ROOT = "/tmp/mcmpy-mpy-manager-" + _suffix
 os.mkdir(ROOT)
 config_mod._CONFIG_ROOT = ROOT + "/config"
-config_mod._set_app_id(None)
 
 calls = []
 svc = manager_mod.ManagerService(
@@ -86,10 +85,12 @@ assert status == 200
 manifest = json.dumps({
     "id": "smoke", "name": "Smoke", "version": "1.0.0",
     "description": "Smoke app", "api_version": 1, "entry": "main",
-    "files": [{"path": "main.py"}],
+    "files": [{"path": "__init__.py"}, {"path": "main.py"}],
 }).encode()
 for path, content in (("/apps/.staging/smoke/app.json", manifest),
-                      ("/apps/.staging/smoke/main.py", b"import mcmpy\n")):
+                      ("/apps/.staging/smoke/__init__.py", b""),
+                      ("/apps/.staging/smoke/main.py",
+                       b"def setup(app):\n    pass\n")):
     status, payload = call("POST", "/api/files/write", {
         "path": path, "offset": 0, "total_size": len(content),
         "data_b64": binascii.b2a_base64(content).decode().strip(),
@@ -97,21 +98,22 @@ for path, content in (("/apps/.staging/smoke/app.json", manifest),
     assert status == 200, payload
 status, payload = call("POST", "/api/apps/install", {"id": "smoke"}, auth)
 assert status == 200 and json.loads(payload)["manifest"]["id"] == "smoke"
-status, payload = call("POST", "/api/apps/activate", {"id": "smoke"}, auth)
+status, payload = call("POST", "/api/apps/enable", {"id": "smoke"}, auth)
 assert status == 200 and json.loads(payload)["reboot_required"]
+assert json.loads(payload)["enabled_apps"] == ["smoke"]
 
-# App config scope applies to Config and node configs, while radio stays global.
-dec = _apps.boot_decision(apps_dir=ROOT + "/apps", legacy_main=ROOT + "/none", check_button=False)
-assert dec["mode"] == "app" and dec["app"] == "smoke"
-config_mod._set_app_id("smoke")
-assert mesh.Config("settings").path == ROOT + "/config/apps/smoke/settings/"
-assert mesh.app_config_dir() == ROOT + "/config/apps/smoke/"
-assert mesh.app_config_dir("settings") == ROOT + "/config/apps/smoke/settings/"
+# Per-app config scope applies through the explicit app context; radio and
+# network configs stay global.
+dec = _apps.boot_decision(apps_dir=ROOT + "/apps", check_button=False)
+assert dec["mode"] == "apps" and dec["apps"][0]["app"] == "smoke"
+ctx = mesh.AppContext("smoke", ROOT + "/apps/smoke")
+assert ctx.config("settings").path == ROOT + "/config/apps/smoke/settings/"
+assert ctx.config_dir() == ROOT + "/config/apps/smoke/"
+assert ctx.config_dir("settings") == ROOT + "/config/apps/smoke/settings/"
 assert mesh.radio.config().path == ROOT + "/config/radio/"
 from mcmpy import net
 
 assert net.config().path == ROOT + "/config/network/"
 
-config_mod._set_app_id(None)
 mesh.reset()
 print("MicroPython manager smoke test: OK")

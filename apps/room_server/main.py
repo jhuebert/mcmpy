@@ -51,8 +51,9 @@ def _unique_time(state):
     return now
 
 
-def make_room():
-    room = mesh.Companion("room", port=None, ble=False, adv_type=mesh.ADV_TYPE_ROOM)
+def make_room(app=None):
+    create = app.Companion if app is not None else mesh.Companion
+    room = create("room", port=None, ble=False, adv_type=mesh.ADV_TYPE_ROOM)
     room.name(ROOM_NAME)
     room.admin_password(ADMIN_PASSWORD)
     room.advert_loc_policy(2)
@@ -234,9 +235,12 @@ def make_room():
         post = store_post(room.pubkey, ctx.args)
         ctx.reply(("OK #%d" % post["id"]) if post is not None else "ERR empty message")
 
-    mesh.every(seconds=1, fn=push_posts)
+    if app is not None:
+        app.every(seconds=1, fn=push_posts)
+    else:
+        mesh.every(seconds=1, fn=push_posts)
     return room
 
 
-make_room()
-mesh.run()
+def setup(app):
+    make_room(app=app)

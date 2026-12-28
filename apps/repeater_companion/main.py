@@ -1,15 +1,6 @@
-# mcmpy app template: Repeater + Companion
-# Copy this folder as a starting point for your own app, then edit
-# app.json (id, name, version, description) and main.py.
-# Zip the folder contents (app.json at the zip root) and upload the
-# zip in manager mode, or package it with tools/package_app.py.
-#
-# Repeater + companion sharing one radio. Copy to /main.py.
-import mcmpy as mesh
-
-r = mesh.Repeater("repeater")
-
-c1 = mesh.Companion("companion1", ble=True)
-c2 = mesh.Companion("companion2")
-
-mesh.run()
+# mcmpy app: Repeater + Companion sharing one radio.
+# Each app is a standalone package; setup(app) receives the app context.
+def setup(app):
+    app.Repeater("repeater")
+    app.Companion("companion1", ble=True)
+    app.Companion("companion2")

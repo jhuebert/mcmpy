@@ -1,5 +1,4 @@
-# MicroPython unix-port smoke test for launching installed app entries.
-import os
+# MicroPython unix-port smoke test for loading an installed app package.
 import sys
 
 sys.path.insert(0, "sdk")
@@ -13,17 +12,17 @@ config_root = sys.argv[3]
 kind = sys.argv[4]
 
 config_mod._CONFIG_ROOT = config_root
-config_mod._set_app_id(None)
-_apps.run_app_manifest("demo", apps_dir)
+context, manifest = _apps.load_app("demo", apps_dir)
 
 with open(marker) as f:
     text = f.read()
 parts = text.split("|")
+assert parts[0] == "demo.main", text
 assert parts[1] == "42", text
 if kind == "mpy":
-    assert parts[0] == "main", text
     assert parts[2].endswith("/main.mpy"), text
 else:
-    assert parts[0] == "__main__", text
     assert parts[2].endswith("/main.py"), text
+assert context.cfg_dir == config_root + "/apps/demo/"
+context.dispose()
 print("MicroPython app entry smoke test: OK")

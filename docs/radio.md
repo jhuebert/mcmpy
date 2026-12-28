@@ -280,8 +280,8 @@ runtime (`~2.9 MiB` on 8 MB boards, `~7.9 MiB` on 16 MB Heltec V4 boards).
 
 ## Not yet wired
 
-- No autostart by design: images ship no `main.py`, so a flashed node boots
-  to the REPL with the radio uninitialized. The user's `/main.py` chooses
+- No autostart by design: images ship no app packages, so a flashed device
+  boots to manager mode with the radio uninitialized until an app is enabled. The user's app chooses
   the personality (repeater, companion, both, custom apps).
 - Board profile embedding: `tools/build_image.sh <board>` freezes the selected
   `boards/<id>.json` into the image as the `_mcmpy_board` module, so

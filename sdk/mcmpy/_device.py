@@ -84,6 +84,13 @@ class Device:
             self._attach_runtime_rx_listener(node.runtime)
         return node
 
+    def remove_node(self, node):
+        try:
+            self.nodes.remove(node)
+            return True
+        except ValueError:
+            return False
+
     def _attach_runtime_rx_listener(self, runtime):
         runtime.add_event_listener(
             lambda kind, pkt: self._on_runtime_event(kind, pkt)
@@ -154,6 +161,13 @@ class Device:
             self._lifecycle.append((event, fn))
         return fn
 
+    def remove_lifecycle(self, event, fn):
+        try:
+            self._lifecycle.remove((event, fn))
+            return True
+        except ValueError:
+            return False
+
     def add_provider(self, event, fields, fn=None, name=None):
         if isinstance(fields, int):
             fields = (fields,)
@@ -167,6 +181,18 @@ class Device:
                 raise ValueError("unknown field id: %r" % (field,))
         self._providers.append(provider)
         return provider
+
+    def remove_provider(self, provider):
+        if getattr(provider, "active", True):
+            try:
+                provider.active = False
+            except Exception:
+                pass
+        try:
+            self._providers.remove(provider)
+            return True
+        except ValueError:
+            return False
 
     def _facts_for_device(self, event, source):
         if event in (_flt.Events.DEVICE_RX, _flt.Events.DEVICE_TX):
@@ -233,6 +259,24 @@ class Device:
             self._register_timer(spec)
         return fn
 
+    def remove_timer(self, fn):
+        """Remove device timers registered with every/after for ``fn``."""
+        removed = False
+        for spec in list(self._timer_specs):
+            if spec[0] is fn:
+                try:
+                    self._timer_specs.remove(spec)
+                except ValueError:
+                    pass
+                tid = spec[3]
+                if tid is not None:
+                    try:
+                        del self._timers[tid]
+                    except KeyError:
+                        pass
+                removed = True
+        return removed
+
     def _register_timer(self, spec):
         fn, ms, periodic = spec[0], spec[1], spec[2]
         if ms <= 0:
@@ -272,7 +316,7 @@ class Device:
 
     # -- lifecycle --------------------------------------------------------
 
-    def start(self, now_ms=None):
+    def start(self, now_ms=None, run_boot=True):
         if self._started:
             return self
         if now_ms is not None:
@@ -291,20 +335,18 @@ class Device:
             if spec[3] is None:
                 self._register_timer(spec)
         self._started = True
-        try:
-            from . import _apps
-
-            _apps.mark_app_healthy()
-        except Exception:
-            pass
         for node in list(self.nodes):
+            node.runtime._defer_coros = not run_boot
             try:
                 node._ensure_runtime_started(self.now_ms)
             except Exception as exc:
                 self._log_error("node_start", exc)
-        for event, fn in list(self._lifecycle):
-            if event == "boot":
-                self._invoke(fn)
+            finally:
+                node.runtime._defer_coros = False
+        if run_boot:
+            for event, fn in list(self._lifecycle):
+                if event == "boot":
+                    self._invoke(fn)
         return self
 
     def stop(self):
@@ -488,14 +530,17 @@ class Device:
             self.step(self.now_ms)
         return self.now_ms
 
-    async def _main_forever(self, step_ms):
-        self.start()
+    async def _loop_after_started(self, step_ms):
         while self._running:
             self.step()
             self._drain_pending()
             for node in list(self.nodes):
                 node.runtime._drain_pending()
             await _sleep_ms(step_ms)
+
+    async def _main_forever(self, step_ms):
+        self.start()
+        await self._loop_after_started(step_ms)
 
     def run(self, step_ms=5):
         self._running = True

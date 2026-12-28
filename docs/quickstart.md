@@ -61,10 +61,12 @@ tools/deploy.sh heltec_v42 --port /dev/ttyUSB0
 ```
 
 Pass `--firmware FILE` to flash a downloaded release artifact directly.
-Without `--erase` and without `--main`, flashing updates firmware only and
-preserves LittleFS files, including `/config` and installed apps. `--erase`
-erases ESP flash and wipes configs and apps. `--main FILE` copies a legacy
-`/main.py`; `--file LOCAL:DEST` copies individual files with `mpremote`.
+Without `--erase`, flashing updates firmware only and preserves LittleFS
+files, including `/config` and installed apps. `--erase` erases ESP flash and
+wipes configs and apps. `--file LOCAL:DEST` copies individual files with
+`mpremote`. Installed apps are packages under `/apps/<id>/` managed from
+manager mode or uploaded with `--file`; there is no legacy `/main.py` boot
+path.
 
 Manual flashing works the same way:
 
@@ -95,22 +97,25 @@ while the saved home network is unreachable).
 
 ## Develop and package apps
 
-Apps are installable directories under [`apps/`](../apps/), each with an
-`app.json` manifest and its entry file. Required manifest fields are `id`,
-`name`, `version`, `api_version`, `entry` and `files`; `description` is
-optional. `entry` is extensionless, for example `main` for `main.py`;
-validation rejects `.py` and `.mpy` suffixes. `files` is the complete
-packaging list: each item is `{"path": "..."}`, optionally with
-`"compress": true` for static assets served through `http.StaticFiles`.
-Unlisted files are never packaged. Starter apps can be installed as is or
-copied as a starting point. See [apps/README.md](../apps/README.md) for the
-app format, return-to-manager guidance and the app table.
+Apps are standalone Python packages under [`apps/`](../apps/), each with an
+`app.json` manifest, `__init__.py` and an entry module that defines
+`setup(app)`. Required manifest fields are `id`, `name`, `version`,
+`api_version`, `entry` and `files`; `description` is optional. `id` is a valid
+lowercase Python package identifier (`a-z`, `0-9`, `_`, starting with a
+letter). `entry` is an extensionless module path, for example `main` for
+`main.py`; validation rejects `.py`, `.mpy` and non-identifier segments.
+`files` is the complete packaging list: each item is `{"path": "..."}`,
+optionally with `"compress": true` for static assets served through
+`http.StaticFiles`. It must list `__init__.py` and `<entry>.py`. Unlisted
+files are never packaged. Starter apps can be installed as is or copied as a
+starting point. See [apps/README.md](../apps/README.md) for the app format,
+`AppContext` API, return-to-manager guidance and the app table.
 
 ```bash
-cp -r apps/repeater my-app
-# edit my-app/app.json (including its files list) and my-app/main.py
-tools/package_app.py my-app
-# upload dist/mcmpy-app-my-app-<version>.zip from manager mode: Apps -> Install app
+cp -r apps/repeater my_app
+# edit my_app/app.json (including its files list) and my_app/main.py setup(app)
+tools/package_app.py my_app
+# upload dist/mcmpy-app-my_app-<version>.zip from manager mode: Apps -> Install app
 ```
 
 Listed Python files are compiled to `.mpy` by default; pass `--no-mpy` to
@@ -119,22 +124,18 @@ package source `.py` files. Files marked `compress: true` are stored as
 validation; uncompressed static files are also served with ETags. The manifest
 is unchanged either way and installed apps can contain `.py` or `.mpy` files.
 The tool builds the pinned MicroPython `mpy-cross` on demand; set `MPY_CROSS`
-to use a specific binary. Manager mode validates the manifest, SDK API version
-and entry file before installing. App configs created through `mesh.Config` or
-node persistence are scoped under `/config/apps/<app-id>/`; device-wide radio,
-network and manager settings stay under `/config/radio/`,
-`/config/network/` and `/config/manager/`. Shared WiFi mode and credentials
-are provisioned in manager mode, and apps can consume them with
-`net.configure(**net.saved_config())` or `await net.start_saved()`.
-
-For development without an active app, copy an entry to `/main.py`:
-
-```bash
-tools/deploy.sh xiao_s3_wio --main apps/repeater/main.py
-```
-
-An active app under `/apps/<id>/` takes precedence over a legacy `/main.py`.
-`/main.py` still boots normally when no app is active.
+to use a specific binary. It also rejects imports outside the app package or
+frozen SDK/platform modules. Manager mode validates the manifest, SDK API
+version and entry file before installing. App configs created through
+`app.config()` or app-owned node persistence are scoped under
+`/config/apps/<app-id>/`; device-wide radio, network and manager settings stay
+under `/config/radio/`, `/config/network/` and `/config/manager/`. Apps are
+standalone packages: helper modules import within their own package, no app
+depends on another, and several enabled apps run together on one shared device
+loop. Shared WiFi mode and credentials are provisioned in manager mode, and
+apps request shared startup with `await net.ensure_started(...)`. There is no
+legacy `/main.py` boot path; install an app package or use the REPL for
+development.
 
 ## Develop on the host
 
@@ -208,7 +209,7 @@ adverts remain available.
 ## Update firmware and apps
 
 App-only changes do not need a firmware flash: install or update the app zip
-from manager mode, or copy `/main.py` for legacy deployments. Firmware updates
+from manager mode. Firmware updates
 can run over HTTP from manager mode using the board `.ota` file, or over USB
 with the same flash flow as installation without erasing:
 

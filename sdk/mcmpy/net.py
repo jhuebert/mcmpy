@@ -50,6 +50,14 @@ _supervisor_task = None
 _supervisor_gen = 0
 _ntp_task = None
 _net_config = None
+_ensure_state = "idle"
+_ensure_error = ""
+
+
+def _reset_ensure():
+    global _ensure_state, _ensure_error
+    _ensure_state = "idle"
+    _ensure_error = ""
 
 
 def normalize_mode(value):
@@ -114,6 +122,7 @@ async def connect_saved(hostname=None, timeout_ms=15000, sync_ntp=True):
 
 def start_saved_ap(channel=None):
     """Start the configured setup AP (or default credentials) and return its IP."""
+    _reset_ensure()
     cfg = config()
     return start_ap(
         cfg.ap_ssid.get() or DEFAULT_AP_SSID,
@@ -122,12 +131,68 @@ def start_saved_ap(channel=None):
     )
 
 
+async def ensure_started(hostname=None, timeout_ms=15000, sync_ntp=True):
+    """Start the saved device network once and share it across apps.
+
+    The first caller starts the configured mode, waits for the initial STA
+    connection when one is configured, and starts the reconnect supervisor.
+    Concurrent callers wait for that same attempt and receive the same result
+    or error. Later callers reuse the ready state. LoRa-only apps never call
+    this, so WiFi stays off.
+    """
+    global _ensure_state, _ensure_error
+    if _ensure_state == "ready":
+        return wifi_status()
+    if _ensure_state == "error":
+        if _sta_connected():
+            _ensure_state = "ready"
+            _ensure_error = ""
+            return wifi_status()
+        raise OSError(_ensure_error or "WiFi startup failed")
+    if _ensure_state == "starting":
+        while _ensure_state == "starting":
+            await _sleep_ms(20)
+        if _ensure_state == "ready":
+            return wifi_status()
+        raise OSError(_ensure_error or "WiFi startup failed")
+    _ensure_state = "starting"
+    _ensure_error = ""
+    try:
+        cfg = saved_config()
+        if hostname is not None:
+            cfg["sta_hostname"] = hostname
+        cfg["timeout_ms"] = timeout_ms
+        cfg["ntp"] = bool(sync_ntp)
+        _stop_supervisor()
+        _store_configured(cfg)
+        _prepare_config(_configured)
+        if cfg["mode"] != MODE_AP and cfg.get("sta_ssid"):
+            await _connect_cfg_sta(_configured)
+            if not _sta_connected():
+                raise OSError("WiFi connection timed out")
+            if cfg["mode"] == MODE_STA:
+                stop_ap()
+        _start_supervisor()
+    except Exception as exc:
+        try:
+            _start_supervisor()
+        except Exception:
+            pass
+        _ensure_state = "error"
+        _ensure_error = str(exc) or repr(exc)
+        raise
+    _ensure_state = "ready"
+    _ensure_error = ""
+    return wifi_status()
+
+
 async def start_saved(hostname=None, timeout_ms=15000, sync_ntp=True):
     """Start the shared saved network settings using their configured mode.
 
     Starts any required AP immediately and supervises STA connection,
     reconnect, and STA-only fallback/AP shutdown in the background.
     """
+    _reset_ensure()
     cfg = saved_config()
     if hostname is not None:
         cfg["sta_hostname"] = hostname
@@ -185,6 +250,7 @@ async def start_sta(ssid, password=None, hostname=None, timeout_ms=15000, sync_n
     Returns the assigned IPv4 address string.  Raises RuntimeError on ports
     without a WiFi ``network`` module and OSError on timeout/failure.
     """
+    _reset_ensure()
     network = _import_network()
     if not ssid:
         raise ValueError("STA SSID must be non-empty")
@@ -245,6 +311,7 @@ def start_ap(ssid, password=None, channel=None):
     8 characters.  Can run alone or simultaneously with a STA connection on
     ESP32 (STA+AP coexistence).
     """
+    _reset_ensure()
     network = _import_network()
     if not ssid:
         raise ValueError("AP SSID must be non-empty")
@@ -311,6 +378,7 @@ def stop_ap():
 
 def stop_wifi():
     """Cancel supervised WiFi and deactivate both STA and AP interfaces."""
+    _reset_ensure()
     _stop_supervisor()
     stop_sta()
     stop_ap()
@@ -630,6 +698,7 @@ def configure(
     shared clock tracks UTC.
     """
     global _auto_registered
+    _reset_ensure()
     _stop_supervisor()
     _store_configured(
         {

@@ -24,7 +24,7 @@ class ScreenshotFixtureTests(unittest.TestCase):
         manager = shots.load_fixture("manager")
         self.assertEqual(manager["state"]["device"]["board"], "xiao_s3_wio")
         self.assertNotIn("features", manager["state"])
-        self.assertEqual(manager["apps"]["active"], "webui")
+        self.assertEqual(manager["apps"]["enabled"], ["webui"])
         self.assertTrue(manager["firmware"]["supported"])
         self.assertEqual(manager["firmware"]["previous"]["slot"], "ota_1")
         root_paths = [e["path"] for e in manager["files"]["/"]["entries"]]
@@ -45,7 +45,7 @@ class ScreenshotFixtureTests(unittest.TestCase):
             self.assertIn("mcmpy Manager", html)
             self.assertIn("mcmpy_manager_password", html)
             state = self._get_json(server.url + "api/state")
-            self.assertEqual(state["active_app"], "webui")
+            self.assertEqual(state["enabled_apps"], ["webui"])
             apps = self._get_json(server.url + "api/apps")
             self.assertEqual(apps["apps"][0]["id"], "webui")
             firmware = self._get_json(server.url + "api/firmware")

@@ -1,17 +1,16 @@
-# mcmpy app template: TCP Companion
-# Copy this folder as a starting point for your own app, then edit
-# app.json (id, name, version, description) and main.py.
-# Zip the folder contents (app.json at the zip root) and upload the
-# zip in manager mode, or package it with tools/package_app.py.
-#
-import mcmpy as mesh
+# mcmpy app: TCP Companion starter using the shared device WiFi settings.
+# Each app is a standalone package; setup(app) receives the app context.
 from mcmpy import net
 
-COMPANION_PORT = 5000     # None disables TCP
+COMPANION_PORT = 5000  # None disables TCP
 
-# Shared device network settings (set in manager mode -> Device -> WiFi).
-net.configure(**net.saved_config())
 
-c = mesh.Companion("companion1", port=COMPANION_PORT)
+def setup(app):
+    app.Companion("companion1", port=COMPANION_PORT)
 
-mesh.run()
+    @app.boot
+    async def start_network():
+        try:
+            await net.ensure_started(hostname="mcmpy-node", timeout_ms=20000)
+        except Exception as exc:
+            print("mcmpy TCP companion: WiFi start failed (%s)" % (exc,))

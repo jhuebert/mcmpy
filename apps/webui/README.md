@@ -157,7 +157,7 @@ a companion clears `ble_id` if it pointed at it and keeps its saved
 returned by the API.
 
 The app applies the shared WiFi mode and credentials through
-`net.start_saved()`. STA modes join with hostname `mcmpy-webui`; STA-only keeps
+`net.ensure_started()`. STA modes join with hostname `mcmpy-webui`; STA-only keeps
 the configured setup access point (`mcmpy-manager` / `mcmpy-setup` by default)
 available while the home network is unavailable and turns it off after
 joining. AP modes run the setup access point, so the UI stays reachable at

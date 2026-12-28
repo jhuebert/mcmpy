@@ -52,7 +52,8 @@ class AppTemplateTests(unittest.TestCase):
             with open(path, "r") as f:
                 source = f.read()
             compile(source, path, "exec")
-            self.assertIn("mesh.run()", source)
+            self.assertIn("def setup(app)", source)
+            self.assertNotIn("mesh.run()", source)
             self.assertNotIn("__main__", source)
             manifest = _apps.validate_manifest(_apps.load_manifest(app_dir), app_id)
             self.assertEqual(manifest["entry"], "main")
@@ -92,6 +93,7 @@ class AppTemplateTests(unittest.TestCase):
             with zipfile.ZipFile(bundle) as zf:
                 names = set(zf.namelist())
                 self.assertIn("app.json", names)
+                self.assertIn("__init__.mpy", names)
                 self.assertIn("main.mpy", names)
                 self.assertNotIn("main.py", names)
                 self.assertIn("index.html.gz", names)
@@ -140,10 +142,12 @@ class AppTemplateTests(unittest.TestCase):
                 f.write(
                     '{"id":"demo","name":"Demo","version":"1.0","api_version":1,'
                     '"entry":"main","files":['
-                    '{"path":"main.py"},{"path":"missing.js"}]}'
+                    '{"path":"__init__.py"},{"path":"main.py"},{"path":"missing.js"}]}'
                 )
+            with open(os.path.join(app_dir, "__init__.py"), "w") as f:
+                f.write("")
             with open(os.path.join(app_dir, "main.py"), "w") as f:
-                f.write("print('demo')\n")
+                f.write("def setup(app):\n    pass\n")
             res = subprocess.run(
                 [sys.executable, os.path.join(ROOT, "tools", "package_app.py"),
                  app_dir, "--output", os.path.join(tmp, "out.zip"), "--no-mpy"],
@@ -151,6 +155,28 @@ class AppTemplateTests(unittest.TestCase):
             )
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("listed file is missing: missing.js", res.stderr)
+
+    def test_package_app_rejects_import_outside_app_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = os.path.join(tmp, "demo")
+            os.makedirs(app_dir)
+            with open(os.path.join(app_dir, "app.json"), "w") as f:
+                f.write(
+                    '{"id":"demo","name":"Demo","version":"1.0","api_version":1,'
+                    '"entry":"main","files":[{"path":"__init__.py"},'
+                    '{"path":"main.py"}]}'
+                )
+            with open(os.path.join(app_dir, "__init__.py"), "w") as f:
+                f.write("")
+            with open(os.path.join(app_dir, "main.py"), "w") as f:
+                f.write("import other_app\ndef setup(app):\n    pass\n")
+            res = subprocess.run(
+                [sys.executable, os.path.join(ROOT, "tools", "package_app.py"),
+                 app_dir, "--output", os.path.join(tmp, "out.zip"), "--no-mpy"],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("imports outside app package: other_app", res.stderr)
 
     def test_package_app_compiles_nested_modules_and_keeps_source_option(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -160,12 +186,15 @@ class AppTemplateTests(unittest.TestCase):
                 f.write(
                     '{"id":"demo","name":"Demo","version":"1.0","api_version":1,'
                     '"entry":"main","files":['
-                    '{"path":"main.py"},{"path":"lib/__init__.py"},'
+                    '{"path":"__init__.py"},{"path":"main.py"},'
+                    '{"path":"lib/__init__.py"},'
                     '{"path":"lib/helper.py"},{"path":"index.html"},'
                     '{"path":"app.js","compress":true},{"path":"data.json"}]}'
                 )
+            with open(os.path.join(app_dir, "__init__.py"), "w") as f:
+                f.write("")
             with open(os.path.join(app_dir, "main.py"), "w") as f:
-                f.write("from lib import helper\nprint(helper.VALUE)\n")
+                f.write("from demo.lib import helper\nprint(helper.VALUE)\n")
             with open(os.path.join(app_dir, "lib", "__init__.py"), "w") as f:
                 f.write("")
             with open(os.path.join(app_dir, "lib", "helper.py"), "w") as f:
@@ -189,6 +218,7 @@ class AppTemplateTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             with zipfile.ZipFile(compiled) as zf:
                 names = set(zf.namelist())
+                self.assertIn("__init__.mpy", names)
                 self.assertIn("main.mpy", names)
                 self.assertIn("lib/__init__.mpy", names)
                 self.assertIn("lib/helper.mpy", names)
@@ -237,7 +267,7 @@ class ManifestValidationTests(unittest.TestCase):
             "version": "1.0",
             "api_version": 1,
             "entry": "main",
-            "files": [{"path": "main.py"}],
+            "files": [{"path": "__init__.py"}, {"path": "main.py"}],
         }
         doc.update(overrides)
         return doc
@@ -246,6 +276,7 @@ class ManifestValidationTests(unittest.TestCase):
         doc = self.apps.validate_manifest(
             self.manifest(
                 files=[
+                    {"path": "__init__.py"},
                     {"path": "main.py"},
                     {"path": "app.js", "compress": True},
                 ]
@@ -255,6 +286,7 @@ class ManifestValidationTests(unittest.TestCase):
         self.assertEqual(
             doc["files"],
             [
+                {"path": "__init__.py", "compress": False},
                 {"path": "main.py", "compress": False},
                 {"path": "app.js", "compress": True},
             ],
@@ -276,45 +308,44 @@ class ManifestValidationTests(unittest.TestCase):
             self.apps.validate_manifest(
                 self.manifest(
                     entry="app/main",
-                    files=[{"path": "main.py"}],
+                    files=[{"path": "__init__.py"}, {"path": "main.py"}],
                 )
             )
         nested = self.apps.validate_manifest(
             self.manifest(
                 entry="app/main",
-                files=[{"path": "app/main.py"}],
+                files=[{"path": "__init__.py"}, {"path": "app/main.py"}],
             )
         )
         self.assertEqual(nested["entry"], "app/main")
+        with self.assertRaises(ValueError):
+            self.apps.validate_manifest(
+                self.manifest(files=[{"path": "main.py"}])
+            )
+        with self.assertRaises(ValueError):
+            self.apps.validate_manifest(
+                self.manifest(entry="bad-name", files=[
+                    {"path": "__init__.py"}, {"path": "bad-name.py"}
+                ])
+            )
 
     def test_manifest_rejects_unknown_and_bad_fields(self):
         cases = [
             self.manifest(extra=True),
             self.manifest(entry="main.py"),
             self.manifest(entry="/main"),
-            self.manifest(files=[{"path": "main.py", "extra": True}]),
-            self.manifest(files=[{"path": "main.py"}, {"path": "main.py"}]),
-            self.manifest(files=[{"path": "main.py"}, {"path": "app.json"}]),
-            self.manifest(files=[{"path": "main.py"}, {"path": "x.mpy"}]),
-            self.manifest(files=[{"path": "main.py"}, {"path": "x.pyc"}]),
-            self.manifest(files=[{"path": "main.py"}, {"path": "x.tmp"}]),
-            self.manifest(files=[{"path": "main.py"}, {"path": "../x.js"}]),
-            self.manifest(files=[{"path": "main.py"}, {"compress": True}]),
-            self.manifest(
-                files=[{"path": "main.py", "compress": True}]
-            ),
-            self.manifest(
-                files=[
-                    {"path": "main.py"},
-                    {"path": "app.js", "compress": "gzip"},
-                ]
-            ),
-            self.manifest(
-                files=[
-                    {"path": "main.py"},
-                    {"path": "app.js.gz", "compress": True},
-                ]
-            ),
+            self.manifest(entry="1bad"),
+            self.manifest(files=[{"path": "__init__.py"}, {"path": "main.py", "extra": True}]),
+            self.manifest(files=[{"path": "__init__.py"}, {"path": "main.py"}, {"path": "main.py"}]),
+            self.manifest(files=[{"path": "__init__.py"}, {"path": "main.py"}, {"path": "app.json"}]),
+            self.manifest(files=[{"path": "__init__.py"}, {"path": "main.py"}, {"path": "x.mpy"}]),
+            self.manifest(files=[{"path": "__init__.py"}, {"path": "main.py"}, {"path": "x.pyc"}]),
+            self.manifest(files=[{"path": "__init__.py"}, {"path": "main.py"}, {"path": "x.tmp"}]),
+            self.manifest(files=[{"path": "__init__.py"}, {"path": "main.py"}, {"path": "../x.js"}]),
+            self.manifest(files=[{"path": "__init__.py"}, {"path": "main.py"}, {"compress": True}]),
+            self.manifest(files=[{"path": "__init__.py"}, {"path": "main.py", "compress": True}]),
+            self.manifest(files=[{"path": "__init__.py"}, {"path": "main.py"}, {"path": "app.js", "compress": "gzip"}]),
+            self.manifest(files=[{"path": "__init__.py"}, {"path": "main.py"}, {"path": "app.js.gz", "compress": True}]),
             self.manifest(features=[]),
             self.manifest(features=["wifi"]),
         ]
@@ -330,17 +361,18 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0)
         self.assertIn("tools/deploy.sh", res.stdout)
         self.assertNotIn("set -euo", res.stdout)
+        self.assertNotIn("--main", res.stdout)
         res = subprocess.run(
-            [script, "heltec_v3", "--main", "main.py", "--port", "/dev/ttyUSB0",
-             "--no-flash", "--dry-run"],
+            [script, "heltec_v3", "--file", "apps/repeater/main.py:apps/repeater/main.py",
+             "--port", "/dev/ttyUSB0", "--no-flash", "--dry-run"],
             capture_output=True, text=True, cwd=ROOT,
         )
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("mpremote connect /dev/ttyUSB0 cp main.py :main.py", res.stdout)
+        self.assertIn("cp apps/repeater/main.py :apps/repeater/main.py", res.stdout)
         self.assertIn("mpremote connect /dev/ttyUSB0 reset", res.stdout)
         res = subprocess.run(
             [
-                script, "xiao_s3_wio", "--main", "apps/webui/main.py",
+                script, "xiao_s3_wio",
                 "--file", "apps/webui/index.html:webui/index.html",
                 "--file", "apps/webui/app.js:webui/app.js",
                 "--port", "/dev/ttyACM0", "--no-flash", "--dry-run",

@@ -23,8 +23,10 @@ MeshCore clients and other nodes can join the same mesh.
 
 - **No command line needed for normal use.** Flash a board image, open the
   built-in manager over WiFi, and install apps from a zip.
-- **Switch and manage apps from your phone or desktop.** One active app at a
-  time, with install, update, backup, restore, rollback and uninstall actions.
+- **Enable and manage apps from your phone or desktop.** Several standalone
+  apps can run together on one shared radio, each with private configs and
+  nodes, and apps are enabled or disabled on reboot. Install, update, back up,
+  restore, roll back and uninstall apps from the manager.
 - **Use apps that are ready to run.** The full WebUI, room server, DM BBS and
   starter repeater and companion apps are all installable bundles.
 - **Configure WiFi once.** Manager mode owns shared WiFi settings and mode
@@ -50,18 +52,22 @@ version:
 4. **Create the manager password**, then open **Device** to save your home
    WiFi network and choose the WiFi mode. Reboot and reach the manager at its
    new IP address.
-5. **Open Apps**, choose **Install app**, pick a zip, activate it, and reboot.
+5. **Open Apps**, choose **Install app**, pick a zip, enable it, and reboot.
    The WebUI app serves at `http://<device-ip>:8080/`.
 
 ## Manager mode
 
-Firmware includes manager mode as a built-in fallback when no app is active or
+Firmware includes manager mode as a built-in fallback when no app is enabled or
 an app needs recovery. It owns files, apps, and shared WiFi while it is
-running, and never runs at the same time as an installed app.
+running, and never runs at the same time as enabled apps. Apps are standalone
+packages: enabling any number of them starts them together on the next boot,
+each with its own configs, module namespace and nodes. An app that fails to
+start is rolled back and skipped, and repeated failures quarantine only that
+app.
 
-- **Apps**: install bundles, activate an app, back up app files plus configs,
-  restore backups, roll back to the previous version, or uninstall with an
-  option to keep or delete configs.
+- **Apps**: install bundles, enable or disable apps, back up app files plus
+  configs, restore backups, roll back to the previous version, or uninstall
+  with an option to keep or delete configs.
 - **Files**: browse one filesystem root, including `/apps` and `/config`.
   Upload files or folders, edit text files, create folders, extract or download
   zips, and copy, move or delete items in bulk.
@@ -69,15 +75,15 @@ running, and never runs at the same time as an installed app.
   and rollback, manager password, shared WiFi mode, station and access-point
   settings, and reboot.
 - **Recovery and return**: apps with a UI should offer a **Return to manager**
-  action. Manager mode also wins after an app startup failure, repeated failed
-  boots, startup with no active app, or the board recovery button gesture.
+  action. Manager mode also wins when no enabled app can start, startup with
+  no enabled app, or the board recovery button gesture.
 
 ## Ready-to-run apps
 
-Apps are directories in [`apps/`](apps/) with an `app.json` manifest and a
-`main.py` entry. Release zips are published with firmware images. See
-[`apps/README.md`](apps/README.md) for the app format, packaging tool and
-authoring guidance.
+Apps are standalone packages in [`apps/`](apps/) with an `app.json` manifest,
+`__init__.py` and an entry module defining `setup(app)`. Release zips are
+published with firmware images. See [`apps/README.md`](apps/README.md) for the
+app format, `AppContext`, packaging tool and authoring guidance.
 
 | App | What it does |
 |---|---|
@@ -92,14 +98,16 @@ authoring guidance.
 
 App configs are scoped by app id under `/config/apps/<id>/`, so apps do not
 collide. Device-wide radio, network and manager settings stay directly under
-`/config/` and are shared with manager mode.
+`/config/` and are shared with manager mode. Any number of enabled apps run
+together, each unaware of the others and unable to reach another app's nodes;
+shared platform services such as WiFi start on demand and are shared safely.
 
 ## How updates work
 
 - **App updates** use the same **Install app** flow with a newer zip for the
   same app id. The existing `/config/apps/<id>/` directory is kept, and the
   replaced version is moved to `/apps/.previous/<id>/` for **Rollback**. If the
-  active app changed, reboot when prompted.
+  enabled app changed, reboot when prompted.
 - **Backup and restore** exports app files and configs in one zip. Restoring
   replaces the app and config tree after a secrets warning.
 - **Firmware updates** can be installed from **Device -> Firmware** in manager
@@ -129,22 +137,21 @@ and radio details live in [boards/README.md](boards/README.md) and
 
 ## Build your own app
 
-A minimal app is an `app.json` manifest plus a `main.py` entry:
+A minimal app is an `app.json` manifest, an `__init__.py`, and a `main.py`
+entry module defining `setup(app)`:
 
 ```python
-import mcmpy as mesh
-
-rpt = mesh.Repeater("hilltop")
-rpt.admin_password("change-me")
-
-mesh.run()
+def setup(app):
+    rpt = app.Repeater("hilltop")
+    rpt.admin_password("change-me")
 ```
 
-Set the manifest `entry` to the extensionless path `main` and list `main.py`
-in the manifest `files` array. Pack it with `tools/package_app.py my-app`
-(compiled to `.mpy` by default; add `--no-mpy` for source), then install the
-zip from manager mode. Static assets served through `http.StaticFiles` can be
-listed with `"compress": true` to store and serve them gzipped with ETags.
+Set the manifest `entry` to the extensionless module path `main` and list
+`__init__.py` and `main.py` in the manifest `files` array. Pack it with
+`tools/package_app.py my-app` (compiled to `.mpy` by default; add `--no-mpy`
+for source), then install the zip from manager mode. Static assets served
+through `http.StaticFiles` can be listed with `"compress": true` to store and
+serve them gzipped with ETags.
 Apps can use typed `Config` objects, typed event listeners, stage policies, responders, commands, filtering, telemetry,
 MQTT, HTTP and multiple nodes on one radio. See
 [docs/api.md](docs/api.md) and [docs/examples.md](docs/examples.md) for the
@@ -171,7 +178,7 @@ tools/deploy.sh xiao_s3_wio --port /dev/ttyACM0
 ```
 
 ESP32 builds need ESP-IDF exported. See [docs/quickstart.md](docs/quickstart.md)
-for build prerequisites, flashing details, app packaging, legacy `/main.py`
+for build prerequisites, flashing details, app packaging,
 deployments and client connection steps.
 
 ## How it fits together

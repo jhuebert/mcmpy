@@ -10,7 +10,7 @@ const state={
   transport:null,
   info:null,
   view:"apps",
-  apps:{list:[],active:"",api_version:1},
+  apps:{list:[],enabled:[],api_version:1},
   firmware:null,
   files:{path:"/",history:["/"],entries:[],selected:new Set()},
   progress:null,
@@ -357,14 +357,14 @@ async function loadApps(){
 function renderApps(){
   const grid=$("#appsGrid");
   const apps=(state.apps&&state.apps.apps)||[];
-  const active=state.apps.active||"";
-  $("#appsActiveBadge").textContent="Active: "+(active||"none");
+  const enabled=(state.apps&&state.apps.enabled)||[];
+  $("#appsActiveBadge").textContent="Enabled: "+(enabled.length?enabled.join(", "):"none");
   const rebootBtn=$("#appsRebootBtn");
-  rebootBtn.classList.toggle("hidden",!active);
-  rebootBtn.title=active?("Reboot into "+active):"";
+  rebootBtn.classList.toggle("hidden",!enabled.length);
+  rebootBtn.title=enabled.length?("Reboot into "+enabled.join(", ")):"";
   if(!apps.length){
     grid.className="";
-    grid.innerHTML='<div class="empty">'+icon("apps")+'<h3>No apps installed</h3><p>Install a zip app bundle to get started. The device boots into manager mode until an app is activated.</p></div>';
+    grid.innerHTML='<div class="empty">'+icon("apps")+'<h3>No apps installed</h3><p>Install a zip app bundle to get started. The device boots into manager mode until an app is enabled.</p></div>';
     return;
   }
   grid.className="apps-grid";
@@ -378,12 +378,18 @@ function renderApps(){
           '<button class="btn small danger" data-app-action="uninstall" data-id="'+esc(id)+'" type="button">Uninstall</button>'+
         '</div></div>';
     }
-    const activeCls=app.active?" active-app":"";
-    const badges=[];if(app.active)badges.push('<span class="badge active">Active</span>');
+    const enabledCls=app.enabled?" active-app":"";
+    const badges=[];if(app.enabled)badges.push('<span class="badge active">Enabled</span>');
+    if(app.faulted)badges.push('<span class="badge danger">Faulted</span>');
     if(app.has_previous)badges.push('<span class="badge">Rollback available</span>');
     const actions=[];
-    if(!app.active){
-      actions.push('<button class="btn small primary" data-app-action="activate" data-id="'+esc(id)+'" type="button">'+icon("play")+'Activate</button>');
+    if(app.enabled){
+      actions.push('<button class="btn small" data-app-action="disable" data-id="'+esc(id)+'" type="button">Disable</button>');
+    }else{
+      actions.push('<button class="btn small primary" data-app-action="enable" data-id="'+esc(id)+'" type="button">'+icon("play")+'Enable</button>');
+    }
+    if(app.faulted){
+      actions.push('<button class="btn small primary" data-app-action="enable" data-id="'+esc(id)+'" type="button">Re-enable</button>');
     }
     actions.push('<button class="btn small" data-app-action="details" data-id="'+esc(id)+'" type="button">Details</button>');
     actions.push('<button class="btn small" data-app-action="backup" data-id="'+esc(id)+'" type="button">'+icon("download")+'Backup</button>');
@@ -391,11 +397,12 @@ function renderApps(){
       actions.push('<button class="btn small" data-app-action="rollback" data-id="'+esc(id)+'" type="button">'+icon("undo")+'Rollback</button>');
     }
     actions.push('<button class="btn small danger" data-app-action="uninstall" data-id="'+esc(id)+'" type="button">'+icon("trash")+'Uninstall</button>');
-    return '<div class="app-card'+activeCls+'" data-app="'+esc(id)+'">'+
+    const errHtml=app.faulted&&app.last_error?'<div class="msg err">'+esc(app.last_error)+'</div>':"";
+    return '<div class="app-card'+enabledCls+'" data-app="'+esc(id)+'">'+
       '<div class="app-head"><div class="app-icon">'+esc((app.name||id).slice(0,1).toUpperCase())+'</div>'+
       '<div class="app-title"><h3>'+esc(app.name||id)+'</h3><div class="meta">v'+esc(app.version)+' &middot; '+fmtBytes(app.size)+'</div></div></div>'+
       '<div class="app-desc">'+esc(app.description||"No description.")+'</div>'+
-      '<div class="app-badges">'+badges.join("")+'</div>'+
+      '<div class="app-badges">'+badges.join("")+'</div>'+errHtml+
       '<div class="app-actions">'+actions.join("")+'</div></div>';
   }).join("");
 }
@@ -407,7 +414,8 @@ $("#appsGrid").addEventListener("click",function(ev){
   if(!btn)return;
   const id=btn.getAttribute("data-id");
   const action=btn.getAttribute("data-app-action");
-  if(action==="activate")activateApp(id);
+  if(action==="enable")setAppEnabled(id,true);
+  else if(action==="disable")setAppEnabled(id,false);
   else if(action==="uninstall")uninstallApp(id);
   else if(action==="backup")backupApp(id);
   else if(action==="rollback")rollbackApp(id);
@@ -418,13 +426,13 @@ $("#appsRebootBtn").onclick=function(){rebootDevice();};
 $("#installAppBtn").onclick=function(){$("#appZipInput").click();};
 $("#restoreBackupBtn").onclick=function(){$("#appZipInput").click();};
 
-async function activateApp(id){
+async function setAppEnabled(id,enabled){
   try{
-    await api("POST","/api/apps/activate",{id:id});
+    await api("POST",enabled?"/api/apps/enable":"/api/apps/disable",{id:id});
     await loadApps();
     await refreshInfo();
     showRebootBar();
-    toast("Activated "+id+". Reboot when ready.","ok");
+    toast((enabled?"Enabled ":"Disabled ")+id+". Reboot to apply.","ok");
   }catch(err){fail(err);}
 }
 async function rollbackApp(id){
@@ -473,7 +481,8 @@ async function showAppDetails(id){
       '<dt>SDK API</dt><dd>'+esc(app.api_version)+'</dd>'+
       '<dt>Entry</dt><dd class="mono">'+esc(app.entry)+'</dd>'+
       '<dt>Size</dt><dd>'+fmtBytes(app.size)+'</dd>'+
-      '<dt>Status</dt><dd>'+(app.active?"Active":"Inactive")+(app.has_previous?" &middot; rollback available":"")+'</dd>'+
+      '<dt>Status</dt><dd>'+(app.enabled?"Enabled":"Disabled")+(app.faulted?" &middot; faulted ("+esc(app.failures||0)+" failures)":"")+(app.has_previous?" &middot; rollback available":"")+'</dd>'+
+      (app.last_error?'<dt>Last error</dt><dd class="mono">'+esc(app.last_error)+'</dd>':"")+
     '</dl>';
   }
   await openModal({title:app.name||id,body:html,buttons:[{label:"Close",kind:"primary",value:null}]});
@@ -510,7 +519,7 @@ function validateAppManifest(manifest){
   Object.keys(manifest).forEach(function(key){
     if(!allowed[key])throw new Error("Unknown app manifest field: "+key);
   });
-  if(!manifest.id||typeof manifest.id!=="string"||manifest.id.length>48||!/^[a-z0-9][a-z0-9_-]*$/.test(manifest.id))throw new Error("Invalid app id in app.json");
+  if(!manifest.id||typeof manifest.id!=="string"||manifest.id.length>48||!/^[a-z][a-z0-9_]*$/.test(manifest.id))throw new Error("Invalid app id in app.json");
   if(typeof manifest.name!=="string"||!manifest.name.trim()||manifest.name.length>64)throw new Error("app.json needs a name up to 64 characters");
   if(typeof manifest.version!=="string"||!manifest.version.trim()||manifest.version.length>32)throw new Error("app.json needs a version up to 32 characters");
   if(manifest.description!==undefined&&(typeof manifest.description!=="string"||manifest.description.length>256))throw new Error("app.json description must be a string up to 256 characters");
@@ -537,6 +546,8 @@ function validateAppManifest(manifest){
     if(compress&&/\.gz$/.test(path))throw new Error("app.json file is already compressed: "+path);
     seenFiles[path]=true;
   });
+  if(manifest.entry.split("/").some(function(part){return !/^[A-Za-z_][A-Za-z0-9_]*$/.test(part);}))throw new Error("app.json entry must be a Python module path");
+  if(!seenFiles["__init__.py"])throw new Error("app.json files must include __init__.py");
   const entrySource=manifest.entry+".py";
   if(!seenFiles[entrySource])throw new Error("app.json files must include entry source "+entrySource);
 }
@@ -585,7 +596,7 @@ async function importAppBackup(entries,backupEntry){
   try{backup=JSON.parse(utf8Decode(backupEntry.data));}catch(e){throw new Error("backup.json is not valid JSON");}
   if(!backup||backup.format!=="mcmpy-app-backup"||backup.version!==1)throw new Error("Unsupported app backup format");
   const id=backup.app&&backup.app.id;
-  if(!id||!/^[a-z0-9][a-z0-9_-]*$/.test(id))throw new Error("Backup has an invalid app id");
+  if(!id||!/^[a-z][a-z0-9_]*$/.test(id))throw new Error("Backup has an invalid app id");
   const appPrefix="apps/"+id+"/";
   const cfgPrefix="config/apps/"+id+"/";
   const appFiles=[];
@@ -1387,7 +1398,7 @@ function populateDevice(){
   const info=state.info||{};
   const dev=info.device||{};
   const net=info.network||{};
-  const appId=info.active_app||state.apps.active||"";
+  const enabledApps=info.enabled_apps||state.apps.enabled||[];
   const ramParts=[];
   if(dev.ram_kb)ramParts.push(fmtCapacityKb(dev.ram_kb)+" SRAM");
   if(dev.psram_mb)ramParts.push(dev.psram_mb+" MB PSRAM");
@@ -1399,7 +1410,7 @@ function populateDevice(){
     '<dt>RAM</dt><dd>'+esc(ramParts.join(" + ")||"unknown")+'</dd>'+
     '<dt>mcmpy version</dt><dd>'+esc(dev.version||"?")+'</dd>'+
     '<dt>SDK API</dt><dd>'+esc(dev.api_version||"?")+'</dd>'+
-    '<dt>Active app</dt><dd>'+(appId?esc(appId):"none")+'</dd>';
+    '<dt>Enabled apps</dt><dd>'+(enabledApps.length?esc(enabledApps.join(", ")):"none")+'</dd>';
   $("#wifiMode").value=net.mode||"sta_ap";
   syncWifiModeHelp();
   $("#apSsid").value=net.ap_ssid||"mcmpy-manager";
@@ -1459,9 +1470,10 @@ $("#rebootNowBtn").onclick=function(){rebootDevice();};
 $("#rebootLaterBtn").onclick=function(){hideRebootBar();};
 $("#deviceRebootBtn").onclick=function(){rebootDevice();};
 async function rebootDevice(){
-  const active=(state.info&&state.info.active_app)||state.apps.active||"";
+  const enabledApps=((state.info&&state.info.enabled_apps)||state.apps.enabled||[]);
+  const active=enabledApps.join(", ");
   const title=active?"Reboot into "+active:"Reboot device";
-  const body=active?("<p>Reboot now? The device will leave manager mode and start <b>"+esc(active)+"</b>.</p>"):"<p>Reboot now? The device will restart into manager mode when no app is active.</p>";
+  const body=active?("<p>Reboot now? The device will leave manager mode and start <b>"+esc(active)+"</b>.</p>"):"<p>Reboot now? The device will restart into manager mode when no app is enabled.</p>";
   const ok=await openModal({title:title,body:body,buttons:[{label:"Cancel",value:null},{label:"Reboot",kind:"primary",value:true}]});
   if(!ok)return;
   state.rebooting=true;
@@ -1469,7 +1481,7 @@ async function rebootDevice(){
   hideRebootBar();
   const host=$("#modalHost");
   if(active){
-    host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Rebooting into '+esc(active)+'</h2><div class="modal-body"><p>The device is restarting into the active app. This manager page will stop responding unless the app serves its own UI; to manage files again, use the app\'s Return to manager action, hold the boot button during startup, or call mesh.reboot_to_manager().</p></div></div></div>';
+    host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Rebooting into '+esc(active)+'</h2><div class="modal-body"><p>The device is restarting into the enabled apps. This manager page will stop responding unless an app serves its own UI; to manage files again, use an app\'s Return to manager action, hold the boot button during startup, or call mesh.reboot_to_manager().</p></div></div></div>';
     setTimeout(function(){location.reload();},12000);
     return;
   }

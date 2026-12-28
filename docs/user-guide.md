@@ -1,20 +1,21 @@
 # mcmpy user guide
 
 This guide covers flashing a supported ESP32 board, using the built-in
-manager, installing and switching apps, configuring WiFi, backing up data, and
+manager, installing and enabling apps, configuring WiFi, backing up data, and
 updating the device. No command line is needed for normal use after flashing.
 
 ## What is manager mode?
 
 mcmpy firmware for ESP32 boards includes a built-in **manager** that runs when
-no app is active or when recovery is needed. Manager mode owns files, apps and
-shared WiFi settings while it is running. Only one app runs at a time, and the
-manager never runs at the same time as an installed app.
+no app is enabled or when recovery is needed. Manager mode owns files, apps and
+shared WiFi settings while it is running. Several standalone apps can be
+enabled and run together on one device; the manager never runs at the same time
+as enabled apps.
 
 The manager has three sections:
 
-- **Apps**: install app zips, activate one app, back up and restore apps, roll
-  back to a previous version, or uninstall an app.
+- **Apps**: install app zips, enable or disable any number of apps, back up and
+  restore apps, roll back to a previous version, or uninstall an app.
 - **Files**: browse the device filesystem starting at `/`. Installed apps live
   under `/apps/<id>/`, app configs under `/config/apps/<id>/`, and shared
   device settings under `/config/`.
@@ -128,28 +129,37 @@ point comes back automatically at `http://192.168.4.1/`. Connect to it to set a
 new home network; the device keeps retrying the saved network in the
 background and turns the fallback AP off again after it joins.
 
-## Install and switch apps
+## Install and enable apps
 
-Open the **Apps** tab. From here you can install, activate, back up, roll back
-or uninstall apps.
+Open the **Apps** tab. From here you can install, enable, disable, back up, roll
+back or uninstall apps.
 
 1. Click **Install app** and choose an app zip from the release.
 2. Review the app name, version and file count, then click **Install**.
-3. Click **Activate** on the app you want to run, then click **Reboot device
-   now** in the banner that appears.
-4. The device boots into the active app. To switch apps or manage files, use
-   the app's **Return to manager** action if it has one. From the manager,
-   click **Reboot into app** on the Apps page or **Reboot device** on the
-   Device page to boot back into the active app.
+3. Click **Enable** on every app you want to run, then click **Reboot device
+   now** in the banner that appears. Enabling or disabling takes effect on the
+   next boot.
+4. The device boots all enabled apps together. To switch apps or manage files,
+   use an app's **Return to manager** action if it has one. From the manager,
+   click **Reboot into apps** on the Apps page or **Reboot device** on the
+   Device page to boot back into enabled apps.
+
+Apps are standalone packages: one app never depends on another, each has its
+own config directory under `/config/apps/<id>/`, and each owns only the nodes
+it creates. Shared hardware limits still apply, such as one repeater and one
+BLE companion per device; an app that conflicts is skipped while others keep
+running. A failed enabled app is also skipped and shown as faulted after
+repeated failed starts; enable, reinstall or roll back it to clear the fault.
+Manager mode starts only when no runnable app remains.
 
 The WebUI app includes **Return to manager** in its sidebar, account menu and
 Configure -> Power and manager section. If an app has no in-app manager
 action, restart the board and hold the boot button during startup to select
-manager mode. Manager mode also takes over automatically when an app fails to
-start or hits repeated failed boots.
+manager mode. Manager mode also takes over automatically when no enabled app
+can start.
 
 The WebUI app serves on port `8080`: open `http://<device-ip>:8080/` after
-activating it. When a WebUI password is configured, sign in on the formatted
+enabling it. When a WebUI password is configured, sign in on the formatted
 sign-in screen; the session lasts 12 hours of inactivity and ends on sign-out
 or restart. With no password set, the console opens directly and marks open
 access on Home and in Configure -> Security. Fresh WebUI state starts with the
@@ -162,8 +172,10 @@ companion starters.
 
 Each app card offers actions for the selected app:
 
-- **Activate**: make this the app that runs on the next boot.
-- **Details**: view app id, version, SDK API version, entry module and size.
+- **Enable / Disable**: add or remove this app from the set that starts on the
+  next boot. Re-enabling a faulted app clears its failure state.
+- **Details**: view app id, version, SDK API version, entry module, enabled
+  state and fault information.
 - **Backup**: download one zip containing the app files plus everything under
   `/config/apps/<id>/`. Backups include node keys, channel PSKs, admin
   password hashes and other credentials, so store them securely.
@@ -179,6 +191,8 @@ directory after a warning.
 App updates are safe to install over an existing app: app configs are kept,
 and the previous version stays available for rollback. Device-wide settings
 such as WiFi and radio configuration are not part of app backups.
+
+Enabled apps and their failure state live in `/config/manager/apps.json`.
 
 ## Use the Files tab
 

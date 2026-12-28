@@ -13,6 +13,7 @@ gzipped and installed with a .gz suffix.
 """
 
 import argparse
+import ast
 import os
 import subprocess
 import sys
@@ -27,6 +28,19 @@ if TOOLS_DIR not in sys.path:
 
 from _asset_gzip import compress as gzip_compress  # noqa: E402
 from mcmpy import _apps  # noqa: E402
+
+_ALLOWED_IMPORTS = set((
+    "mcmpy", "os", "sys", "time", "math", "json", "ujson", "struct", "gc",
+    "binascii", "hashlib", "errno", "re", "collections", "asyncio", "socket",
+    "ssl", "select", "io", "array", "random", "machine", "network", "esp",
+    "esp32", "bluetooth", "ubluetooth", "_thread", "micropython", "builtins",
+    "functools", "itertools", "operator", "string", "stat", "types",
+    "weakref", "heapq", "utime", "uos", "usys", "ustruct", "ubinascii",
+    "uhashlib", "ure", "ucollections", "uasyncio", "usocket", "ussl",
+    "uselect", "uio", "uarray", "urandom", "umachine", "unetwork",
+    "utimeq", "deflate", "zlib", "vfs", "framebuf", "onewire", "neopixel",
+    "ds18x20", "ntptime", "websocket", "webreq", "urequests",
+))
 
 
 def find_mpy_cross(explicit=None):
@@ -70,12 +84,45 @@ def _source_path(app_dir, rel):
     return path
 
 
+def check_app_imports(app_id, app_dir, files):
+    """Reject imports outside the app package or the frozen SDK/platform."""
+    allowed = set(_ALLOWED_IMPORTS)
+    allowed.add(app_id)
+    for item in files:
+        rel = item["path"]
+        if not rel.endswith(".py"):
+            continue
+        path = _source_path(app_dir, rel)
+        try:
+            with open(path, "r") as f:
+                tree = ast.parse(f.read(), rel)
+        except SyntaxError as exc:
+            raise SystemExit("app module %s has invalid Python syntax: %s" % (rel, exc))
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    continue
+                if node.module:
+                    names = [node.module.split(".")[0]]
+            for name in names:
+                if name not in allowed:
+                    raise SystemExit(
+                        "app module %s imports outside app package: %s" % (rel, name)
+                    )
+
+
 def package_app(app_dir, output=None, compile_mpy=True, mpy_cross=None):
     app_dir = os.path.abspath(app_dir)
     if not os.path.isdir(app_dir):
         raise SystemExit("not a directory: %s" % app_dir)
     manifest = _apps.validate_manifest(_apps.load_manifest(app_dir))
     _source_path(app_dir, manifest["entry"] + ".py")
+    for item in manifest["files"]:
+        _source_path(app_dir, item["path"])
+    check_app_imports(manifest["id"], app_dir, manifest["files"])
     if output is None:
         output = os.path.join(
             ROOT,

@@ -766,10 +766,8 @@ adverts. The example keeps posts in RAM (matching MeshCore's 32-post ring);
 change `ADMIN_PASSWORD` / `GUEST_PASSWORD` before deploying.
 
 Install it from manager mode (zip `apps/room_server/`, or use the release
-bundle `mcmpy-app-room_server-1.0.0.zip`). For a legacy `/main.py` development
-deploy: `tools/deploy.sh xiao_s3_wio --main apps/room_server/main.py --port
-/dev/ttyACM0`. Its node config lives under
-`/config/apps/room_server/room/` when launched as an app.
+bundle `mcmpy-app-room_server-1.0.0.zip`). Its node config lives under
+`/config/apps/room_server/room/` because the app runs with its own config scope.
 
 ## 16. Direct-message BBS bot
 
@@ -808,8 +806,7 @@ atomically with `mcmpy.storage` and survive restarts; DM replies and requests
 use normal MeshCore ACKs.
 
 Install it from manager mode (zip `apps/bbs/`, or release bundle
-`mcmpy-app-bbs-1.0.0.zip`); for legacy `/main.py` development use
-`tools/deploy.sh heltec_v42 --main apps/bbs/main.py --port /dev/ttyACM0`.
+`mcmpy-app-bbs-1.0.0.zip`).
 
 ## 17. Execute MicroPython from the companion/repeater CLI
 
@@ -819,7 +816,7 @@ works for companion `RUN_CLI_COMMAND` frames and for `node.run_command(line)`.
 rather than baking it into the core:
 
 ```python
-# copy examples/python_cli.py next to /main.py
+# install examples/python_cli.py in your app package or import it from an app
 from python_cli import install_python_command
 
 node = mesh.Companion("shell", port=5000, ble=False, admin=True)
@@ -961,7 +958,7 @@ companion clears `ble_id` if it pointed at it and keeps its saved
 `/config/apps/webui/<name>/` identity on flash. WiFi passwords are never
 returned by the API.
 
-The app starts WiFi through `net.start_saved()` using the shared network mode:
+The app starts WiFi through `net.ensure_started()` using the shared network mode:
 STA modes join with hostname `mcmpy-webui` (`sta` keeps the fallback setup AP
 active while the home network is unavailable and turns it off after joining),
 AP modes run the setup AP, and the selected combination is honored. This keeps
