@@ -14,7 +14,7 @@ Public API:
     ``mcmpy.net``, ``mcmpy.mqtt`` and ``mcmpy.http``.
 """
 
-from . import battery, clock, http, mqtt, net, radio, util
+from . import battery, clock, filtering, http, mqtt, net, radio, util
 from . import telemetry
 from ._constants import (
     ACK,
@@ -143,6 +143,7 @@ __all__ = [
     "clock",
     "battery",
     "util",
+    "filtering",
     "net",
     "mqtt",
     "http",

@@ -446,6 +446,66 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   the same channel/contact (channel replies preserve flood semantics and sender
   name).
 
+### Filtering toolkit
+
+`mcmpy.filtering` provides reusable, RAM-bounded rule evaluation and state
+helpers. It is independent of WebUI or any particular node. Regex matching uses
+MicroPython `re`, so patterns have the platform's actual Unicode and syntax
+semantics. Rules are plain Python objects using enumerated constant groups
+(`Operator`, `ActionKind`, `Field`, `Mode`, `Verdict`, `PartKind`).
+
+- **Facts and conditions**: `Facts.from_packet(pkt)` exposes wire fields plus
+  decrypted `channel`, `sender` and `text` when the packet view carries them.
+  Missing or undecrypted fields are unknown, not absent. `ValueMatch(field,
+  operator, value, capture=None)` supports `IS`, `IN`, `INTERVAL`, `REGEX` and
+  `CONTAINS`. Compose conditions with `All`, `Any` and `Not` (three-valued:
+  `not unknown` stays unknown). A regex match with a `capture` label keeps the
+  `re` match object for that rule's result.
+- **Rules and actions**: `Rule(id, when, then, enabled=True)` pairs a condition
+  with `Action(kind, reason="", reply=None)`. Kinds are `DROP`, `FORWARD`,
+  `ALLOW` (pass and mark an adaptive-filter exemption) and `REPLY`.
+  `ReplyTemplate` contains `TemplatePart` items: literal text, a message
+  `Field`, a regex capture label plus group number, or a `NodeField` state
+  lookup. `render(facts, captures, state_values)` returns `None` when a required
+  value is unavailable and bounds the result by `MAX_REPLY_LEN`.
+- **Policies and plans**: `FilterPolicy(enabled=True, default=..., mode=...,
+  rules=[...])` is an ordered first-match document. `Mode.SHADOW` returns the
+  intended verdict with `Decision.enforce == False`. `FilterPlan(sources)`
+  composes multiple policies in order, for example mandatory built-ins before
+  user rules and fallback built-ins after them. `plan.evaluate(facts)` returns
+  a `Decision` with rule, source, verdict, captures, replies, exemption and
+  rule errors. Evaluation has no side effects on radio or adaptive state.
+  Per-rule counters and timings are in `plan.stats`.
+- **Policy files**: `FilterFile(path, kind, FilterPolicy).load()/save(policy)`
+  stores one JSON document with a small `kind`/`format`/`document` envelope.
+  Structure is native nested JSON, validated by the model classes. Saves use
+  `storage.atomic_write`; loads fall back to `.bak`, never write defaults, and
+  raise for an existing invalid file. Counters, captures, Bloom sets, tables
+  and scorer state never persist.
+- **Matching state**: `BoundedTable` (TTL and custom eviction), `BloomFilter`,
+  `RotatingBloom`, `RateGate` (token bucket with `probe`/`commit`/`allow`),
+  `Correlator` (pending request/reply items with expiry), `Scorer` (weighted
+  capped signals with warm-up) and stable `fingerprint` /
+  `text_fingerprint` / `sender_text_fingerprint` / `token_fingerprint` helpers.
+
+```python
+from mcmpy import filtering as flt
+
+store = flt.FilterFile(
+    mesh.app_config_dir("filters") + "rules.json",
+    "filters.rules",
+    flt.FilterPolicy,
+)
+policy = store.load()
+plan = flt.FilterPlan([("user", policy)])
+
+
+@rpt.gate("forward")
+def relay_filter(pkt):
+    decision = plan.evaluate(flt.Facts.from_packet(pkt))
+    return mesh.DROP if decision.is_drop() else mesh.PASS
+```
+
 ### Apps and manager mode
 
 Firmware images run apps from `/apps/<id>/` (one active app at a time,

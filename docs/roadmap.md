@@ -80,6 +80,10 @@ Done:
   helpers `storage.exists()`/`load_json()`/`save_json()`, public
   `mesh.app_config_dir()` and `mesh.format_path`; manager mode and the WebUI
   app use them.
+- SDK filtering toolkit (`mcmpy.filtering`): tri-state composable conditions
+  using MicroPython `re` captures, first-match policies and static plans,
+  policy JSON files with a document envelope, reply templates, and bounded
+  RAM-only table, Bloom, rate-gate, correlation and scoring helpers.
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
   primitives, installable apps in `apps/` (`webui`, `room_server`, `bbs` and
   starter apps usable as starting points), explicit manifest `files` lists
@@ -104,6 +108,7 @@ Remaining validation and follow-ups:
   per-board recovery button gesture validated.
 - App catalog in the manager UI (one-click install from release bundles) and
   optional device-wide backup; manual app bundles are implemented.
+- WebUI filter editor and runtime binding built on `mcmpy.filtering`.
 - Verify all firmware build matrix targets in CI (Heltec V3/V4/V4.2/V4.3/V4-R8
   and XIAO S3 WIO) and publish release artifacts.
 - Convert remaining static C kernel pools (channels, event ring, dedup,

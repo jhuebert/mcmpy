@@ -223,6 +223,10 @@ Public surface:
 - `messaging.py`: `Message`, `SendResult`, ACK/request futures, `Messenger`
   inbox, adverts, encrypted group/direct messaging, ACK/multi-ack handling,
   request/response, AEAD wire handling, and event emission.
+- `filtering.py`, `_filter_state.py`: composable filtering rules and facts,
+  static plan composition, policy file store, reply templates with captures,
+  bounded RAM-only matching state, rotating Bloom sets, rate gates,
+  correlation, scoring and content fingerprints.
 - `radio.py`, `clock.py`, `battery.py`: device-global services.
 - `boards.py`: strict board profile validation and `init_radio()` helper that
   builds `machine.SPI`/`Pin` objects and calls `_mcmpy.radio_init`. Reads the
