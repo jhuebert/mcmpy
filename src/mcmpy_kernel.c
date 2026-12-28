@@ -94,7 +94,8 @@ struct mcmpy_kernel {
     uint16_t contact_cap;
     uint8_t contact_count;
 
-    channel_entry_t channels[MCMPY_MAX_CHANNELS];
+    channel_entry_t *channels;
+    uint16_t channel_cap;
     uint8_t channel_count;
 
     kv_entry_t kv[MCMPY_MAX_KV];
@@ -166,6 +167,12 @@ void mcmpy_kernel_destroy(mcmpy_kernel_t *k) {
         k->contacts = NULL;
         k->contact_cap = 0;
     }
+    if (k->channels) {
+        free(k->channels);
+        k->channels = NULL;
+        k->channel_cap = 0;
+        k->channel_count = 0;
+    }
     k->magic = 0;
     free(k);
 }
@@ -199,6 +206,34 @@ static int contact_reserve(mcmpy_kernel_t *k, uint16_t need) {
     }
     k->contacts = grown;
     k->contact_cap = cap;
+    return 0;
+}
+
+static int channel_reserve(mcmpy_kernel_t *k, uint16_t need) {
+    if (need > MCMPY_MAX_CHANNELS) {
+        return -1;
+    }
+    if (k->channel_cap >= need) {
+        return 0;
+    }
+    uint16_t cap = k->channel_cap ? k->channel_cap : 2;
+    while (cap < need) {
+        uint16_t next = (uint16_t)(cap * 2);
+        if (next <= cap || next > MCMPY_MAX_CHANNELS) {
+            cap = MCMPY_MAX_CHANNELS;
+            break;
+        }
+        cap = next;
+    }
+    if (cap < need) {
+        cap = need;
+    }
+    channel_entry_t *grown = (channel_entry_t *)realloc(k->channels, (size_t)cap * sizeof(channel_entry_t));
+    if (!grown) {
+        return -1;
+    }
+    k->channels = grown;
+    k->channel_cap = cap;
     return 0;
 }
 
@@ -998,6 +1033,9 @@ int mcmpy_kernel_channel_add(mcmpy_kernel_t *k, const char *name, uint8_t hash, 
     if (k->channel_count >= MCMPY_MAX_CHANNELS) {
         return -1;
     }
+    if (channel_reserve(k, (uint16_t)(k->channel_count + 1)) != 0) {
+        return -1;
+    }
     channel_entry_t *c = &k->channels[k->channel_count];
     memset(c, 0, sizeof(*c));
     copy_str(c->name, sizeof(c->name), name);
@@ -1097,6 +1135,9 @@ int mcmpy_kernel_channel_get_at(mcmpy_kernel_t *k, int idx, char *name, size_t n
 int mcmpy_kernel_channel_set_at(mcmpy_kernel_t *k, int idx, const char *name, const uint8_t *psk, size_t psk_len) {
     if (!kernel_valid(k) || idx < 0 || idx >= MCMPY_MAX_CHANNELS || !name ||
         psk_len > MCMPY_MAX_PSK || (psk_len && !psk)) {
+        return -1;
+    }
+    if (channel_reserve(k, (uint16_t)(idx + 1)) != 0) {
         return -1;
     }
     while (k->channel_count <= idx) {
@@ -1387,7 +1428,7 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
         snap_get_u8(c, &cc) != 0 || snap_get_u8(c, &hc) != 0 || snap_get_u8(c, &kc) != 0) {
         return -1;
     }
-    if (hc > MCMPY_MAX_CHANNELS || kc > MCMPY_MAX_KV || bw == 0 || sf < 5 ||
+    if (kc > MCMPY_MAX_KV || bw == 0 || sf < 5 ||
         sf > 12 || cr < 5 || cr > 8 || preamble == 0) {
         return -1;
     }
@@ -1452,6 +1493,9 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
         memset(dst->ed_priv, 0, sizeof(dst->ed_priv));
     }
     if (contact_reserve(dst, dst->contact_count) != 0) {
+        return -1;
+    }
+    if (channel_reserve(dst, dst->channel_count) != 0) {
         return -1;
     }
     for (int i = 0; i < dst->contact_count; i++) {

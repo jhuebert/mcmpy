@@ -121,7 +121,7 @@ Remaining validation and follow-ups:
   optional device-wide backup; manual app bundles are implemented.
 - Verify all firmware build matrix targets in CI (Heltec V3/V4/V4.2/V4.3/V4-R8
   and XIAO S3 WIO) and publish release artifacts.
-- Convert remaining static C kernel pools (channels, event ring, dedup,
+- Convert remaining static C kernel pools (event ring, dedup,
   outbound) to lazily allocated tables; add flash-backed lazy contact storage
   so unused companions consume less RAM.
 - Companion extensions still open: optional USB serial transport and hardware

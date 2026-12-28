@@ -71,7 +71,7 @@ assert state["station"]["name"] == "Bots Station"
 assert state["open_access"] is True
 assert state["channels"] == []
 assert state["bots"] == []
-assert state["limits"]["max_channels"] == 8
+assert state["limits"]["max_channels"] == 255
 
 status, ctype, body = dispatch(
     "POST", "/api/channels", {"kind": "hashtag", "name": "#weather"}

@@ -603,6 +603,50 @@ static void test_kernel_identity(void) {
 }
 
 
+static void test_channel_growth(void) {
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    CHECK(k != NULL);
+    uint8_t psk[16];
+    memset(psk, 0x3C, sizeof(psk));
+    for (int i = 0; i < MCMPY_MAX_CHANNELS; i++) {
+        char name[32];
+        snprintf(name, sizeof(name), "chan-%03d", i);
+        uint8_t hash = (uint8_t)((i * 7) & 0xFF);
+        CHECK(mcmpy_kernel_channel_add(k, name, hash, psk, sizeof(psk)) == i);
+    }
+    CHECK(mcmpy_kernel_channel_count(k) == MCMPY_MAX_CHANNELS);
+    CHECK(mcmpy_kernel_channel_add(k, "overflow", 1, psk, sizeof(psk)) == -1);
+    mcmpy_channel_t ch;
+    CHECK(mcmpy_kernel_channel_find(k, "chan-000", &ch) == 0 && ch.hash == 0);
+    CHECK(mcmpy_kernel_channel_find(k, "chan-254", &ch) == 0 && ch.hash == (uint8_t)((254 * 7) & 0xFF));
+    /* Updating an existing channel does not grow the table. */
+    CHECK(mcmpy_kernel_channel_add(k, "chan-010", 0xEE, psk, sizeof(psk)) == 10);
+    CHECK(mcmpy_kernel_channel_count(k) == MCMPY_MAX_CHANNELS);
+    CHECK(mcmpy_kernel_channel_remove(k, "chan-010") == 0);
+    CHECK(mcmpy_kernel_channel_count(k) == MCMPY_MAX_CHANNELS - 1);
+    CHECK(mcmpy_kernel_channel_add(k, "refill", 0xEF, psk, sizeof(psk)) == MCMPY_MAX_CHANNELS - 1);
+
+    int need = mcmpy_kernel_save(k, NULL, 0);
+    CHECK(need > 0);
+    uint8_t *buf = (uint8_t *)malloc((size_t)need);
+    CHECK(buf != NULL);
+    if (buf) {
+        CHECK(mcmpy_kernel_save(k, buf, (size_t)need) == need);
+        mcmpy_kernel_t *k2 = mcmpy_kernel_create();
+        CHECK(k2 != NULL);
+        CHECK(mcmpy_kernel_load(k2, buf, (size_t)need) == 0);
+        CHECK(mcmpy_kernel_channel_count(k2) == MCMPY_MAX_CHANNELS);
+        CHECK(mcmpy_kernel_channel_find(k2, "refill", &ch) == 0 && ch.hash == 0xEF);
+        uint8_t out_psk[32];
+        uint8_t out_len = 0;
+        CHECK(mcmpy_kernel_channel_get_at(k2, 254, NULL, 0, NULL, out_psk, sizeof(out_psk), &out_len) == 0);
+        CHECK(out_len == sizeof(psk) && memcmp(out_psk, psk, sizeof(psk)) == 0);
+        mcmpy_kernel_destroy(k2);
+        free(buf);
+    }
+    mcmpy_kernel_destroy(k);
+}
+
 static void test_event_mask(void) {
     mcmpy_kernel_t *k = mcmpy_kernel_create();
     uint8_t pub[32];
@@ -651,6 +695,7 @@ int main(void) {
     test_kernel_duty_hops_loop();
     test_kernel_direct_and_limits();
     test_timers_and_state();
+    test_channel_growth();
     test_event_mask();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

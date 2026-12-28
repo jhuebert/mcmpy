@@ -702,7 +702,7 @@
 
     html += '<div class="stats-band">' +
       statCard("Active bots", activeBots, bots.length + " configured") +
-      statCard("Listening channels", channels.length, "of " + state.limits.max_channels + " available") +
+      statCard("Listening channels", channels.length, "Shared station channel keys") +
       statCard("Replies since boot", state.stats.replies, state.paused ? "All replies paused" : "Live on selected channels") +
       statCard("Messages observed", state.stats.observed, "This boot only") +
       '</div>';
@@ -1212,7 +1212,7 @@
     var channels = state.channels;
     var html = '<div class="page-head"><div><span class="eyebrow">Shared station keys</span><h1>Channels</h1>' +
       '<p class="sub">Channels belong to the Bots station and work independently of channels configured in other apps. Add hashtag channels or private channels with a shared key.</p></div>' +
-      '<div class="page-actions"><span class="badge">' + channels.length + ' of ' + state.limits.max_channels + ' used</span>' +
+      '<div class="page-actions"><span class="badge">' + channels.length + ' configured</span>' +
       '<button type="button" class="btn primary" data-action="add-channel"' + (channels.length >= state.limits.max_channels ? " disabled" : "") + '>' + icon("plus") + 'Add channel</button></div></div>';
     html += '<div class="banner info">' + icon("info") + '<div class="banner-body"><span><strong>Private keys are write-only.</strong> The station stores keys in its node config and never returns them through the API. Hashtag channels derive their key from the name.</span></div></div>';
 

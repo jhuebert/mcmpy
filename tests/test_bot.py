@@ -313,14 +313,19 @@ class BotAppTests(unittest.TestCase):
         names = {c["name"] for c in self.snapshot()["channels"]}
         self.assertEqual(names, {"field-ops"})
 
-    def test_channel_capacity_limit(self):
-        for i in range(self.mod.MAX_CHANNELS):
-            self.add_channel("#c%d" % i)
-        status, _ctype, payload = self.dispatch(
-            "POST", "/api/channels", {"kind": "hashtag", "name": "#overflow"}
+    def test_channel_table_supports_more_than_eight_channels(self):
+        names = []
+        for i in range(16):
+            name = "#c%d" % i
+            names.append(name)
+            self.add_channel(name)
+        snap = self.snapshot()
+        self.assertEqual([c["name"] for c in snap["channels"]], names)
+        self.assertEqual(snap["limits"]["max_channels"], 255)
+        self.reload_manager()
+        self.assertEqual(
+            [c["name"] for c in self.snapshot()["channels"]], names
         )
-        self.assertEqual(status, 400)
-        self.assertIn(b"limit", payload.lower() + b" limit")
 
     # -- validation ------------------------------------------------------------
 

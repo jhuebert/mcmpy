@@ -109,13 +109,13 @@ never decide admission or forwarding.
 
 Measured from the current build:
 
-- C kernel state: base struct plus lazily grown contacts (initial capacity 0);
-  channels (8), KV (24), events (32), outbound (16), timers (32), policy
+- C kernel state: base struct plus lazily grown contacts and channels (initial
+  capacity 0 each); KV (24), events (32), outbound (16), timers (32), policy
   rules (16) and dedup (160) still use static pools. `_mcmpy` creates
   per-node kernel handles dynamically (up to 8), a radio loop fans RX out to
   all attached kernels and shares the TX queue, and the Python node/device
-  layer is dynamically allocated. Converting remaining C pools and flash-backed
-  lazy contact storage is tracked in `docs/roadmap.md`.
+  layer is dynamically allocated. Converting remaining C pools and
+  flash-backed lazy contact storage is tracked in `docs/roadmap.md`.
 - Python-side node data (contact handles, channels, messages, queues, timers,
   rate limiters, observer/app buffers) is heap-allocated on demand; the inbox
   has no fixed count cap by default. Packets are immutable; device RX packets
@@ -131,7 +131,7 @@ Measured from the current build:
   `battery` service refresh into `runtime.battery_mv`.
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`):
-  - `xiao_s3_wio`: app 2,020,720 B of a 2.5 MiB OTA slot (600,720 B free);
+  - `xiao_s3_wio`: app 2,099,632 B of a 2.5 MiB OTA slot (521,808 B free);
     DIRAM 147,371 B used / 194,389 B free of 341,760 B; IRAM 16,383 / 1 B.
   - `heltec_v42`: app 1,948,032 B of a 4 MiB OTA slot; DIRAM
     145,367 B used / 196,393 B free of 341,760 B; IRAM 16,383 / 1 B.
