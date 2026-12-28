@@ -10,6 +10,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
+from mcmpy import filtering as flt  # noqa: E402
 from mcmpy._backend_ctypes import CtypesBackend  # noqa: E402
 from mcmpy._model import build_packet, parse_packet  # noqa: E402
 from mcmpy._runtime import Runtime  # noqa: E402
@@ -113,58 +114,67 @@ class BackendTests(unittest.TestCase):
         finally:
             os.unlink(path)
 
-    def test_gate_and_forward(self):
+    def test_admission_policy_and_forwarding(self):
         rt = make_rt("node")
         tx = []
         rt.set_tx_hook(lambda frame, airtime: tx.append((frame, airtime)))
         decisions = []
 
-        @rt.gate("rx", types=mesh.RAW_CUSTOM, budget_ms=50)
-        def gate(pkt):
-            decisions.append(pkt.payload)
-            return mesh.DROP if pkt.payload == b"drop" else mesh.PASS
+        @rt.listen(flt.Events.RX)
+        def observe(ctx):
+            decisions.append(ctx.source.payload)
 
+        def is_drop(facts):
+            return bytes(facts.get(flt.Field.PACKET_PAYLOAD)) == b"drop"
+
+        rt.set_policy(
+            flt.Stages.ADMIT,
+            flt.AdmissionPolicy(
+                operator=flt.FilterPolicy(
+                    rules=[flt.Rule("drop", flt.Predicate(is_drop),
+                                    flt.Action(flt.ActionKind.DROP))]
+                )
+            ),
+        )
         rt.start()
         raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"drop")
         self.assertEqual(rt.backend.inject_rx(raw, -40, -50, 100), mesh.RX_DROPPED_GATE)
         rt.step(100)
-        self.assertEqual(len(decisions), 1)
+        self.assertEqual(len(decisions), 0)
         self.assertEqual(len(tx), 0)
         self.assertEqual(rt.stats()["rx_dropped_gate"], 1)
 
         raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"keep")
         self.assertEqual(rt.backend.inject_rx(raw, -40, -50, 200), mesh.RX_OK)
         rt.step(200)
-        ev = rt.backend.pop_event()
-        # step already drained events, so just confirm forwarding was scheduled.
-        self.assertIsNone(ev)
+        self.assertEqual(decisions, [b"keep"])
         self.assertEqual(rt.stats()["rx_forwarded"], 1)
         rt.step(200 + 1000)
         self.assertEqual(len(tx), 1)
         self.assertTrue(tx[0][1] > 0)
 
-    def test_gate_budget_and_exception(self):
+    def test_listeners_stay_active_and_exception_logged(self):
         rt = make_rt("node2")
         calls = []
 
-        @rt.gate("rx", budget_ms=1)
-        def slow(pkt):
+        @rt.listen(flt.Events.RX)
+        def slow(ctx):
             calls.append(1)
             time.sleep(0.01)
-            return mesh.PASS
 
-        @rt.gate("rx")
-        def broken(pkt):
+        @rt.listen(flt.Events.RX)
+        def broken(ctx):
             raise RuntimeError("boom")
 
         rt.start()
         raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"x")
         rt.backend.inject_rx(raw, 0, -50, 0)
+        rt.step(0)
         raw2 = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"y")
         rt.backend.inject_rx(raw2, 0, -50, 10)
-        self.assertEqual(len(calls), 1)  # slow gate disabled after first overrun
-        self.assertTrue(any(e[0] == "gate_budget" for e in rt.errors()))
-        self.assertTrue(any(e[0] == "gate" for e in rt.errors()))
+        rt.step(10)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(any(e[0] == "broken" for e in rt.errors()))
 
     def test_c_side_event_mask(self):
         rt = make_rt("mask-node")
@@ -180,9 +190,12 @@ class BackendTests(unittest.TestCase):
         # Adding an RX handler after start updates the C mask immediately.
         seen = []
 
-        @rt.on("rx", types=mesh.RAW_CUSTOM)
-        def on_raw(pkt):
-            seen.append(pkt.payload)
+        @rt.listen(
+            flt.Events.RX,
+            when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+        )
+        def on_raw(ctx):
+            seen.append(ctx.source.payload)
 
         rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"loud"), -20, -50, 1000)
         rt.step(1000)
@@ -241,12 +254,12 @@ class RuntimeTests(unittest.TestCase):
         rt.register_config(cfg)
 
         @rt.command("ping")
-        def ping(args):
-            return "pong " + args
+        def ping(ctx):
+            ctx.reply("pong " + ctx.args)
 
         @rt.command("secret", admin=True)
-        def secret(args):
-            return "ok"
+        def secret(ctx):
+            ctx.reply("ok")
 
         rt.start()
         self.assertIn("mqtt.topic", rt.run_command("apps"))
@@ -273,9 +286,15 @@ class RuntimeTests(unittest.TestCase):
         home = mesh.Channel("home")
         seen = []
 
-        @rt.on("rx", types=mesh.GRP_TXT, channel=home)
-        def on_home(pkt):
-            seen.append(pkt.payload)
+        @rt.listen(
+            flt.Events.RX,
+            when=flt.All([
+                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_TXT),
+                flt.ValueMatch(flt.Field.CHANNEL_HASH, flt.Operator.IS, 0x2B),
+            ]),
+        )
+        def on_home(ctx):
+            seen.append(ctx.source.payload)
 
         rt.start()
         rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x2bhi"), 0, -50, 0)
@@ -283,17 +302,17 @@ class RuntimeTests(unittest.TestCase):
         rt.step(1)
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0], b"\x2bhi")
-        self.assertEqual(home.hash, 0x2B)
+        self.assertEqual(rt._channel_hash(home), 0x2B)
 
-    def test_missing_channel_fails_start(self):
+    def test_invalid_event_fields_are_rejected(self):
         rt = make_rt("missing")
-
-        @rt.on("rx", channel="nope")
-        def handler(pkt):
-            pass
-
         with self.assertRaises(ValueError):
-            rt.start()
+            rt.listen(
+                flt.Events.RX,
+                when=flt.ValueMatch(flt.Field.ADVERT_VERIFIED, flt.Operator.IS, True),
+            )
+        with self.assertRaises(ValueError):
+            rt.listen(flt.Events.DEVICE_RX, lambda ctx: None)
 
     def test_sim_forwarding_and_dedup(self):
         sim = VirtualMesh()
@@ -302,13 +321,17 @@ class RuntimeTests(unittest.TestCase):
         c = sim.add_node("carol")
         seen = {"b": [], "c": []}
 
-        @b.on("rx", types=mesh.RAW_CUSTOM)
-        def on_b(pkt):
-            seen["b"].append(pkt)
+        raw_condition = flt.ValueMatch(
+            flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM
+        )
 
-        @c.on("rx", types=mesh.RAW_CUSTOM)
-        def on_c(pkt):
-            seen["c"].append(pkt)
+        @b.listen(flt.Events.RX, when=raw_condition)
+        def on_b(ctx):
+            seen["b"].append(ctx.source)
+
+        @c.listen(flt.Events.RX, when=raw_condition)
+        def on_c(ctx):
+            seen["c"].append(ctx.source)
 
         a.send(b"hello", payload_type=mesh.RAW_CUSTOM)
         sim.run_for(3000, step_ms=10)
@@ -328,13 +351,27 @@ class RuntimeTests(unittest.TestCase):
         sim.disconnect("alice", "carol")
         seen = []
 
-        @b.gate("rx", types=mesh.RAW_CUSTOM, budget_ms=5)
-        def gate(pkt):
-            return mesh.DROP if pkt.payload == b"spam" else mesh.PASS
+        b.set_policy(
+            flt.Stages.ADMIT,
+            flt.AdmissionPolicy(
+                operator=flt.FilterPolicy(
+                    rules=[flt.Rule(
+                        "drop-spam",
+                        flt.Predicate(
+                            lambda facts: bytes(facts.get(flt.Field.PACKET_PAYLOAD)) == b"spam"
+                        ),
+                        flt.Action(flt.ActionKind.DROP),
+                    )]
+                )
+            ),
+        )
 
-        @c.on("rx", types=mesh.RAW_CUSTOM)
-        def on_c(pkt):
-            seen.append(pkt.payload)
+        @c.listen(
+            flt.Events.RX,
+            when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+        )
+        def on_c(ctx):
+            seen.append(ctx.source.payload)
 
         a.send(b"spam", payload_type=mesh.RAW_CUSTOM)
         a.send(b"good", payload_type=mesh.RAW_CUSTOM)
@@ -349,14 +386,18 @@ class RuntimeTests(unittest.TestCase):
         b = sim.add_node("bob")
         replies = []
 
-        @b.on("rx", types=mesh.RAW_CUSTOM)
-        async def bot(pkt):
-            await asyncio.sleep(0)
-            b.reply(pkt, b"re:" + pkt.payload)
+        raw_condition = flt.ValueMatch(
+            flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM
+        )
 
-        @a.on("rx", types=mesh.RAW_CUSTOM)
-        def on_reply(pkt):
-            replies.append(pkt.payload)
+        @b.listen(flt.Events.RX, when=raw_condition)
+        async def bot(ctx):
+            await asyncio.sleep(0)
+            b.reply(ctx.source, b"re:" + ctx.source.payload)
+
+        @a.listen(flt.Events.RX, when=raw_condition)
+        def on_reply(ctx):
+            replies.append(ctx.source.payload)
 
         a.send(b"ping", payload_type=mesh.RAW_CUSTOM)
         asyncio.run(sim.run_for_async(3000, step_ms=10))

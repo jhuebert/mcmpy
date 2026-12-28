@@ -3,7 +3,7 @@
 Nodes are logical MeshCore identities attached to the device-global radio.
 Radio tuning lives in ``mcmpy.radio.config()`` and shared lifecycle/timers/
 events in ``mcmpy`` (device-level).  A node owns its persistent config,
-identity, channels, contacts, messaging and node-local handlers/gates/commands.
+identity, channels, contacts, messaging, stage policies, listeners and commands.
 
     import mcmpy as mesh
 
@@ -676,84 +676,63 @@ class BaseNode:
 
     # -- decorators / behaviour ------------------------------------------
 
-    def on(self, event, fn=None, types=None, channel=None, kind=None, contact=None, verified=None):
-        if fn is None:
-            return lambda f: self.on(
-                event, f, types=types, channel=channel, kind=kind,
-                contact=contact, verified=verified,
-            )
-        if kind is None and contact is None and verified is None:
-            return self.runtime.on(event, fn, types, channel)
+    def listen(self, event, handler=None, when=None):
+        """Listen for a typed node event using a filter condition.
 
-        def _filtered(obj):
-            if kind is not None and getattr(obj, "kind", None) != kind:
-                return None
-            if contact is not None and not self._contact_matches(obj, contact):
-                return None
-            if verified is not None and bool(getattr(obj, "verified", obj.get("verified", False) if hasattr(obj, "get") else False)) != bool(verified):
-                return None
-            return fn(obj)
-
-        self.runtime.on(event, _filtered, types, channel)
-        wrappers = getattr(self, "_handler_wrappers", None)
-        if wrappers is None:
-            wrappers = {}
-            self._handler_wrappers = wrappers
-        wrappers[fn] = _filtered
-        return fn
-
-    def _contact_matches(self, obj, contact):
-        pubkey = getattr(obj, "pubkey", None)
-        if isinstance(contact, Contact):
-            return pubkey == contact.pubkey
-        if isinstance(contact, str):
-            if getattr(obj, "contact_name", None) == contact:
-                return True
-            found = self.contact(contact)
-            return found is not None and pubkey == found.pubkey
-        if isinstance(contact, (bytes, bytearray, memoryview)):
-            if isinstance(pubkey, (bytes, bytearray, memoryview)):
-                return bytes(pubkey).startswith(bytes(contact))
-            return False
-        return False
-
-    def dm(self, fn=None, contact=None):
-        """Decorator for direct/contact messages.
-
-        Use ``@node.dm`` for every contact DM or ``@node.dm(contact=...)`` to
-        filter by Contact handle, contact name, or pubkey prefix. The handler
-        receives the normal ``Message`` object; ``msg.reply(...)`` responds.
+        Decorator form returns the same subscription handle as the explicit
+        form. Events observe; they never decide forwarding or admission.
         """
-        if fn is not None and not callable(fn) and contact is None:
-            contact = fn
-            fn = None
-        if fn is None:
-            return lambda f: self.dm(f, contact=contact)
-        return self.on("message", fn, kind="contact", contact=contact)
+        if handler is None:
+            return lambda fn: self.listen(event, fn, when=when)
+        return self.runtime.listen(event, handler, when=when)
 
-    def remove_handler(self, fn, event=None):
-        wrapper = getattr(self, "_handler_wrappers", {}).pop(fn, fn)
-        return self.runtime.remove_handler(wrapper, event)
-
-    def gate(self, event="forward", fn=None, types=None, channel=None, budget_ms=2):
-        if callable(event) and fn is None:
-            fn = event
-            event = "forward"
-        if fn is None:
-            return lambda f: self.gate(
-                event, f, types=types, channel=channel, budget_ms=budget_ms
-            )
-        return self.runtime.gate(event, fn, types, channel, budget_ms)
-
-    def command(self, name, fn=None, role=None, roles=None, admin=False):
+    def command(self, name, fn=None, role=None, roles=None, admin=False, when=None):
         if fn is None:
             return lambda f: self.command(
-                name, f, role=role, roles=roles, admin=admin
+                name, f, role=role, roles=roles, admin=admin, when=when
             )
-        return self.runtime.command(name, fn, admin=admin, role=role, roles=roles)
+        return self.runtime.command(
+            name, fn, admin=admin, role=role, roles=roles, when=when
+        )
 
-    def remove_command(self, name):
-        self.runtime._commands.pop(name, None)
+    # -- policies, responders, providers and diagnostics -------------------
+
+    def set_policy(self, stage, policy):
+        """Validate, compile and atomically install a policy on a stage."""
+        return self.runtime.set_policy(stage, policy)
+
+    def remove_policy(self, stage, revision=None):
+        return self.runtime.remove_policy(stage, revision=revision)
+
+    def policy(self, stage):
+        return self.runtime.policy(stage)
+
+    def stage_revision(self, stage):
+        return self.runtime.stage_revision(stage)
+
+    def add_provider(self, event, fields, fn=None, name=None):
+        return self.runtime.add_provider(event, fields, fn=fn, name=name)
+
+    def add_state_provider(self, field, fn):
+        return self.runtime.add_state_provider(field, fn)
+
+    def add_responder(self, name=None, policy=None):
+        return self.runtime.add_responder(name=name, policy=policy)
+
+    def remove_responder(self, responder):
+        return self.runtime.remove_responder(responder)
+
+    def responders(self):
+        return self.runtime.responders()
+
+    def decision_records(self, limit=None):
+        return self.runtime.decision_records(limit=limit)
+
+    def decision_dicts(self, limit=None):
+        return self.runtime.decision_dicts(limit=limit)
+
+    def clear_decisions(self):
+        return self.runtime.clear_decisions()
 
     # -- messaging --------------------------------------------------------
 
@@ -1118,7 +1097,7 @@ class Companion(BaseNode):
                 "Public", psk=bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72")
             )
         if self.port is not None or self.ble:
-            self.runtime.on("boot", self._start_companion)
+            self.runtime.lifecycle("boot", self._start_companion)
         if self.ble and not self.ble_name:
             self.ble_name = "MeshCore-" + self.runtime.name
 

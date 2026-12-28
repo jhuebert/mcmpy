@@ -23,9 +23,11 @@ from ._constants import (
 )
 from ._model import Packet
 from .messaging import Messenger
-from .util import _mono_ms, _normalize_types, _record_error
+from . import filtering as _flt
+from . import events as _events
+from .util import _is_coroutine_like, _launch_coro, _mono_ms, _record_error
 from .util import _run_background, _run_until_complete
-from .util import _sleep_ms, _spawn
+from .util import _sleep_ms
 
 _NOARG = object()
 
@@ -36,7 +38,9 @@ class Device:
 
     def reset(self):
         self.nodes = []
-        self._handlers = []  # (event, fn, types, channel, verified)
+        self._subscriptions = []
+        self._lifecycle = []  # (event, fn)
+        self._providers = []
         self._timer_specs = []
         self._timers = {}  # id -> [fn, due_ms, period_ms, periodic]
         self._next_timer_id = 1
@@ -49,7 +53,6 @@ class Device:
         self._running = False
         self._errors = []
         self._pending_coros = []
-        self._mono_clock = False
         self._global_rx_wanted = False
         self._last_global_rx = None
         self.simulate_air = False
@@ -81,22 +84,10 @@ class Device:
             self._attach_runtime_rx_listener(node.runtime)
         return node
 
-    def remove_node(self, node):
-        try:
-            self.nodes.remove(node)
-            return True
-        except ValueError:
-            return False
-
-    def nodes_of(self, cls=None):
-        if cls is None:
-            return list(self.nodes)
-        return [n for n in self.nodes if isinstance(n, cls)]
-
     def _attach_runtime_rx_listener(self, runtime):
-        listener = lambda kind, pkt: self._on_runtime_event(kind, pkt)
-        runtime._device_rx_listener = listener
-        runtime.add_event_listener(listener)
+        runtime.add_event_listener(
+            lambda kind, pkt: self._on_runtime_event(kind, pkt)
+        )
 
     def _enable_global_rx(self):
         if self._global_rx_wanted:
@@ -105,6 +96,13 @@ class Device:
         for node in self.nodes:
             self._attach_runtime_rx_listener(node.runtime)
 
+    def _dispatch_rx(self, pkt):
+        self._dispatch_event(_flt.Events.DEVICE_RX, pkt)
+        if pkt.payload_type == PAYLOAD_ADVERT and not (pkt.flags & RX_FLAG_DUPLICATE):
+            adv = self._verify_advert(pkt)
+            if adv is not None:
+                self._dispatch_event(_flt.Events.DEVICE_ADVERT, adv)
+
     def _on_runtime_event(self, kind, pkt):
         if kind != "rx":
             return
@@ -112,11 +110,7 @@ class Device:
         if self._last_global_rx == key:
             return
         self._last_global_rx = key
-        self._dispatch("rx", pkt)
-        if pkt.payload_type == PAYLOAD_ADVERT and not (pkt.flags & RX_FLAG_DUPLICATE):
-            adv = self._verify_advert(pkt)
-            if adv is not None:
-                self._dispatch("advert", adv)
+        self._dispatch_rx(pkt)
 
     def _apply_radio_settings(self):
         st = _radio.status()
@@ -125,26 +119,101 @@ class Device:
 
     # -- registration decorators -----------------------------------------
 
-    def on(self, event, fn=None, types=None, channel=None, verified=None):
-        if fn is None:
-            return lambda f: self.on(event, f, types, channel, verified)
-        if event not in ("rx", "tx", "advert", "boot", "shutdown"):
-            raise ValueError("unknown device event %r" % (event,))
-        entry = (event, fn, _normalize_types(types), channel, verified)
-        self._handlers.append(entry)
-        if event in ("rx", "advert"):
+    def listen(self, event, handler=None, when=None):
+        desc = _flt.event_descriptor(event)
+        if desc.scope != "device":
+            raise ValueError("device listener requires a device event: %r" % (event,))
+        _events.validate_condition(event, when)
+        if handler is None:
+            return lambda fn: self.listen(event, fn, when=when)
+        sub = _events.Subscription(self, event, handler, when)
+        self._subscriptions.append(sub)
+        if event in (_flt.Events.DEVICE_RX, _flt.Events.DEVICE_ADVERT):
             self._enable_global_rx()
+        return sub
+
+    def _remove_subscription(self, sub):
+        try:
+            self._subscriptions.remove(sub)
+            return True
+        except ValueError:
+            return False
+
+    def subscriptions(self, event=None):
+        return [
+            s for s in list(self._subscriptions)
+            if s.active and (event is None or s.event == event)
+        ]
+
+    def lifecycle(self, event, fn=None):
+        if event not in ("boot", "shutdown"):
+            raise ValueError("lifecycle event must be boot or shutdown")
+        if fn is None:
+            return lambda f: self.lifecycle(event, f)
+        if (event, fn) not in self._lifecycle:
+            self._lifecycle.append((event, fn))
         return fn
+
+    def add_provider(self, event, fields, fn=None, name=None):
+        if isinstance(fields, int):
+            fields = (fields,)
+        if fn is None:
+            return lambda f: self.add_provider(event, fields, f, name=name)
+        if _flt.event_descriptor(event).scope != "device":
+            raise ValueError("device provider requires a device event")
+        provider = _events.FactProvider(event, fields, fn, name=name)
+        for field in provider.fields:
+            if not _flt.DEFAULT_FIELDS.has(field):
+                raise ValueError("unknown field id: %r" % (field,))
+        self._providers.append(provider)
+        return provider
+
+    def _facts_for_device(self, event, source):
+        if event in (_flt.Events.DEVICE_RX, _flt.Events.DEVICE_TX):
+            return _flt.Facts.from_packet(source)
+        if event == _flt.Events.DEVICE_ADVERT:
+            return _flt.Facts.from_advert(source)
+        return _flt.Facts()
+
+    def _dispatch_event(self, event, source, facts=None):
+        if facts is None:
+            facts = self._facts_for_device(event, source)
+        needed = None
+        for provider in list(self._providers):
+            if not provider.active or provider.event != event:
+                continue
+            if needed is None:
+                needed = _events.listener_fields(self._subscriptions, event)
+            if not any(f in needed for f in provider.fields):
+                continue
+            try:
+                value = provider.fn(source)
+            except Exception as exc:
+                self._log_error("provider", exc)
+                continue
+            try:
+                _events.apply_provider_value(provider, value, facts)
+            except Exception as exc:
+                self._log_error("provider_value", exc)
+        _events.dispatch_subscriptions(
+            self._subscriptions,
+            event,
+            source,
+            facts,
+            device=self,
+            on_error=self._log_error,
+            schedule=self._schedule_coro,
+        )
 
     def boot(self, fn=None):
         if fn is None:
             return lambda f: self.boot(f)
-        return self.on("boot", fn, types=None, channel=None, verified=None)
+        return self.lifecycle("boot", fn)
 
     def shutdown(self, fn=None):
         if fn is None:
             return lambda f: self.shutdown(f)
-        return self.on("shutdown", fn, types=None, channel=None, verified=None)
+        return self.lifecycle("shutdown", fn)
 
     def every(self, seconds=None, fn=None):
         if fn is None:
@@ -186,17 +255,12 @@ class Device:
         except Exception as exc:
             self._log_error(getattr(fn, "__name__", "handler"), exc)
             return None
-        if res is not None and hasattr(res, "send") and not isinstance(
-            res, (bytes, bytearray, str, int, float, bool, tuple, list, dict)
-        ):
-            # Coroutine-like object returned by an async handler.
-            try:
-                asyncio.get_running_loop()
-                if _spawn(res) is None:
-                    self._pending_coros.append(res)
-            except Exception:
-                self._pending_coros.append(res)
+        if _is_coroutine_like(res):
+            self._schedule_coro(res)
         return res
+
+    def _schedule_coro(self, coro):
+        _launch_coro(coro, self._pending_coros)
 
     def _drain_pending(self):
         if not self._pending_coros or asyncio is None:
@@ -206,18 +270,6 @@ class Device:
         for coro in pending:
             _spawn(coro)
 
-    def _dispatch(self, event, obj=None):
-        for h_event, fn, types, channel, verified in list(self._handlers):
-            if h_event != event:
-                continue
-            if event in ("rx", "tx") and obj is not None and types is not None:
-                if obj.payload_type not in types:
-                    continue
-            if event == "advert" and verified is not None and obj is not None:
-                if bool(obj.get("verified")) != bool(verified):
-                    continue
-            self._invoke(fn, obj if obj is not None else _NOARG)
-
     # -- lifecycle --------------------------------------------------------
 
     def start(self, now_ms=None):
@@ -226,7 +278,6 @@ class Device:
         if now_ms is not None:
             self.now_ms = now_ms
             _clock._set_now_ms(now_ms)
-            self._mono_clock = False
         else:
             self.now_ms = _mono_ms()
             _clock._set_now_ms(self.now_ms)
@@ -251,13 +302,17 @@ class Device:
                 node._ensure_runtime_started(self.now_ms)
             except Exception as exc:
                 self._log_error("node_start", exc)
-        self._dispatch("boot", None)
+        for event, fn in list(self._lifecycle):
+            if event == "boot":
+                self._invoke(fn)
         return self
 
     def stop(self):
         self._running = False
         if self._started:
-            self._dispatch("shutdown", None)
+            for event, fn in list(self._lifecycle):
+                if event == "shutdown":
+                    self._invoke(fn)
         for node in list(self.nodes):
             try:
                 node.stop()
@@ -326,7 +381,7 @@ class Device:
         # Device TX event only for packets the node actually transmitted.
         # Origin is available on Packet.origin.
         if pkt is not None:
-            self._dispatch("tx", pkt)
+            self._dispatch_event(_flt.Events.DEVICE_TX, pkt)
         if self.simulate_air:
             if self._is_local_direct(pkt, node):
                 # Addressed to a co-located node: deliver locally (like
@@ -362,11 +417,7 @@ class Device:
             pass
         if pkt is not None:
             self._last_global_rx = (bytes(pkt.raw), pkt.timestamp_ms)
-            self._dispatch("rx", pkt)
-            if pkt.payload_type == PAYLOAD_ADVERT:
-                adv = self._verify_advert(pkt)
-                if adv is not None:
-                    self._dispatch("advert", adv)
+            self._dispatch_rx(pkt)
         snr_q4 = int(round(snr_db * 4))
         for node in list(self.nodes):
             if source is not None and node is source:

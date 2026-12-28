@@ -13,8 +13,7 @@ _KERNEL_BOUND = frozenset(
     (
         "set_tx_callback", "set_gate", "set_forward_gate", "set_forwarding",
         "set_airtime_factor", "set_flood_limits", "set_loop_detect", "set_cad_enabled", "contact_set_lastmod",
-        "set_identity_seed", "set_identity_private", "export_private_key", "set_event_mask", "policy_add", "policy_clear",
-        "policy_count", "set_battery_mv", "set_time_of_day", "inject_rx", "tick",
+        "set_identity_seed", "set_identity_private", "export_private_key", "set_event_mask", "inject_rx", "tick",
         "pop_event", "send_raw", "send_packet", "timer_add", "timer_cancel",
         "contact_add", "contacts", "contact_find", "contact_remove",
         "contact_set_meta", "contact_set_sync_since", "channels", "channel_find", "channel_add",
@@ -121,35 +120,6 @@ class MicroPythonBackend:
 
     def set_event_mask(self, rx_type_mask, tx_enabled):
         self._m.set_event_mask(int(rx_type_mask) & 0xFFFF, 1 if tx_enabled else 0)
-
-    def policy_add(
-        self, rule_type, payload_type=0xFF, prefix=b"", window_ms=0, limit=0, start_min=0, end_min=0, min_mv=0
-    ):
-        prefix = bytes(prefix or b"")
-        if len(prefix) > 8:
-            raise ValueError("policy prefix too long (max 8 bytes)")
-        return self._m.policy_add(
-            int(rule_type),
-            int(payload_type) & 0xFF,
-            prefix,
-            int(window_ms),
-            int(limit),
-            int(start_min),
-            int(end_min),
-            int(min_mv),
-        )
-
-    def policy_clear(self):
-        self._m.policy_clear()
-
-    def policy_count(self):
-        return self._m.policy_count()
-
-    def set_battery_mv(self, mv):
-        self._m.set_battery_mv(int(mv))
-
-    def set_time_of_day(self, seconds):
-        self._m.set_time_of_day(int(seconds))
 
     def inject_rx(self, frame, snr_q4, rssi, now_ms):
         return self._m.inject_rx(frame, snr_q4, rssi, now_ms)

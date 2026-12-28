@@ -40,6 +40,9 @@
     wizardDismissed: false
   };
 
+  var FILTERS = null;
+  var FILTER_LOADING = false;
+
   var ui = {
     page: "home",
     sub: "",
@@ -595,10 +598,6 @@
     for (var i = 0; i < nodes.length; i++) if (nodes[i].id === id) return nodes[i];
     return null;
   }
-  function repeaterNode() {
-    var node = nodeById("repeater");
-    return node && !node.pending ? node : null;
-  }
   function companionNodes() { return allNodes().filter(function (n) { return n.kind === "companion" && !n.pending; }); }
   function allCompanionNodes() { return allNodes().filter(function (n) { return n.kind === "companion"; }); }
   function hasCompanionNodes() { return allCompanionNodes().length > 0; }
@@ -663,11 +662,6 @@
     var total = 0;
     allCompanionNodes().forEach(function (n) { total += Number(n.pending_inbox || 0); });
     return total;
-  }
-  function readValue(form, name) {
-    var el = form.elements ? form.elements[name] : null;
-    if (!el) return "";
-    return el.type === "checkbox" ? el.checked : el.value;
   }
   function numberValue(value, fallback) {
     var num = parseFloat(value);
@@ -1777,6 +1771,7 @@
     ["radio", "Radio", "radio"],
     ["repeater", "Repeater", "cpu"],
     ["companions", "Companions", "layers"],
+    ["filters", "Filters", "shield"],
     ["console", "Advanced console", "terminal"],
     ["wifi", "WiFi status", "wifi"],
     ["security", "Security", "shield"],
@@ -1792,7 +1787,6 @@
     if (!isFinite(n)) return "";
     return String(Number(n.toFixed(6)));
   }
-  function badgeIf(condition, text, cls) { return condition ? badge(text, cls) : ""; }
   function radioValuesFromState() {
     var rad = (S && S.radio) || {};
     return {
@@ -2112,10 +2106,62 @@
       "<div><dt>Live updates</dt><dd>" + esc(live) + "</dd></div>" +
       "<div><dt>WebUI port</dt><dd class=\"mono\">" + esc(dev.webui_port || 8080) + "</dd></div></dl></section></div>";
   }
+  function loadFilters(force) {
+    if (FILTER_LOADING) return;
+    if (FILTERS && !force) return;
+    FILTER_LOADING = true;
+    api("/api/filters").then(function (doc) {
+      FILTERS = doc;
+      FILTER_LOADING = false;
+      if (ui.page === "configure" && ui.configTab === "filters") renderCurrent(true);
+    }).catch(function (err) {
+      FILTER_LOADING = false;
+      toast(err.message || "Could not load filters", true);
+    });
+  }
+  function filterDocumentText(doc) {
+    try { return JSON.stringify(doc || {}, null, 2); } catch (e) { return "{}"; }
+  }
+  function renderFiltersSection() {
+    loadFilters(false);
+    if (!FILTERS) {
+      return '<div class="settings-title"><h2>Filters</h2><p>Loading per-node policies and catalog...</p></div>';
+    }
+    var nodes = FILTERS.nodes || [];
+    var cards = nodes.map(function (n) {
+      var doc = n.document || {};
+      var decisions = (n.decisions || []).slice(-6).reverse();
+      var decisionRows = decisions.length ? decisions.map(function (d) {
+        return '<tr><td>' + esc(d.stage || "") + '</td><td>' + esc(d.source || "") + '</td><td class="mono">' + esc(d.rule_id || "-") + '</td><td>' + esc(d.verdict || "") + (d.enforce ? "" : " (shadow)") + '</td><td>' + esc(d.reason || "") + '</td><td>' + esc(d.time_us != null ? d.time_us + "us" : "") + '</td></tr>';
+      }).join("") : '<tr><td colspan="6" class="muted">No filter decisions recorded yet.</td></tr>';
+      var err = n.error ? '<div class="inline-note warn" style="margin-bottom:12px">' + icon("alert-triangle") + '<span>' + esc(n.error) + '</span></div>' : "";
+      var dead = n.dead_pair ? '<p class="panel-sub">Dead-pair state: ' + esc(JSON.stringify(n.dead_pair)) + '</p>' : "";
+      return '<section class="panel form-panel" style="margin-bottom:16px">' +
+        '<div class="panel-head"><div><h3 class="panel-title">' + esc(n.name || n.id) + ' <span class="muted">(' + esc(n.kind) + ')</span></h3>' +
+        '<p class="panel-sub">Node ' + esc(n.id) + ' / revision ' + esc(n.revision) + ' / ' + esc((n.responders || []).length) + ' responders</p></div>' +
+        badge(n.revision ? "Policy active" : "Defaults", n.revision ? "ok" : "") + '</div>' + err +
+        '<div class="field"><label for="filterDoc-' + esc(n.id) + '">Policy document (JSON)</label>' +
+        '<textarea id="filterDoc-' + esc(n.id) + '" rows="16" spellcheck="false" class="mono" style="width:100%">' + esc(filterDocumentText(doc)) + '</textarea>' +
+        '<span class="hint">Whole validated revisions replace the active policy atomically. The browser does not evaluate rules; matching uses MicroPython re on the node.</span></div>' +
+        '<div class="form-actions" style="margin-top:12px">' +
+        '<button type="button" class="btn primary" data-action="filter-save" data-node="' + esc(n.id) + '" data-revision="' + esc(n.revision) + '">' + icon("check") + 'Validate and apply</button>' +
+        '<button type="button" class="btn" data-action="filter-clear" data-node="' + esc(n.id) + '">' + icon("refresh") + 'Reset defaults</button></div>' + dead +
+        '<div class="table-panel" style="margin-top:16px"><div class="table-wrap"><table class="data-table"><thead><tr><th>Stage</th><th>Source</th><th>Rule</th><th>Verdict</th><th>Reason</th><th>Time</th></tr></thead><tbody>' + decisionRows + '</tbody></table></div></div>' +
+        '</section>';
+    }).join("");
+    if (!cards) cards = emptyState("shield", "No live nodes", "Enable a repeater or add a companion to configure filtering.", true);
+    var catalog = FILTERS.catalog || {};
+    var summary = '<section class="panel info-panel"><h3>Catalog</h3><p>' +
+      esc((catalog.events || []).length) + " events, " + esc((catalog.stages || []).length) + " stages, " +
+      esc((catalog.operators || []).length) + " operators, " + esc((catalog.effects || []).length) + " effects. " +
+      "Policies are stored under the WebUI app config directory in the filters/ folder." + '</p></section>';
+    return '<div class="settings-title"><h2>Filters</h2><p>Per-node forwarding policies, responder rules, adaptive checks and recent local decisions. Policies apply while the WebUI app is active, whether or not a browser is connected.</p></div>' + cards + summary;
+  }
   function renderConfigureSection(section) {
     if (section === "radio") return renderRadioSection();
     if (section === "repeater") return renderRepeaterSection();
     if (section === "companions") return renderCompanionsSection();
+    if (section === "filters") return renderFiltersSection();
     if (section === "console") return renderConsoleSection();
     if (section === "wifi") return renderWifiSection();
     if (section === "security") return renderSecuritySection();
@@ -3300,6 +3346,42 @@
       }, function () {
         toast("Could not read browser location", true);
       }, { enableHighAccuracy: false, timeout: 8000 });
+      return;
+    }
+    if (action === "filter-save") {
+      var fnode = el.getAttribute("data-node") || "";
+      var frev = parseInt(el.getAttribute("data-revision") || "0", 10);
+      var box = $("filterDoc-" + fnode);
+      if (!box) return;
+      var doc;
+      try { doc = JSON.parse(box.value); } catch (e) { toast("Invalid JSON: " + e.message, true); return; }
+      api("/api/filters/nodes/" + encodeURIComponent(fnode), { revision: frev, document: doc }, "POST").then(function () {
+        toast("Filter policy validated and applied");
+        return api("/api/filters", null, "GET");
+      }).then(function (fresh) {
+        FILTERS = fresh;
+        renderCurrent(true);
+      }).catch(function (err) { toast(err.message, true); });
+      return;
+    }
+    if (action === "filter-clear") {
+      var cnode = el.getAttribute("data-node") || "";
+      confirmDialog({
+        eyebrow: "Filters",
+        title: "Reset " + nodeName(cnode) + " filter policy?",
+        message: "This saves the default forwarding document and removes active responder policies for this node.",
+        confirmLabel: "Reset defaults",
+        danger: true,
+        onConfirm: function () {
+          api("/api/filters/nodes/" + encodeURIComponent(cnode), {}, "DELETE").then(function () {
+            toast("Filter policy reset");
+            return api("/api/filters", null, "GET");
+          }).then(function (fresh) {
+            FILTERS = fresh;
+            renderCurrent(true);
+          }).catch(function (err) { toast(err.message, true); });
+        }
+      });
       return;
     }
     if (action === "remove-contact") {

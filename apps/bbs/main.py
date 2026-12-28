@@ -21,6 +21,7 @@
 # should be discoverable. Admin CLI commands bbs.post <text> and bbs.clear are
 # also available (companion admin RUN_CLI_COMMAND or node.run_command()).
 import mcmpy as mesh
+from mcmpy import filtering as flt
 from mcmpy import clock, storage
 
 MAX_POSTS = 32
@@ -142,8 +143,12 @@ def make_bbs(posts_path=None):
             return _delete(post_id, key)
         return "bbs: help"
 
-    @node.dm
-    def on_dm(msg):
+    @node.listen(
+        flt.Events.MESSAGE,
+        when=flt.ValueMatch(flt.Field.MESSAGE_KIND, flt.Operator.IS, "contact"),
+    )
+    def on_dm(ctx):
+        msg = ctx.source
         key = msg.pubkey.hex() if msg.pubkey else ""
         author = msg.sender or (msg.contact_name or key or "unknown")
         reply = _handle(msg, author, key)
@@ -151,16 +156,16 @@ def make_bbs(posts_path=None):
             msg.reply(reply[:REPLY_MAX])
 
     @node.command("bbs.post", role="admin")
-    def bbs_post(args):
+    def bbs_post(ctx):
         key = node.pubkey.hex()
-        post = _add(node.name(), key, args)
-        return ("posted #%d" % post["id"]) if post is not None else "usage: bbs.post <text>"
+        post = _add(node.name(), key, ctx.args)
+        ctx.reply(("posted #%d" % post["id"]) if post is not None else "usage: bbs.post <text>")
 
     @node.command("bbs.clear", role="admin")
-    def bbs_clear(args):
+    def bbs_clear(ctx):
         del posts[:]
         save()
-        return "cleared"
+        ctx.reply("cleared")
 
     return node
 

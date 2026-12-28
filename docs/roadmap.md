@@ -19,11 +19,15 @@ Done:
   - typed standalone `Config` plus fixed node config schemas returned by
     `node.config()`, and device-global `RadioConfig` returned by
     `radio.config()`.
-  - device decorators `@mesh.boot`, `@mesh.shutdown`, `@mesh.every`,
-    `@mesh.after`, `@mesh.on("rx"|"tx"|"advert")`; node handlers/gates/commands
-    with named roles (`role=`, `roles=`, `admin=True` alias).
-  - node-local message/advert/request/response/ack/path/control/trace events,
-    forwarding/rx gates with budget, typed telemetry, companion CLI commands.
+  - device lifecycle `@mesh.boot`, `@mesh.shutdown`, `@mesh.every`,
+    `@mesh.after`; typed device/node listeners via `@mesh.listen` and
+    `@node.listen` with condition matching, contexts, captures, fact providers
+    and protocol request claiming.
+  - node stages `Stages.ADMIT` and `Stages.RELAY` with mandatory guards,
+    first-match operator policies, two-phase adaptive checks, responder
+    policies, decision diagnostics and command contexts.
+  - node-local message/advert/request/response/ack/path/control/trace/decision
+    events, typed telemetry, companion CLI commands.
   - repeater core owns default advert schedule (zero-hop off, flood 47 h, no
     boot advert); manual `send_advert()` calls and custom `@mesh.every` /
     `@mesh.after` advert timers remain supported; companions never
@@ -80,6 +84,13 @@ Done:
   helpers `storage.exists()`/`load_json()`/`save_json()`, public
   `mesh.app_config_dir()` and `mesh.format_path`; manager mode and the WebUI
   app use them.
+- SDK filtering toolkit (`mcmpy.filtering`): tri-state composable conditions
+  using MicroPython `re` captures, event/stage descriptors, stage policies with
+  mandatory guards and adaptive checks, responder policies/templates,
+  per-node policy documents, multiple policy JSON files with envelopes,
+  advert limiter, dead-pair tracker, spam filter and bounded RAM-only table,
+  Bloom, rate-gate, correlation and scoring helpers. The WebUI app owns
+  per-node filter documents and a Configure > Filters editor/API.
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
   primitives, installable apps in `apps/` (`webui`, `room_server`, `bbs` and
   starter apps usable as starting points), explicit manifest `files` lists

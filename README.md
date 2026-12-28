@@ -145,7 +145,7 @@ in the manifest `files` array. Pack it with `tools/package_app.py my-app`
 (compiled to `.mpy` by default; add `--no-mpy` for source), then install the
 zip from manager mode. Static assets served through `http.StaticFiles` can be
 listed with `"compress": true` to store and serve them gzipped with ETags.
-Apps can use typed `Config` objects, decorators, gates, commands, telemetry,
+Apps can use typed `Config` objects, typed event listeners, stage policies, responders, commands, filtering, telemetry,
 MQTT, HTTP and multiple nodes on one radio. See
 [docs/api.md](docs/api.md) and [docs/examples.md](docs/examples.md) for the
 full SDK surface and recipes.

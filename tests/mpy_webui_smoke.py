@@ -88,6 +88,11 @@ assert "channels" not in repeater and "contacts" not in repeater
 assert doc["radio"]["tx_duty_cycle"] == 50.0
 assert doc["device"]["reboot_required"] is False
 
+status, ctype, body = mgr.dispatch("GET", "/api/filters")
+assert status == 200
+filter_doc = json.loads(body)
+assert "catalog" in filter_doc and "nodes" in filter_doc
+
 status, ctype, body = mgr.dispatch("GET", "/api/state?compact=1")
 assert status == 200
 compact = json.loads(body)

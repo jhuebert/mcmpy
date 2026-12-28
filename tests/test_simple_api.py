@@ -13,6 +13,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
+from mcmpy import filtering as flt  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy import battery, clock, util  # noqa: E402
 from mcmpy._model import build_packet  # noqa: E402
@@ -257,6 +258,11 @@ class UtilityTests(unittest.TestCase):
         self.assertTrue(1 <= util.jitter_ms(1, 1) <= 1)
 
 
+def _record_gate(seen, facts):
+    seen.append(facts.get(flt.Field.CHANNEL_HASH))
+    return True
+
+
 class NodeApiTests(unittest.TestCase):
     def setUp(self):
         mesh.reset()
@@ -423,17 +429,17 @@ class NodeApiTests(unittest.TestCase):
         r.runtime.register_config(APP)
 
         @r.command("show")
-        def show(args):
-            return "interval=%d" % APP.interval.get()
+        def show(ctx):
+            ctx.reply("interval=%d" % APP.interval.get())
 
         @r.command("interval", role="admin")
-        def set_interval(args):
-            APP.interval.set(int(args))
-            return "interval=%d" % APP.interval.get()
+        def set_interval(ctx):
+            APP.interval.set(int(ctx.args))
+            ctx.reply("interval=%d" % APP.interval.get())
 
         @r.command("op", roles=("operator", "admin"))
-        def op(args):
-            return "op:" + args
+        def op(ctx):
+            ctx.reply("op:" + ctx.args)
 
         self.assertEqual(r.run_command("show"), "interval=30")
         self.assertEqual(r.run_command("interval 10"), "interval=10")
@@ -465,14 +471,24 @@ class NodeApiTests(unittest.TestCase):
         any_dm = []
         alice_dm = []
 
-        @bob.dm
-        def on_any_dm(msg):
+        @bob.listen(
+            flt.Events.MESSAGE,
+            when=flt.ValueMatch(flt.Field.MESSAGE_KIND, flt.Operator.IS, "contact"),
+        )
+        def on_any_dm(ctx):
+            msg = ctx.source
             any_dm.append((msg.contact_name, msg.text))
-            msg.reply("re:" + msg.text)
+            ctx.reply("re:" + msg.text)
 
-        @bob.dm(contact="alice")
-        def on_alice_dm(msg):
-            alice_dm.append(msg.text)
+        @bob.listen(
+            flt.Events.MESSAGE,
+            when=flt.All([
+                flt.ValueMatch(flt.Field.MESSAGE_KIND, flt.Operator.IS, "contact"),
+                flt.ValueMatch(flt.Field.MESSAGE_CONTACT, flt.Operator.IS, "alice"),
+            ]),
+        )
+        def on_alice_dm(ctx):
+            alice_dm.append(ctx.source.text)
 
         dev = mesh.get_device()
         dev.simulate_air = True
@@ -528,21 +544,25 @@ class NodeApiTests(unittest.TestCase):
         dev_rx = []
         dev_tx = []
 
-        @b.on("message", channel="#test")
-        def on_b(msg):
+        @b.listen(
+            flt.Events.MESSAGE,
+            when=flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "#test"),
+        )
+        def on_b(ctx):
+            msg = ctx.source
             seen.append((msg.sender, msg.text, msg.channel, msg.hops))
 
-        @mesh.on("advert")
-        def on_adv(adv):
-            adv_seen.append(adv)
+        @mesh.listen(flt.Events.DEVICE_ADVERT)
+        def on_adv(ctx):
+            adv_seen.append(ctx.source)
 
-        @mesh.on("rx")
-        def on_rx(pkt):
-            dev_rx.append(pkt)
+        @mesh.listen(flt.Events.DEVICE_RX)
+        def on_rx(ctx):
+            dev_rx.append(ctx.source)
 
-        @mesh.on("tx")
-        def on_tx(pkt):
-            dev_tx.append(pkt)
+        @mesh.listen(flt.Events.DEVICE_TX)
+        def on_tx(ctx):
+            dev_tx.append(ctx.source)
 
         mesh.get_device().simulate_air = True
         mesh.get_device().start(0)
@@ -709,21 +729,40 @@ class NodeApiTests(unittest.TestCase):
         gate_seen = []
         messages = []
 
-        @r.gate("forward")
-        def policy(pkt):
-            gate_seen.append(pkt.channel_hash)
-            if pkt.channel_hash == ops_hash:
-                return mesh.DROP
-            if state["maintenance"]:
-                return mesh.DROP
-            return mesh.PASS
+        r.set_policy(
+            flt.Stages.RELAY,
+            flt.RelayPolicy(
+                operator=("user", flt.FilterPolicy(rules=[
+                    flt.Rule(
+                        "drop-ops",
+                        flt.Predicate(
+                            lambda facts: _record_gate(gate_seen, facts)
+                            and facts.get(flt.Field.CHANNEL_HASH) == ops_hash
+                        ),
+                        flt.Action(flt.ActionKind.DROP),
+                    ),
+                    flt.Rule(
+                        "maintenance",
+                        flt.Predicate(
+                            lambda facts: _record_gate(gate_seen, facts)
+                            and state["maintenance"]
+                        ),
+                        flt.Action(flt.ActionKind.DROP),
+                    ),
+                ]))
+            ),
+        )
 
-        @ops.on("message", channel="ops")
-        def ops_cmd(msg):
+        @ops.listen(
+            flt.Events.MESSAGE,
+            when=flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "ops"),
+        )
+        def ops_cmd(ctx):
+            msg = ctx.source
             messages.append((msg.sender, msg.text))
             if msg.text == "maintenance on":
                 state["maintenance"] = True
-                msg.reply("maintenance on")
+                ctx.reply("maintenance on")
 
         mesh.get_device().simulate_air = True
         mesh.get_device().start(0)
@@ -746,21 +785,29 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(len(mesh.get_device().transmissions), before_tx)
         self.assertTrue(any(h == ops_hash for h in gate_seen))
 
-    def test_forward_gate_terminal_forward_and_budget(self):
-        r = mesh.Repeater("fg",
-                          lib_path=LIB)
+    def test_relay_policy_first_match(self):
+        r = mesh.Repeater("fg", lib_path=LIB)
         calls = []
 
-        @r.gate("forward")
-        def allow(pkt):
-            calls.append(("allow", pkt.payload))
-            return mesh.FORWARD
+        def allow(facts):
+            calls.append(("allow", facts.get(flt.Field.PACKET_PAYLOAD)))
+            return True
 
-        @r.gate("forward")
-        def deny(pkt):
-            calls.append(("deny", pkt.payload))
-            return mesh.DROP
+        def deny(facts):
+            calls.append(("deny", facts.get(flt.Field.PACKET_PAYLOAD)))
+            return True
 
+        r.set_policy(
+            flt.Stages.RELAY,
+            flt.RelayPolicy(
+                operator=("user", flt.FilterPolicy(rules=[
+                    flt.Rule("allow", flt.Predicate(allow),
+                             flt.Action(flt.ActionKind.FORWARD)),
+                    flt.Rule("deny", flt.Predicate(deny),
+                             flt.Action(flt.ActionKind.DROP)),
+                ]))
+            ),
+        )
         mesh.get_device().start(0)
         mesh.get_device().inject_rx(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"x"), 0, -50)
         mesh.get_device().run_for(3000, step_ms=100)

@@ -55,6 +55,12 @@ These rules apply to every change, including documentation-only changes.
   clever; write what the project's maintainers would have written. Comments
   explain why (invariants, wire quirks, memory constraints), not what. Choose
   solutions that stay workable so later features are easy to add.
+- **Prefer MicroPython and existing mcmpy facilities.** Use the platform's
+  regex, collections, time, hashing, asyncio, networking and storage APIs where
+  they meet the requirement, and keep their actual semantics visible. Write
+  custom code only where the platform or mcmpy has no suitable facility. Do not
+  add a compatibility layer that hides a platform limitation by making it
+  resemble another runtime.
 - **Minimize flash and RAM.** MCU images are tight on both. Keep protocol state
   and hot paths in C, use bounded static pools where they already exist, avoid
   large stack frames and per-frame heap churn, share implementations instead of
@@ -89,15 +95,16 @@ should not need to explore beyond them before making a change.
 - `README.md`: platform overview, manager and app summary, user quickstart,
   teaser screenshots, board support, updates, developer quickstart, public API
   pointers, architecture summary and documentation map.
-- `docs/architecture.md`: layers, kernel ownership table, RX path and gates,
+- `docs/architecture.md`: layers, kernel ownership table, RX path and stages,
   sync vs async, memory/flash budget rules, port/concurrency model, protocol
   compatibility, snapshots, radio loop, companion service and measured
   footprint summary.
 - `docs/api.md`: public SDK guide. Device services (`radio`, `clock`,
   `battery`, `net`, `mqtt`, `util`), typed `Config` and field handles, fixed
-  `RepeaterConfig`/`CompanionConfig`, node lifecycle and methods, decorators
-  (`@mesh.*`, `@node.on`, `@node.gate`, `@node.command`, `@node.dm`),
-  `Packet`/`Message`/`Advert` helpers, persistence and memory model, apps and
+  `RepeaterConfig`/`CompanionConfig`, node lifecycle and methods, typed event
+  listeners (`@mesh.listen`, `@node.listen`), stage policies
+  (`node.set_policy`), responders, `@node.command`, `Packet`/`Message`/`Advert`
+  helpers, filtering toolkit and WebUI policies, persistence and memory model, apps and
   manager mode, and the companion protocol entry points. First stop for public
   API questions.
 - `docs/radio.md`: radio stack layers, SX1262 configuration, board wiring and
@@ -107,8 +114,8 @@ should not need to explore beyond them before making a change.
 - `docs/companion.md`: MeshCore companion binary protocol (`0x3C` in, `0x3E`
   out), supported commands and pushes, transports (TCP, BLE, in-memory),
   ACL/TLS/idle-timeout options, and remaining planned extensions.
-- `docs/examples.md`: focused app recipes (chat bot, battery gate, mesh clock
-  sync, forwarding filters, config/CLI commands, MQTT observer, Home Assistant,
+- `docs/examples.md`: focused app recipes (chat bot, battery relay policy, mesh
+  clock sync, forwarding filters, config/CLI commands, MQTT observer, Home Assistant,
   web server, telemetry, multi-node sharing, GPIO, MQTT bridge, GPS/NTP).
 - `docs/user-guide.md`: end-user guide for flashing, manager mode over HTTP,
   shared WiFi setup, app install/switch/backup/rollback/update, Files, firmware
@@ -202,12 +209,14 @@ Public surface:
   re-exported services.
 - `_constants.py`: MeshCore wire constants and `VERSION`/`API_VERSION`.
 - `node.py`: `BaseNode`, `Repeater`, `Companion`: identity, position, channels,
-  regions, contacts, messaging helpers, config binding, node-local handlers,
-  gates and commands. The Repeater's advert schedule lives here.
-- `_device.py`: `Device`, device-level decorators (`@mesh.boot`,
-  `@mesh.shutdown`, `@mesh.every`, `@mesh.after`, `@mesh.on("rx"|"tx"|"advert")`),
-  device loop/step, shared-radio RX fan-out, timer/event dispatch, app
-  healthy-boot marking.
+  regions, contacts, messaging helpers, config binding, listener/command
+  registration, stage policy/responder helpers. The Repeater's advert schedule
+  lives here.
+- `events.py`: `Subscription`, `CommandSubscription`, `StageHandle`,
+  `EventContext`, `CommandContext`, `DecisionRecord`, `FactProvider` and effect
+  helpers. `_device.py` owns `Device`, device lifecycle/timers, typed device
+  listeners (`@mesh.listen`), device loop/step, shared-radio RX fan-out, event
+  dispatch and app healthy-boot marking.
 - `_config.py`: typed `Config`, field types (`Str`, `Int`, `Float`, `Bool`,
   `Bytes`), bound handles (`get`/`set`/`schema`), validation, autosave, atomic
   load/save, app-scoped config roots, fixed
@@ -217,6 +226,12 @@ Public surface:
 - `messaging.py`: `Message`, `SendResult`, ACK/request futures, `Messenger`
   inbox, adverts, encrypted group/direct messaging, ACK/multi-ack handling,
   request/response, AEAD wire handling, and event emission.
+- `filtering.py`, `_filter_state.py`: event/stage descriptors, composable
+  conditions and facts, stage policies with mandatory guards and adaptive
+  checks, responders' reply policies/templates with captures, per-node policy
+  documents and file store, advert limiter, dead-pair tracking, spam scoring,
+  bounded RAM-only matching state, rotating Bloom sets, rate gates,
+  correlation and content fingerprints.
 - `radio.py`, `clock.py`, `battery.py`: device-global services.
 - `boards.py`: strict board profile validation and `init_radio()` helper that
   builds `machine.SPI`/`Pin` objects and calls `_mcmpy.radio_init`. Reads the
@@ -243,9 +258,10 @@ Transports and protocol:
 
 Internal engine and manager (not public SDK):
 
-- `_runtime.py`: per-node `Runtime` engine: backend calls, gate/timer/handler/
-  command registration, event dispatch, client/server hooks, config
-  registration, local `run_command`. Used by tests and the virtual mesh.
+- `_runtime.py`: per-node `Runtime` engine: backend calls, stage policy
+  callbacks and diagnostics, listener/timer/command registration, event and
+  responder dispatch, client/server hooks, config registration, local
+  `run_command`. Used by tests and the virtual mesh.
 - `_backend.py`: `CtypesBackend` (CPython `libmcmpy.so` through ctypes, with
   duplicated C struct layouts, argtypes and return types) and
   `MicroPythonBackend` (thin proxy over `_mcmpy`), plus `make_backend`.
@@ -258,7 +274,7 @@ Internal engine and manager (not public SDK):
 ### Tests, boards, tooling, apps, examples
 
 - `tests/c/test_kernel.c`: kernel behavior including packet/SHA/crypto,
-  forwarding, gates, policies, dedup, timers, contacts/channels/KV, snapshots
+  forwarding, structural checks, dedup, timers, contacts/channels/KV, snapshots
   and stats.
 - `tests/c/test_sx1262.c`, `tests/c/test_radio_loop.c`:
   driver command/config sequences and the kernel-integrated radio loop against
@@ -362,14 +378,15 @@ Active development: mcmpy's own backwards compatibility is not a contract.
 
 - The C kernel is the single owner of protocol state: identity/private key,
   contacts, channels/PSKs, KV, dedup ring, packet hash, outbound queue/delays,
-  timers, policies, event ring and stats. Python holds handles, views and
-  copies; never mirror protocol state in the SDK.
-- Keep the fast path in C: parse, dedup, forwarding decision, airtime/delay
-  scheduling and queueing happen without Python. Python gates run synchronously
-  with a hard `budget_ms` (default 2 ms); over-budget or failing gates are
-  disabled and logged. Async handlers run as asyncio tasks and must not block
-  the device loop. Sends enqueue and return; TX completion is observed through
-  `tx` events.
+  timers, event ring and stats. Python holds handles, views and copies; never
+  mirror protocol state in the SDK.
+- Keep the fast path in C: parse, dedup, structural forwarding checks,
+  airtime/delay scheduling and queueing happen without Python. Admission and
+  relay stage evaluation runs synchronously in Python and stays active until
+  replaced or removed; slow regex work holds up the receive path and is the
+  rule author's responsibility. Rule exceptions are isolated and recorded.
+  Async handlers run as asyncio tasks and must not block the device loop. Sends
+  enqueue and return; TX completion is observed through `tx` events.
 - No hidden allocation in C hot paths and no hidden clock in the kernel: callers
   pass `now_ms`, and the host/device loop drives `tick()`. Keep the kernel
   portable C (no Arduino or port headers).
@@ -380,10 +397,12 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   per companion across transports. A bot/sensor is a headless `Companion`
   (`port=None, ble=False`); there is no `Bot` node type.
 - RX behavior: every parsed frame fans out to all nodes. C-side dedup drops
-  duplicates per kernel. `gate("forward")` skips relaying but still allows local
-  handling; `gate("rx")` drops both relay and local handling. C-side policy
-  rules run before Python gates. `Packet` objects are immutable/read-only and
-  share raw frame buffers across device consumers; `Message` decrypts per node.
+  duplicates per kernel; device raw listeners still see duplicate frames.
+  `Stages.RELAY` decides forwarding only and a relay drop still allows local
+  handling; `Stages.ADMIT` drops both relay and local handling before decryption.
+  Adaptive checks probe read-only and commit observations only after the final
+  kernel outcome is known. `Packet` objects are immutable/read-only and share
+  raw frame buffers across device consumers; `Message` decrypts per node.
 - Repeater core owns its advert schedule: default zero-hop advert every 120 s,
   flood advert every 47 hours, no advert on boot. `advert_interval()` and
   `flood_advert_interval()` (0 disables) persist in core KV. Manual
@@ -573,7 +592,7 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   Never commit generated artifacts (`build/`, `dist/`, `__pycache__/`, `*.mpy`).
 - Commit messages match existing history: a concise imperative summary of one
   concern, no conventional-commit prefix. Example style: "Fix companion factory
-  reset so erased config is not re-saved on reboot", "Add @node.dm/send_dm,
+  reset so erased config is not re-saved on reboot", "Add direct-message send helpers,
   multi-ack config, DM BBS, and drop legacy config format". For fixes, describe
   what was broken and what changed; keep the commit focused.
 - Firmware releases use `.github/workflows/release.yml` (manual dispatch from

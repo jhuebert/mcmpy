@@ -1,6 +1,7 @@
 # MicroPython unix-port smoke test for the SX1262 HAL glue using fake SPI/Pin.
 import _mcmpy
 import mcmpy as mesh
+from mcmpy import filtering as flt
 from mcmpy._runtime import Runtime
 
 
@@ -185,8 +186,12 @@ tx_seen = []
 rt.set_tx_hook(lambda frame, airtime: tx_seen.append((bytes(frame), airtime)))
 
 
-@rt.on("rx", types=mesh.RAW_CUSTOM)
-def on_raw(pkt):
+@rt.listen(
+    flt.Events.RX,
+    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+)
+def on_raw(ctx):
+    pkt = ctx.source
     seen.append((pkt.payload, pkt.snr, pkt.rssi, pkt.detail))
 
 

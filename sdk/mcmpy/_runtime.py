@@ -16,18 +16,10 @@ from . import radio as _radio
 from ._constants import (
     ACTION_DROP,
     ACTION_PASS,
-    DROP,
-    FORWARD,
     EVENT_RX,
     EVENT_TIMER,
     EVENT_TX,
     FLOOD,
-    POLICY_BATTERY_GATE,
-    POLICY_DROP_CHANNEL,
-    POLICY_DROP_PREFIX,
-    POLICY_DROP_TYPE,
-    POLICY_QUIET_HOURS,
-    POLICY_RATE_LIMIT,
     RAW_CUSTOM,
     ROUTE_DIRECT,
     ROUTE_FLOOD,
@@ -38,10 +30,12 @@ from ._constants import (
 )
 from ._model import OUT_PATH_UNKNOWN, Channel, Contact, Packet, decode_path_len, encode_path_len
 from .messaging import Messenger, TXT_TYPE_PLAIN, _channel_secret32
+from . import filtering as _flt
+from . import events as _events
 from . import storage as _storage
-from .util import _elapsed as _elapsed_ms
+
+from .util import _is_coroutine_like, _launch_coro
 from .util import _mono_ms as _now_ms
-from .util import _normalize_types
 from .util import _record_error
 from .util import _run_background, _run_until_complete
 from .util import _sleep_ms, _spawn, _yield
@@ -192,19 +186,24 @@ class Runtime:
         self._apply_kernel_limits()
         self.now_ms = 0
         self.started = False
-        self._handlers = []  # (event, fn, types, channel)
-        self._gates = []  # [fn, types, channel, budget_ms, enabled, errors]
-        self._forward_gates = []  # same shape, runs before relaying
+        self._subscriptions = []
+        self._lifecycle = []  # (event, fn)
+        self._stage_policies = {}  # stage -> [revision, StagePolicy]
+        self._stage_revision = 0
+        self._pending_observations = {}
+        self._filter_records = []
+        self._state_fns = {}
+        self._providers = []
+        self._responders = []
         self._regions = {}  # region name -> 16-byte key (used for Packet.region)
         self._channel_psk_cache = None
         self._on_dirty = None
         self._forwarding_enabled = True
         self._timer_specs = []  # (fn, seconds, periodic)
         self._timers = {}  # backend timer id -> (fn, periodic)
-        self._commands = {}  # name -> (fn, admin)
+        self._commands = {}  # name -> CommandSubscription
         self._configs = {}  # app name -> Config
         self._channel_cache = {}
-        self._policies = []
         self._running = False
         self._pending_coros = []
         self._errors = []
@@ -215,52 +214,63 @@ class Runtime:
 
     # -- registration -----------------------------------------------------
 
-    def on(self, event, fn=None, types=None, channel=None):
-        if fn is None:
-            return lambda f: self.on(event, f, types, channel)
-        if event not in (
-            "rx", "tx", "boot", "shutdown", "message", "advert", "ack", "path",
-            "request", "response", "control", "trace",
-        ):
-            raise ValueError("unknown event %r" % (event,))
-        entry = (event, fn, _normalize_types(types), channel)
-        self._handlers.append(entry)
-        if event in ("rx", "tx"):
+    def listen(self, event, handler=None, when=None):
+        """Register a listener for a typed event.
+
+        Explicit and decorator forms return the same :class:`Subscription`
+        handle. Listeners observe; they never decide forwarding or admission.
+        """
+        desc = _flt.event_descriptor(event)
+        if desc.scope != "node":
+            raise ValueError("node listener requires a node event: %r" % (event,))
+        _events.validate_condition(event, when)
+        if handler is None:
+            return lambda fn: self.listen(event, fn, when=when)
+        sub = _events.Subscription(self, event, handler, when)
+        self._subscriptions.append(sub)
+        if event in (_flt.Events.RX, _flt.Events.TX):
             self._sync_event_mask()
+        return sub
+
+    def _remove_subscription(self, sub):
+        try:
+            self._subscriptions.remove(sub)
+        except ValueError:
+            return False
+        if sub.event in (_flt.Events.RX, _flt.Events.TX):
+            self._sync_event_mask()
+        return True
+
+    def subscriptions(self, event=None):
+        return [
+            s for s in list(self._subscriptions)
+            if s.active and (event is None or s.event == event)
+        ]
+
+    def lifecycle(self, event, fn=None):
+        """Register a node lifecycle callback (boot or shutdown)."""
+        if event not in ("boot", "shutdown"):
+            raise ValueError("lifecycle event must be boot or shutdown")
+        if fn is None:
+            return lambda f: self.lifecycle(event, f)
+        if (event, fn) not in self._lifecycle:
+            self._lifecycle.append((event, fn))
         if event == "boot" and self.started:
             self._invoke(fn)
         return fn
 
-    def remove_handler(self, fn, event=None):
-        """Remove observer handler(s) registered for ``fn`` (optionally event)."""
-        removed = False
-        kept = []
-        for entry in self._handlers:
-            if entry[1] is fn and (event is None or entry[0] == event):
-                removed = True
-                continue
-            kept.append(entry)
-        if removed:
-            self._handlers = kept
-            self._sync_event_mask()
-        return removed
-
-    def gate(self, event="rx", fn=None, types=None, channel=None, budget_ms=2):
-        if callable(event) and fn is None:
-            fn = event
-            event = "rx"
+    def add_provider(self, event, fields, fn=None, name=None):
+        """Register a read-only fact provider for one event or stage."""
+        if isinstance(fields, int):
+            fields = (fields,)
         if fn is None:
-            return lambda f: self.gate(event, f, types, channel, budget_ms)
-        if event not in ("rx", "forward"):
-            raise ValueError("gates only support the 'rx' and 'forward' events")
-        entry = [fn, _normalize_types(types), channel, budget_ms, True, 0]
-        if event == "rx":
-            self._gates.append(entry)
-        else:
-            self._forward_gates.append(entry)
-        if self.started:
-            self._sync_gate_callback()
-        return fn
+            return lambda f: self.add_provider(event, fields, f, name=name)
+        provider = _events.FactProvider(event, fields, fn, name=name)
+        for field in provider.fields:
+            if not _flt.DEFAULT_FIELDS.has(field):
+                raise ValueError("unknown field id: %r" % (field,))
+        self._providers.append(provider)
+        return provider
 
     def every(self, seconds=None, fn=None):
         if fn is None:
@@ -303,9 +313,11 @@ class Runtime:
                 removed = True
         return removed
 
-    def command(self, name, fn=None, admin=False, role=None, roles=None):
+    def command(self, name, fn=None, admin=False, role=None, roles=None, when=None):
         if fn is None:
-            return lambda f: self.command(name, f, admin=admin, role=role, roles=roles)
+            return lambda f: self.command(
+                name, f, admin=admin, role=role, roles=roles, when=when
+            )
         required = None
         if roles is not None:
             required = set(roles) if not isinstance(roles, str) else {roles}
@@ -313,8 +325,20 @@ class Runtime:
             required = {role}
         elif admin:
             required = {"admin"}
-        self._commands[name] = (fn, required)
-        return fn
+        previous = self._commands.get(name)
+        if previous is not None:
+            previous.active = False
+        sub = _events.CommandSubscription(self, name, fn, when=when, required=required)
+        self._commands[name] = sub
+        return sub
+
+    def _remove_command(self, name, sub=None):
+        current = self._commands.get(name)
+        if current is None or (sub is not None and current is not sub):
+            return False
+        current.active = False
+        del self._commands[name]
+        return True
 
     def register_config(self, config):
         name = getattr(config, "config_name", None) or getattr(config, "app", "")
@@ -357,15 +381,15 @@ class Runtime:
         if self._listeners:
             rx_mask = _ALL_RX_MASK
             tx_enabled = True
-        for event, fn, types, channel in self._handlers:
-            if event == "rx":
-                if types is None:
-                    rx_mask = _ALL_RX_MASK
-                else:
-                    for t in types:
-                        if 0 <= t < 32:
-                            rx_mask |= 1 << t
-            elif event == "tx":
+        for _stage, entry in self._stage_policies.items():
+            if getattr(entry[1], "adaptive", None):
+                rx_mask = _ALL_RX_MASK
+        for sub in self._subscriptions:
+            if not sub.active:
+                continue
+            if sub.event == _flt.Events.RX:
+                rx_mask = _ALL_RX_MASK
+            elif sub.event == _flt.Events.TX:
                 tx_enabled = True
         return rx_mask, tx_enabled
 
@@ -391,14 +415,14 @@ class Runtime:
         return tid
 
     def _sync_gate_callback(self):
-        if self._gates:
-            self.backend.set_gate_callback(self._gate_dispatch)
+        if _flt.Stages.ADMIT in self._stage_policies:
+            self.backend.set_gate_callback(self._admit_dispatch)
         else:
             self.backend.set_gate_callback(None)
         setter = getattr(self.backend, "set_forward_gate_callback", None)
         if setter is not None:
-            if self._forward_gates:
-                setter(self._forward_gate_dispatch)
+            if _flt.Stages.RELAY in self._stage_policies:
+                setter(self._relay_dispatch)
             else:
                 setter(None)
 
@@ -407,19 +431,14 @@ class Runtime:
             return self
         if now_ms is not None:
             self.now_ms = now_ms
-        # Resolve channels early so missing channels fail at boot, not per packet.
-        for event, fn, types, channel in self._handlers:
-            if channel is not None:
-                self._channel_hash(channel)
-        for g in self._gates:
-            if g[2] is not None:
-                self._channel_hash(g[2])
         self._sync_gate_callback()
         for spec in self._timer_specs:
             self._register_timer(spec)
         self.started = True
         self._sync_event_mask()
-        self._dispatch_simple("boot", None)
+        for event, fn in list(self._lifecycle):
+            if event == "boot":
+                self._invoke(fn)
         return self
 
     def set_tx_hook(self, fn):
@@ -492,15 +511,6 @@ class Runtime:
             channel.hash = h
         return h
 
-    def _match(self, types, channel, pkt):
-        if types is not None and pkt.payload_type not in types:
-            return False
-        if channel is not None:
-            ch = self._channel_hash(channel)
-            if pkt.channel_hash != ch:
-                return False
-        return True
-
     def _log_error(self, where, exc):
         _record_error(self._errors, where, exc)
 
@@ -510,23 +520,12 @@ class Runtime:
         except Exception as exc:
             self._log_error(getattr(fn, "__name__", "handler"), exc)
             return None
-        if res is not None and hasattr(res, "send") and not isinstance(
-            res, (bytes, bytearray, str, int, float, bool, tuple, list, dict)
-        ):
+        if _is_coroutine_like(res):
             self._schedule_coro(res)
         return res
 
     def _schedule_coro(self, coro):
-        try:
-            asyncio.get_running_loop()
-            loop_running = True
-        except Exception:
-            loop_running = False
-        if loop_running and asyncio is not None:
-            if _spawn(coro) is None:
-                self._pending_coros.append(coro)
-        else:
-            self._pending_coros.append(coro)
+        _launch_coro(coro, self._pending_coros)
 
     def _drain_pending(self):
         if not self._pending_coros or asyncio is None:
@@ -536,26 +535,142 @@ class Runtime:
         for coro in pending:
             _spawn(coro)
 
-    def _emit_app_event(self, event, obj):
-        handled = False
-        for h_event, fn, types, channel in list(self._handlers):
-            if h_event != event:
-                continue
-            if event == "message" and channel is not None:
-                ch_name = getattr(channel, "name", channel)
-                if getattr(obj, "channel_name", None) != ch_name:
-                    continue
-            if self._invoke(fn, obj) is True:
-                handled = True
-        return handled
+    def _add_node_facts(self, facts):
+        try:
+            facts.set(_flt.Field.NODE_BATTERY_MV, int(self.battery_mv))
+        except Exception:
+            pass
+        try:
+            uptime = int(_clock.uptime_seconds())
+        except Exception:
+            uptime = int(self.now_ms // 1000)
+        try:
+            facts.set(_flt.Field.NODE_UPTIME_S, uptime)
+        except Exception:
+            pass
+        try:
+            now_s = int(self.now_seconds())
+            facts.set(_flt.Field.NODE_NOW_S, now_s)
+            facts.set(_flt.Field.NODE_NOW_MIN, (now_s % 86400) // 60)
+        except Exception:
+            pass
+        return facts
 
-    def _dispatch_simple(self, event, pkt):
-        for h_event, fn, types, channel in list(self._handlers):
-            if h_event != event:
+    def _facts_for(self, event, source):
+        if event in (_flt.Events.DEVICE_RX, _flt.Events.DEVICE_TX,
+                     _flt.Events.RX, _flt.Events.TX):
+            return _flt.Facts.from_packet(source)
+        if event == _flt.Events.MESSAGE:
+            return self._add_node_facts(_flt.Facts.from_message(source))
+        if event in (_flt.Events.ADVERT, _flt.Events.DEVICE_ADVERT):
+            return _flt.Facts.from_advert(source)
+        if event == _flt.Events.REQUEST:
+            return self._add_node_facts(_flt.Facts.from_request(source))
+        if event == _flt.Events.RESPONSE:
+            return self._add_node_facts(_flt.Facts.from_response(source))
+        if event == _flt.Events.ACK:
+            return self._add_node_facts(_flt.Facts.from_ack(source))
+        if event == _flt.Events.PATH:
+            return self._add_node_facts(_flt.Facts.from_path(source))
+        if event == _flt.Events.CONTROL:
+            return self._add_node_facts(_flt.Facts.from_control(source))
+        if event == _flt.Events.TRACE:
+            return self._add_node_facts(_flt.Facts.from_trace(source))
+        if event == _flt.Events.COMMAND:
+            return _flt.Facts.from_command(source.name, source.args, source.role)
+        return _flt.Facts()
+
+    def _context_fields(self, event):
+        fields = _events.listener_fields(self._subscriptions, event)
+        policy = self._stage_policies.get(event)
+        if policy is not None:
+            try:
+                fields.update(policy[1].condition_fields())
+            except Exception:
+                pass
+        return fields
+
+    def _apply_providers(self, event, source, facts):
+        needed = None
+        for provider in list(self._providers):
+            if not provider.active or provider.event != event:
                 continue
-            if pkt is not None and not self._match(types, channel, pkt):
+            if needed is None:
+                needed = self._context_fields(event)
+            if not any(f in needed for f in provider.fields):
                 continue
-            self._invoke(fn, pkt if pkt is not None else _NOARG)
+            try:
+                value = provider.fn(source)
+            except Exception as exc:
+                self._log_error("provider", exc)
+                continue
+            try:
+                _events.apply_provider_value(provider, value, facts)
+            except Exception as exc:
+                self._log_error("provider_value", exc)
+        return facts
+
+    def _apply_context_effect(self, ctx):
+        if ctx.event != _flt.Events.MESSAGE or not ctx.replies:
+            return
+        for text, sender_name in ctx.replies:
+            try:
+                ctx.source.reply(text, sender_name=sender_name)
+            except Exception as exc:
+                self._log_error("reply", exc)
+
+    def _dispatch_listeners(self, event, source, facts=None):
+        """Dispatch an event to matching node listeners; return claim state."""
+        if facts is None:
+            facts = self._facts_for(event, source)
+        facts = self._apply_providers(event, source, facts)
+        return _events.dispatch_subscriptions(
+            self._subscriptions,
+            event,
+            source,
+            facts,
+            node=getattr(self, "_node", None),
+            device=getattr(getattr(self, "_node", None), "_device", None),
+            on_error=self._log_error,
+            schedule=self._schedule_coro,
+            on_delivery=self._apply_context_effect,
+        )
+
+    def _emit_app_event(self, event, obj):
+        if event == "message":
+            try:
+                self._run_responders(obj)
+            except Exception as exc:
+                self._log_error("responder", exc)
+        mapping = {
+            "message": _flt.Events.MESSAGE,
+            "advert": _flt.Events.ADVERT,
+            "request": _flt.Events.REQUEST,
+            "response": _flt.Events.RESPONSE,
+            "ack": _flt.Events.ACK,
+            "path": _flt.Events.PATH,
+            "control": _flt.Events.CONTROL,
+            "trace": _flt.Events.TRACE,
+        }
+        ev = mapping.get(event)
+        if ev is None:
+            return False
+        return self._dispatch_listeners(ev, obj)
+
+    def _resolve_pending_observations(self, pkt, flags):
+        key = (pkt.packet_hash, pkt.timestamp_ms)
+        entries = self._pending_observations.pop(key, None)
+        if not entries:
+            return
+        forwarded = bool(flags & 0x09)  # FORWARDED or DIRECT_FORWARDED
+        dropped = bool(flags & 0x02)
+        now = pkt.timestamp_ms
+        for stage, policy, decision in entries:
+            outcome = (not dropped) if stage == _flt.Stages.ADMIT else forwarded
+            try:
+                policy.commit(decision, outcome, now_ms=now)
+            except Exception as exc:
+                self._log_error("filter_commit", exc)
 
     def _dispatch_event(self, ev):
         etype, flags, route, payload_type, snr_q4, rssi, ts, detail, raw = ev
@@ -565,13 +680,15 @@ class Runtime:
             except Exception as exc:
                 self._log_error("packet", exc)
                 return
+            if etype == EVENT_RX:
+                self._resolve_pending_observations(pkt, flags)
             if etype == EVENT_RX and (flags & 0x02):
-                # Gate-dropped packets are not delivered to app handlers.
+                # Stage-dropped packets are not delivered to app handlers.
                 return
-            kind = "rx" if etype == EVENT_RX else "tx"
             duplicate = etype == EVENT_RX and bool(flags & RX_FLAG_DUPLICATE)
             if etype == EVENT_TX and self._tx_hook is not None:
                 self._on_tx(pkt.raw, pkt.detail)
+            kind = "rx" if etype == EVENT_RX else "tx"
             if self._listeners:
                 for listener in list(self._listeners):
                     try:
@@ -579,14 +696,31 @@ class Runtime:
                     except Exception as exc:
                         self._log_error("listener", exc)
             if duplicate:
-                # Duplicate frames are visible to observers/RX logging only.
                 return
+            if etype == EVENT_RX:
+                # Decrypt once for message handling and node/view consumers.
+                try:
+                    view = self._packet_view(
+                        pkt.raw, snr_q4, rssi, ts, flags=pkt.flags, detail=pkt.detail
+                    )
+                except Exception:
+                    view = pkt
+                self._dispatch_listeners(
+                    _flt.Events.RX,
+                    view,
+                    self._add_node_facts(_flt.Facts.from_packet(view)),
+                )
+            else:
+                self._dispatch_listeners(
+                    _flt.Events.TX,
+                    pkt,
+                    self._add_node_facts(_flt.Facts.from_packet(pkt)),
+                )
             if etype == EVENT_RX:
                 try:
                     self.messaging.on_rx_packet(pkt)
                 except Exception as exc:
                     self._log_error("messaging", exc)
-            self._dispatch_simple(kind, pkt)
         elif etype == EVENT_TIMER:
             entry = self._timers.get(detail)
             if entry is not None:
@@ -600,7 +734,6 @@ class Runtime:
             self.start(now_ms)
         if now_ms is not None:
             self.now_ms = now_ms
-        self._sync_policy_env()
         self.backend.tick(self.now_ms)
         while True:
             ev = self.backend.pop_event()
@@ -744,8 +877,8 @@ class Runtime:
                 return name
         return None
 
-    def _packet_view(self, raw, snr_q4, rssi, timestamp_ms, decrypt=True):
-        base = Packet(raw, snr_q4, rssi, timestamp_ms)
+    def _packet_view(self, raw, snr_q4, rssi, timestamp_ms, decrypt=True, flags=0, detail=0):
+        base = Packet(raw, snr_q4, rssi, timestamp_ms, flags, detail)
         channel = sender = text = None
         if decrypt:
             channel, sender, text = self._decrypt_group_fields(base)
@@ -754,57 +887,298 @@ class Runtime:
             return base
         return Packet(
             raw, snr_q4, rssi, timestamp_ms,
+            flags=base.flags, detail=base.detail,
             channel=channel, sender=sender, text=text, region=region,
         )
 
-    def _run_gate_list(self, gates, pkt, forward=False):
-        for g in gates:
-            if not g[4]:
-                continue
-            if not self._match(g[1], g[2], pkt):
-                continue
-            start = _now_ms()
+    # -- stages, diagnostics and responders -------------------------------
+
+    @staticmethod
+    def _stage_id(stage):
+        if isinstance(stage, str):
+            sid = _flt.Stages.IDS.get(stage)
+            if sid is None:
+                raise ValueError("unknown stage: %r" % (stage,))
+            return sid
+        if stage not in _flt.Stages.ALL:
+            raise ValueError("unknown stage: %r" % (stage,))
+        return stage
+
+    def set_policy(self, stage, policy):
+        """Validate, compile and atomically install a stage policy."""
+        stage = self._stage_id(stage)
+        if isinstance(policy, _flt.FilterPolicy):
+            policy = _flt.StagePolicy(
+                operator=policy,
+                default=policy.default,
+                mode=policy.mode,
+                stage=stage,
+                catalog=policy._catalog,
+                state_catalog=policy._state_catalog,
+            )
+        if not isinstance(policy, _flt.StagePolicy):
+            raise TypeError("stage policy must be a FilterPolicy or StagePolicy")
+        if policy.stage is not None and policy.stage != stage:
+            raise ValueError("policy is for a different stage")
+        policy.stage = stage
+        policy.validate_for(stage)
+        self._stage_revision += 1
+        revision = self._stage_revision
+        self._stage_policies[stage] = [revision, policy]
+        self._sync_gate_callback()
+        self._sync_event_mask()
+        return _events.StageHandle(self, stage, revision)
+
+    def remove_policy(self, stage, revision=None):
+        stage = self._stage_id(stage)
+        entry = self._stage_policies.get(stage)
+        if entry is None:
+            return False
+        if revision is not None and entry[0] != revision:
+            return False
+        del self._stage_policies[stage]
+        self._sync_gate_callback()
+        self._sync_event_mask()
+        return True
+
+    def policy(self, stage):
+        stage = self._stage_id(stage)
+        entry = self._stage_policies.get(stage)
+        return entry[1] if entry is not None else None
+
+    def stage_revision(self, stage):
+        stage = self._stage_id(stage)
+        entry = self._stage_policies.get(stage)
+        return entry[0] if entry is not None else 0
+
+    def _record_decision(self, decision, now_ms):
+        record = _events.DecisionRecord(decision, now_ms)
+        self._filter_records.append(record)
+        if len(self._filter_records) > 128:
+            del self._filter_records[0]
+        try:
+            self._dispatch_listeners(
+                _flt.Events.DECISION, record, _flt.Facts.from_decision(decision)
+            )
+        except Exception as exc:
+            self._log_error("decision_event", exc)
+        return record
+
+    def decision_records(self, limit=None):
+        items = list(self._filter_records)
+        if limit is not None:
+            items = items[-int(limit):]
+        return items
+
+    def decision_dicts(self, limit=None):
+        return [r.to_dict() for r in self.decision_records(limit)]
+
+    def clear_decisions(self):
+        self._filter_records = []
+
+    def _evaluate_stage(self, stage, pkt, now_ms, decrypt):
+        entry = self._stage_policies.get(stage)
+        if entry is None:
+            return None
+        view = self._packet_view(
+            pkt.raw, pkt.snr_q4, pkt.rssi, pkt.timestamp_ms,
+            decrypt=decrypt, flags=pkt.flags, detail=pkt.detail,
+        )
+        facts = self._add_node_facts(_flt.Facts.from_packet(view))
+        facts = self._apply_providers(stage, view, facts)
+        policy = entry[1]
+        decision = policy.evaluate(facts, now_ms)
+        self._record_decision(decision, now_ms)
+        if decision.observations and decision.enforce and decision.verdict != _flt.Verdict.DROP:
+            key = (view.packet_hash, view.timestamp_ms)
+            items = self._pending_observations.get(key)
+            if items is None:
+                if len(self._pending_observations) >= 256:
+                    # Drop the oldest pending confirmation entry.
+                    try:
+                        first = next(iter(self._pending_observations))
+                        del self._pending_observations[first]
+                    except Exception:
+                        pass
+                items = []
+                self._pending_observations[key] = items
+            items.append((stage, policy, decision))
+        return decision
+
+    def _stage_dispatch(self, stage, decrypt, raw, snr_q4, rssi, timestamp_ms):
+        if stage not in self._stage_policies:
+            return ACTION_PASS
+        try:
+            pkt = Packet(raw, snr_q4, rssi, timestamp_ms)
+            decision = self._evaluate_stage(stage, pkt, timestamp_ms, decrypt)
+        except Exception as exc:
+            self._log_error(
+                "admit_policy" if stage == _flt.Stages.ADMIT else "relay_policy",
+                exc,
+            )
+            return ACTION_PASS
+        return ACTION_DROP if decision is not None and decision.is_drop() else ACTION_PASS
+
+    def _admit_dispatch(self, raw, snr_q4, rssi, route, payload_type, timestamp_ms):
+        return self._stage_dispatch(
+            _flt.Stages.ADMIT, False, raw, snr_q4, rssi, timestamp_ms
+        )
+
+    def _relay_dispatch(self, raw, snr_q4, rssi, route, payload_type, timestamp_ms):
+        return self._stage_dispatch(
+            _flt.Stages.RELAY, True, raw, snr_q4, rssi, timestamp_ms
+        )
+
+    def add_state_provider(self, field, fn):
+        if isinstance(field, str):
+            field = _flt.DEFAULT_STATES.define(field)
+        if not _flt.DEFAULT_STATES.has(field):
+            raise ValueError("unknown node state field: %r" % (field,))
+        if not callable(fn):
+            raise TypeError("state provider must be callable")
+        self._state_fns[field] = fn
+        return fn
+
+    def remove_state_provider(self, field):
+        return self._state_fns.pop(field, None) is not None
+
+    def _state_values(self):
+        values = {}
+        try:
+            values[_flt.NodeField.BATTERY_MV] = int(self.battery_mv)
+        except Exception:
+            pass
+        try:
+            values[_flt.NodeField.UPTIME_S] = int(_clock.uptime_seconds())
+        except Exception:
+            values[_flt.NodeField.UPTIME_S] = int(self.now_ms // 1000)
+        try:
+            values[_flt.NodeField.NOW_S] = int(self.now_seconds())
+        except Exception:
+            pass
+        values[_flt.NodeField.NODE_NAME] = self.name
+        for field, fn in list(self._state_fns.items()):
             try:
-                res = g[0](pkt)
+                values[field] = fn()
             except Exception as exc:
-                g[5] += 1
-                self._log_error("gate", exc)
-                continue
-            elapsed = _elapsed_ms(start, _now_ms())
-            if elapsed > g[3]:
-                g[4] = False
-                self._errors.append(("gate_budget", "disabled after %dms (budget %dms)" % (elapsed, g[3])))
-                if len(self._errors) > 16:
-                    self._errors.pop(0)
-            if res is not None and hasattr(res, "send") and not isinstance(res, (bytes, bytearray, str)):
-                try:
-                    res.close()
-                except Exception:
-                    pass
-                continue
-            if res is False or res == DROP:
-                return ACTION_DROP
-            if forward and res == FORWARD:
-                return ACTION_PASS  # terminal allow
-        return ACTION_PASS
+                self._log_error("state_provider", exc)
+        # Also expose names for templates persisted with stable names.
+        for field, value in list(values.items()):
+            try:
+                values[_flt.DEFAULT_STATES.name(field)] = value
+            except Exception:
+                pass
+        return values
 
-    def _gate_dispatch(self, raw, snr_q4, rssi, route, payload_type, timestamp_ms):
-        if not self._gates:
-            return ACTION_PASS
-        try:
-            pkt = self._packet_view(raw, snr_q4, rssi, timestamp_ms)
-        except Exception:
-            return ACTION_PASS
-        return self._run_gate_list(self._gates, pkt, forward=False)
+    def add_responder(self, name=None, policy=None):
+        if isinstance(name, _flt.FilterPolicy) and policy is None:
+            policy = name
+            name = None
+        if policy is None:
+            raise ValueError("responder policy is required")
+        if not name:
+            name = "responder%d" % (len(self._responders) + 1)
+        if not isinstance(policy, _flt.FilterPolicy):
+            raise TypeError("responder policy must be a FilterPolicy")
+        policy.validate_for(_flt.Events.MESSAGE, effects=(_flt.ActionKind.REPLY,))
+        for rule in policy.rules:
+            if rule.then.kind != _flt.ActionKind.REPLY:
+                raise ValueError("responder rules must use reply actions")
+        if any(r["name"] == name for r in self._responders):
+            raise ValueError("duplicate responder name: %s" % name)
+        record = {
+            "name": name,
+            "policy": policy,
+            "cooldowns": _flt.BoundedTable(256),
+            "seen": _flt.BoundedTable(256),
+        }
+        self._responders.append(record)
+        return _events.ResponderHandle(self, record, name)
 
-    def _forward_gate_dispatch(self, raw, snr_q4, rssi, route, payload_type, timestamp_ms):
-        if not self._forward_gates:
-            return ACTION_PASS
+    def remove_responder(self, record):
+        if isinstance(record, _events.ResponderHandle):
+            record = record.record
         try:
-            pkt = self._packet_view(raw, snr_q4, rssi, timestamp_ms)
-        except Exception:
-            return ACTION_PASS
-        return self._run_gate_list(self._forward_gates, pkt, forward=True)
+            self._responders.remove(record)
+            return True
+        except ValueError:
+            return False
+
+    def responders(self):
+        return [
+            {"name": r["name"], "policy": r["policy"].to_dict()}
+            for r in self._responders
+        ]
+
+    def _run_responders(self, msg):
+        if not self._responders:
+            return False
+        sender = getattr(msg, "sender", "") or ""
+        if sender and sender == self.name:
+            return False
+        if getattr(msg, "kind", "") == "contact":
+            pub = getattr(msg, "pubkey", b"")
+            if pub and bytes(pub) == bytes(self.pubkey):
+                return False
+        facts = self._add_node_facts(_flt.Facts.from_message(msg))
+        now = int(self.now_ms)
+        text = getattr(msg, "text", "") or ""
+        raw = getattr(msg, "raw", b"") or b""
+        msg_key = _flt.fingerprint(
+            "message", bytes(raw) if raw else b"", sender, text
+        )
+        conv = getattr(msg, "channel_name", "") or ""
+        if not conv:
+            conv = bytes(getattr(msg, "pubkey", b"") or b"").hex()
+        for record in list(self._responders):
+            if record["seen"].get(msg_key, now_ms=now) is not None:
+                return True
+            policy = record["policy"]
+            decision = policy.evaluate(facts)
+            if not decision.matched or not decision.replies:
+                continue
+            if not decision.enforce:
+                # Shadow responder reports intent without sending or committing.
+                decision.stage = "responder"
+                self._record_decision(decision, now)
+                return True
+            template = decision.replies[0]
+            if template.cooldown_s:
+                ckey = "%s:%s:%s" % (record["name"], decision.rule_id, conv)
+                expiry = record["cooldowns"].get(ckey, now_ms=now)
+                if expiry is not None:
+                    if expiry > now:
+                        return True
+                    record["cooldowns"].remove(ckey)
+            rendered = template.render(
+                facts, decision.captures, self._state_values()
+            )
+            if rendered is None:
+                decision.errors.append((decision.rule_id, "template value unavailable"))
+                decision.stage = "responder"
+                self._record_decision(decision, now)
+                return True
+            if not rendered:
+                return True
+            try:
+                result = msg.reply(rendered)
+                success = bool(result)
+                if hasattr(result, "success"):
+                    success = bool(result.success)
+            except Exception as exc:
+                self._log_error("responder_send", exc)
+                success = False
+            decision.stage = "responder"
+            self._record_decision(decision, now)
+            if not success:
+                return True
+            record["seen"].put(msg_key, now, now_ms=now)
+            if template.cooldown_s:
+                record["cooldowns"].put(
+                    ckey, now + int(template.cooldown_s) * 1000, now_ms=now
+                )
+            return True
+        return False
 
     def set_forwarding(self, enabled):
         self._forwarding_enabled = bool(enabled)
@@ -812,105 +1186,6 @@ class Runtime:
         if setter is not None:
             setter(self._forwarding_enabled)
         return self
-
-    # -- app API ----------------------------------------------------------
-
-    # -- C policy engine --------------------------------------------------
-
-    def _sync_policy_env(self):
-        try:
-            count = self.backend.policy_count()
-        except Exception:
-            return
-        if count <= 0:
-            return
-        mv = int(self.battery_mv)
-        if mv < 0:
-            mv = 0
-        elif mv > 0xFFFF:
-            mv = 0xFFFF
-        self.backend.set_battery_mv(mv)
-        self.backend.set_time_of_day(self.now_seconds() % 86400)
-
-    def add_policy(
-        self,
-        rule_type,
-        payload_type=None,
-        prefix=b"",
-        window_ms=0,
-        limit=0,
-        start_min=0,
-        end_min=0,
-        min_mv=0,
-    ):
-        ptype = 0xFF if payload_type is None else int(payload_type)
-        idx = self.backend.policy_add(
-            int(rule_type),
-            ptype & 0xFF,
-            bytes(prefix or b""),
-            int(window_ms),
-            int(limit),
-            int(start_min),
-            int(end_min),
-            int(min_mv),
-        )
-        if idx >= 0:
-            self._policies.append(
-                {
-                    "type": int(rule_type),
-                    "payload_type": None if ptype == 0xFF else ptype,
-                    "prefix": bytes(prefix or b""),
-                    "window_ms": int(window_ms),
-                    "limit": int(limit),
-                    "start_min": int(start_min),
-                    "end_min": int(end_min),
-                    "min_mv": int(min_mv),
-                }
-            )
-            self._sync_policy_env()
-        return idx
-
-    def drop_prefix(self, prefix, payload_type=None):
-        return self.add_policy(POLICY_DROP_PREFIX, payload_type=payload_type, prefix=prefix)
-
-    def drop_type(self, payload_type):
-        return self.add_policy(POLICY_DROP_TYPE, payload_type=payload_type)
-
-    def drop_channel(self, channel):
-        if isinstance(channel, int):
-            h = channel & 0xFF
-        else:
-            h = self._channel_hash(channel)
-        return self.add_policy(POLICY_DROP_CHANNEL, prefix=bytes((h,)))
-
-    def rate_limit(self, limit, window_ms=1000, payload_type=None, prefix=b""):
-        return self.add_policy(
-            POLICY_RATE_LIMIT,
-            payload_type=payload_type,
-            prefix=prefix,
-            window_ms=window_ms,
-            limit=limit,
-        )
-
-    def quiet_hours(self, start_min, end_min, payload_type=None):
-        return self.add_policy(
-            POLICY_QUIET_HOURS,
-            payload_type=payload_type,
-            start_min=start_min,
-            end_min=end_min,
-        )
-
-    def battery_gate(self, min_mv, payload_type=None):
-        return self.add_policy(
-            POLICY_BATTERY_GATE, payload_type=payload_type, min_mv=min_mv
-        )
-
-    def clear_policies(self):
-        self.backend.policy_clear()
-        self._policies = []
-
-    def policy_count(self):
-        return self.backend.policy_count()
 
     def now_seconds(self):
         # Shared clock service first (NTP/app-synced), plus any manual
@@ -1505,10 +1780,18 @@ class Runtime:
 
     def hooks(self):
         out = []
-        for event, fn, types, channel in self._handlers:
-            out.append(("on", event, getattr(fn, "__name__", "?"), types))
-        for g in self._gates:
-            out.append(("gate", "rx", getattr(g[0], "__name__", "?"), g[4]))
+        for sub in self._subscriptions:
+            if not sub.active:
+                continue
+            out.append(("listen", _flt.Events.NAMES.get(sub.event, "?"), sub.name, True))
+        for stage, entry in self._stage_policies.items():
+            out.append(("policy", _flt.Stages.NAMES.get(stage, "?"), stage, entry[0]))
+            for rule_id, stat in entry[1].stats.items():
+                out.append(("rule", _flt.Stages.NAMES.get(stage, "?"), rule_id, stat[0]))
+        for record in self._responders:
+            out.append(("responder", _flt.Events.NAMES[_flt.Events.MESSAGE], record["name"], True))
+        for name in self._commands:
+            out.append(("command", "command", name, True))
         for tid, (fn, periodic) in self._timers.items():
             out.append(("timer", "every" if periodic else "after", getattr(fn, "__name__", "?"), tid))
         return out
@@ -1730,6 +2013,26 @@ class Runtime:
                 pass
         return "OK"
 
+    def _fw_set_auth_field(self, key, value, node):
+        pw = value[:15]
+        guest = getattr(self, "guest_password", "") or ""
+        ro = getattr(self, "read_only_password", "") or ""
+        admin_ok = bool(
+            node is not None
+            and hasattr(node, "check_admin_password")
+            and node.check_admin_password(pw)
+        )
+        if key == "guest.password":
+            if pw and (admin_ok or (ro and pw == ro)):
+                return "Error, must differ from admin and ro passwords"
+            self.guest_password = pw
+        else:
+            if pw and (admin_ok or (guest and pw == guest)):
+                return "Error, must differ from admin and guest passwords"
+            self.read_only_password = pw
+        self.persist_settings()
+        return "OK"
+
     def _fw_set(self, key, value, allow_secrets=False):
         rt = self
         node = getattr(rt, "_node", None)
@@ -1830,26 +2133,8 @@ class Runtime:
             else:
                 rt.set_position_microdegrees(int(getattr(rt, "latitude", 0) or 0), int(round(lon * 1000000)))
             return "OK"
-        if key == "guest.password":
-            pw = value[:15]
-            guest = getattr(rt, "guest_password", "") or ""
-            ro = getattr(rt, "read_only_password", "") or ""
-            admin_ok = bool(node is not None and hasattr(node, "check_admin_password") and node.check_admin_password(pw))
-            if pw and (admin_ok or (ro and pw == ro)):
-                return "Error, must differ from admin and ro passwords"
-            rt.guest_password = pw
-            rt.persist_settings()
-            return "OK"
-        if key == "ro.password":
-            pw = value[:15]
-            guest = getattr(rt, "guest_password", "") or ""
-            ro = getattr(rt, "read_only_password", "") or ""
-            admin_ok = bool(node is not None and hasattr(node, "check_admin_password") and node.check_admin_password(pw))
-            if pw and (admin_ok or (guest and pw == guest)):
-                return "Error, must differ from admin and guest passwords"
-            rt.read_only_password = pw
-            rt.persist_settings()
-            return "OK"
+        if key in ("guest.password", "ro.password"):
+            return rt._fw_set_auth_field(key, value, node)
         if key == "owner.info":
             text = value.replace("|", "\n")[:120]
             rt.owner_info = text
@@ -2121,7 +2406,7 @@ class Runtime:
                 for key, meta in cfg.schema().items():
                     bound = cfg._fields[key]
                     val = bound.definition.format(bound.get())
-                    out.append("%s.%s = %s (%s) %s" % (app, key, val, meta["kind"], meta["help"]))
+                    out.append("%s.%s = %s (%s) %s" % (app, key, val, meta["type"], meta["help"]))
             return "\n".join(out)
         if name == "get":
             app, _, key = rest.partition(".")
@@ -2177,18 +2462,37 @@ class Runtime:
                 return "error: %r" % (exc,)
             return "sent advert (%d bytes)" % len(res.payload) if res.success else "error: send failed"
         if name in self._commands:
-            fn, required = self._commands[name]
+            sub = self._commands[name]
+            required = sub.required
             if required and "owner" not in caller_roles:
                 if not (caller_roles & required):
                     if "admin" in required and "admin" not in caller_roles:
                         return "error: admin required"
                     return "error: role required: %s" % ",".join(sorted(required))
+            role_text = ",".join(sorted(caller_roles)) if caller_roles else ""
+            facts = _flt.Facts.from_command(name, rest, role_text)
+            captures = {}
+            if sub.when is not None:
+                try:
+                    outcome = sub.when.evaluate(facts)
+                except Exception as exc:
+                    self._log_error("command_filter", exc)
+                    return "error: %r" % (exc,)
+                if outcome.result != _flt.MatchResult.TRUE:
+                    return "error: unknown command %r" % (name,)
+                captures = outcome.captures
+            req = _events.CommandRequest(name, rest, role_text)
+            ctx = _events.CommandContext(
+                getattr(self, "_node", None), req, facts, captures=captures, role=role_text
+            )
             try:
-                res = fn(rest)
+                res = sub.handler(ctx)
             except Exception as exc:
                 self._log_error("command", exc)
                 return "error: %r" % (exc,)
-            return "" if res is None else str(res)
+            if _is_coroutine_like(res):
+                self._schedule_coro(res)
+            return "" if ctx.response is None else str(ctx.response)
         fw = self._firmware_cli(line, allow_secrets=allow_secrets)
         if fw is not None:
             return fw

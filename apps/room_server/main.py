@@ -22,6 +22,7 @@ import os
 import struct
 
 import mcmpy as mesh
+from mcmpy import filtering as flt
 from mcmpy import clock
 
 ROOM_NAME = "Room Server"
@@ -91,13 +92,16 @@ def make_room():
             return PERM_GUEST
         return None
 
-    @room.on("request")
-    def on_request(req):
-        if not req.get("anon"):
-            return None
+    @room.listen(
+        flt.Events.REQUEST,
+        when=flt.ValueMatch(flt.Field.REQUEST_ANON, flt.Operator.IS, True),
+    )
+    def on_request(ctx):
+        req = ctx.source
+        ctx.claim()
         data = bytes(req.get("data", b""))
         if len(data) < 4:
-            return True
+            return
         sync_since = struct.unpack_from("<I", data, 0)[0]
         password = data[4:].split(b"\x00")[0].decode("utf-8", "replace")
         sender_ts = int(req.get("tag", 0)) & 0xFFFFFFFF
@@ -109,9 +113,9 @@ def make_room():
         else:
             perm = login_permissions(password)
             if perm is None:
-                return True  # invalid password: MeshCore rooms stay silent
+                return  # invalid password: MeshCore rooms stay silent
             if client is not None and sender_ts <= client.get("last_login_ts", 0):
-                return True  # replay
+                return  # replay
             if room.contact_find(peer) is None:
                 room.add_contact("client-" + peer[:4].hex(), peer, type=0)
             if client is not None and client.get("pending_ack"):
@@ -138,7 +142,6 @@ def make_room():
             (mesh.RESP_SERVER_LOGIN_OK, 0, perm_flag, perm)
         ) + rnd + bytes((FIRMWARE_VER_LEVEL,))
         room.send_response(peer, server_ts, body, request=req)
-        return True
 
     def _accept_message(client, msg):
         ts = int(msg.timestamp) & 0xFFFFFFFF
@@ -147,8 +150,12 @@ def make_room():
         client["last_msg_ts"] = ts
         return True
 
-    @room.dm
-    def on_message(msg):
+    @room.listen(
+        flt.Events.MESSAGE,
+        when=flt.ValueMatch(flt.Field.MESSAGE_KIND, flt.Operator.IS, "contact"),
+    )
+    def on_message(ctx):
+        msg = ctx.source
         client = state["clients"].get(msg.pubkey)
         if msg.txt_type in (mesh.TXT_TYPE_CLI_COMMAND, mesh.TXT_TYPE_CLI_DATA):
             if client is None or client["permissions"] != PERM_ADMIN:
@@ -205,8 +212,9 @@ def make_room():
                     state["pending"][res.ack] = pubkey
                 break
 
-    @room.on("ack")
-    def on_ack(ev):
+    @room.listen(flt.Events.ACK)
+    def on_ack(ctx):
+        ev = ctx.source
         if not ev.get("matched"):
             return
         ack = int(ev.get("ack", 0)) & 0xFFFFFFFF
@@ -222,9 +230,9 @@ def make_room():
             client["sync_since"] = client["pending_ts"]
 
     @room.command("room.post", role="admin")
-    def room_post(args):
-        post = store_post(room.pubkey, args)
-        return ("OK #%d" % post["id"]) if post is not None else "ERR empty message"
+    def room_post(ctx):
+        post = store_post(room.pubkey, ctx.args)
+        ctx.reply(("OK #%d" % post["id"]) if post is not None else "ERR empty message")
 
     mesh.every(seconds=1, fn=push_posts)
     return room

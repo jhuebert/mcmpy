@@ -116,6 +116,104 @@ class WebUITests(unittest.TestCase):
     def companions(self, doc):
         return [n for n in doc["nodes"] if n["kind"] == "companion"]
 
+    def test_filter_policy_api_persists_and_applies_atomically(self):
+        mgr = self.boot_state(companions=[], enabled=True)
+        status, ctype, payload = self.dispatch("GET", "/api/filters")
+        self.assertEqual(status, 200)
+        data = json.loads(payload)
+        self.assertIn("catalog", data)
+        self.assertEqual(len(data["nodes"]), 1)
+        node = data["nodes"][0]
+        self.assertEqual(node["id"], "repeater")
+        self.assertEqual(node["revision"], 0)
+        doc = {
+            "relay": {
+                "enabled": True,
+                "default": "forward",
+                "mode": "enforce",
+                "rules": [{
+                    "id": "drop-raw",
+                    "enabled": True,
+                    "when": {
+                        "field": "packet.payload_type",
+                        "operator": "is",
+                        "value": "raw_custom",
+                    },
+                    "then": {"kind": "drop", "reason": "webui test"},
+                }],
+            },
+            "responders": [],
+            "settings": {"advert_limiter": {"enabled": False}},
+        }
+        status, ctype, payload = self.dispatch(
+            "POST", "/api/filters/nodes/repeater",
+            {"revision": 0, "document": doc},
+        )
+        self.assertEqual(status, 200, payload)
+        saved = json.loads(payload)
+        self.assertEqual(saved["revision"], 1)
+        self.assertEqual(saved["document"]["relay"]["rules"][0]["id"], "drop-raw")
+        # Adaptive service settings compile and expose dead-pair state.
+        with_service = dict(doc)
+        with_service["settings"] = {
+            "advert_limiter": {"enabled": True, "limit": 2, "window_ms": 60000},
+            "spam": {"enabled": True, "threshold": 50, "window_ms": 60000,
+                     "warmup_ms": 1000, "signals": [{"name": "repeat", "weight": 10, "cap": 50}]},
+            "dead_pair": {"enabled": True, "ttl_ms": 10000, "probe_interval_ms": 1000},
+        }
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/filters/nodes/repeater",
+            {"revision": 1, "document": with_service},
+        )
+        self.assertEqual(status, 200, payload)
+        status, _ctype, payload = self.dispatch("GET", "/api/filters")
+        snap = json.loads(payload)
+        self.assertEqual(snap["nodes"][0]["revision"], 2)
+        self.assertIsNotNone(snap["nodes"][0]["dead_pair"])
+        self.assertEqual(snap["nodes"][0]["dead_pair"]["dead"], 0)
+        # Invalid document leaves the active revision unchanged.
+        doc = with_service
+        bad = dict(doc)
+        bad["relay"] = {
+            "rules": [{
+                "id": "bad",
+                "when": {"field": "advert.verified", "operator": "is", "value": True},
+                "then": {"kind": "drop"},
+            }]
+        }
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/filters/nodes/repeater", {"revision": 2, "document": bad}
+        )
+        self.assertEqual(status, 400)
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/filters/nodes/repeater",
+            {"revision": 2, "document": doc},
+        )
+        self.assertEqual(status, 200)
+        # Stale revision is rejected.
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/filters/nodes/repeater",
+            {"revision": 2, "document": doc},
+        )
+        self.assertEqual(status, 400)
+        # Reloading the manager restores the policy from its filter file.
+        mgr = self.reload_manager()
+        snap = mgr.filter_snapshot()
+        self.assertEqual(snap["nodes"][0]["revision"], 1)
+        self.assertEqual(
+            snap["nodes"][0]["document"]["relay"]["rules"][0]["id"], "drop-raw"
+        )
+        status, _ctype, payload = self.dispatch(
+            "DELETE", "/api/filters/nodes/repeater", {}
+        )
+        self.assertEqual(status, 200)
+        status, _ctype, payload = self.dispatch("GET", "/api/filters")
+        data = json.loads(payload)
+        self.assertEqual(data["nodes"][0]["document"]["relay"]["rules"], [])
+        # The panel and catalog endpoints are served by the app.
+        status, _ctype, payload, _headers = self.static("/app.js")
+        self.assertIn(b"/api/filters", payload)
+
     def test_page_assets_and_initial_state(self):
         status, ctype, payload, headers = self.static("/")
         self.assertEqual(status, 200)

@@ -11,6 +11,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
+from mcmpy import filtering as flt  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_RUN_CLI_COMMAND,
@@ -154,9 +155,9 @@ class ExampleBehaviourTests(unittest.TestCase):
             node.add_contact("room", room.pubkey, type=mesh.ADV_TYPE_ROOM)
             responses = []
 
-            @node.on("response")
-            def on_response(obj):
-                responses.append(obj)
+            @node.listen(flt.Events.RESPONSE)
+            def on_response(ctx):
+                responses.append(ctx.source)
 
             return node, responses
 

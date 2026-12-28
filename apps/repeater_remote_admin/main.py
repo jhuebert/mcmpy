@@ -6,11 +6,16 @@
 #
 import mcmpy as mesh
 from mcmpy import battery
+from mcmpy import filtering as flt
 
 r = mesh.Repeater("repeater")
 
-@r.on("message", kind="contact")
-def direct_admin(msg):
+@r.listen(
+    flt.Events.MESSAGE,
+    when=flt.ValueMatch(flt.Field.MESSAGE_KIND, flt.Operator.IS, "contact"),
+)
+def direct_admin(ctx):
+    msg = ctx.source
     text = (msg.text or "").strip()
     if " " not in text:
         return

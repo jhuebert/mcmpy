@@ -74,14 +74,6 @@ def _spawn(coro):
             return None
 
 
-def _normalize_types(types):
-    if types is None:
-        return None
-    if isinstance(types, int):
-        return (types,)
-    return tuple(types)
-
-
 def _add_listener(listeners, fn):
     if fn not in listeners:
         listeners.append(fn)
@@ -94,6 +86,26 @@ def _remove_listener(listeners, fn):
         return True
     except ValueError:
         return False
+
+
+def _is_coroutine_like(value):
+    return value is not None and hasattr(value, "send") and not isinstance(
+        value, (bytes, bytearray, str, int, float, bool, tuple, list, dict)
+    )
+
+
+def _launch_coro(coro, pending):
+    if asyncio is not None:
+        try:
+            asyncio.get_running_loop()
+        except Exception:
+            pass
+        else:
+            task = _spawn(coro)
+            if task is not None:
+                return task
+    pending.append(coro)
+    return None
 
 
 def _run_until_complete(coro):
@@ -150,14 +162,13 @@ class RateLimiter:
     independent per-key windows (RAM-only, bounded by ``max_keys`` when set).
     """
 
-    __slots__ = ("interval_ms", "max_keys", "_last", "_last_ms", "_keyed")
+    __slots__ = ("interval_ms", "max_keys", "_last_ms", "_keyed")
 
     def __init__(self, interval_s, max_keys=None):
         if interval_s < 0:
             raise ValueError("interval must be >= 0")
         self.interval_ms = int(interval_s * 1000)
         self.max_keys = max_keys
-        self._last = None
         self._last_ms = None
         self._keyed = {}
 

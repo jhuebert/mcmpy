@@ -320,8 +320,8 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(self.cmd(CMD_SEND_RAW_PACKET, b"\x00\x01")[0][0], RESP_CODE_ERR)
 
         @self.rt.command("secretcmd", admin=True)
-        def secretcmd(args):
-            return "done " + args
+        def secretcmd(ctx):
+            ctx.reply("done " + ctx.args)
 
         f = self.cmd(CMD_RUN_CLI_COMMAND, b"secretcmd x")[0]
         self.assertEqual(f[0], RESP_CODE_CLI_REPLY)

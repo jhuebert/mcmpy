@@ -192,7 +192,7 @@ def _ensure_init(boards_dir=DEFAULT_BOARDS_DIR, machine=None, radio_mod=None):
     if _initialized:
         return True
     try:
-        import machine as _machine  # noqa: F401
+        __import__("machine")
     except ImportError:
         return False
     try:
