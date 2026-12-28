@@ -25,7 +25,6 @@ extern "C" {
 #define MCMPY_MAX_HASH 8
 #define MCMPY_PUBKEY_SIZE 32
 #define MCMPY_NAME_SIZE 32
-#define MCMPY_MAX_CONTACTS 32
 /* Practical ceiling set by the one-byte snapshot count and channel index. */
 #define MCMPY_MAX_CHANNELS 255
 #define MCMPY_MAX_PSK 32

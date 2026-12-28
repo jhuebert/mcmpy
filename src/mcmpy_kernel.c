@@ -87,7 +87,9 @@ struct mcmpy_kernel {
     outbound_t outbound[MCMPY_MAX_OUTBOUND];
     uint32_t tx_seq;
 
-    mcmpy_timer_t timers[MCMPY_MAX_TIMERS];
+    mcmpy_timer_t *timers;
+    uint16_t timer_cap;
+    uint16_t timer_count;
     uint32_t next_timer_id;
 
     mcmpy_contact_t *contacts;
@@ -98,7 +100,8 @@ struct mcmpy_kernel {
     uint16_t channel_cap;
     uint8_t channel_count;
 
-    kv_entry_t kv[MCMPY_MAX_KV];
+    kv_entry_t *kv;
+    uint16_t kv_cap;
     uint8_t kv_count;
 
 };
@@ -173,6 +176,18 @@ void mcmpy_kernel_destroy(mcmpy_kernel_t *k) {
         k->channel_cap = 0;
         k->channel_count = 0;
     }
+    if (k->kv) {
+        free(k->kv);
+        k->kv = NULL;
+        k->kv_cap = 0;
+        k->kv_count = 0;
+    }
+    if (k->timers) {
+        free(k->timers);
+        k->timers = NULL;
+        k->timer_cap = 0;
+        k->timer_count = 0;
+    }
     k->magic = 0;
     free(k);
 }
@@ -181,18 +196,21 @@ static int kernel_valid(const mcmpy_kernel_t *k) {
     return k && k->magic == MCMPY_KERNEL_MAGIC;
 }
 
-static int contact_reserve(mcmpy_kernel_t *k, uint16_t need) {
-    if (need > 255) {
-        return -1;
+static void *table_reserve(void *items, uint16_t *cap_ptr, size_t elem_size, uint16_t need,
+                           uint16_t max_cap, uint16_t initial, int *ok) {
+    *ok = 1;
+    if (need > max_cap) {
+        *ok = 0;
+        return items;
     }
-    if (k->contact_cap >= need) {
-        return 0;
+    if (*cap_ptr >= need) {
+        return items;
     }
-    uint16_t cap = k->contact_cap ? k->contact_cap : 4;
+    uint16_t cap = *cap_ptr ? *cap_ptr : initial;
     while (cap < need) {
         uint16_t next = (uint16_t)(cap * 2);
-        if (next <= cap || next > 255) {
-            cap = 255;
+        if (next <= cap || next > max_cap) {
+            cap = max_cap;
             break;
         }
         cap = next;
@@ -200,40 +218,56 @@ static int contact_reserve(mcmpy_kernel_t *k, uint16_t need) {
     if (cap < need) {
         cap = need;
     }
-    mcmpy_contact_t *grown = (mcmpy_contact_t *)realloc(k->contacts, (size_t)cap * sizeof(mcmpy_contact_t));
+    void *grown = realloc(items, (size_t)cap * elem_size);
     if (!grown) {
+        *ok = 0;
+        return items;
+    }
+    *cap_ptr = cap;
+    return grown;
+}
+
+static int contact_reserve(mcmpy_kernel_t *k, uint16_t need) {
+    int ok = 0;
+    void *grown = table_reserve(k->contacts, &k->contact_cap, sizeof(mcmpy_contact_t), need,
+                                255, 4, &ok);
+    if (!ok) {
         return -1;
     }
-    k->contacts = grown;
-    k->contact_cap = cap;
+    k->contacts = (mcmpy_contact_t *)grown;
     return 0;
 }
 
 static int channel_reserve(mcmpy_kernel_t *k, uint16_t need) {
-    if (need > MCMPY_MAX_CHANNELS) {
+    int ok = 0;
+    void *grown = table_reserve(k->channels, &k->channel_cap, sizeof(channel_entry_t), need,
+                                MCMPY_MAX_CHANNELS, 2, &ok);
+    if (!ok) {
         return -1;
     }
-    if (k->channel_cap >= need) {
-        return 0;
-    }
-    uint16_t cap = k->channel_cap ? k->channel_cap : 2;
-    while (cap < need) {
-        uint16_t next = (uint16_t)(cap * 2);
-        if (next <= cap || next > MCMPY_MAX_CHANNELS) {
-            cap = MCMPY_MAX_CHANNELS;
-            break;
-        }
-        cap = next;
-    }
-    if (cap < need) {
-        cap = need;
-    }
-    channel_entry_t *grown = (channel_entry_t *)realloc(k->channels, (size_t)cap * sizeof(channel_entry_t));
-    if (!grown) {
+    k->channels = (channel_entry_t *)grown;
+    return 0;
+}
+
+static int kv_reserve(mcmpy_kernel_t *k, uint16_t need) {
+    int ok = 0;
+    void *grown = table_reserve(k->kv, &k->kv_cap, sizeof(kv_entry_t), need,
+                                MCMPY_MAX_KV, 4, &ok);
+    if (!ok) {
         return -1;
     }
-    k->channels = grown;
-    k->channel_cap = cap;
+    k->kv = (kv_entry_t *)grown;
+    return 0;
+}
+
+static int timer_reserve(mcmpy_kernel_t *k, uint16_t need) {
+    int ok = 0;
+    void *grown = table_reserve(k->timers, &k->timer_cap, sizeof(mcmpy_timer_t), need,
+                                MCMPY_MAX_TIMERS, 4, &ok);
+    if (!ok) {
+        return -1;
+    }
+    k->timers = (mcmpy_timer_t *)grown;
     return 0;
 }
 
@@ -756,7 +790,7 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
 }
 
 static void tick_timers(mcmpy_kernel_t *k, uint32_t now_ms) {
-    for (int i = 0; i < MCMPY_MAX_TIMERS; i++) {
+    for (int i = 0; i < k->timer_count; i++) {
         mcmpy_timer_t *t = &k->timers[i];
         if (!t->active || t->due_ms > now_ms) {
             continue;
@@ -842,7 +876,7 @@ uint32_t mcmpy_kernel_timer_add(mcmpy_kernel_t *k, uint32_t now_ms, uint32_t del
     if (!kernel_valid(k)) {
         return 0;
     }
-    for (int i = 0; i < MCMPY_MAX_TIMERS; i++) {
+    for (int i = 0; i < k->timer_count; i++) {
         if (!k->timers[i].active) {
             uint32_t id = ++k->next_timer_id;
             if (id == 0) {
@@ -855,14 +889,30 @@ uint32_t mcmpy_kernel_timer_add(mcmpy_kernel_t *k, uint32_t now_ms, uint32_t del
             return id;
         }
     }
-    return 0;
+    if (k->timer_count >= MCMPY_MAX_TIMERS) {
+        return 0;
+    }
+    if (timer_reserve(k, (uint16_t)(k->timer_count + 1)) != 0) {
+        return 0;
+    }
+    mcmpy_timer_t *t = &k->timers[k->timer_count++];
+    memset(t, 0, sizeof(*t));
+    uint32_t id = ++k->next_timer_id;
+    if (id == 0) {
+        id = ++k->next_timer_id;
+    }
+    t->active = 1;
+    t->id = id;
+    t->due_ms = now_ms + delay_ms;
+    t->period_ms = period_ms;
+    return id;
 }
 
 void mcmpy_kernel_timer_cancel(mcmpy_kernel_t *k, uint32_t timer_id) {
     if (!kernel_valid(k) || timer_id == 0) {
         return;
     }
-    for (int i = 0; i < MCMPY_MAX_TIMERS; i++) {
+    for (int i = 0; i < k->timer_count; i++) {
         if (k->timers[i].active && k->timers[i].id == timer_id) {
             k->timers[i].active = 0;
             return;
@@ -1183,6 +1233,9 @@ int mcmpy_kernel_kv_set(mcmpy_kernel_t *k, const char *key, const uint8_t *val, 
     if (k->kv_count >= MCMPY_MAX_KV) {
         return -1;
     }
+    if (kv_reserve(k, (uint16_t)(k->kv_count + 1)) != 0) {
+        return -1;
+    }
     kv_entry_t *e = &k->kv[k->kv_count++];
     memset(e, 0, sizeof(*e));
     copy_str(e->key, sizeof(e->key), key);
@@ -1496,6 +1549,9 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
         return -1;
     }
     if (channel_reserve(dst, dst->channel_count) != 0) {
+        return -1;
+    }
+    if (kv_reserve(dst, dst->kv_count) != 0) {
         return -1;
     }
     for (int i = 0; i < dst->contact_count; i++) {
