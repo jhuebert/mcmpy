@@ -24,7 +24,7 @@ class FilteringTest(unittest.TestCase):
         self.assertEqual(
             match.to_dict(),
             {
-                "field": "payload_type",
+                "field": "packet.payload_type",
                 "operator": "is",
                 "value": "grp_txt",
             },

@@ -4,6 +4,7 @@ import asyncio
 import mcmpy as mesh
 from mcmpy._model import build_packet
 from mcmpy._runtime import Runtime
+from mcmpy import filtering as flt
 
 rt = Runtime()
 assert rt.name == "mcmpy"
@@ -27,26 +28,53 @@ gate_seen = []
 async_seen = []
 
 
-@rt.gate("rx", types=mesh.RAW_CUSTOM)
-def filter_pkt(pkt):
-    gate_seen.append(pkt.payload)
-    return mesh.DROP if pkt.payload == b"drop" else mesh.PASS
+def drop_packet(facts):
+    payload = bytes(facts.get(flt.Field.PACKET_PAYLOAD))
+    gate_seen.append(payload)
+    return payload == b"drop"
 
 
-@rt.on("rx", types=mesh.RAW_CUSTOM)
-def on_raw(pkt):
+rt.set_policy(
+    flt.Stages.ADMIT,
+    flt.AdmissionPolicy(
+        operator=flt.FilterPolicy(rules=[
+            flt.Rule("drop", flt.Predicate(drop_packet), flt.Action(flt.ActionKind.DROP))
+        ])
+    ),
+)
+
+
+@rt.listen(
+    flt.Events.RX,
+    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+)
+def on_raw(ctx):
+    pkt = ctx.source
     seen.append(pkt.payload)
     if pkt.payload == b"hello":
         rt.reply(pkt, b"echo")
 
 
-@rt.on("rx", types=mesh.GRP_TXT, channel=mesh.Channel("home"))
-def on_home(pkt):
-    seen.append(("home", pkt.payload))
+@rt.listen(
+    flt.Events.RX,
+    when=flt.All([
+        flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_TXT),
+        flt.ValueMatch(flt.Field.CHANNEL_HASH, flt.Operator.IS, 0x2B),
+    ]),
+)
+def on_home(ctx):
+    seen.append(("home", ctx.source.payload))
 
 
-@rt.on("rx", types=mesh.GRP_DATA, channel="home")
-async def on_async(pkt):
+@rt.listen(
+    flt.Events.RX,
+    when=flt.All([
+        flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_DATA),
+        flt.ValueMatch(flt.Field.CHANNEL_HASH, flt.Operator.IS, 0x2B),
+    ]),
+)
+async def on_async(ctx):
+    pkt = ctx.source
     await asyncio.sleep_ms(0)
     async_seen.append(pkt.payload)
     rt.reply(pkt, b"async-ack", payload_type=mesh.RAW_CUSTOM)
@@ -63,8 +91,8 @@ def once_tick():
 
 
 @rt.command("ping")
-def ping(args):
-    return "pong " + args
+def ping(ctx):
+    ctx.reply("pong " + ctx.args)
 
 
 rt.start(0)

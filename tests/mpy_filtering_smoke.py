@@ -101,25 +101,24 @@ scorer.add_signal("repeat", 10, cap=30)
 assert scorer.score({"repeat": 5}, now_ms=0, enabled_ms=0).score == 30
 assert flt.text_fingerprint(" A  b ") == flt.text_fingerprint("a b")
 
-# A filter gate evaluates decoded packet facts and returns a relay verdict.
+# A relay stage policy evaluates decoded packet facts and records decisions.
 rt = Runtime(name="mpy-filter")
 rt.add_channel("#trade", psk=b"trade-secret")
 tx = []
 rt.set_tx_hook(lambda frame, airtime: tx.append(frame))
-plan = flt.FilterPlan([("user", policy)])
+plan = flt.RelayPolicy(operator=("user", flt.FilterPolicy(rules=policy.rules[:1])))
+rt.set_policy(flt.Stages.RELAY, plan)
 seen = []
 
 
-@rt.gate("forward")
-def filter_gate(pkt):
-    dec = plan.evaluate(flt.Facts.from_packet(pkt))
-    seen.append((pkt.payload_type, dec.rule_id))
-    return mesh.DROP if dec.is_drop() else mesh.PASS
+@rt.listen(flt.Events.DECISION)
+def on_decision(ctx):
+    seen.append((ctx.source.stage, ctx.source.rule_id, ctx.source.verdict))
 
 
 rt.start(0)
 raw = mesh.build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"plain")
 assert rt.backend.inject_rx(raw, -20, -60, 10) == mesh.RX_OK
-assert rt.stats()["gate_calls"] >= 1
-assert seen[-1][1] is None
+rt.step(10)
+assert seen and seen[-1][1] is None
 print("MicroPython filtering smoke test: OK")

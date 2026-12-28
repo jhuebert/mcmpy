@@ -9,6 +9,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
+from mcmpy import filtering as flt  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy._model import build_packet  # noqa: E402
 from mcmpy._runtime import Runtime  # noqa: E402
@@ -214,8 +215,12 @@ class RepeaterProtocolTests(unittest.TestCase):
         b.add_contact("a", a.pubkey, type=1, out_path=b"", out_path_len=0)
         got = []
 
-        @b.dm()
-        def on_dm(msg):
+        @b.listen(
+            flt.Events.MESSAGE,
+            when=flt.ValueMatch(flt.Field.MESSAGE_KIND, flt.Operator.IS, "contact"),
+        )
+        def on_dm(ctx):
+            msg = ctx.source
             got.append((msg.contact_name, msg.text))
 
         dev = mesh.get_device()

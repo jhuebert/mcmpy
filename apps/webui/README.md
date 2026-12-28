@@ -206,3 +206,14 @@ carry content ETags and `Cache-Control: public, no-cache`, so unchanged assets
 are revalidated with `304 Not Modified`. The app source uses the shared
 `mcmpy` SDK and runs on MicroPython; see [docs/user-guide.md](../../docs/user-guide.md) and
 [docs/api.md](../../docs/api.md) for the manager and SDK guides.
+
+
+## Filters
+
+Configure > Filters edits per-node policy documents stored in the app config
+directory under `filters/<node_id>.json`. Each document contains an optional
+relay policy, ordered responder policies and adaptive service settings
+(`advert_limiter`, `spam`, `dead_pair`). Policies apply while the WebUI app is
+active even when no browser is connected, and validate/compile before replacing
+the active revision. The panel shows recent local decision records. Matching
+and MicroPython `re` validation stay on the node; the browser only edits JSON.

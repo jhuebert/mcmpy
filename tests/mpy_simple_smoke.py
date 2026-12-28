@@ -5,6 +5,7 @@ import os
 import mcmpy as mesh
 from mcmpy import _config as config_mod
 from mcmpy import battery, clock, util
+from mcmpy import filtering as flt
 from mcmpy.messaging import Message
 
 BASE = "/tmp/opencode/mcmpy_mpy_simple_smoke"
@@ -149,8 +150,12 @@ seen = []
 boots = []
 
 
-@peer.on("message", channel="home")
-def on_home(msg):
+@peer.listen(
+    flt.Events.MESSAGE,
+    when=flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "home"),
+)
+def on_home(ctx):
+    msg = ctx.source
     seen.append((msg.sender, msg.text, msg.channel))
 
 
@@ -159,8 +164,8 @@ def on_boot():
     boots.append(1)
 
 
-@mesh.on("tx")
-def on_tx_global(pkt):
+@mesh.listen(flt.Events.DEVICE_TX)
+def on_tx_global(ctx):
     pass
 
 

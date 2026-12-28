@@ -6,7 +6,7 @@ dirty config is flushed by the node/device lifecycle and field mutations.
 
 ```python
 import mcmpy as mesh
-from mcmpy import battery, clock, util
+from mcmpy import battery, clock, filtering as flt, util
 ```
 
 ## Common node setup
@@ -47,8 +47,12 @@ TRIGGERS = {
 REPLY_LIMIT = util.RateLimiter(5)
 
 
-@bot.on("message", channel="#test")
-def on_test(msg):
+@bot.listen(
+    flt.Events.MESSAGE,
+    when=flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "#test"),
+)
+def on_test(ctx):
+    msg = ctx.source
     kind = TRIGGERS.get((msg.text or "").strip().lower())
     if kind is None or not REPLY_LIMIT.allow():
         return
@@ -64,10 +68,10 @@ def on_test(msg):
     msg.reply(body, sender_name=BOT_NAME, delay_ms=util.jitter_ms(1000, 3000))
 ```
 
-## 2. Repeater battery gate
+## 2. Repeater battery relay policy
 
-The gate only controls forwarding; node-originated messages/adverts are
-unaffected. State/debounce/drop counters are RAM-only.
+The relay stage only controls forwarding; node-originated messages/adverts
+and local handling are unaffected. State/debounce state is RAM-only.
 
 ```python
 GATE = mesh.Config(
@@ -96,9 +100,18 @@ def sample_periodically():
     sample_battery()
 
 
-@rpt.gate("forward")
-def battery_gate(pkt):
-    return mesh.DROP if switch.active else mesh.PASS
+rpt.set_policy(
+    flt.Stages.RELAY,
+    flt.RelayPolicy(
+        operator=("battery", flt.FilterPolicy(rules=[
+            flt.Rule(
+                "battery-low",
+                flt.Predicate(lambda facts: switch.active),
+                flt.Action(flt.ActionKind.DROP, reason="battery low"),
+            )
+        ]))
+    ),
+)
 ```
 
 ## 3. Mesh clock sync
@@ -115,8 +128,9 @@ MIN_STEP_S = 60
 samples = {}
 
 
-@mesh.on("advert")
-def learn_time(adv):
+@mesh.listen(flt.Events.DEVICE_ADVERT)
+def learn_time(ctx):
+    adv = ctx.source
     if not adv.verified or adv.pubkey == rpt.pubkey:
         return
     if adv.timestamp < BUILD_EPOCH or adv.pubkey in samples:
@@ -139,12 +153,14 @@ def learn_time(adv):
 
 ## 4. Hard-coded forwarding filters
 
-Forward gates run in registration order. `PASS` continues, `DROP` refuses
-relay, `FORWARD` relays immediately and skips later gates. Content fields
-(`channel`, `sender`, `text`) are populated from this node's channel keys; raw
-packet fields (`channel_hash`, `hops`, `path_hash_size`, `src_hash`, `region`,
-`snr`, `payload_len`, ...) are always available. Direct-routed group traffic
-is not decrypted for content rules, matching MeshCore repeater behaviour.
+Relay stage plans use one condition vocabulary and first-match rules. Content
+fields (`message.channel`, `message.sender`, `message.text`) are populated from
+this node's channel keys; wire fields (`packet.payload_type`, `packet.channel_hash`,
+`packet.hops`, `packet.snr`, `packet.payload`, `packet.origin`, ...) are always
+available. Direct-routed group traffic is not decrypted for content rules,
+matching MeshCore repeater behaviour. `Predicate` handles dynamic state that is
+not a declarative field (for example a rate limiter), while `AdvertLimiter`
+handles committed advert history.
 
 ```python
 rpt = mesh.Repeater("filtered_rpt")
@@ -153,43 +169,96 @@ for name in ("#memes", "#weather", "#wardriving", "#local", "#test"):
     rpt.add_channel(name)           # keys needed for content filters
 
 SENDER_LIMIT = util.RateLimiter(60, max_keys=256)
-BLOCKED_SENDERS = {"SpamBot", "BeaconBot"}
+BLOCKED_SENDERS = ("SpamBot", "BeaconBot")
 BAD_SRC = (0xA7, 0x11)
 
-
-@rpt.gate("forward")
-def forward_filters(pkt):
-    # allowlist rule first; FORWARD is terminal
-    if pkt.channel == "#weather" and pkt.sender == "WeatherStation":
-        return mesh.FORWARD
-
-    if pkt.is_group:
-        if pkt.channel == "#memes":
-            return mesh.DROP
-        if pkt.channel == "#wardriving" and pkt.hops >= 2:
-            return mesh.DROP
-        if pkt.channel in ("#local", "#weather") and pkt.sender in BLOCKED_SENDERS:
-            return mesh.DROP
-        if (pkt.channel == "#test" and pkt.sender == "SpamBot"
-                and pkt.text and pkt.text.startswith("BEACON")
-                and pkt.hops >= 2):
-            return mesh.DROP
-        if pkt.sender and not SENDER_LIMIT.allow(pkt.sender):
-            return mesh.DROP
-
-    if pkt.payload_type == mesh.ADVERT:
-        if pkt.snr < -15.0 or pkt.hops >= 4:
-            return mesh.DROP
-
-    if pkt.is_flood and pkt.region is None:
-        return mesh.DROP
-    if pkt.payload_type in (mesh.REQ, mesh.RESPONSE, mesh.PATH) and pkt.src_hash in BAD_SRC:
-        return mesh.DROP
-    if pkt.payload_type in (mesh.GRP_DATA, mesh.RAW_CUSTOM) and pkt.payload_len > 120:
-        return mesh.DROP
-    if pkt.is_flood and pkt.path_hash_size == 4:
-        return mesh.DROP
-    return mesh.PASS
+rules = [
+    flt.Rule(
+        "allow-weather",
+        flt.All([
+            flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "#weather"),
+            flt.ValueMatch(flt.Field.SENDER, flt.Operator.IS, "WeatherStation"),
+        ]),
+        flt.Action(flt.ActionKind.FORWARD),
+    ),
+    flt.Rule(
+        "drop-memes",
+        flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "#memes"),
+        flt.Action(flt.ActionKind.DROP),
+    ),
+    flt.Rule(
+        "drop-wardriving-hops",
+        flt.All([
+            flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "#wardriving"),
+            flt.ValueMatch(flt.Field.HOPS, flt.Operator.INTERVAL, [2, None]),
+        ]),
+        flt.Action(flt.ActionKind.DROP),
+    ),
+    flt.Rule(
+        "drop-blocked-senders",
+        flt.All([
+            flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IN, ["#local", "#weather"]),
+            flt.ValueMatch(flt.Field.SENDER, flt.Operator.IN, list(BLOCKED_SENDERS)),
+        ]),
+        flt.Action(flt.ActionKind.DROP),
+    ),
+    flt.Rule(
+        "drop-spam-beacon",
+        flt.All([
+            flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "#test"),
+            flt.ValueMatch(flt.Field.SENDER, flt.Operator.IS, "SpamBot"),
+            flt.ValueMatch(flt.Field.TEXT, flt.Operator.REGEX, "^BEACON"),
+            flt.ValueMatch(flt.Field.HOPS, flt.Operator.INTERVAL, [2, None]),
+        ]),
+        flt.Action(flt.ActionKind.DROP),
+    ),
+    flt.Rule(
+        "sender-rate",
+        flt.Predicate(
+            lambda facts: facts.get(flt.Field.SENDER) is not flt.MISSING
+            and not SENDER_LIMIT.allow(facts.get(flt.Field.SENDER))
+        ),
+        flt.Action(flt.ActionKind.DROP, reason="sender rate"),
+    ),
+    flt.Rule(
+        "drop-weak-advert",
+        flt.All([
+            flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.ADVERT),
+            flt.Any([
+                flt.ValueMatch(flt.Field.SNR, flt.Operator.INTERVAL, [None, -15.0]),
+                flt.ValueMatch(flt.Field.HOPS, flt.Operator.INTERVAL, [4, None]),
+            ]),
+        ]),
+        flt.Action(flt.ActionKind.DROP),
+    ),
+    flt.Rule(
+        "drop-unscoped-flood",
+        flt.All([
+            flt.ValueMatch(flt.Field.IS_FLOOD, flt.Operator.IS, True),
+            flt.ValueMatch(flt.Field.REGION, flt.Operator.IS, ""),
+        ]),
+        flt.Action(flt.ActionKind.DROP),
+    ),
+    flt.Rule(
+        "drop-bad-source",
+        flt.All([
+            flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IN,
+                           [mesh.REQ, mesh.RESPONSE, mesh.PATH]),
+            flt.ValueMatch(flt.Field.SRC_HASH, flt.Operator.IN, list(BAD_SRC)),
+        ]),
+        flt.Action(flt.ActionKind.DROP),
+    ),
+    flt.Rule(
+        "drop-oversize",
+        flt.All([
+            flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IN,
+                           [mesh.GRP_DATA, mesh.RAW_CUSTOM]),
+            flt.ValueMatch(flt.Field.LENGTH, flt.Operator.INTERVAL, [121, None]),
+        ]),
+        flt.Action(flt.ActionKind.DROP),
+    ),
+]
+rpt.set_policy(flt.Stages.RELAY, flt.RelayPolicy(operator=("user", flt.FilterPolicy(rules=rules))))
 ```
 
 ## 5. CLI commands that set config or runtime state
@@ -212,38 +281,49 @@ STATE = {"maintenance": False}
 
 
 @rpt.command("config")
-def show_config(args):
-    return "interval=%d label=%s" % (SETTINGS.interval.get(), SETTINGS.label.get())
+def show_config(ctx):
+    ctx.reply("interval=%d label=%s" % (SETTINGS.interval.get(), SETTINGS.label.get()))
 
 
 @rpt.command("interval", role="admin")
-def set_interval(args):
+def set_interval(ctx):
     try:
-        SETTINGS.interval.set(int(args.strip()))
+        SETTINGS.interval.set(int(ctx.args.strip()))
     except (ValueError, TypeError):
-        return "usage: interval <5..3600>"
-    return "interval=%d" % SETTINGS.interval.get()
+        ctx.reply("usage: interval <5..3600>")
+        return
+    ctx.reply("interval=%d" % SETTINGS.interval.get())
 
 
 @rpt.command("maint", role="admin")
-def maint(args):
-    cmd = args.strip().lower()
+def maint(ctx):
+    cmd = ctx.args.strip().lower()
     if cmd not in ("on", "off", "status"):
-        return "usage: maint on|off|status"
+        ctx.reply("usage: maint on|off|status")
+        return
     if cmd != "status":
         STATE["maintenance"] = (cmd == "on")
-    return "maintenance %s" % ("on" if STATE["maintenance"] else "off")
+    ctx.reply("maintenance %s" % ("on" if STATE["maintenance"] else "off"))
 
 
-@rpt.gate("forward")
-def maintenance_gate(pkt):
-    return mesh.DROP if STATE["maintenance"] else mesh.PASS
+rpt.set_policy(
+    flt.Stages.RELAY,
+    flt.RelayPolicy(
+        operator=("maintenance", flt.FilterPolicy(rules=[
+            flt.Rule(
+                "maintenance",
+                flt.Predicate(lambda facts: STATE["maintenance"]),
+                flt.Action(flt.ActionKind.DROP),
+            )
+        ]))
+    ),
+)
 ```
 
 ## 6. MQTT observer as user application
 
 Observer behaviour is not a firmware module: it is an app using device-level
-`@mesh.on("rx"|"tx")`, immutable shared packets, `util.Queue`, and user-side
+`@mesh.listen(flt.Events.DEVICE_RX|DEVICE_TX)`, immutable shared packets, `util.Queue`, and user-side
 schema/JWT encoding. Connected images include `mcmpy.net`/`mcmpy.mqtt` plus
 the frozen micropython-lib networking bundle (`umqtt.simple`/`umqtt.robust`,
 `ntptime`, `requests`, `webrepl`).
@@ -262,14 +342,14 @@ OBS = mesh.Config(
 queue = util.Queue(8)                 # RAM only, drop-oldest
 node = mesh.Companion("observer", port=None, ble=False)
 
-# Observer capture happens before node gates/forwarding/dedup decisions.
-@mesh.on("rx")
-def capture_rx(pkt):
-    queue.push(("rx", pkt))
+# Device RX capture includes duplicate frames, before node stage decisions.
+@mesh.listen(flt.Events.DEVICE_RX)
+def capture_rx(ctx):
+    queue.push(("rx", ctx.source))
 
-@mesh.on("tx")
-def capture_tx(pkt):
-    queue.push(("tx", pkt))
+@mesh.listen(flt.Events.DEVICE_TX)
+def capture_tx(ctx):
+    queue.push(("tx", ctx.source))
 
 def packet_doc(pkt, direction, origin):
     # App-local formatting matching the MeshCore observer schema.
@@ -377,8 +457,12 @@ async def start_ha():
     )
 
 
-@node.on("message", channel="home")
-def on_mesh_message(msg):
+@node.listen(
+    flt.Events.MESSAGE,
+    when=flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "home"),
+)
+def on_mesh_message(ctx):
+    msg = ctx.source
     if client is not None:
         client.publish(STATE_TOPIC, json.dumps({
             "sender": msg.sender, "text": msg.text, "channel": msg.channel,
@@ -505,17 +589,31 @@ OPS_HASH = ops.channel("ops").hash
 state = {"maintenance": False}
 
 
-@rpt.gate("forward")
-def edge_policy(pkt):
-    if pkt.channel_hash == OPS_HASH:
-        return mesh.DROP       # local-only ops chatter
-    if state["maintenance"]:
-        return mesh.DROP
-    return mesh.PASS
+rpt.set_policy(
+    flt.Stages.RELAY,
+    flt.RelayPolicy(
+        operator=("ops", flt.FilterPolicy(rules=[
+            flt.Rule(
+                "ops-local-only",
+                flt.ValueMatch(flt.Field.CHANNEL_HASH, flt.Operator.IS, OPS_HASH),
+                flt.Action(flt.ActionKind.DROP),
+            ),
+            flt.Rule(
+                "maintenance",
+                flt.Predicate(lambda facts: state["maintenance"]),
+                flt.Action(flt.ActionKind.DROP),
+            ),
+        ]))
+    ),
+)
 
 
-@ops.on("message", channel="ops")
-def ops_command(msg):
+@ops.listen(
+    flt.Events.MESSAGE,
+    when=flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "ops"),
+)
+def ops_command(ctx):
+    msg = ctx.source
     cmd = (msg.text or "").strip().lower()
     if cmd == "maintenance on":
         state["maintenance"] = True
@@ -638,9 +736,10 @@ protocol:
 - admin clients can send `TXT_TYPE_CLI_COMMAND` over RF; the room replies
   `TXT_TYPE_CLI_DATA`, and `room.post <text>` publishes a system post from the
   room identity
-- room login handlers return `True` from `@room.on("request")` to claim the
-  request and suppress mcmpy's built-in request responder; client posts use
-  `@room.dm`
+- room login handlers use `@room.listen(flt.Events.REQUEST, ...)` with
+  `ctx.claim()` to claim the request and suppress mcmpy's built-in request
+  responder; client posts use a `MESSAGE` listener whose condition matches
+  `Field.MESSAGE_KIND == "contact"`
 
 Rooms are companions and never auto-advertise: call `room.send_advert()`, or
 use the built-in `advert` CLI command (`room.run_command("advert zero",
@@ -657,15 +756,19 @@ deploy: `tools/deploy.sh xiao_s3_wio --main apps/room_server/main.py --port
 ## 16. Direct-message BBS bot
 
 `apps/bbs/` (app id `bbs`) is a lightweight persistent BBS bot for direct
-messages. It is a headless `Companion` using the `@node.dm` decorator and a
-small JSON post file (`/config/apps/bbs/bbs/posts.json`):
+messages. It is a headless `Companion` using a message listener with a contact
+condition and a small JSON post file (`/config/apps/bbs/bbs/posts.json`):
 
 ```python
-@node.dm
-def on_dm(msg):
+@node.listen(
+    flt.Events.MESSAGE,
+    when=flt.ValueMatch(flt.Field.MESSAGE_KIND, flt.Operator.IS, "contact"),
+)
+def on_dm(ctx):
+    msg = ctx.source
     reply = handle_command(msg)
     if reply:
-        msg.reply(reply)        # DM back to the sender
+        ctx.reply(reply)        # DM back to the sender
 ```
 
 Commands accepted over DM:

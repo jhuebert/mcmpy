@@ -9,6 +9,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh
+from mcmpy import filtering as flt
 from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy.messaging import (  # noqa: E402
     ADV_TYPE_CHAT,
@@ -332,13 +333,14 @@ class MessagingTests(unittest.TestCase):
     def test_application_events(self):
         seen = []
 
-        @self.b.on("message")
-        def on_msg(msg):
+        @self.b.listen(flt.Events.MESSAGE)
+        def on_msg(ctx):
+            msg = ctx.source
             seen.append((msg.kind, msg.text))
 
-        @self.b.on("advert")
-        def on_adv(adv):
-            seen.append(("advert", adv["name"]))
+        @self.b.listen(flt.Events.ADVERT)
+        def on_adv(ctx):
+            seen.append(("advert", ctx.source["name"]))
 
         self.a.send_channel_message("home", "evented", timestamp=10)
         self.a.send_advert(timestamp=11)
@@ -530,9 +532,12 @@ class CompanionMessagingTests(unittest.IsolatedAsyncioTestCase):
         rt = Runtime(name="dup-rx", lib_path=LIB)
         seen = []
 
-        @rt.on("rx", types=mesh.RAW_CUSTOM)
-        def on_raw(pkt):
-            seen.append(pkt.raw)
+        @rt.listen(
+            flt.Events.RX,
+            when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+        )
+        def on_raw(ctx):
+            seen.append(ctx.source.raw)
 
         rt.start(0)
         server_t, client_t = MemoryByteTransport.pair()

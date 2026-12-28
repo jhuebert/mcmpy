@@ -6,10 +6,12 @@ Public API:
     internally and expose them through ``node.config()``; ``radio.config()``
     exposes the device-global fixed-schema ``RadioConfig``.
   * ``BaseNode`` with ``Repeater`` and ``Companion`` nodes sharing one radio.
-  * Device-level decorators: ``@mesh.boot``, ``@mesh.shutdown``,
-    ``@mesh.every``, ``@mesh.after``, ``@mesh.on("rx"|"tx"|"advert")``.
-  * Node-level behaviour: ``@node.on(...)``, ``@node.gate(...)``,
-    ``@node.command(..., role=...)``.
+  * Device-level lifecycle: ``@mesh.boot``, ``@mesh.shutdown``,
+    ``@mesh.every``, ``@mesh.after``; typed observers via
+    ``@mesh.listen(Events.DEVICE_RX, when=...)``.
+  * Node-level typed events: ``@node.listen(Events.MESSAGE, when=...)``,
+    stage policies via ``node.set_policy(Stages.RELAY, plan)``, responders via
+    ``node.add_responder(...)``, and ``@node.command(..., role=...)``.
   * Generic helpers live in ``mcmpy.util``; optional networking in
     ``mcmpy.net``, ``mcmpy.mqtt`` and ``mcmpy.http``.
 """
@@ -18,24 +20,18 @@ from . import battery, clock, filtering, http, mqtt, net, radio, util
 from . import telemetry
 from ._constants import (
     ACK,
-    ACTION_DROP,
-    ACTION_FORWARD,
-    ACTION_PASS,
     ADVERT,
     ANON_REQ,
     API_VERSION,
     CONTROL,
     DIRECT,
-    DROP,
     EVENT_RX,
     EVENT_TIMER,
     EVENT_TX,
     FLOOD,
-    FORWARD,
     GRP_DATA,
     GRP_TXT,
     MULTIPART,
-    PASS,
     PATH,
     PAYLOAD_ACK,
     PAYLOAD_ADVERT,
@@ -50,12 +46,6 @@ from ._constants import (
     PAYLOAD_RESPONSE,
     PAYLOAD_TRACE,
     PAYLOAD_TXT_MSG,
-    POLICY_BATTERY_GATE,
-    POLICY_DROP_CHANNEL,
-    POLICY_DROP_PREFIX,
-    POLICY_DROP_TYPE,
-    POLICY_QUIET_HOURS,
-    POLICY_RATE_LIMIT,
     RAW,
     RAW_CUSTOM,
     REQ,
@@ -81,7 +71,6 @@ from ._constants import (
     TRANSPORT_FLOOD,
     TXT,
     VERSION,
-    Action,
     PacketType,
     Route,
 )
@@ -182,7 +171,6 @@ __all__ = [
     "BoundField",
     "PacketType",
     "Route",
-    "Action",
     "build_packet",
     "parse_packet",
     "format_path",
@@ -192,29 +180,13 @@ __all__ = [
 ]
 
 
-# -- device-level decorators ----------------------------------------------
+# -- device-level listeners and lifecycle ----------------------------------
 
-def on(event, fn=None, types=None, channel=None, kind=None, contact=None, verified=None):
-    """Register a device-wide observer for ``rx``, ``tx``, ``advert``, ``boot`` or ``shutdown``."""
+def listen(event, fn=None, when=None):
+    """Register a device-wide typed listener (see ``mcmpy.events``)."""
     if fn is None:
-        return lambda f: on(
-            event, f, types=types, channel=channel, kind=kind,
-            contact=contact, verified=verified,
-        )
-    dev = get_device()
-    if kind is None and contact is None:
-        return dev.on(event, fn, types=types, channel=channel, verified=verified)
-
-    def _filtered(obj):
-        if kind is not None and getattr(obj, "kind", None) != kind:
-            return None
-        if contact is not None:
-            expected = contact.pubkey if isinstance(contact, Contact) else contact
-            if getattr(obj, "contact_name", None) != expected and getattr(obj, "pubkey", None) != expected:
-                return None
-        return fn(obj)
-
-    return dev.on(event, _filtered, types=types, channel=channel, verified=verified)
+        return lambda f: listen(event, f, when=when)
+    return get_device().listen(event, fn, when=when)
 
 
 def boot(fn=None):

@@ -78,10 +78,93 @@ class ActionKind:
     FORWARD = 2
     ALLOW = 3
     REPLY = 4
+    PASS = 5
+    CLAIM = 6
 
     ALL = (DROP, FORWARD, ALLOW, REPLY)
-    NAMES = {DROP: "drop", FORWARD: "forward", ALLOW: "allow", REPLY: "reply"}
-    IDS = {"drop": DROP, "forward": FORWARD, "allow": ALLOW, "reply": REPLY}
+    NAMES = {
+        DROP: "drop",
+        FORWARD: "forward",
+        ALLOW: "allow",
+        REPLY: "reply",
+        PASS: "pass",
+        CLAIM: "claim",
+    }
+    IDS = {
+        "drop": DROP,
+        "forward": FORWARD,
+        "allow": ALLOW,
+        "reply": REPLY,
+        "pass": PASS,
+        "claim": CLAIM,
+    }
+
+
+Effect = ActionKind
+
+
+class Events:
+    DEVICE_RX = 1
+    DEVICE_TX = 2
+    DEVICE_ADVERT = 3
+    RX = 4
+    TX = 5
+    MESSAGE = 6
+    ADVERT = 7
+    REQUEST = 8
+    RESPONSE = 9
+    ACK = 10
+    PATH = 11
+    TRACE = 12
+    CONTROL = 13
+    COMMAND = 14
+    DECISION = 15
+
+    ALL = (
+        DEVICE_RX, DEVICE_TX, DEVICE_ADVERT, RX, TX, MESSAGE, ADVERT,
+        REQUEST, RESPONSE, ACK, PATH, TRACE, CONTROL, COMMAND, DECISION,
+    )
+    NAMES = {
+        DEVICE_RX: "device.rx",
+        DEVICE_TX: "device.tx",
+        DEVICE_ADVERT: "device.advert",
+        RX: "node.rx",
+        TX: "node.tx",
+        MESSAGE: "message",
+        ADVERT: "advert",
+        REQUEST: "request",
+        RESPONSE: "response",
+        ACK: "ack",
+        PATH: "path",
+        TRACE: "trace",
+        CONTROL: "control",
+        COMMAND: "command",
+        DECISION: "decision",
+    }
+    IDS = {}
+    for _value, _name in NAMES.items():
+        IDS[_name] = _value
+
+    RAW_RX = DEVICE_RX
+    RAW_TX = DEVICE_TX
+
+
+class Stages:
+    ADMIT = 101
+    RELAY = 102
+
+    ALL = (ADMIT, RELAY)
+    NAMES = {ADMIT: "admit", RELAY: "relay"}
+    IDS = {"admit": ADMIT, "relay": RELAY}
+
+
+class ValueType:
+    NUMBER = 1
+    STRING = 2
+    BOOLEAN = 3
+    ANY = 4
+    BYTES = 5
+    LIST = 6
 
 
 class DefaultAction:
@@ -105,13 +188,6 @@ class Mode:
     ALL = (ENFORCE, SHADOW)
     NAMES = {ENFORCE: "enforce", SHADOW: "shadow"}
     IDS = {"enforce": ENFORCE, "shadow": SHADOW}
-
-
-class ValueType:
-    NUMBER = 1
-    STRING = 2
-    BOOLEAN = 3
-    ANY = 4
 
 
 class PartKind:
@@ -152,48 +228,130 @@ class Field:
     IS_GROUP = 14
     IS_FLOOD = 15
     PAYLOAD_VERSION = 16
+    MESSAGE_KIND = 17
+    MESSAGE_PUBKEY = 18
+    MESSAGE_TXT_TYPE = 19
+    MESSAGE_CONTACT = 20
+    ADVERT_VERIFIED = 21
+    ADVERT_TYPE = 22
+    ADVERT_NAME = 23
+    ADVERT_PUBKEY = 24
+    ADVERT_HAS_LOCATION = 25
+    REQUEST_TYPE = 26
+    REQUEST_DATA = 27
+    REQUEST_ANON = 28
+    REQUEST_PEER = 29
+    RESPONSE_KIND = 30
+    RESPONSE_DATA = 31
+    RESPONSE_MATCHED = 32
+    ACK_MATCHED = 33
+    ACK_PEER = 34
+    PATH_PEER = 35
+    CONTROL_TYPE = 36
+    CONTROL_DATA = 37
+    TRACE_TAG = 38
+    COMMAND_NAME = 39
+    COMMAND_ARGS = 40
+    COMMAND_ROLE = 41
+    DECISION_STAGE = 42
+    DECISION_RULE = 43
+    DECISION_SOURCE = 44
+    DECISION_VERDICT = 45
+    DECISION_EFFECT = 46
+    DECISION_ENFORCE = 47
+    NODE_BATTERY_MV = 48
+    NODE_UPTIME_S = 49
+    NODE_NOW_S = 50
+    NODE_NOW_MIN = 51
+    PACKET_ORIGIN = 52
+    PACKET_PAYLOAD = 53
+    MESSAGE_DATA = 54
 
     ALL = (
         PAYLOAD_TYPE, ROUTE, HOPS, LENGTH, SNR, RSSI, CHANNEL, CHANNEL_HASH,
         SENDER, TEXT, SRC_HASH, PATH, REGION, IS_GROUP, IS_FLOOD,
-        PAYLOAD_VERSION,
+        PAYLOAD_VERSION, MESSAGE_KIND, MESSAGE_PUBKEY, MESSAGE_TXT_TYPE,
+        MESSAGE_CONTACT, ADVERT_VERIFIED, ADVERT_TYPE, ADVERT_NAME,
+        ADVERT_PUBKEY, ADVERT_HAS_LOCATION, REQUEST_TYPE, REQUEST_DATA,
+        REQUEST_ANON, REQUEST_PEER, RESPONSE_KIND, RESPONSE_DATA,
+        RESPONSE_MATCHED, ACK_MATCHED, ACK_PEER, PATH_PEER, CONTROL_TYPE,
+        CONTROL_DATA, TRACE_TAG, COMMAND_NAME, COMMAND_ARGS, COMMAND_ROLE,
+        DECISION_STAGE, DECISION_RULE, DECISION_SOURCE, DECISION_VERDICT,
+        DECISION_EFFECT, DECISION_ENFORCE, NODE_BATTERY_MV, NODE_UPTIME_S,
+        NODE_NOW_S, NODE_NOW_MIN, PACKET_ORIGIN, PACKET_PAYLOAD,
+        MESSAGE_DATA,
     )
     NAMES = {
-        PAYLOAD_TYPE: "payload_type",
-        ROUTE: "route",
-        HOPS: "hops",
-        LENGTH: "length",
-        SNR: "snr",
-        RSSI: "rssi",
-        CHANNEL: "channel",
-        CHANNEL_HASH: "channel_hash",
-        SENDER: "sender",
-        TEXT: "text",
-        SRC_HASH: "src_hash",
-        PATH: "path",
-        REGION: "region",
-        IS_GROUP: "is_group",
-        IS_FLOOD: "is_flood",
-        PAYLOAD_VERSION: "payload_version",
+        PAYLOAD_TYPE: "packet.payload_type",
+        ROUTE: "packet.route",
+        HOPS: "packet.hops",
+        LENGTH: "packet.length",
+        SNR: "packet.snr",
+        RSSI: "packet.rssi",
+        CHANNEL: "message.channel",
+        CHANNEL_HASH: "packet.channel_hash",
+        SENDER: "message.sender",
+        TEXT: "message.text",
+        SRC_HASH: "packet.src_hash",
+        PATH: "packet.path",
+        REGION: "packet.region",
+        IS_GROUP: "packet.is_group",
+        IS_FLOOD: "packet.is_flood",
+        PAYLOAD_VERSION: "packet.payload_version",
+        MESSAGE_KIND: "message.kind",
+        MESSAGE_PUBKEY: "message.pubkey",
+        MESSAGE_TXT_TYPE: "message.txt_type",
+        MESSAGE_CONTACT: "message.contact",
+        ADVERT_VERIFIED: "advert.verified",
+        ADVERT_TYPE: "advert.type",
+        ADVERT_NAME: "advert.name",
+        ADVERT_PUBKEY: "advert.pubkey",
+        ADVERT_HAS_LOCATION: "advert.has_location",
+        REQUEST_TYPE: "request.type",
+        REQUEST_DATA: "request.data",
+        REQUEST_ANON: "request.anon",
+        REQUEST_PEER: "request.peer",
+        RESPONSE_KIND: "response.kind",
+        RESPONSE_DATA: "response.data",
+        RESPONSE_MATCHED: "response.matched",
+        ACK_MATCHED: "ack.matched",
+        ACK_PEER: "ack.peer",
+        PATH_PEER: "path.peer",
+        CONTROL_TYPE: "control.type",
+        CONTROL_DATA: "control.data",
+        TRACE_TAG: "trace.tag",
+        COMMAND_NAME: "command.name",
+        COMMAND_ARGS: "command.args",
+        COMMAND_ROLE: "command.role",
+        DECISION_STAGE: "decision.stage",
+        DECISION_RULE: "decision.rule",
+        DECISION_SOURCE: "decision.source",
+        DECISION_VERDICT: "decision.verdict",
+        DECISION_EFFECT: "decision.effect",
+        DECISION_ENFORCE: "decision.enforce",
+        NODE_BATTERY_MV: "node.battery_mv",
+        NODE_UPTIME_S: "node.uptime_s",
+        NODE_NOW_S: "node.now_s",
+        NODE_NOW_MIN: "node.now_min",
+        PACKET_ORIGIN: "packet.origin",
+        PACKET_PAYLOAD: "packet.payload",
+        MESSAGE_DATA: "message.data",
     }
-    IDS = {
-        "payload_type": PAYLOAD_TYPE,
-        "route": ROUTE,
-        "hops": HOPS,
-        "length": LENGTH,
-        "snr": SNR,
-        "rssi": RSSI,
-        "channel": CHANNEL,
-        "channel_hash": CHANNEL_HASH,
-        "sender": SENDER,
-        "text": TEXT,
-        "src_hash": SRC_HASH,
-        "path": PATH,
-        "region": REGION,
-        "is_group": IS_GROUP,
-        "is_flood": IS_FLOOD,
-        "payload_version": PAYLOAD_VERSION,
-    }
+    IDS = {}
+    for _value, _name in NAMES.items():
+        IDS[_name] = _value
+
+
+# Convenience aliases for the shared decoded-message fields.
+Field.MESSAGE_CHANNEL = Field.CHANNEL
+Field.MESSAGE_SENDER = Field.SENDER
+Field.MESSAGE_TEXT = Field.TEXT
+Field.PACKET_SENDER = Field.SENDER
+Field.PACKET_TEXT = Field.TEXT
+Field.PACKET_CHANNEL = Field.CHANNEL
+
+# Backwards-friendly name for code that prefers a plural namespace.
+Fields = Field
 
 
 class NodeField:
@@ -247,8 +405,63 @@ for _key, _name in _ROUTE_NAMES.items():
     _ROUTE_IDS[_name] = _key
 
 
+_PACKET_EVENTS = (
+    Events.DEVICE_RX, Events.DEVICE_TX, Events.RX, Events.TX,
+    Stages.ADMIT, Stages.RELAY,
+)
+_DECODED_EVENTS = (Events.RX, Events.TX, Stages.RELAY)
+_MESSAGE_EVENTS = (Events.MESSAGE, Stages.RELAY, Stages.ADMIT)
+
+
+def _field_events(field):
+    if field in (
+        Field.PAYLOAD_TYPE, Field.ROUTE, Field.HOPS, Field.LENGTH,
+        Field.SNR, Field.RSSI, Field.CHANNEL_HASH, Field.SRC_HASH,
+        Field.PAYLOAD_VERSION, Field.PATH, Field.REGION, Field.IS_GROUP,
+        Field.IS_FLOOD, Field.PACKET_ORIGIN, Field.PACKET_PAYLOAD,
+    ):
+        return _PACKET_EVENTS
+    if field in (Field.CHANNEL, Field.SENDER, Field.TEXT):
+        return _DECODED_EVENTS + (Events.MESSAGE,)
+    if field in (
+        Field.MESSAGE_KIND, Field.MESSAGE_PUBKEY, Field.MESSAGE_TXT_TYPE,
+        Field.MESSAGE_CONTACT, Field.MESSAGE_DATA,
+    ):
+        return (Events.MESSAGE,)
+    if field in (
+        Field.ADVERT_VERIFIED, Field.ADVERT_TYPE, Field.ADVERT_NAME,
+        Field.ADVERT_PUBKEY, Field.ADVERT_HAS_LOCATION,
+    ):
+        return (Events.ADVERT, Events.DEVICE_ADVERT)
+    if field in (Field.REQUEST_TYPE, Field.REQUEST_DATA, Field.REQUEST_ANON, Field.REQUEST_PEER):
+        return (Events.REQUEST,)
+    if field in (Field.RESPONSE_KIND, Field.RESPONSE_DATA, Field.RESPONSE_MATCHED):
+        return (Events.RESPONSE,)
+    if field in (Field.ACK_MATCHED, Field.ACK_PEER):
+        return (Events.ACK,)
+    if field == Field.PATH_PEER:
+        return (Events.PATH,)
+    if field in (Field.CONTROL_TYPE, Field.CONTROL_DATA):
+        return (Events.CONTROL,)
+    if field == Field.TRACE_TAG:
+        return (Events.TRACE,)
+    if field in (Field.COMMAND_NAME, Field.COMMAND_ARGS, Field.COMMAND_ROLE):
+        return (Events.COMMAND,)
+    if field in (
+        Field.DECISION_STAGE, Field.DECISION_RULE, Field.DECISION_SOURCE,
+        Field.DECISION_VERDICT, Field.DECISION_EFFECT, Field.DECISION_ENFORCE,
+    ):
+        return (Events.DECISION,)
+    if field in (
+        Field.NODE_BATTERY_MV, Field.NODE_UPTIME_S, Field.NODE_NOW_S,
+        Field.NODE_NOW_MIN,
+    ):
+        return None  # available wherever a node supplies state
+    return None
+
+
 class FieldCatalog:
-    """Names, value types and stable JSON names for fact fields."""
+    """Names, value types, event availability and stable JSON names."""
 
     __slots__ = ("_specs", "_names", "_next")
 
@@ -262,21 +475,45 @@ class FieldCatalog:
             if field in (
                 Field.PAYLOAD_TYPE, Field.ROUTE, Field.HOPS, Field.LENGTH,
                 Field.SNR, Field.RSSI, Field.CHANNEL_HASH, Field.SRC_HASH,
-                Field.PAYLOAD_VERSION,
+                Field.PAYLOAD_VERSION, Field.MESSAGE_TXT_TYPE,
+                Field.ADVERT_TYPE, Field.NODE_BATTERY_MV, Field.NODE_UPTIME_S,
+                Field.NODE_NOW_S, Field.NODE_NOW_MIN,
             ):
                 value_type = ValueType.NUMBER
-            elif field in (Field.CHANNEL, Field.SENDER, Field.TEXT, Field.PATH, Field.REGION):
+            elif field in (
+                Field.CHANNEL, Field.SENDER, Field.TEXT, Field.PATH,
+                Field.REGION, Field.MESSAGE_KIND, Field.MESSAGE_CONTACT,
+                Field.ADVERT_NAME, Field.RESPONSE_KIND, Field.COMMAND_NAME,
+                Field.COMMAND_ARGS, Field.COMMAND_ROLE, Field.DECISION_STAGE,
+                Field.DECISION_RULE, Field.DECISION_SOURCE, Field.DECISION_VERDICT,
+                Field.DECISION_EFFECT,
+            ):
                 value_type = ValueType.STRING
-            elif field in (Field.IS_GROUP, Field.IS_FLOOD):
+            elif field in (
+                Field.IS_GROUP, Field.IS_FLOOD, Field.ADVERT_VERIFIED,
+                Field.ADVERT_HAS_LOCATION, Field.REQUEST_ANON,
+                Field.RESPONSE_MATCHED, Field.ACK_MATCHED, Field.DECISION_ENFORCE,
+            ):
                 value_type = ValueType.BOOLEAN
+            elif field in (
+                Field.MESSAGE_PUBKEY, Field.ADVERT_PUBKEY, Field.REQUEST_PEER,
+                Field.ACK_PEER, Field.PATH_PEER, Field.PACKET_ORIGIN,
+                Field.PACKET_PAYLOAD, Field.REQUEST_DATA, Field.RESPONSE_DATA,
+                Field.CONTROL_DATA, Field.MESSAGE_DATA,
+            ):
+                value_type = ValueType.BYTES
+            elif field == Field.TRACE_TAG:
+                value_type = ValueType.NUMBER
             if field == Field.PAYLOAD_TYPE:
                 value_names = (_PAYLOAD_TYPE_NAMES, _PAYLOAD_TYPE_IDS)
             elif field == Field.ROUTE:
                 value_names = (_ROUTE_NAMES, _ROUTE_IDS)
-            self._specs[field] = (Field.NAMES[field], value_type, value_names)
+            self._specs[field] = (
+                Field.NAMES[field], value_type, value_names, _field_events(field),
+            )
             self._names[Field.NAMES[field]] = field
 
-    def define(self, name, value_type=ValueType.ANY, value_names=None):
+    def define(self, name, value_type=ValueType.ANY, value_names=None, events=None):
         if not name or not isinstance(name, str):
             raise ValueError("field name must be a non-empty string")
         existing = self._names.get(name)
@@ -284,12 +521,19 @@ class FieldCatalog:
             return existing
         field = self._next
         self._next += 1
-        self._specs[field] = (name, value_type, value_names)
+        self._specs[field] = (name, value_type, value_names, events)
         self._names[name] = field
         return field
 
     def has(self, field):
         return field in self._specs
+
+    def allowed_on(self, field, event_id):
+        spec = self._specs.get(field)
+        if spec is None:
+            raise ValueError("unknown field id: %r" % (field,))
+        events = spec[3]
+        return events is None or event_id in events
 
     def name(self, field):
         spec = self._specs.get(field)
@@ -319,6 +563,8 @@ class FieldCatalog:
             if value not in names:
                 raise ValueError("value %r is not valid for %s" % (value, spec[0]))
             return names[value]
+        if spec[1] == ValueType.BYTES and isinstance(value, (bytes, bytearray)):
+            return bytes(value).hex()
         return value
 
     def decode_value(self, field, raw):
@@ -331,10 +577,140 @@ class FieldCatalog:
             if raw not in ids:
                 raise ValueError("value %r is not valid for %s" % (raw, spec[0]))
             return ids[raw]
+        if spec[1] == ValueType.BYTES and isinstance(raw, str):
+            try:
+                return bytes.fromhex(raw)
+            except Exception:
+                raise ValueError("value for %s must be hex bytes" % spec[0])
         return raw
 
 
 DEFAULT_FIELDS = FieldCatalog()
+
+
+class Descriptor:
+    """Static description of an event or decision stage."""
+
+    __slots__ = ("key", "name", "scope", "effects", "source")
+
+    def __init__(self, key, name, scope, effects=(), source=""):
+        self.key = key
+        self.name = name
+        self.scope = scope
+        self.effects = tuple(effects)
+        self.source = source
+
+    def allows(self, effect):
+        return effect in self.effects
+
+    def to_dict(self, fields):
+        return {
+            "key": self.key,
+            "name": self.name,
+            "scope": self.scope,
+            "effects": [ActionKind.NAMES[e] for e in self.effects],
+            "source": self.source,
+            "fields": [
+                {
+                    "id": f,
+                    "name": fields.name(f),
+                    "type": fields.value_type(f),
+                }
+                for f in fields._specs
+                if fields.allowed_on(f, self.key)
+            ],
+        }
+
+
+EVENT_DESCRIPTORS = {
+    Events.DEVICE_RX: Descriptor(
+        Events.DEVICE_RX, "device.rx", "device", source="Packet"
+    ),
+    Events.DEVICE_TX: Descriptor(
+        Events.DEVICE_TX, "device.tx", "device", source="Packet"
+    ),
+    Events.DEVICE_ADVERT: Descriptor(
+        Events.DEVICE_ADVERT, "device.advert", "device", source="Advert"
+    ),
+    Events.RX: Descriptor(
+        Events.RX, "node.rx", "node", source="Packet"
+    ),
+    Events.TX: Descriptor(
+        Events.TX, "node.tx", "node", source="Packet"
+    ),
+    Events.MESSAGE: Descriptor(
+        Events.MESSAGE, "message", "node", (ActionKind.REPLY,), source="Message"
+    ),
+    Events.ADVERT: Descriptor(
+        Events.ADVERT, "advert", "node", source="Advert"
+    ),
+    Events.REQUEST: Descriptor(
+        Events.REQUEST, "request", "node", (ActionKind.CLAIM,), source="dict"
+    ),
+    Events.RESPONSE: Descriptor(
+        Events.RESPONSE, "response", "node", source="dict"
+    ),
+    Events.ACK: Descriptor(Events.ACK, "ack", "node", source="dict"),
+    Events.PATH: Descriptor(Events.PATH, "path", "node", source="dict"),
+    Events.TRACE: Descriptor(Events.TRACE, "trace", "node", source="dict"),
+    Events.CONTROL: Descriptor(
+        Events.CONTROL, "control", "node", source="dict"
+    ),
+    Events.COMMAND: Descriptor(
+        Events.COMMAND, "command", "node", (ActionKind.REPLY,), source="Command"
+    ),
+    Events.DECISION: Descriptor(
+        Events.DECISION, "decision", "node", source="Decision"
+    ),
+}
+
+STAGE_DESCRIPTORS = {
+    Stages.ADMIT: Descriptor(
+        Stages.ADMIT, "admit", "node",
+        (ActionKind.DROP, ActionKind.PASS, ActionKind.FORWARD, ActionKind.ALLOW),
+        "Packet",
+    ),
+    Stages.RELAY: Descriptor(
+        Stages.RELAY, "relay", "node",
+        (ActionKind.DROP, ActionKind.FORWARD, ActionKind.ALLOW),
+        "Packet",
+    ),
+}
+
+
+def event_descriptor(event):
+    desc = EVENT_DESCRIPTORS.get(event)
+    if desc is None:
+        raise ValueError("unknown event: %r" % (event,))
+    return desc
+
+
+def stage_descriptor(stage):
+    desc = STAGE_DESCRIPTORS.get(stage)
+    if desc is None:
+        raise ValueError("unknown stage: %r" % (stage,))
+    return desc
+
+
+def export_catalog(fields=None, states=None, responders=False):
+    fields = fields or DEFAULT_FIELDS
+    states = states or DEFAULT_STATES
+    return {
+        "events": [desc.to_dict(fields) for desc in EVENT_DESCRIPTORS.values()],
+        "stages": [desc.to_dict(fields) for desc in STAGE_DESCRIPTORS.values()],
+        "operators": [
+            {"id": op, "name": Operator.NAMES[op]} for op in Operator.ALL
+        ],
+        "effects": [
+            {"id": eff, "name": ActionKind.NAMES[eff]}
+            for eff in ActionKind.ALL + (ActionKind.PASS, ActionKind.CLAIM)
+        ],
+        "states": [
+            {"id": sid, "name": states.name(sid)}
+            for sid in states._names
+        ],
+        "templates": [PartKind.NAMES[k] for k in PartKind.ALL],
+    }
 
 
 class StateCatalog:
@@ -454,6 +830,12 @@ class Facts:
         region = getattr(pkt, "region", None)
         if region is not None:
             facts.set(Field.REGION, region)
+        try:
+            facts.set(Field.PACKET_PAYLOAD, bytes(pkt.payload))
+        except Exception:
+            pass
+        if pkt.payload_type == PAYLOAD_ADVERT and len(pkt.payload) >= 32:
+            facts.set(Field.PACKET_ORIGIN, bytes(pkt.payload[:32]))
         return facts
 
     @classmethod
@@ -477,6 +859,128 @@ class Facts:
             facts.set(Field.HOPS, getattr(msg, "hops", 0))
         facts.set(Field.IS_FLOOD, flooded)
         facts.set(Field.PATH, msg.path_text() if hasattr(msg, "path_text") else "")
+        kind = getattr(msg, "kind", None)
+        if kind is not None:
+            facts.set(Field.MESSAGE_KIND, kind)
+        pub = getattr(msg, "pubkey", None)
+        if pub is not None:
+            facts.set(Field.MESSAGE_PUBKEY, bytes(pub) if isinstance(pub, (bytes, bytearray)) else pub)
+        contact_name = getattr(msg, "contact_name", None)
+        if contact_name:
+            facts.set(Field.MESSAGE_CONTACT, contact_name)
+        txt_type = getattr(msg, "txt_type", None)
+        if txt_type is not None:
+            facts.set(Field.MESSAGE_TXT_TYPE, txt_type)
+        data = getattr(msg, "data", None)
+        if data:
+            facts.set(Field.MESSAGE_DATA, bytes(data))
+        return facts
+
+    @classmethod
+    def from_advert(cls, adv, catalog=None):
+        facts = cls(catalog=catalog or DEFAULT_FIELDS)
+        verified = adv.get("verified") if hasattr(adv, "get") else getattr(adv, "verified", None)
+        if verified is not None:
+            facts.set(Field.ADVERT_VERIFIED, bool(verified))
+        adv_type = adv.get("adv_type") if hasattr(adv, "get") else getattr(adv, "adv_type", None)
+        if adv_type is not None:
+            facts.set(Field.ADVERT_TYPE, int(adv_type))
+        name = adv.get("name") if hasattr(adv, "get") else getattr(adv, "name", None)
+        if name is not None:
+            facts.set(Field.ADVERT_NAME, name)
+        pub = adv.get("pubkey") if hasattr(adv, "get") else getattr(adv, "pubkey", None)
+        if pub is not None:
+            facts.set(Field.ADVERT_PUBKEY, bytes(pub))
+        has_loc = adv.get("has_location") if hasattr(adv, "get") else getattr(adv, "has_location", None)
+        if has_loc is not None:
+            facts.set(Field.ADVERT_HAS_LOCATION, bool(has_loc))
+        snr = adv.get("snr") if hasattr(adv, "get") else getattr(adv, "snr", None)
+        if snr is not None:
+            facts.set(Field.SNR, snr)
+        rssi = adv.get("rssi") if hasattr(adv, "get") else getattr(adv, "rssi", None)
+        if rssi is not None:
+            facts.set(Field.RSSI, rssi)
+        return facts
+
+    @classmethod
+    def from_request(cls, req, catalog=None):
+        facts = cls(catalog=catalog or DEFAULT_FIELDS)
+        data = bytes(req.get("data", b"") or b"")
+        if data:
+            facts.set(Field.REQUEST_TYPE, data[0])
+            facts.set(Field.REQUEST_DATA, data)
+        facts.set(Field.REQUEST_ANON, bool(req.get("anon", False)))
+        peer = req.get("peer")
+        if peer is not None:
+            facts.set(Field.REQUEST_PEER, bytes(peer) if isinstance(peer, (bytes, bytearray)) else peer)
+        return facts
+
+    @classmethod
+    def from_response(cls, req, catalog=None):
+        facts = cls(catalog=catalog or DEFAULT_FIELDS)
+        if "kind" in req:
+            facts.set(Field.RESPONSE_KIND, req.get("kind"))
+        data = req.get("data")
+        if data is not None:
+            facts.set(Field.RESPONSE_DATA, bytes(data))
+        facts.set(Field.RESPONSE_MATCHED, bool(req.get("matched", False)))
+        return facts
+
+    @classmethod
+    def from_ack(cls, req, catalog=None):
+        facts = cls(catalog=catalog or DEFAULT_FIELDS)
+        facts.set(Field.ACK_MATCHED, bool(req.get("matched", False)))
+        if req.get("peer") is not None:
+            facts.set(Field.ACK_PEER, bytes(req.get("peer")))
+        return facts
+
+    @classmethod
+    def from_path(cls, req, catalog=None):
+        facts = cls(catalog=catalog or DEFAULT_FIELDS)
+        if req.get("peer") is not None:
+            facts.set(Field.PATH_PEER, bytes(req.get("peer")))
+        return facts
+
+    @classmethod
+    def from_control(cls, req, catalog=None):
+        facts = cls(catalog=catalog or DEFAULT_FIELDS)
+        data = bytes(req.get("data", b"") or b"")
+        if data:
+            facts.set(Field.CONTROL_TYPE, data[0])
+            facts.set(Field.CONTROL_DATA, data)
+        return facts
+
+    @classmethod
+    def from_trace(cls, req, catalog=None):
+        facts = cls(catalog=catalog or DEFAULT_FIELDS)
+        if req.get("tag") is not None:
+            facts.set(Field.TRACE_TAG, int(req.get("tag")))
+        return facts
+
+    @classmethod
+    def from_command(cls, name, args, role=None, catalog=None):
+        facts = cls(catalog=catalog or DEFAULT_FIELDS)
+        facts.set(Field.COMMAND_NAME, name)
+        facts.set(Field.COMMAND_ARGS, args or "")
+        if role is not None:
+            if isinstance(role, (tuple, list, set)):
+                role = ",".join(sorted(str(x) for x in role))
+            facts.set(Field.COMMAND_ROLE, str(role))
+        return facts
+
+    @classmethod
+    def from_decision(cls, decision, catalog=None):
+        facts = cls(catalog=catalog or DEFAULT_FIELDS)
+        stage = getattr(decision, "stage", None)
+        facts.set(Field.DECISION_STAGE, str(Stages.NAMES.get(stage, stage or "")))
+        facts.set(Field.DECISION_RULE, str(getattr(decision, "rule_id", "") or ""))
+        facts.set(Field.DECISION_SOURCE, str(getattr(decision, "source", "") or ""))
+        verdict = getattr(decision, "verdict", None)
+        facts.set(Field.DECISION_VERDICT, "drop" if verdict == Verdict.DROP else "pass")
+        kind = getattr(decision, "kind", None)
+        if kind is not None and kind in ActionKind.NAMES:
+            facts.set(Field.DECISION_EFFECT, ActionKind.NAMES[kind])
+        facts.set(Field.DECISION_ENFORCE, bool(getattr(decision, "enforce", True)))
         return facts
 
 
@@ -508,8 +1012,14 @@ def _validate_scalar(field, value, catalog):
         if not isinstance(value, bool):
             raise TypeError("field %s requires a boolean" % catalog.name(field))
     elif value_type == ValueType.ANY:
-        if not isinstance(value, (str, int, float, bool)):
+        if not isinstance(value, (str, int, float, bool, bytes, bytearray)):
             raise TypeError("field %s requires a scalar value" % catalog.name(field))
+    elif value_type == ValueType.BYTES:
+        if not isinstance(value, (bytes, bytearray)):
+            raise TypeError("field %s requires bytes" % catalog.name(field))
+    elif value_type == ValueType.LIST:
+        if not isinstance(value, (list, tuple)):
+            raise TypeError("field %s requires a list" % catalog.name(field))
 
 
 class ValueMatch:
@@ -594,7 +1104,10 @@ class ValueMatch:
             return _Outcome(MatchResult.UNKNOWN)
         capture = {}
         if self.operator == Operator.IS:
-            result = value == self.value
+            if isinstance(self.value, (bytes, bytearray)):
+                result = bytes(value) == bytes(self.value) if isinstance(value, (bytes, bytearray)) else False
+            else:
+                result = value == self.value
         elif self.operator == Operator.IN:
             result = value in self.value
         elif self.operator == Operator.INTERVAL:
@@ -618,6 +1131,15 @@ class ValueMatch:
             if result and self.capture:
                 capture[self.capture] = matched
         return _Outcome(MatchResult.TRUE if result else MatchResult.FALSE, capture)
+
+    def validate_for(self, event, catalog=None, state_catalog=None):
+        cat = catalog or self._catalog or DEFAULT_FIELDS
+        if not cat.allowed_on(self.field, event):
+            raise ValueError(
+                "field %s is not available on %s"
+                % (cat.name(self.field), EVENT_DESCRIPTORS.get(event, STAGE_DESCRIPTORS.get(event)).name)
+            )
+        return self
 
     @classmethod
     def from_dict(cls, data, catalog=None):
@@ -669,6 +1191,37 @@ class ValueMatch:
         return out
 
 
+class Predicate:
+    """Custom runtime-only condition backed by a Python callable.
+
+    The callable receives facts and returns True, False or None (unknown).
+    It is intended for in-code policies and cannot be serialized to JSON.
+    """
+
+    __slots__ = ("fn", "fields")
+
+    def __init__(self, fn):
+        if not callable(fn):
+            raise TypeError("predicate requires a callable")
+        self.fn = fn
+        self.fields = None
+
+    def validate_for(self, event, catalog=None, state_catalog=None):
+        return self
+
+    def evaluate(self, facts):
+        try:
+            result = self.fn(facts)
+        except Exception:
+            return _Outcome(MatchResult.UNKNOWN)
+        if result is None:
+            return _Outcome(MatchResult.UNKNOWN)
+        return _Outcome(MatchResult.TRUE if result else MatchResult.FALSE)
+
+    def to_dict(self):
+        raise ValueError("custom predicates cannot be serialized")
+
+
 class All:
     __slots__ = ("items",)
 
@@ -679,6 +1232,12 @@ class All:
         for item in self.items:
             if not hasattr(item, "evaluate") or not hasattr(item, "to_dict"):
                 raise TypeError("all items must be conditions")
+
+    def validate_for(self, event, catalog=None, state_catalog=None):
+        for item in self.items:
+            if hasattr(item, "validate_for"):
+                item.validate_for(event, catalog, state_catalog)
+        return self
 
     def evaluate(self, facts):
         captures = {}
@@ -711,6 +1270,12 @@ class Any:
             if not hasattr(item, "evaluate") or not hasattr(item, "to_dict"):
                 raise TypeError("any items must be conditions")
 
+    def validate_for(self, event, catalog=None, state_catalog=None):
+        for item in self.items:
+            if hasattr(item, "validate_for"):
+                item.validate_for(event, catalog, state_catalog)
+        return self
+
     def evaluate(self, facts):
         unknown = False
         for item in self.items:
@@ -734,6 +1299,11 @@ class Not:
         if not hasattr(item, "evaluate") or not hasattr(item, "to_dict"):
             raise TypeError("not needs a condition")
         self.item = item
+
+    def validate_for(self, event, catalog=None, state_catalog=None):
+        if hasattr(self.item, "validate_for"):
+            self.item.validate_for(event, catalog, state_catalog)
+        return self
 
     def evaluate(self, facts):
         outcome = self.item.evaluate(facts)
@@ -763,6 +1333,19 @@ def condition_from_dict(data, catalog=None):
             raise ValueError("invalid not condition")
         return Not(condition_from_dict(data["not"], catalog))
     return ValueMatch.from_dict(data, catalog=catalog)
+
+
+def condition_fields(condition):
+    """Return the set of field ids referenced by a condition tree."""
+    fields = set()
+    if isinstance(condition, ValueMatch):
+        fields.add(condition.field)
+    elif isinstance(condition, (All, Any)):
+        for item in condition.items:
+            fields.update(condition_fields(item))
+    elif isinstance(condition, Not):
+        fields.update(condition_fields(condition.item))
+    return fields
 
 
 def _collect_captures(condition, positive=True):
@@ -907,6 +1490,18 @@ class ReplyTemplate:
                 labels.append(part.value)
         return labels
 
+    def validate_for(self, event, catalog=None, state_catalog=None):
+        cat = catalog or DEFAULT_FIELDS
+        states = state_catalog or DEFAULT_STATES
+        for part in self.parts:
+            if part.kind == PartKind.MESSAGE_FIELD and not cat.allowed_on(part.value, event):
+                raise ValueError(
+                    "field %s is not available on %s" % (cat.name(part.value), event)
+                )
+            if part.kind == PartKind.NODE_STATE and not states.has(part.value):
+                raise ValueError("unknown node state id: %r" % (part.value,))
+        return self
+
     def render(self, facts, captures=None, state_values=None, catalog=None, state_catalog=None):
         captures = captures or {}
         state_values = state_values or {}
@@ -987,6 +1582,18 @@ class Action:
             reply = ReplyTemplate.from_dict(reply, catalog, state_catalog)
         return cls(kind, data.get("reason", ""), reply)
 
+    def validate_for(self, context, catalog=None, state_catalog=None, allowed=None):
+        desc = EVENT_DESCRIPTORS.get(context) or STAGE_DESCRIPTORS.get(context)
+        if desc is None:
+            raise ValueError("unknown event or stage: %r" % (context,))
+        if allowed is not None and self.kind not in allowed:
+            raise ValueError("action %s is not allowed on %s" % (ActionKind.NAMES[self.kind], desc.name))
+        if not desc.allows(self.kind):
+            raise ValueError("action %s is not allowed on %s" % (ActionKind.NAMES[self.kind], desc.name))
+        if self.reply is not None:
+            self.reply.validate_for(context, catalog, state_catalog)
+        return self
+
     def to_dict(self, catalog=None, state_catalog=None):
         out = {"kind": ActionKind.NAMES[self.kind]}
         if self.reason:
@@ -1038,6 +1645,12 @@ class Rule:
         when = condition_from_dict(data["when"], catalog)
         then = Action.from_dict(data["then"], catalog, state_catalog)
         return cls(data.get("id"), when, then, data.get("enabled", True))
+
+    def validate_for(self, context, catalog=None, state_catalog=None, effects=None):
+        if hasattr(self.when, "validate_for"):
+            self.when.validate_for(context, catalog, state_catalog)
+        self.then.validate_for(context, catalog, state_catalog, allowed=effects)
+        return self
 
     def to_dict(self, catalog=None, state_catalog=None):
         return {
@@ -1115,6 +1728,14 @@ class FilterPolicy:
             "rules": [rule.to_dict(self._catalog, self._state_catalog) for rule in self.rules],
         }
 
+    def validate_for(self, context, effects=None):
+        desc = EVENT_DESCRIPTORS.get(context) or STAGE_DESCRIPTORS.get(context)
+        if desc is None:
+            raise ValueError("unknown event or stage: %r" % (context,))
+        for rule in self.rules:
+            rule.validate_for(context, self._catalog, self._state_catalog, effects=effects)
+        return self
+
     def evaluate(self, facts):
         return FilterPlan([self], default=self.default, mode=self.mode).evaluate(facts)
 
@@ -1125,7 +1746,7 @@ class Decision:
     __slots__ = (
         "matched", "rule_id", "source", "verdict", "kind", "reason",
         "replies", "captures", "adaptive_exempt", "enforce", "default",
-        "errors",
+        "errors", "observations", "stage", "time_us",
     )
 
     def __init__(self):
@@ -1141,12 +1762,36 @@ class Decision:
         self.enforce = True
         self.default = None
         self.errors = []
+        self.observations = []
+        self.stage = None
+        self.time_us = 0
+
+    def to_dict(self):
+        return {
+            "matched": self.matched,
+            "rule_id": self.rule_id,
+            "source": self.source,
+            "verdict": "drop" if self.verdict == Verdict.DROP else "pass",
+            "kind": ActionKind.NAMES.get(self.kind),
+            "reason": self.reason,
+            "enforce": self.enforce,
+            "adaptive_exempt": self.adaptive_exempt,
+            "stage": Stages.NAMES.get(self.stage, self.stage),
+            "time_us": self.time_us,
+            "errors": list(self.errors),
+        }
 
     def is_drop(self):
         return self.enforce and self.verdict == Verdict.DROP
 
     def is_allow(self):
         return self.enforce and self.adaptive_exempt
+
+
+def _ticks_ms():
+    if hasattr(time, "ticks_ms"):
+        return time.ticks_ms()
+    return int(time.monotonic() * 1000)
 
 
 def _now_us():
@@ -1241,6 +1886,755 @@ class FilterPlan:
         return decision
 
 
+class StagePolicy:
+    """Compiled decision list for a stage with mandatory guards and adaptive checks.
+
+    Guards run before the operator policy for mandatory preconditions and again
+    after it for mandatory fallback decisions. Adaptive checks are probed after
+    operator matching unless an explicit allow exempted the packet. Probing is
+    read-only; observations are committed later by the caller once the outcome
+    is known.
+    """
+
+    __slots__ = (
+        "guards_before", "operator", "adaptive", "guards_after", "default",
+        "mode", "stage", "_catalog", "_state_catalog", "stats",
+    )
+
+    def __init__(
+        self,
+        guards_before=(),
+        operator=None,
+        adaptive=(),
+        guards_after=(),
+        default=DefaultAction.FORWARD,
+        mode=Mode.ENFORCE,
+        stage=None,
+        catalog=None,
+        state_catalog=None,
+    ):
+        if default not in DefaultAction.ALL:
+            raise ValueError("unsupported default action: %r" % (default,))
+        if mode not in Mode.ALL:
+            raise ValueError("unsupported mode: %r" % (mode,))
+        if stage is not None and stage not in Stages.ALL:
+            raise ValueError("unsupported stage: %r" % (stage,))
+        self.stage = stage
+        self.guards_before = self._sources(guards_before)
+        self.operator = self._source(operator) if operator is not None else None
+        self.guards_after = self._sources(guards_after)
+        self.adaptive = []
+        for item in adaptive:
+            if isinstance(item, (list, tuple)):
+                if len(item) != 2:
+                    raise ValueError("adaptive check must be (name, check)")
+                name, check = item
+            else:
+                check = item
+                name = getattr(check, "name", getattr(check, "__name__", "adaptive"))
+            if not hasattr(check, "probe"):
+                raise TypeError("adaptive check must provide probe()")
+            self.adaptive.append((name, check))
+        self.default = default
+        self.mode = mode
+        self._catalog = catalog or DEFAULT_FIELDS
+        self._state_catalog = state_catalog or DEFAULT_STATES
+        self.stats = {}
+        for _name, policy in self.guards_before:
+            self._ensure_stats(_name, policy)
+        if self.operator is not None:
+            self._ensure_stats(*self.operator)
+        for _name, policy in self.guards_after:
+            self._ensure_stats(_name, policy)
+
+    @staticmethod
+    def _source(source):
+        if isinstance(source, FilterPolicy):
+            return (None, source)
+        if isinstance(source, (list, tuple)) and len(source) == 2:
+            name, policy = source
+            if isinstance(policy, FilterPolicy):
+                return (name, policy)
+        raise TypeError("source must be a FilterPolicy or (name, policy)")
+
+    @classmethod
+    def _sources(cls, sources):
+        if isinstance(sources, FilterPolicy):
+            sources = (sources,)
+        if (
+            isinstance(sources, tuple)
+            and len(sources) == 2
+            and (isinstance(sources[0], str) or sources[0] is None)
+            and isinstance(sources[1], FilterPolicy)
+        ):
+            sources = (sources,)
+        out = []
+        for item in sources:
+            out.append(cls._source(item))
+        return out
+
+    def _ensure_stats(self, name, policy):
+        if not policy.enabled:
+            return
+        for rule in policy.rules:
+            key = rule.id if name is None else "%s:%s" % (name, rule.id)
+            if key not in self.stats:
+                self.stats[key] = [0, 0, 0, 0]
+
+    def condition_fields(self):
+        fields = set()
+        for _name, policy in self.guards_before:
+            for rule in policy.rules:
+                fields.update(condition_fields(rule.when))
+        if self.operator is not None:
+            for rule in self.operator[1].rules:
+                fields.update(condition_fields(rule.when))
+        for _name, policy in self.guards_after:
+            for rule in policy.rules:
+                fields.update(condition_fields(rule.when))
+        return fields
+
+    def validate_for(self, stage=None):
+        stage = self.stage if stage is None else stage
+        desc = stage_descriptor(stage)
+        effects = desc.effects
+        for name, policy in self.guards_before + self.guards_after:
+            if policy.mode != Mode.ENFORCE:
+                raise ValueError("mandatory guard %s must be enforcing" % (name or "guard"))
+            for rule in policy.rules:
+                if rule.then.kind != ActionKind.DROP:
+                    raise ValueError("mandatory guard rules must drop")
+                rule.validate_for(stage, self._catalog, self._state_catalog, effects=effects)
+        if self.operator is not None:
+            name, policy = self.operator
+            for rule in policy.rules:
+                rule.validate_for(stage, self._catalog, self._state_catalog, effects=effects)
+        return self
+
+    def _run_policy(self, name, policy, facts, decision, now_ms):
+        if not policy.enabled:
+            return None
+        for rule in policy.rules:
+            if not rule.enabled:
+                continue
+            started = _now_us()
+            try:
+                outcome = rule.when.evaluate(facts)
+            except Exception as exc:
+                decision.errors.append((rule.id, repr(exc)))
+                continue
+            elapsed = _diff_us(started, _now_us())
+            key = rule.id if name is None else "%s:%s" % (name, rule.id)
+            stat = self.stats.get(key)
+            if stat is None:
+                stat = [0, 0, 0, 0]
+                self.stats[key] = stat
+            stat[0] += 1
+            stat[2] += elapsed
+            if elapsed > stat[3]:
+                stat[3] = elapsed
+            if outcome.result != MatchResult.TRUE:
+                continue
+            stat[1] += 1
+            decision.matched = True
+            decision.rule_id = rule.id
+            decision.source = name
+            decision.kind = rule.then.kind
+            decision.reason = rule.then.reason
+            decision.captures = outcome.captures
+            decision.enforce = policy.mode == Mode.ENFORCE
+            if rule.then.kind == ActionKind.DROP:
+                decision.verdict = Verdict.DROP
+            else:
+                decision.verdict = Verdict.PASS
+                if rule.then.kind == ActionKind.ALLOW:
+                    decision.adaptive_exempt = True
+                elif rule.then.kind == ActionKind.REPLY:
+                    decision.replies.append(rule.then.reply)
+            return outcome
+        return None
+
+    def evaluate(self, facts, now_ms=None):
+        if now_ms is None:
+            now_ms = _ticks_ms()
+        started = _now_us()
+        decision = Decision()
+        decision.stage = self.stage
+        decision.default = self.default
+        decision.enforce = self.mode == Mode.ENFORCE
+
+        for name, policy in self.guards_before:
+            self._run_policy(name, policy, facts, decision, now_ms)
+            if decision.verdict == Verdict.DROP:
+                decision.enforce = decision.enforce and self.mode == Mode.ENFORCE
+                decision.time_us = _diff_us(started, _now_us())
+                return decision
+
+        operator_matched = False
+        if self.operator is not None:
+            name, policy = self.operator
+            outcome = self._run_policy(name, policy, facts, decision, now_ms)
+            operator_matched = outcome is not None
+            if decision.verdict == Verdict.DROP:
+                decision.enforce = decision.enforce and self.mode == Mode.ENFORCE
+                decision.time_us = _diff_us(started, _now_us())
+                return decision
+            if not operator_matched and policy.default == DefaultAction.DROP:
+                decision.matched = False
+                decision.verdict = Verdict.DROP
+                decision.source = name
+                decision.reason = "default"
+                decision.enforce = (policy.mode == Mode.ENFORCE and self.mode == Mode.ENFORCE)
+                decision.time_us = _diff_us(started, _now_us())
+                return decision
+
+        if not decision.adaptive_exempt:
+            for name, check in self.adaptive:
+                try:
+                    result = check.probe(facts, now_ms)
+                except Exception as exc:
+                    decision.errors.append((name, repr(exc)))
+                    continue
+                if result is None:
+                    continue
+                if isinstance(result, tuple):
+                    veto = bool(result[0])
+                    observation = result[1] if len(result) > 1 else None
+                else:
+                    veto = bool(result)
+                    observation = None
+                if observation is not None:
+                    decision.observations.append((check, observation))
+                if veto:
+                    decision.matched = True
+                    decision.rule_id = name
+                    decision.source = "adaptive"
+                    decision.kind = ActionKind.DROP
+                    decision.reason = "adaptive:%s" % name
+                    decision.verdict = Verdict.DROP
+                    break
+
+        if decision.verdict != Verdict.DROP:
+            for name, policy in self.guards_after:
+                self._run_policy(name, policy, facts, decision, now_ms)
+                if decision.verdict == Verdict.DROP:
+                    break
+
+        if not operator_matched and self.operator is None and self.default == DefaultAction.DROP:
+            if not decision.matched:
+                decision.verdict = Verdict.DROP
+        elif (not operator_matched and self.default == DefaultAction.DROP
+              and decision.verdict != Verdict.DROP):
+            decision.verdict = Verdict.DROP
+        decision.enforce = decision.enforce and self.mode == Mode.ENFORCE
+        decision.time_us = _diff_us(started, _now_us())
+        return decision
+
+    def commit(self, decision, forwarded, now_ms=None):
+        if decision is None or not decision.enforce:
+            return False
+        if now_ms is None:
+            now_ms = _ticks_ms()
+        for check, observation in decision.observations:
+            try:
+                check.commit(observation, bool(forwarded), now_ms)
+            except Exception:
+                pass
+        return bool(forwarded)
+
+    def to_dict(self):
+        if self.operator is None:
+            return {
+                "mode": Mode.NAMES[self.mode],
+                "default": DefaultAction.NAMES[self.default],
+                "guards_before": [name for name, _p in self.guards_before],
+                "guards_after": [name for name, _p in self.guards_after],
+                "adaptive": [name for name, _c in self.adaptive],
+                "operator": None,
+            }
+        name, policy = self.operator
+        return {
+            "mode": Mode.NAMES[self.mode],
+            "default": DefaultAction.NAMES[self.default],
+            "guards_before": [n for n, _p in self.guards_before],
+            "guards_after": [n for n, _p in self.guards_after],
+            "adaptive": [n for n, _c in self.adaptive],
+            "source": name,
+            "operator": policy.to_dict(),
+        }
+
+
+class AdmissionPolicy(StagePolicy):
+    def __init__(self, **kwargs):
+        kwargs["stage"] = Stages.ADMIT
+        StagePolicy.__init__(self, **kwargs)
+
+
+class RelayPolicy(StagePolicy):
+    def __init__(self, **kwargs):
+        kwargs["stage"] = Stages.RELAY
+        StagePolicy.__init__(self, **kwargs)
+
+
+class _RateObservation:
+    __slots__ = ("key",)
+
+    def __init__(self, key):
+        self.key = key
+
+
+class RateLimitCheck:
+    """Adaptive limit per time window, committed only for accepted traffic."""
+
+    def __init__(self, limit, window_ms=1000, name="rate", payload_type=None, prefix=b""):
+        if limit < 1 or window_ms < 1:
+            raise ValueError("rate limit and window must be >= 1")
+        self.limit = int(limit)
+        self.window_ms = int(window_ms)
+        self.name = name
+        self.payload_type = payload_type
+        self.prefix = bytes(prefix or b"")
+        self._gate = RateGate(limit, window_ms, max_keys=256)
+
+    def _matches(self, facts):
+        if self.payload_type is not None and facts.get(Field.PAYLOAD_TYPE) != self.payload_type:
+            return False
+        if self.prefix:
+            payload = facts.get(Field.PACKET_PAYLOAD)
+            if payload is MISSING or not isinstance(payload, (bytes, bytearray)):
+                return False
+            if not bytes(payload).startswith(self.prefix):
+                return False
+        return True
+
+    def probe(self, facts, now_ms=None):
+        if not self._matches(facts):
+            return None
+        allowed = self._gate.probe(0, now_ms=now_ms)
+        return (not allowed, True if allowed else None)
+
+    def commit(self, observation, forwarded, now_ms=None):
+        if forwarded and observation:
+            self._gate.commit(0, now_ms=now_ms)
+
+
+class QuietHoursCheck:
+    """Suppress traffic during a local minute-of-day interval (wraps midnight)."""
+
+    def __init__(self, start_min, end_min, name="quiet_hours"):
+        self.start_min = int(start_min) % 1440
+        self.end_min = int(end_min) % 1440
+        self.name = name
+
+    def probe(self, facts, now_ms=None):
+        now_s = facts.get(Field.NODE_NOW_S)
+        if now_s is MISSING and now_ms is not None:
+            now_s = int(now_ms // 1000)
+        if now_s is MISSING:
+            return None
+        minute = (int(now_s) % 86400) // 60
+        if self.start_min <= self.end_min:
+            quiet = self.start_min <= minute < self.end_min
+        else:
+            quiet = minute >= self.start_min or minute < self.end_min
+        return (quiet, None)
+
+    def commit(self, observation, forwarded, now_ms=None):
+        return None
+
+
+class BatteryGateCheck:
+    """Suppress traffic when battery voltage is known to be below a threshold."""
+
+    def __init__(self, min_mv, name="battery"):
+        if min_mv < 0:
+            raise ValueError("min_mv must be >= 0")
+        self.min_mv = int(min_mv)
+        self.name = name
+
+    def probe(self, facts, now_ms=None):
+        mv = facts.get(Field.NODE_BATTERY_MV)
+        if mv is MISSING:
+            return None
+        mv = int(mv)
+        if mv <= 0:
+            return (False, None)
+        return (mv < self.min_mv, None)
+
+    def commit(self, observation, forwarded, now_ms=None):
+        return None
+
+
+class AdvertLimiter:
+    """Time-windowed advert origin limiter.
+
+    Probe never mutates history. Commit records the origin only after the
+    runtime confirms the advert was actually forwarded.
+    """
+
+    def __init__(self, limit=4, window_ms=60000, name="advert_limit"):
+        if limit < 1 or window_ms < 1:
+            raise ValueError("advert limiter limit and window must be >= 1")
+        self.limit = int(limit)
+        self.window_ms = int(window_ms)
+        self.name = name
+        self._seen = BoundedTable(256)
+
+    def _key(self, facts):
+        origin = facts.get(Field.PACKET_ORIGIN)
+        if origin is not MISSING and origin:
+            return bytes(origin[:8]) if isinstance(origin, (bytes, bytearray)) else str(origin)
+        raw = facts.get(Field.PACKET_PAYLOAD)
+        if raw is not MISSING and isinstance(raw, (bytes, bytearray)):
+            return fingerprint("advert", bytes(raw[:32]))
+        return None
+
+    def _recent(self, key, now):
+        table = self._seen.get(key, None, now_ms=now)
+        if not table:
+            return []
+        cutoff = now - self.window_ms
+        return [t for t in table if t > cutoff]
+
+    def probe(self, facts, now_ms=None):
+        key = self._key(facts)
+        if key is None:
+            return None
+        now = _ticks_ms() if now_ms is None else now_ms
+        recent = self._recent(key, now)
+        return (len(recent) >= self.limit, key)
+
+    def commit(self, key, forwarded, now_ms=None):
+        if not forwarded or key is None:
+            return
+        now = _ticks_ms() if now_ms is None else now_ms
+        recent = self._recent(key, now)
+        recent.append(now)
+        self._seen.put(key, recent, now_ms=now)
+
+    def clear(self):
+        self._seen.clear()
+
+
+class DeadPairFilter:
+    """Track request/reply pairs and rate-limit reply-less probes.
+
+    RAM-only. A pending request key is opened when a request is forwarded and
+    consumed when its reply arrives. Repeated probes without a reply are
+    throttled; callers choose when to enforce and can inspect statistics.
+    """
+
+    def __init__(self, ttl_ms=30000, probe_interval_ms=5000, max_entries=128,
+                 dead_after=4):
+        if ttl_ms < 1 or probe_interval_ms < 1:
+            raise ValueError("ttl and probe interval must be >= 1")
+        if dead_after < 1:
+            raise ValueError("dead_after must be >= 1")
+        self.name = "dead_pair"
+        self.ttl_ms = int(ttl_ms)
+        self.probe_interval_ms = int(probe_interval_ms)
+        self.dead_after = int(dead_after)
+        self._pending = Correlator(max_entries, ttl_ms)
+        self._probes = BoundedTable(max_entries, probe_interval_ms)
+        self._states = BoundedTable(max_entries)
+
+    def note_request(self, key, info=None, now_ms=None):
+        self._pending.open(key, True if info is None else info, now_ms=now_ms, ttl_ms=self.ttl_ms)
+
+    def note_reply(self, key, now_ms=None):
+        removed = self._pending.take(key, now_ms=now_ms) is not None
+        if self._states.remove(key) is not None:
+            removed = True
+        return removed
+
+    def has_pending(self, key, now_ms=None):
+        return self._pending.peek(key, now_ms=now_ms) is not None
+
+    def allow_probe(self, key, now_ms=None):
+        now = _ticks_ms() if now_ms is None else now_ms
+        if self._probes.get(key, now_ms=now) is not None:
+            return False
+        return True
+
+    def commit_probe(self, key, now_ms=None):
+        now = _ticks_ms() if now_ms is None else now_ms
+        self._probes.put(key, now, now_ms=now)
+
+    def expire(self, now_ms=None):
+        return self._pending.expire(now_ms)
+
+    def _pair_key(self, facts):
+        ptype = facts.get(Field.PAYLOAD_TYPE)
+        if ptype not in (PAYLOAD_REQ, PAYLOAD_ANON_REQ):
+            return None
+        if facts.get(Field.IS_FLOOD) is not True:
+            return None
+        payload = facts.get(Field.PACKET_PAYLOAD)
+        if payload is MISSING or not isinstance(payload, (bytes, bytearray)):
+            return None
+        payload = bytes(payload)
+        if ptype == PAYLOAD_REQ:
+            if len(payload) < 2:
+                return None
+            return (ptype, payload[1], payload[0])
+        if len(payload) < 5:
+            return None
+        return (ptype, payload[1:5], payload[0])
+
+    def probe(self, facts, now_ms=None):
+        key = self._pair_key(facts)
+        if key is None:
+            return None
+        now = _ticks_ms() if now_ms is None else now_ms
+        state = self._states.get(key, None, now_ms=now)
+        if state is not None and state[2]:
+            if now - state[1] < self.probe_interval_ms:
+                return (True, None)
+            return (False, (key, True))
+        return (False, (key, False))
+
+    def commit(self, observation, forwarded, now_ms=None):
+        if not forwarded or observation is None:
+            return
+        key, is_probe = observation
+        now = _ticks_ms() if now_ms is None else now_ms
+        state = self._states.get(key, None, now_ms=now)
+        if state is None:
+            state = [0, now, False]
+        if is_probe:
+            state[1] = now
+        else:
+            state[0] += 1
+            state[1] = now
+            if state[0] >= self.dead_after:
+                state[2] = True
+        self._states.put(key, state, now_ms=now)
+
+    def stats(self, now_ms=None):
+        dead = 0
+        for key in self._states.keys(now_ms=now_ms):
+            state = self._states.get(key, None, now_ms=now_ms)
+            if state is not None and state[2]:
+                dead += 1
+        return {
+            "pending": len(self._pending),
+            "probes_throttled": len(self._probes),
+            "tracked": len(self._states),
+            "dead": dead,
+        }
+
+
+class SpamFilter:
+    """Adaptive spam score built from signals and bounded recent history.
+
+    The initial operating mode observes and records scores. ``threshold`` can
+    be used as an adaptive veto once enforcement is enabled by the caller.
+    """
+
+    def __init__(self, threshold=100, window_ms=60000, warmup_ms=5000,
+                 name="spam", enforce=False):
+        if threshold < 1:
+            raise ValueError("threshold must be >= 1")
+        self.threshold = float(threshold)
+        self.window_ms = int(window_ms)
+        self.warmup_ms = int(warmup_ms)
+        self.name = name
+        self.enforce = bool(enforce)
+        self.scorer = Scorer()
+        self._history = BoundedTable(256)
+        self._seen_sender = BoundedTable(256)
+        self._enabled_at = None
+        self.observations = []
+        self.vetoes = 0
+
+    def add_signal(self, name, weight, cap=0):
+        self.scorer.add_signal(name, weight, cap)
+        return self
+
+    def _signals(self, facts, now):
+        sender = facts.get(Field.SENDER)
+        text = facts.get(Field.TEXT)
+        if text is MISSING:
+            text = ""
+        fp = sender_text_fingerprint(sender if sender is not MISSING else "", text)
+        repeats = 0
+        entry = self._history.get(fp, None, now_ms=now)
+        if entry:
+            repeats = len([t for t in entry if t > now - self.window_ms])
+        return {"repeat": repeats, "text_repeat": repeats}, fp
+
+    def probe(self, facts, now_ms=None):
+        now = _ticks_ms() if now_ms is None else now_ms
+        if self._enabled_at is None:
+            self._enabled_at = now
+        if now - self._enabled_at < self.warmup_ms:
+            return None
+        signals, fp = self._signals(facts, now)
+        result = self.scorer.score(signals, now_ms=now, enabled_ms=self._enabled_at)
+        veto = self.enforce and result.score >= self.threshold
+        if veto:
+            self.vetoes += 1
+        return (veto, (fp, result.score, result.contributions))
+
+    def commit(self, observation, forwarded, now_ms=None):
+        if observation is None:
+            return
+        fp, score, contributions = observation
+        now = _ticks_ms() if now_ms is None else now_ms
+        if forwarded:
+            entry = self._history.get(fp, None, now_ms=now) or []
+            cutoff = now - self.window_ms
+            entry = [t for t in entry if t > cutoff]
+            entry.append(now)
+            self._history.put(fp, entry, now_ms=now)
+            self.observations.append((now, score, contributions))
+
+
+class NodeFilterDocument:
+    """Per-node user policy document used by apps such as WebUI.
+
+    Contains an optional relay operator policy, ordered responder policies and
+    service settings. Static built-in guards are supplied by the app when it
+    compiles the runtime plan and are never stored in this document.
+    """
+
+    __slots__ = ("relay", "responders", "settings")
+
+    def __init__(self, relay=None, responders=None, settings=None):
+        self.relay = relay if relay is not None else FilterPolicy(default=DefaultAction.FORWARD)
+        self.responders = []
+        for item in responders or []:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                raise TypeError("responder entry must be (name, FilterPolicy)")
+            self.responders.append((item[0], item[1]))
+        self.settings = dict(settings or {})
+        self.validate()
+
+    def validate(self):
+        if not isinstance(self.relay, FilterPolicy):
+            raise TypeError("relay must be a FilterPolicy")
+        self.relay.validate_for(Stages.RELAY)
+        names = set()
+        if len(self.responders) > 16:
+            raise ValueError("too many responders")
+        for name, policy in self.responders:
+            if not isinstance(name, str) or not name or len(name) > 64:
+                raise ValueError("responder name must be a non-empty string")
+            if name in names:
+                raise ValueError("duplicate responder name: %s" % name)
+            names.add(name)
+            if not isinstance(policy, FilterPolicy):
+                raise TypeError("responder must be a FilterPolicy")
+            policy.validate_for(Events.MESSAGE, effects=(ActionKind.REPLY,))
+            for rule in policy.rules:
+                if rule.then.kind != ActionKind.REPLY:
+                    raise ValueError("responder rules must use reply actions")
+        self._validate_settings()
+        return self
+
+    def _validate_settings(self):
+        allowed_top = ("advert_limiter", "spam", "dead_pair")
+        for key in self.settings:
+            if key not in allowed_top:
+                raise ValueError("unknown filter setting: %s" % key)
+        advert = self.settings.get("advert_limiter")
+        if advert is not None:
+            if not isinstance(advert, dict):
+                raise TypeError("advert_limiter must be an object")
+            for k in advert:
+                if k not in ("enabled", "limit", "window_ms"):
+                    raise ValueError("unknown advert_limiter key: %s" % k)
+            if not isinstance(advert.get("enabled", False), bool):
+                raise TypeError("advert_limiter.enabled must be boolean")
+            if not _is_number(advert.get("limit", 4)) or int(advert.get("limit", 4)) < 1:
+                raise ValueError("advert_limiter.limit must be >= 1")
+            if not _is_number(advert.get("window_ms", 60000)) or int(advert.get("window_ms", 60000)) < 1:
+                raise ValueError("advert_limiter.window_ms must be >= 1")
+        spam = self.settings.get("spam")
+        if spam is not None:
+            if not isinstance(spam, dict):
+                raise TypeError("spam must be an object")
+            for k in spam:
+                if k not in ("enabled", "enforce", "threshold", "window_ms", "warmup_ms", "signals"):
+                    raise ValueError("unknown spam key: %s" % k)
+            if not isinstance(spam.get("enabled", False), bool):
+                raise TypeError("spam.enabled must be boolean")
+            if not isinstance(spam.get("enforce", False), bool):
+                raise TypeError("spam.enforce must be boolean")
+            if not _is_number(spam.get("threshold", 100)) or spam.get("threshold", 100) <= 0:
+                raise ValueError("spam.threshold must be > 0")
+            for k, default in (("window_ms", 60000), ("warmup_ms", 5000)):
+                val = spam.get(k, default)
+                if not _is_number(val) or val < 0:
+                    raise ValueError("spam.%s must be >= 0" % k)
+            signals = spam.get("signals", [])
+            if not isinstance(signals, list):
+                raise TypeError("spam.signals must be a list")
+            for sig in signals:
+                if not isinstance(sig, dict) or not isinstance(sig.get("name"), str):
+                    raise ValueError("spam signal needs a name")
+                if not _is_number(sig.get("weight", 0)) or sig.get("weight", 0) < 0:
+                    raise ValueError("spam signal weight must be >= 0")
+                cap = sig.get("cap", 0)
+                if not _is_number(cap) or cap < 0:
+                    raise ValueError("spam signal cap must be >= 0")
+        dead = self.settings.get("dead_pair")
+        if dead is not None:
+            if not isinstance(dead, dict):
+                raise TypeError("dead_pair must be an object")
+            for k in dead:
+                if k not in ("enabled", "ttl_ms", "probe_interval_ms"):
+                    raise ValueError("unknown dead_pair key: %s" % k)
+            if not isinstance(dead.get("enabled", False), bool):
+                raise TypeError("dead_pair.enabled must be boolean")
+            for k, default in (("ttl_ms", 30000), ("probe_interval_ms", 5000)):
+                if not _is_number(dead.get(k, default)) or dead.get(k, default) < 1:
+                    raise ValueError("dead_pair.%s must be >= 1" % k)
+
+    @classmethod
+    def from_dict(cls, data, catalog=None, state_catalog=None):
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise TypeError("node filter document must be an object")
+        for key in data:
+            if key not in ("relay", "responders", "settings"):
+                raise ValueError("unknown node filter key: %s" % key)
+        relay_data = data.get("relay")
+        relay = (
+            FilterPolicy.from_dict(relay_data, catalog, state_catalog)
+            if relay_data is not None
+            else FilterPolicy(default=DefaultAction.FORWARD)
+        )
+        responders = []
+        for item in data.get("responders", []) or []:
+            if not isinstance(item, dict):
+                raise TypeError("responder entry must be an object")
+            for key in item:
+                if key not in ("name", "policy"):
+                    raise ValueError("unknown responder entry key: %s" % key)
+            if "name" not in item or "policy" not in item:
+                raise ValueError("responder entry needs name and policy")
+            policy = FilterPolicy.from_dict(item["policy"], catalog, state_catalog)
+            responders.append((item["name"], policy))
+        settings = data.get("settings", {}) or {}
+        return cls(relay, responders, settings)
+
+    def to_dict(self):
+        return {
+            "relay": self.relay.to_dict(),
+            "responders": [
+                {"name": name, "policy": policy.to_dict()}
+                for name, policy in self.responders
+            ],
+            "settings": self.settings,
+        }
+
+    @classmethod
+    def default_policy(cls):
+        return cls()
+
+
 class FilterFile:
     """One JSON policy file with an envelope, independent of Config."""
 
@@ -1319,6 +2713,29 @@ def evaluate(policy_or_plan, facts):
 __all__ = [
     "Action",
     "ActionKind",
+    "AdmissionPolicy",
+    "AdvertLimiter",
+    "BatteryGateCheck",
+    "DeadPairFilter",
+    "Descriptor",
+    "Effect",
+    "Events",
+    "EVENT_DESCRIPTORS",
+    "Field",
+    "Fields",
+    "NodeFilterDocument",
+    "Predicate",
+    "QuietHoursCheck",
+    "RateLimitCheck",
+    "RelayPolicy",
+    "SpamFilter",
+    "StagePolicy",
+    "Stages",
+    "STAGE_DESCRIPTORS",
+    "condition_fields",
+    "event_descriptor",
+    "export_catalog",
+    "stage_descriptor",
     "All",
     "Any",
     "BloomFilter",
@@ -1327,7 +2744,6 @@ __all__ = [
     "Decision",
     "DefaultAction",
     "Facts",
-    "Field",
     "FieldCatalog",
     "FilterFile",
     "FilterPlan",

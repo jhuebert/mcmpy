@@ -9,7 +9,7 @@
 ├──────────────────────────────────────────────────────────────────────┤
 │ mcmpy  (frozen Python SDK)                                           │
 │   device services · Repeater/Companion nodes · Packet/Contact/       │
-│   Channel handles · gates · timers · commands · config · OTA engine  │
+│   Channel handles · stages · events · timers · commands · OTA engine │
 ├──────────────────────────────────────────────────────────────────────┤
 │ _mcmpy C module  (MicroPython)   │  ctypes backend (CPython/tests)  │
 ├──────────────────────────────────────────────────────────────────────┤
@@ -44,26 +44,34 @@ need, so Python never mirrors protocol state:
 Apps only hold handles or copies of packets. Iterating contacts yields fresh
 handles on demand; PSKs are never returned to Python.
 
-## RX path and gates
+## RX path and stages
 
 1. Radio (or simulator) delivers a frame to `mcmpy_kernel_rx_frame()`.
 2. Kernel parses the MeshCore wire format and checks the 160-slot dedup ring.
    Duplicates never forward or reach node handlers; an RX event flagged
-   `DUPLICATE` still reaches runtime listeners such as the companion RX log.
-3. If a gate callback is registered, the kernel calls it synchronously with the
-   raw frame and RX metadata. The SDK runs matching Python gate functions in
-   order. A failing gate is logged and skipped; a gate stays registered until
-   the app removes it or the node stops. `DROP` stops forwarding; the RX event
-   is flagged dropped and is not delivered to app handlers.
-4. Flood route: kernel appends this node's pubkey prefix to the path, computes
+   `DUPLICATE` still reaches device/runtime listeners such as the companion RX
+   log.
+3. If an admission stage policy is installed on the node, the kernel calls a
+   thin Python callback synchronously before local handling or forwarding. The
+   SDK builds wire-only facts, evaluates the compiled policy, records a local
+   decision and returns drop/pass. A drop emits `RX_DROPPED_GATE` and is not
+   delivered to node listeners.
+4. After message decryption facts are available, the relay stage policy runs
+   before forwarding through a second Python callback. A relay drop skips
+   forwarding only; local node handling still continues. Stage evaluation is
+   synchronous and never auto-disables a policy. Slow or complex regex rules
+   hold the receive path and are the rule author's responsibility. Exceptions
+   during one rule are recorded and that rule does not produce a verdict.
+5. Flood route: kernel appends this node's pubkey prefix to the path, computes
    LoRa airtime and the MeshCore-style SNR-based forwarding delay, and queues
    the frame with priority based on hop count.
-5. Direct route: if the first path hash matches this node, kernel consumes it
+6. Direct route: if the first path hash matches this node, kernel consumes it
    and queues immediate TX; otherwise the packet is delivered locally only.
-6. The kernel emits an RX event (original frame + metadata) and, when a queued
+7. The kernel emits an RX event (original frame + metadata) and, when a queued
    frame reaches its due time in `tick()`, calls the TX callback and emits a TX
-   event.
-7. Co-located nodes cannot hear the shared radio's own transmissions, so the
+   event. The SDK uses the final flagged RX event to commit two-phase adaptive
+   observations only when the outcome is known.
+8. Co-located nodes cannot hear the shared radio's own transmissions, so the
    radio loop also delivers each queued TX frame directly to the other
    attached kernels like over-air RX. Frames positively addressed to a
    co-located kernel (direct first-hop hash match, or zero-hop direct
@@ -72,24 +80,30 @@ handles on demand; PSKs are never returned to Python.
    this when `simulate_air` is enabled.
 
 Outbound frames are marked in the dedup ring too, so an echo of our own packet
-is never forwarded back into the mesh.
+is never forwarded back into the mesh. Event descriptors and facts are defined
+in Python; fixed structural checks (deduplication, hop and loop limits,
+regions, airtime, duty cycle) remain in C. Event listeners observe only and
+never decide admission or forwarding.
 
 ### Sync vs async
 
-- **Gates (`def`)**: synchronous, no `await`. Intended for allow/drop/modify
-  policy, including pattern matching. Returning `mesh.DROP` stops forwarding.
-  Exceptions are isolated. A slow gate holds up the receive path and stays
-  active; choosing affordable rules is the app author's responsibility.
-- **Observers (`def` or `async def`)**: event-driven. `async def` handlers are
-  scheduled as asyncio tasks; an `await` on MQTT/HTTP/sensor I/O does not block
-  the C kernel's forwarding path.
+- **Stage evaluation (`def`)**: synchronous, no `await`, includes pattern
+  matching, state probes and policy explanations. Slow work blocks the receive
+  path and remains active; choosing affordable rules is the app author's
+  responsibility. Exceptions are isolated and recorded.
+- **Listeners (`def` or `async def`)**: event-driven observers receive an
+  `EventContext`. Async handlers are scheduled as asyncio tasks; an `await` on
+  MQTT/HTTP/sensor I/O does not block the C kernel's forwarding path. Protocol
+  request claiming and context effects require synchronous completion.
+- **Responders**: reply policies run on inbound messages; sending and
+  cooldowns/deduplication are committed only after send acceptance and never
+  block stage evaluation.
 - **Sends**: `mesh.send()`, `mesh.send_raw()`, `mesh.reply()` enqueue into the C
   outbound queue and return immediately. TX completion is observable via `tx`
   events.
 - **Timers**: registered in the C kernel scheduler; callbacks run in the event
   loop. Currently timer intervals are captured at registration; rescheduling on
-  config change is a small follow-up.
-
+  radio or config change requires re-registering the timer.
 ## Memory and flash budget
 
 Measured from the current build:

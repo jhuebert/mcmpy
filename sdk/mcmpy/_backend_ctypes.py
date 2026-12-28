@@ -83,19 +83,6 @@ class CtypesBackend:
         class Channel(c.Structure):
             _fields_ = [("name", c.c_char * 32), ("hash", c.c_uint8)]
 
-        class PolicySpec(c.Structure):
-            _fields_ = [
-                ("type", c.c_uint8),
-                ("payload_type", c.c_uint8),
-                ("prefix_len", c.c_uint8),
-                ("prefix", c.c_uint8 * 8),
-                ("window_ms", c.c_uint32),
-                ("limit", c.c_uint16),
-                ("start_min", c.c_uint16),
-                ("end_min", c.c_uint16),
-                ("min_mv", c.c_uint16),
-            ]
-
         class Stats(c.Structure):
             _fields_ = [
                 ("rx_total", c.c_uint32),
@@ -125,7 +112,6 @@ class CtypesBackend:
         self.Contact = Contact
         self.Channel = Channel
         self.Stats = Stats
-        self.PolicySpec = PolicySpec
 
         lib = self.lib
         P = c.POINTER
@@ -179,16 +165,6 @@ class CtypesBackend:
         lib.mcmpy_kernel_set_cad_enabled.restype = None
         lib.mcmpy_kernel_set_event_mask.argtypes = [c.c_void_p, c.c_uint32, c.c_uint8]
         lib.mcmpy_kernel_set_event_mask.restype = None
-        lib.mcmpy_kernel_policy_add.argtypes = [c.c_void_p, P(PolicySpec)]
-        lib.mcmpy_kernel_policy_add.restype = c.c_int
-        lib.mcmpy_kernel_policy_clear.argtypes = [c.c_void_p]
-        lib.mcmpy_kernel_policy_clear.restype = None
-        lib.mcmpy_kernel_policy_count.argtypes = [c.c_void_p]
-        lib.mcmpy_kernel_policy_count.restype = c.c_int
-        lib.mcmpy_kernel_set_battery_mv.argtypes = [c.c_void_p, c.c_uint16]
-        lib.mcmpy_kernel_set_battery_mv.restype = None
-        lib.mcmpy_kernel_set_time_of_day.argtypes = [c.c_void_p, c.c_uint32]
-        lib.mcmpy_kernel_set_time_of_day.restype = None
         lib.mcmpy_kernel_rx_frame.argtypes = [c.c_void_p, c.c_uint32, u8p, c.c_size_t, c.c_int16, c.c_int16]
         lib.mcmpy_kernel_rx_frame.restype = c.c_int
         lib.mcmpy_kernel_tick.argtypes = [c.c_void_p, c.c_uint32]
@@ -381,37 +357,6 @@ class CtypesBackend:
         self.lib.mcmpy_kernel_set_event_mask(
             self.k, int(rx_type_mask) & 0xFFFF, 1 if tx_enabled else 0
         )
-
-    def policy_add(
-        self, rule_type, payload_type=0xFF, prefix=b"", window_ms=0, limit=0, start_min=0, end_min=0, min_mv=0
-    ):
-        prefix = bytes(prefix or b"")
-        if len(prefix) > 8:
-            raise ValueError("policy prefix too long (max 8 bytes)")
-        spec = self.PolicySpec()
-        spec.type = int(rule_type) & 0xFF
-        spec.payload_type = int(payload_type) & 0xFF
-        spec.prefix_len = len(prefix)
-        for i, b in enumerate(prefix):
-            spec.prefix[i] = b
-        spec.window_ms = int(window_ms) & 0xFFFFFFFF
-        spec.limit = int(limit) & 0xFFFF
-        spec.start_min = int(start_min) & 0xFFFF
-        spec.end_min = int(end_min) & 0xFFFF
-        spec.min_mv = int(min_mv) & 0xFFFF
-        return self.lib.mcmpy_kernel_policy_add(self.k, self._ctypes.byref(spec))
-
-    def policy_clear(self):
-        self.lib.mcmpy_kernel_policy_clear(self.k)
-
-    def policy_count(self):
-        return self.lib.mcmpy_kernel_policy_count(self.k)
-
-    def set_battery_mv(self, mv):
-        self.lib.mcmpy_kernel_set_battery_mv(self.k, int(mv) & 0xFFFF)
-
-    def set_time_of_day(self, seconds):
-        self.lib.mcmpy_kernel_set_time_of_day(self.k, int(seconds) & 0xFFFFFFFF)
 
     def inject_rx(self, frame, snr_q4, rssi, now_ms):
         arr = self._arr(frame)

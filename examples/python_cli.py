@@ -72,10 +72,12 @@ def install_python_command(node, name="py", role="admin", namespace=None):
 
     ns["print"] = _print
 
-    def run_python(args):
+    def run_python(ctx):
+        args = ctx.args
         code = (args or "").strip()
         if not code:
-            return "usage: %s <expression or statement>" % name
+            ctx.reply("usage: %s <expression or statement>" % name)
+            return
         out = _Output()
         output_state["out"] = out
         try:
@@ -90,7 +92,7 @@ def install_python_command(node, name="py", role="admin", namespace=None):
             out.write("error: %s: %s" % (type(exc).__name__, exc))
         finally:
             output_state["out"] = None
-        return out.getvalue().rstrip() or "ok"
+        ctx.reply(out.getvalue().rstrip() or "ok")
 
     node.command(name, role=role)(run_python)
     return run_python

@@ -19,11 +19,15 @@ Done:
   - typed standalone `Config` plus fixed node config schemas returned by
     `node.config()`, and device-global `RadioConfig` returned by
     `radio.config()`.
-  - device decorators `@mesh.boot`, `@mesh.shutdown`, `@mesh.every`,
-    `@mesh.after`, `@mesh.on("rx"|"tx"|"advert")`; node handlers/gates/commands
-    with named roles (`role=`, `roles=`, `admin=True` alias).
-  - node-local message/advert/request/response/ack/path/control/trace events,
-    forwarding/rx gates, typed telemetry, companion CLI commands.
+  - device lifecycle `@mesh.boot`, `@mesh.shutdown`, `@mesh.every`,
+    `@mesh.after`; typed device/node listeners via `@mesh.listen` and
+    `@node.listen` with condition matching, contexts, captures, fact providers
+    and protocol request claiming.
+  - node stages `Stages.ADMIT` and `Stages.RELAY` with mandatory guards,
+    first-match operator policies, two-phase adaptive checks, responder
+    policies, decision diagnostics and command contexts.
+  - node-local message/advert/request/response/ack/path/control/trace/decision
+    events, typed telemetry, companion CLI commands.
   - repeater core owns default advert schedule (zero-hop off, flood 47 h, no
     boot advert); manual `send_advert()` calls and custom `@mesh.every` /
     `@mesh.after` advert timers remain supported; companions never
@@ -81,9 +85,12 @@ Done:
   `mesh.app_config_dir()` and `mesh.format_path`; manager mode and the WebUI
   app use them.
 - SDK filtering toolkit (`mcmpy.filtering`): tri-state composable conditions
-  using MicroPython `re` captures, first-match policies and static plans,
-  policy JSON files with a document envelope, reply templates, and bounded
-  RAM-only table, Bloom, rate-gate, correlation and scoring helpers.
+  using MicroPython `re` captures, event/stage descriptors, stage policies with
+  mandatory guards and adaptive checks, responder policies/templates,
+  per-node policy documents, multiple policy JSON files with envelopes,
+  advert limiter, dead-pair tracker, spam filter and bounded RAM-only table,
+  Bloom, rate-gate, correlation and scoring helpers. The WebUI app owns
+  per-node filter documents and a Configure > Filters editor/API.
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
   primitives, installable apps in `apps/` (`webui`, `room_server`, `bbs` and
   starter apps usable as starting points), explicit manifest `files` lists
@@ -108,7 +115,6 @@ Remaining validation and follow-ups:
   per-board recovery button gesture validated.
 - App catalog in the manager UI (one-click install from release bundles) and
   optional device-wide backup; manual app bundles are implemented.
-- WebUI filter editor and runtime binding built on `mcmpy.filtering`.
 - Verify all firmware build matrix targets in CI (Heltec V3/V4/V4.2/V4.3/V4-R8
   and XIAO S3 WIO) and publish release artifacts.
 - Convert remaining static C kernel pools (channels, event ring, dedup,

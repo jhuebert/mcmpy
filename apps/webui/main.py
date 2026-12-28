@@ -47,7 +47,7 @@ except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
 import mcmpy as mesh
-from mcmpy import battery, clock, http, net, radio, storage
+from mcmpy import battery, clock, filtering as flt, http, net, radio, storage
 
 HOSTNAME = "mcmpy-webui"
 WEBUI_PORT = 8080
@@ -259,6 +259,9 @@ class WebUIManager:
         self._auth_failures = 0
         self._auth_blocked_until = 0
         self.reboot_required = False
+        self._filter_handles = {}
+        self._filter_services = {}
+        self._filter_errors = {}
 
     # -- persistence / boot ----------------------------------------------------
 
@@ -300,7 +303,185 @@ class WebUIManager:
                 node.name(want_name)
             self.nodes[entry["id"]] = node
         self._register_observers()
+        self._apply_all_filters()
         return self
+
+    # -- filtering policies ----------------------------------------------------
+
+    def _filter_path(self, node_id):
+        return mesh.app_config_dir() + "filters/" + str(node_id) + ".json"
+
+    def _filter_store(self, node_id):
+        return flt.FilterFile(
+            self._filter_path(node_id),
+            "filters.node",
+            flt.NodeFilterDocument,
+        )
+
+    def _load_filter_document(self, node_id):
+        store = self._filter_store(node_id)
+        try:
+            doc = store.load()
+            self._filter_errors.pop(node_id, None)
+            return doc
+        except Exception as exc:
+            self._filter_errors[node_id] = str(exc)
+            return flt.NodeFilterDocument()
+
+    def _build_relay_policy(self, document, dead_pair=None):
+        settings = document.settings or {}
+        adaptive = []
+        advert = settings.get("advert_limiter") or {}
+        if advert.get("enabled"):
+            adaptive.append((
+                "advert_limiter",
+                flt.AdvertLimiter(
+                    limit=int(advert.get("limit", 4)),
+                    window_ms=int(advert.get("window_ms", 60000)),
+                    name="advert_limiter",
+                ),
+            ))
+        spam = settings.get("spam") or {}
+        if spam.get("enabled"):
+            sf = flt.SpamFilter(
+                threshold=spam.get("threshold", 100),
+                window_ms=int(spam.get("window_ms", 60000)),
+                warmup_ms=int(spam.get("warmup_ms", 5000)),
+                name="spam",
+                enforce=bool(spam.get("enforce", False)),
+            )
+            signals = spam.get("signals") or [{"name": "repeat", "weight": 20, "cap": 100}]
+            for sig in signals:
+                sf.add_signal(sig["name"], sig.get("weight", 0), sig.get("cap", 0))
+            adaptive.append(("spam", sf))
+        if dead_pair is not None:
+            adaptive.append(("dead_pair", dead_pair))
+        relay = flt.RelayPolicy(
+            operator=("user", document.relay),
+            adaptive=adaptive,
+            mode=document.relay.mode,
+            default=document.relay.default,
+        )
+        relay.validate_for(flt.Stages.RELAY)
+        return relay
+
+    def _apply_all_filters(self):
+        for node_id, node, _kind, _entry in self._all_nodes():
+            self._apply_node_filters(node_id, node, self._load_filter_document(node_id))
+
+    def _apply_node_filters(self, node_id, node, document):
+        handles = self._filter_handles.get(node_id) or {}
+        old_relay = handles.get("relay")
+        if old_relay is not None:
+            try:
+                old_relay.close()
+            except Exception:
+                pass
+        for old in handles.get("responders", []):
+            try:
+                old.close()
+            except Exception:
+                pass
+        settings = document.settings or {}
+        dead = settings.get("dead_pair") or {}
+        dead_pair = None
+        if dead.get("enabled"):
+            dead_pair = flt.DeadPairFilter(
+                ttl_ms=int(dead.get("ttl_ms", 30000)),
+                probe_interval_ms=int(dead.get("probe_interval_ms", 5000)),
+            )
+        relay_policy = self._build_relay_policy(document, dead_pair)
+        has_relay = (
+            document.relay.rules
+            or relay_policy.adaptive
+            or document.relay.default != flt.DefaultAction.FORWARD
+        )
+        new_relay = None
+        if has_relay:
+            new_relay = node.set_policy(flt.Stages.RELAY, relay_policy)
+        else:
+            try:
+                node.remove_policy(flt.Stages.RELAY)
+            except Exception:
+                pass
+        responder_handles = []
+        for name, policy in document.responders:
+            responder_handles.append(node.add_responder(name=name, policy=policy))
+        self._filter_handles[node_id] = {
+            "relay": new_relay,
+            "responders": responder_handles,
+        }
+        self._filter_services[node_id] = {"dead_pair": dead_pair}
+        return new_relay
+
+    def filter_snapshot(self, node_id=None):
+        catalog = flt.export_catalog()
+        nodes = []
+        for nid, node, kind, _entry in self._all_nodes():
+            if node_id is not None and nid != node_id:
+                continue
+            doc = self._load_filter_document(nid)
+            services = self._filter_services.get(nid) or {}
+            dead = services.get("dead_pair")
+            nodes.append({
+                "id": nid,
+                "kind": kind,
+                "name": node.name(),
+                "revision": node.stage_revision(flt.Stages.RELAY),
+                "document": doc.to_dict(),
+                "responders": node.responders(),
+                "decisions": node.decision_dicts(32),
+                "dead_pair": dead.stats() if dead is not None else None,
+                "error": self._filter_errors.get(nid),
+            })
+        return {"ok": True, "catalog": catalog, "nodes": nodes}
+
+    def get_filter_node(self, node_id):
+        _nid, _node, _kind, _entry = self.node_by_id(node_id)
+        snap = self.filter_snapshot(node_id)
+        return snap
+
+    def set_filter_node(self, node_id, data):
+        _nid, node, _kind, _entry = self.node_by_id(node_id)
+        if not isinstance(data, dict):
+            raise TypeError("filter update must be an object")
+        expected = data.get("revision")
+        if expected is not None:
+            try:
+                expected = int(expected)
+            except Exception:
+                raise ValueError("revision must be an integer")
+            if expected != node.stage_revision(flt.Stages.RELAY):
+                raise ValueError("stale filter revision")
+        raw_doc = data.get("document", data)
+        document = flt.NodeFilterDocument.from_dict(raw_doc)
+        # Compile before replacing the file or active plan.
+        self._build_relay_policy(document)
+        for _name, policy in document.responders:
+            policy.validate_for(flt.Events.MESSAGE, effects=(flt.ActionKind.REPLY,))
+        store = self._filter_store(node_id)
+        store.save(document)
+        self._apply_node_filters(node_id, node, document)
+        self._filter_errors.pop(node_id, None)
+        return {
+            "ok": True,
+            "id": node_id,
+            "revision": node.stage_revision(flt.Stages.RELAY),
+            "document": document.to_dict(),
+        }
+
+    def clear_filter_node(self, node_id):
+        _nid, node, _kind, _entry = self.node_by_id(node_id)
+        document = flt.NodeFilterDocument()
+        store = self._filter_store(node_id)
+        store.save(document)
+        self._apply_node_filters(node_id, node, document)
+        return {
+            "ok": True,
+            "id": node_id,
+            "revision": node.stage_revision(flt.Stages.RELAY),
+            "document": document.to_dict(),
+        }
 
     def _all_nodes(self):
         out = []
@@ -354,39 +535,39 @@ class WebUIManager:
             except Exception:
                 pass
 
-            def on_message(msg, _id=node_id):
-                self._capture_message(_id, msg)
+            def on_message(ctx, _id=node_id):
+                self._capture_message(_id, ctx.source)
 
-            def on_ack(obj, _id=node_id):
-                self._capture_ack(_id, obj)
+            def on_ack(ctx, _id=node_id):
+                self._capture_ack(_id, ctx.source)
 
-            def on_path(obj, _id=node_id):
-                self._emit_event("path", {"node_id": _id, "peer": _hex((obj or {}).get("peer"))})
+            def on_path(ctx, _id=node_id):
+                self._emit_event("path", {"node_id": _id, "peer": _hex((ctx.source or {}).get("peer"))})
 
-            def on_response(obj, _id=node_id):
-                self._capture_response(_id, obj)
+            def on_response(ctx, _id=node_id):
+                self._capture_response(_id, ctx.source)
 
-            def on_trace(obj, _id=node_id):
-                self._capture_trace(_id, obj)
+            def on_trace(ctx, _id=node_id):
+                self._capture_trace(_id, ctx.source)
 
             events = (
-                ("message", on_message),
-                ("ack", on_ack),
-                ("path", on_path),
-                ("response", on_response),
-                ("trace", on_trace),
+                (flt.Events.MESSAGE, on_message),
+                (flt.Events.ACK, on_ack),
+                (flt.Events.PATH, on_path),
+                (flt.Events.RESPONSE, on_response),
+                (flt.Events.TRACE, on_trace),
             )
             for event, fn in events:
-                if kind != "companion" and event in ("message", "ack"):
+                if kind != "companion" and event in (flt.Events.MESSAGE, flt.Events.ACK):
                     continue
                 try:
-                    node.on(event, fn)
+                    node.listen(event, fn)
                 except Exception:
                     pass
         try:
-            mesh.on("rx", lambda pkt: self._capture_packet(pkt, "rx"))
-            mesh.on("tx", lambda pkt: self._capture_packet(pkt, "tx"))
-            mesh.on("advert", self._capture_advert)
+            mesh.listen(flt.Events.DEVICE_RX, lambda ctx: self._capture_packet(ctx.source, "rx"))
+            mesh.listen(flt.Events.DEVICE_TX, lambda ctx: self._capture_packet(ctx.source, "tx"))
+            mesh.listen(flt.Events.DEVICE_ADVERT, lambda ctx: self._capture_advert(ctx.source))
         except Exception:
             pass
         try:
@@ -1641,6 +1822,13 @@ class WebUIManager:
                 since = int(query.get("since", 0) or 0)
                 payload = "".join(http.sse_event(e) for e in self.events_after(since, 128))
                 return 200, "text/event-stream", payload.encode()
+            if method == "GET" and path_only == "/api/filters":
+                return http.json_response(200, self.filter_snapshot())
+            if method == "GET" and path_only == "/api/filters/catalog":
+                return http.json_response(200, flt.export_catalog())
+            if method == "GET" and path_only.startswith("/api/filters/nodes/"):
+                node_id = path_only[len("/api/filters/nodes/"):]
+                return http.json_response(200, self.get_filter_node(node_id))
             if method == "GET" and path_only == "/api/backup":
                 include = query.get("include_secrets") in ("1", "true", "yes")
                 return http.json_response(200, self.backup_export(include))
@@ -1688,6 +1876,19 @@ class WebUIManager:
 
     def _dispatch_post(self, method, path, data):
         parts = [p for p in path.strip("/").split("/") if p]
+        if len(parts) == 4 and parts[:3] == ["api", "filters", "nodes"]:
+            node_id = parts[3]
+            if method in ("POST", "PUT", "PATCH"):
+                return http.json_response(200, self.set_filter_node(node_id, data))
+            if method == "DELETE":
+                return http.json_response(200, self.clear_filter_node(node_id))
+            return http.json_response(405, {"error": "method not allowed"})
+        if len(parts) == 5 and parts[:3] == ["api", "filters", "nodes"] and parts[4] == "decisions":
+            _nid, node, _kind, _entry = self.node_by_id(parts[3])
+            if method == "DELETE":
+                node.clear_decisions()
+                return http.json_response(200, {"ok": True})
+            return http.json_response(200, {"ok": True, "decisions": node.decision_dicts(32)})
         if method == "DELETE" and len(parts) == 3 and parts[:2] == ["api", "companions"]:
             return http.json_response(200, self.remove_companion(parts[2]))
         if method != "POST":

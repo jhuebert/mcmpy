@@ -3,14 +3,18 @@
 # second asyncio loop concurrently with the background device loop.
 import time
 import mcmpy as mesh
+from mcmpy import filtering as flt
 
 mesh.reset()
 seen = []
 
 
-@mesh.on("rx", types=mesh.RAW_CUSTOM)
-def on_raw(pkt):
-    seen.append(pkt.payload)
+@mesh.listen(
+    flt.Events.DEVICE_RX,
+    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+)
+def on_raw(ctx):
+    seen.append(ctx.source.payload)
 
 
 mesh.run_background(step_ms=5)

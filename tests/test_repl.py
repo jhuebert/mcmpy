@@ -9,6 +9,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
+from mcmpy import filtering as flt  # noqa: E402
 from mcmpy import repl  # noqa: E402
 from mcmpy._model import build_packet  # noqa: E402
 
@@ -40,9 +41,12 @@ class ReplTests(unittest.TestCase):
     def test_background_device_keeps_main_thread_free(self):
         seen = []
 
-        @mesh.on("rx", types=mesh.RAW_CUSTOM)
-        def on_raw(pkt):
-            seen.append(pkt.payload)
+        @mesh.listen(
+            flt.Events.DEVICE_RX,
+            when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+        )
+        def on_raw(ctx):
+            seen.append(ctx.source.payload)
 
         mesh.run_background(step_ms=2)
         dev = mesh.get_device()

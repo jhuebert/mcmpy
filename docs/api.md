@@ -336,82 +336,289 @@ Common methods on `BaseNode`:
   `node.runtime` is the low-level `Runtime` escape hatch; `node.save()` forces
   config snapshot/save.
 
-### Device-level lifecycle, timers and mesh events
+### Device-level lifecycle, timers and events
 
-These are device-wide, not tied to a repeater:
+Lifecycle and timers are device-wide, not tied to a repeater:
 
 ```python
 @mesh.boot
 @mesh.shutdown
 @mesh.every(seconds=30)
 @mesh.after(seconds=2.5)
-@mesh.on("rx")          # every parsed RX frame (pre-node-gates/dedup)
-@mesh.on("tx")          # every transmitted frame (Packet.origin = source node)
-@mesh.on("advert")      # verified & unverified adverts (Advert object)
+def tick():
+    ...
 ```
 
-`@mesh.on("rx"|"tx"|"advert")` handlers see the shared immutable device
-`Packet`/`Advert`; `@mesh.on("rx")` is also the pre-filter/pre-dedup capture
-point for observer-style apps. Sync or async handlers are supported; exceptions
-are recorded in `device.errors()` without stopping the device.
+Typed device observers use `@mesh.listen(event, when=None)` or
+`mesh.listen(event, handler, when=None)`. Device events are
+`filtering.Events.DEVICE_RX`, `DEVICE_TX` and `DEVICE_ADVERT` (aliases
+`RAW_RX`/`RAW_TX`). `DEVICE_RX` is the pre-node-filter raw frame observer and
+also sees duplicate frames; `DEVICE_TX` carries `Packet.origin`;
+`DEVICE_ADVERT` carries the verified/unverified `Advert` mapping. Both the
+decorator and explicit form return a subscription handle with `close()`.
 
-`mesh.run()` / `mesh.run_with_repl()` / `mesh.start()` / `mesh.stop()` /
-`mesh.step()` operate the device when nodes exist; `mesh.run_for(ms)` is used
-by tests/simulators. `mesh.reset()` resets the device manager (tests).
+```python
+from mcmpy import filtering as flt
 
-### Node-level behaviour
+@mesh.listen(
+    flt.Events.DEVICE_RX,
+    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+)
+def on_raw(ctx):
+    frame = ctx.source          # shared immutable Packet
+    print(frame.payload)
+```
 
-- **`@node.on(event, fn=None, types=None, channel=None, kind=None, contact=None, verified=None)`**
-  Node-local events: `message`, `advert`, `request`, `response`, `ack`, `path`,
-  `control`, `trace`, `boot`, `shutdown`.
-  `channel` accepts name/`Channel` handle; `kind` filters `Message.kind`
-  (`"channel"`, `"channel_data"`, `"contact"`); `contact` filters direct
-  contact messages; `verified` filters advert validity.
-  `request` events are dicts with `peer`, `contact`, `tag`, `data`, `snr`,
-  `rssi`, `raw`, `is_flood`, and `anon` for ANON_REQ. Built-in owner-info/
-  status/telemetry replies are sent automatically unless a `request` handler
-  returns `True` (the handler then owns the response, e.g. room-server login).
-- **`@node.gate(event="forward", fn=None, types=None, channel=None)`**
-  - `"forward"` decides relaying only. The handler receives a node-local
-    read-only `Packet` view with decrypted `channel`, `sender`, `text` when
-    this node has the keys and the traffic is decryptable group traffic
-    (`pkt.channel_hash`, `hops`, `path_text()` helpers etc always available).
-    Return `mesh.PASS` (continue), `mesh.DROP` (skip relay; local handlers
-    still run), or `mesh.FORWARD` (relay and skip remaining forward gates).
-  - `"rx"` drops both forwarding and local processing (classic gate).
-  - Gates stay active until the app removes them or the node stops; slow
-    handlers are the app author's responsibility. Exceptions are logged.
-    Local forwarding rules are plain Python, no filter framework object.
-- **`@node.dm`** / **`@node.dm(contact=...)`** — decorator for direct messages
-  (shortcut for `on("message", kind="contact", ...)`). `contact` filters by
-  `Contact` handle, contact name, or pubkey prefix. DMs only decrypt when the
-  sender is in this node's contact table (contacts are auto-added from signed
-  named adverts, or add them with `node.add_contact`). The handler receives a
-  normal `Message`; `msg.reply(...)` sends a DM back, and `msg.pubkey` /
-  `msg.contact_name` identify the sender. Programmatic sends use
-  `node.send_dm(contact_or_name_or_pubkey, text)`.
-- **`@node.command(name, fn=None, role=None, roles=None, admin=False)`**
-  Registers a command invoked through the companion CLI extension or
-  `node.run_command(line)`; handler receives argument string and returns
-  string/bytes/None. Roles are named strings (`role="admin"`,
-  `roles=("admin","operator")`); local `node.run_command` defaults to `owner`
-  (allows all), companion sessions carry a role (`admin` for admin sessions,
-  `client` otherwise). `admin=True` is accepted as legacy alias for
-  `role="admin"`.
-- `node.remove_handler(fn)`, `node.remove_command(name)` unregister.
-- No general node-level timer decorators: use device `@mesh.every` /
-  `@mesh.after` and close over the node(s) you need. The Repeater core owns
-  its advert schedule internally:
-  - `rpt.advert_interval(seconds=_UNSET)` gets/sets the zero-hop/local advert
-    interval (default 0 s, off; 0 disables).
-  - `rpt.flood_advert_interval(seconds=_UNSET)` gets/sets the flood advert
-    interval (default 47 hours; 0 disables).
-  - No advert is sent on boot; intervals persist in the repeater state.
-  - Manual `node.send_advert()` calls and custom app timers registered with
-    `@mesh.every` / `@mesh.after` are still allowed, including when core
-    intervals are set to 0.
-  - Companions never auto-advertise (neither boot nor periodic); clients can
-    request an advert explicitly or app code can call `node.send_advert()`.
+Handlers receive an `mcmpy.events.EventContext`, not a mutated source object.
+`ctx.source` is the immutable packet, message, advert mapping, request mapping
+or other event object. `ctx.facts` holds the values used for matching;
+`ctx.captures` holds named MicroPython `re` match objects from successful
+positive branches. `ctx.event`, `ctx.node`, `ctx.device`, `ctx.subscription`,
+`ctx.rule`, `ctx.source_name` and `ctx.decision` complete the context.
+
+Listener return values are ignored. Effects are explicit context calls:
+`ctx.claim()` claims a protocol request (synchronous handlers only) so built-in
+automatic responders stay silent, and `ctx.reply(text)` requests a reply on a
+message event. Effects are applied by the owning service only after the handler
+returns successfully. An effect that is not allowed on the event raises
+`ValueError`. Multiple matching listeners all run in registration order; one
+listener cannot stop the others. Async handlers are scheduled as asyncio tasks
+and can perform ordinary async I/O and sending after an await.
+
+Fact providers supply application fields without precomputing values on every
+frame. `node.add_provider(event, fields, fn)` or
+`mesh.get_device().add_provider(event, fields, fn)` registers a read-only
+provider. Providers run only when an active condition on that event references
+one of their fields. A provider exception leaves those fields unknown and is
+recorded in `node.errors()`.
+
+### Node events, stages, responders and commands
+
+Node listeners use `@node.listen(event, when=None)` or
+`node.listen(event, handler, when=None)`. Node events are
+`filtering.Events.RX`, `TX`, `MESSAGE`, `ADVERT`, `REQUEST`, `RESPONSE`, `ACK`,
+`PATH`, `TRACE`, `CONTROL`, `COMMAND` and `DECISION`. Conditions are validated
+against each event's descriptor when registered: for example a rule referring
+to `Field.MESSAGE_TEXT` on raw `RX` or `Field.ADVERT_VERIFIED` on `MESSAGE` is
+rejected immediately. Available fields are exported by
+`flt.export_catalog()`.
+
+```python
+@node.listen(
+    flt.Events.MESSAGE,
+    when=flt.ValueMatch(
+        flt.Field.MESSAGE_TEXT, flt.Operator.REGEX, r"^cmd (\w+)$", capture="arg"
+    ),
+)
+def on_cmd(ctx):
+    ctx.reply("ok " + ctx.captures["arg"].group(1))
+```
+
+Core field names are stable strings such as `packet.payload_type`,
+`message.channel`, `message.sender`, `message.text`, `message.kind`,
+`advert.verified`, `request.data`, `command.args` and `node.battery_mv`.
+`Field.MESSAGE_SENDER`/`MESSAGE_TEXT`/`MESSAGE_CHANNEL` alias the shared
+decoded fields and `Field.PACKET_PAYLOAD` exposes raw payload bytes. Operators
+are `IS`, `IN`, `INTERVAL`, `REGEX` and `CONTAINS`. Compose conditions with
+`All`, `Any` and `Not`; matching is three-valued (`TRUE`, `FALSE`, `UNKNOWN`)
+and `Not(unknown)` stays unknown. `Predicate(fn)` adds a runtime-only custom
+condition for in-code policies; it cannot be serialized to JSON.
+
+#### Stage policies
+
+Decisions are installed as compiled policies on named stages:
+
+- `Stages.ADMIT` runs before local delivery and relaying. Its packet view has
+  wire fields only (no decryption). A drop returns `RX_DROPPED_GATE`.
+- `Stages.RELAY` runs before forwarding. Its packet view includes decrypted
+  `channel`, `sender` and `text` when this node has the keys. A drop refuses
+  forwarding but still allows local node handling, matching a relay filter.
+
+`node.set_policy(stage, policy)` accepts a `FilterPolicy` or a `StagePolicy`
+(`AdmissionPolicy` / `RelayPolicy`). Installation validates field availability,
+effects and adaptive checks, increments the stage revision, and swaps the plan
+atomically. An invalid revision leaves the previous plan active. It returns a
+stage handle with `replace(policy)` and `close()`. `node.remove_policy(stage,
+revision=None)`, `node.policy(stage)` and `node.stage_revision(stage)` inspect
+and remove policies.
+
+```python
+plan = flt.RelayPolicy(
+    guards_before=(("builtin:loops", guard_policy),),
+    operator=("user", user_policy),
+    adaptive=[("advert_limiter", flt.AdvertLimiter(limit=4, window_ms=60000))],
+    guards_after=(("builtin:fallback", fallback_policy),),
+)
+node.set_policy(flt.Stages.RELAY, plan)
+```
+
+Evaluation order is fixed: mandatory before-guards run to completion; the
+operator policy uses first match (`DROP`, `FORWARD` or `ALLOW`); drop stops;
+`ALLOW` marks the packet exempt from adaptive checks; non-exempt adaptive checks
+probe in order and may veto; after-guards run unless already dropped. Guards
+must be enforcing and contain only drop rules, so neither user rules nor an
+adaptive exemption can bypass a mandatory guard. A shadow policy reports the
+intended verdict with `decision.enforce == False` and changes neither traffic
+nor learned state.
+
+Adaptive checks have two phases. `probe(facts, now_ms)` is read-only and
+returns `(veto, observation)`. Observations are committed by the runtime only
+after the C kernel reports the packet's real outcome (admission accepted or
+packet actually forwarded), so dropped, kernel-blocked and shadow traffic never
+pollutes learned state. Fixed kernel checks (deduplication, hop limits, loops,
+regions, airtime and duty cycle) remain in C and are not policy rules.
+
+#### Responders
+
+Responders are node services with ordered reply policies:
+
+```python
+node.add_responder("help", flt.FilterPolicy(rules=[
+    flt.Rule(
+        "help",
+        flt.All([
+            flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "#help"),
+            flt.ValueMatch(
+                flt.Field.TEXT, flt.Operator.REGEX, r"^help (\w+)$", capture="topic"
+            ),
+        ]),
+        flt.Action(
+            flt.ActionKind.REPLY,
+            reply=flt.ReplyTemplate([
+                flt.TemplatePart.literal("Try #"),
+                flt.TemplatePart.capture("topic", 1),
+                flt.TemplatePart.literal(" - battery "),
+                flt.TemplatePart.node_state(flt.NodeField.BATTERY_MV),
+            ], cooldown_s=30),
+        ),
+    )
+]))
+```
+
+Responder rules only allow `REPLY`. For each inbound message, responders run in
+registration order and the first matching responder owns the response; a
+cooldown suppresses that response without falling through to another responder.
+The service owns self-message suppression, duplicate suppression, cooldown
+keys and reply routing. Message properties and regex captures are frozen at
+match time; node-state values are read while rendering the reply. A missing
+required state value fails the whole reply rather than sending partial text.
+Template output is bounded by `MAX_REPLY_LEN`; the bot still chooses any
+application-specific truncation. `node.remove_responder(handle_or_record)`
+removes one and `node.responders()` lists active policies.
+`node.add_state_provider(field, fn)` adds a node-state value usable by
+`TemplatePart.node_state`; built-ins include `BATTERY_MV`, `UPTIME_S`,
+`NOW_S` and `NODE_NAME`.
+
+#### Commands
+
+`@node.command(name, fn=None, role=None, roles=None, admin=False, when=None)`
+or `node.command(name, handler, ...)` returns a `CommandSubscription` handle.
+Authorization is mandatory and checked before condition matching or the
+handler. The handler receives a `CommandContext` with `name`, `args`, `role`,
+`facts`, `captures` and `context.reply(text)`; the return value is ignored.
+`when` can match command facts (`Field.COMMAND_NAME`, `COMMAND_ARGS`,
+`COMMAND_ROLE`) using the same condition vocabulary and captures. A failed
+condition leaves the command unknown. Roles are named strings (`role="admin"`,
+`roles=("admin", "operator")`); local `node.run_command` defaults to `owner`
+(allows all), companion sessions carry `admin` or `client`. `admin=True` is a
+shortcut for `role="admin"`.
+
+#### Diagnostics and introspection
+
+Each stage policy keeps per-rule counters and timings. `node.decision_records()`
+returns bounded RAM-only `DecisionRecord` objects with stage, source, rule id,
+verdict, effect, reason, enforcement mode, elapsed microseconds and errors.
+`node.decision_dicts()` returns serializable dictionaries and
+`node.clear_decisions()` resets the ring. `node.hooks()` lists active
+listeners, policy revisions, rules, responders, commands and timers. Local
+diagnostics are never added to MeshCore frames or companion protocol pushes.
+Every decision is also dispatched as an observation-only `DECISION` event with
+`Field.DECISION_STAGE`, `DECISION_RULE`, `DECISION_SOURCE`, `DECISION_VERDICT`,
+`DECISION_EFFECT` and `DECISION_ENFORCE` facts.
+
+`node.add_provider`, `node.add_state_provider`, `node.add_responder` and
+`node.set_policy` return handles or fields that can be passed to their matching
+remove methods. Lifecycle callbacks remain `@mesh.boot`, `@mesh.shutdown`,
+`@mesh.every` and `@mesh.after`.
+
+### Filtering toolkit
+
+`mcmpy.filtering` provides reusable, RAM-bounded rule evaluation, policy files
+and state helpers independent of WebUI or any node. Regex matching uses
+MicroPython `re`, so byte-oriented matching, ASCII classes, supported syntax
+and lack of Unicode case folding or normalization are the contract. Fixed
+vocabularies are grouped constants (`Operator`, `ActionKind`, `Field`,
+`Events`, `Stages`, `Mode`, `Verdict`, `PartKind`, `ValueType`); persisted
+files store stable readable names, never numeric constant values.
+
+- **Facts and conditions**: `Facts.from_packet`, `from_message`, `from_advert`,
+  `from_request`, `from_response`, `from_ack`, `from_path`, `from_control`,
+  `from_trace`, `from_command`, `from_decision` or `Facts(values)` build known
+  facts. Missing values are `UNKNOWN`. `ValueMatch(field, operator, value,
+  capture=None)` supports `IS`, `IN`, `INTERVAL`, `REGEX` and `CONTAINS`.
+  Captures are kept only from successful positive branches; `Not` never
+  publishes captures and failed `Any` branches do not either.
+- **Rules and actions**: `Rule(id, when, then, enabled=True)` pairs a condition
+  with `Action(kind, reason="", reply=None)`. Kinds are `DROP`, `FORWARD`,
+  `ALLOW` and `REPLY`. `ReplyTemplate` contains `TemplatePart` literal,
+  message-field, named capture with group number, or node-state items.
+  `render(facts, captures, state_values)` returns `None` if a required value is
+  unavailable and bounds output by `MAX_REPLY_LEN`.
+- **Policies and stages**: `FilterPolicy(enabled=True, default=..., mode=...,
+  rules=[...])` is an ordered first-match document; `Mode.SHADOW` reports intent
+  without enforcement. `StagePolicy`, `AdmissionPolicy` and `RelayPolicy`
+  compose before-guards, operator, adaptive checks and after-guards.
+  `FilterPlan(sources)` remains available for simple ordered static plans.
+  `Decision` carries rule, source, verdict, effect, reason, captures, replies,
+  adaptive exemption, observations and errors without applying effects.
+- **Adaptive and matching state**: `AdvertLimiter` (time-windowed origin
+  history committed only for forwarded adverts), `RateLimitCheck` (two-phase
+  per-window limit), `QuietHoursCheck`, `BatteryGateCheck`, `SpamFilter`
+  (signals, warm-up, bounded history, observation mode by default with
+  optional `enforce=True` veto threshold), and
+  `DeadPairFilter` (pending request/reply correlation with throttled probes).
+  Generic primitives remain available: `BoundedTable` with TTL and custom
+  eviction, `BloomFilter`, `RotatingBloom`, `RateGate` with
+  `probe`/`commit`/`allow`, `Correlator`, `Scorer`, `canonical_text` and stable
+  `fingerprint`/`text_fingerprint`/`sender_text_fingerprint`/
+  `token_fingerprint` helpers. All learned state is RAM-only.
+- **Policy files**: `FilterFile(path, kind, model_cls).load()/save(model)`
+  stores one JSON document with a `kind`/`format`/`document` envelope. Multiple
+  independent files are supported and nothing assumes one per app. Native
+  nested objects and arrays are validated by the model classes. Saves validate
+  first and use `storage.atomic_write`; loads fall back to `.bak`, never write
+  defaults and raise for an existing invalid file. Constructing or loading a
+  store writes nothing. `NodeFilterDocument` holds a per-node relay policy,
+  ordered responder policies and adaptive service settings (`advert_limiter`,
+  `spam`, `dead_pair`). Static guards are supplied in code when plans are
+  compiled and are never copied into stored files.
+- **WebUI integration**: the WebUI app stores one `filters/<node_id>.json`
+  document per node under its app config directory, applies it at boot and
+  while active without needing a browser connection, and exposes
+  `GET /api/filters`, `GET /api/filters/catalog`,
+  `GET /api/filters/nodes/<id>`, `POST /api/filters/nodes/<id>` (expected
+  `revision` plus whole `document`), `DELETE /api/filters/nodes/<id>` and
+  `/api/filters/nodes/<id>/decisions`. Invalid revisions leave the active plan
+  unchanged. The Configure > Filters panel edits the JSON document and shows
+  local decision records; matching and validation remain on the node.
+
+```python
+from mcmpy import filtering as flt
+
+store = flt.FilterFile(
+    mesh.app_config_dir() + "filters/repeater.json",
+    "filters.node",
+    flt.NodeFilterDocument,
+)
+doc = store.load()
+node.set_policy(
+    flt.Stages.RELAY,
+    flt.RelayPolicy(
+        operator=("user", doc.relay),
+        adaptive=[("advert_limiter", flt.AdvertLimiter(limit=4, window_ms=60000))],
+    ),
+)
+```
 
 ### Packet, Message and Advert helpers
 
@@ -445,66 +652,6 @@ by tests/simulators. `mesh.reset()` resets the device manager (tests).
   `msg.reply(text, sender_name=None, delay_ms=0, timestamp=None)` replies on
   the same channel/contact (channel replies preserve flood semantics and sender
   name).
-
-### Filtering toolkit
-
-`mcmpy.filtering` provides reusable, RAM-bounded rule evaluation and state
-helpers. It is independent of WebUI or any particular node. Regex matching uses
-MicroPython `re`, so patterns have the platform's actual Unicode and syntax
-semantics. Rules are plain Python objects using enumerated constant groups
-(`Operator`, `ActionKind`, `Field`, `Mode`, `Verdict`, `PartKind`).
-
-- **Facts and conditions**: `Facts.from_packet(pkt)` exposes wire fields plus
-  decrypted `channel`, `sender` and `text` when the packet view carries them.
-  Missing or undecrypted fields are unknown, not absent. `ValueMatch(field,
-  operator, value, capture=None)` supports `IS`, `IN`, `INTERVAL`, `REGEX` and
-  `CONTAINS`. Compose conditions with `All`, `Any` and `Not` (three-valued:
-  `not unknown` stays unknown). A regex match with a `capture` label keeps the
-  `re` match object for that rule's result.
-- **Rules and actions**: `Rule(id, when, then, enabled=True)` pairs a condition
-  with `Action(kind, reason="", reply=None)`. Kinds are `DROP`, `FORWARD`,
-  `ALLOW` (pass and mark an adaptive-filter exemption) and `REPLY`.
-  `ReplyTemplate` contains `TemplatePart` items: literal text, a message
-  `Field`, a regex capture label plus group number, or a `NodeField` state
-  lookup. `render(facts, captures, state_values)` returns `None` when a required
-  value is unavailable and bounds the result by `MAX_REPLY_LEN`.
-- **Policies and plans**: `FilterPolicy(enabled=True, default=..., mode=...,
-  rules=[...])` is an ordered first-match document. `Mode.SHADOW` returns the
-  intended verdict with `Decision.enforce == False`. `FilterPlan(sources)`
-  composes multiple policies in order, for example mandatory built-ins before
-  user rules and fallback built-ins after them. `plan.evaluate(facts)` returns
-  a `Decision` with rule, source, verdict, captures, replies, exemption and
-  rule errors. Evaluation has no side effects on radio or adaptive state.
-  Per-rule counters and timings are in `plan.stats`.
-- **Policy files**: `FilterFile(path, kind, FilterPolicy).load()/save(policy)`
-  stores one JSON document with a small `kind`/`format`/`document` envelope.
-  Structure is native nested JSON, validated by the model classes. Saves use
-  `storage.atomic_write`; loads fall back to `.bak`, never write defaults, and
-  raise for an existing invalid file. Counters, captures, Bloom sets, tables
-  and scorer state never persist.
-- **Matching state**: `BoundedTable` (TTL and custom eviction), `BloomFilter`,
-  `RotatingBloom`, `RateGate` (token bucket with `probe`/`commit`/`allow`),
-  `Correlator` (pending request/reply items with expiry), `Scorer` (weighted
-  capped signals with warm-up) and stable `fingerprint` /
-  `text_fingerprint` / `sender_text_fingerprint` / `token_fingerprint` helpers.
-
-```python
-from mcmpy import filtering as flt
-
-store = flt.FilterFile(
-    mesh.app_config_dir("filters") + "rules.json",
-    "filters.rules",
-    flt.FilterPolicy,
-)
-policy = store.load()
-plan = flt.FilterPlan([("user", policy)])
-
-
-@rpt.gate("forward")
-def relay_filter(pkt):
-    decision = plan.evaluate(flt.Facts.from_packet(pkt))
-    return mesh.DROP if decision.is_drop() else mesh.PASS
-```
 
 ### Apps and manager mode
 
