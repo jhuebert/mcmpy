@@ -30,6 +30,7 @@ from ._constants import (
 )
 from ._model import OUT_PATH_UNKNOWN, Channel, Contact, Packet, decode_path_len, encode_path_len
 from .messaging import Messenger, TXT_TYPE_PLAIN, _channel_secret32
+from ._telemetry import TelemetryService
 from . import filtering as _flt
 from . import events as _events
 from . import storage as _storage
@@ -141,7 +142,6 @@ class Runtime:
         self.send_unscoped = False
         self.default_scope_name = ""
         self.default_scope_key = b"\x00" * 16
-        self.telemetry_lpp = b""
         self.neighbors = {}
         self.advert_paths = {}
         self._server = None
@@ -201,6 +201,7 @@ class Runtime:
         self._forwarding_enabled = True
         self._timer_specs = []  # (fn, seconds, periodic)
         self._timers = {}  # backend timer id -> (fn, periodic)
+        self._internal_timers = {}  # internal timer id -> (fn, periodic)
         self._commands = {}  # name -> CommandSubscription
         self._configs = {}  # app name -> Config
         self._channel_cache = {}
@@ -211,6 +212,7 @@ class Runtime:
         self._companion_session = None
         self._listeners = []
         self.messaging = Messenger(self)
+        self.telemetry = TelemetryService(self)
 
     # -- registration -----------------------------------------------------
 
@@ -414,6 +416,25 @@ class Runtime:
             self._timers[tid] = (fn, periodic)
         return tid
 
+    def _register_internal_timer(self, fn, seconds, periodic=True):
+        ms = int(seconds * 1000)
+        if ms <= 0:
+            ms = 1
+        tid = self.backend.timer_add(self.now_ms, ms, ms if periodic else 0)
+        if tid:
+            self._internal_timers[tid] = (fn, periodic)
+        return tid
+
+    def _cancel_internal_timer(self, tid):
+        entry = self._internal_timers.pop(tid, None)
+        if entry is None:
+            return False
+        try:
+            self.backend.timer_cancel(tid)
+        except Exception:
+            pass
+        return True
+
     def _sync_gate_callback(self):
         if _flt.Stages.ADMIT in self._stage_policies:
             self.backend.set_gate_callback(self._admit_dispatch)
@@ -435,6 +456,7 @@ class Runtime:
         for spec in self._timer_specs:
             self._register_timer(spec)
         self.started = True
+        self.telemetry._on_start()
         self._sync_event_mask()
         for event, fn in list(self._lifecycle):
             if event == "boot":
@@ -536,6 +558,7 @@ class Runtime:
             _spawn(coro)
 
     def _add_node_facts(self, facts):
+        self.refresh_battery()
         try:
             facts.set(_flt.Field.NODE_BATTERY_MV, int(self.battery_mv))
         except Exception:
@@ -723,10 +746,17 @@ class Runtime:
                     self._log_error("messaging", exc)
         elif etype == EVENT_TIMER:
             entry = self._timers.get(detail)
+            store = self._timers
+            if entry is None:
+                entry = self._internal_timers.get(detail)
+                store = self._internal_timers
             if entry is not None:
                 fn, periodic = entry
                 if not periodic:
-                    del self._timers[detail]
+                    try:
+                        del store[detail]
+                    except KeyError:
+                        pass
                 self._invoke(fn)
 
     def step(self, now_ms=None):
@@ -1044,6 +1074,7 @@ class Runtime:
 
     def _state_values(self):
         values = {}
+        self.refresh_battery()
         try:
             values[_flt.NodeField.BATTERY_MV] = int(self.battery_mv)
         except Exception:
@@ -1186,6 +1217,21 @@ class Runtime:
         if setter is not None:
             setter(self._forwarding_enabled)
         return self
+
+    def refresh_battery(self):
+        """Refresh runtime.battery_mv from the device battery service."""
+        try:
+            from . import battery as _battery
+
+            mv = _battery.voltage_mv()
+        except Exception:
+            mv = None
+        if mv is not None:
+            try:
+                self.battery_mv = int(mv)
+            except Exception:
+                pass
+        return int(self.battery_mv or 0)
 
     def now_seconds(self):
         # Shared clock service first (NTP/app-synced), plus any manual

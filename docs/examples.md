@@ -544,28 +544,46 @@ service, not a website server.
 
 ## 9. Sensor telemetry companion
 
+Register typed sensor providers once at startup. The built-in channel 1
+battery voltage is refreshed from `battery` automatically, channels 2 and 3 are
+explicit here, and the companion `telemetry_modes` permission settings gate
+which requests can read environment telemetry. Callbacks run only when a
+telemetry request or subscription sample needs them.
+
 ```python
 sensor = mesh.Companion("greenhouse", port=5000, ble=False)
 sensor.position(47.6, -122.3)
 
 
-@mesh.boot
-def init_sensor():
-    update_telemetry()
+@sensor.telemetry(channel=2, kind=mesh.LPP_TEMPERATURE, permission=mesh.TELEM_PERM_ENVIRONMENT)
+def temperature():
+    return read_temp_c()
 
 
-@mesh.every(seconds=30)
-def update_telemetry():
-    sensor.telemetry_lpp = (
-        mesh.telemetry.encode_voltage(1, (battery.voltage_mv() or 0) / 1000.0)
-        + mesh.telemetry.encode_temperature(2, read_temp_c())
-        + mesh.telemetry.encode_humidity(3, read_humidity_pct())
-    )
+@sensor.telemetry(channel=3, kind=mesh.LPP_RELATIVE_HUMIDITY, permission=mesh.TELEM_PERM_ENVIRONMENT)
+def humidity():
+    return read_humidity_pct()
 ```
 
+Omitting `channel` allocates the lowest unused channel from 2 upward. Use
+`@sensor.raw_telemetry(permission=...)` when a provider must return complete
+LPP bytes (for example a polyline or multiple entries); typed kinds are the
+exported `mesh.LPP_*` constants. Registration requires an explicit
+`permission=`; the RAM-only registry holds at most 32 entries and must be
+recreated on boot. `sensor.remove_telemetry(handle_or_callback)` removes one.
+Exceptions and out-of-range values are recorded in `sensor.errors()` and the
+affected sensor is skipped.
+
 Clients connected to the companion endpoint use standard owner/status/
-telemetry requests; the built-in responder answers from `telemetry_lpp`.
-Companions never advertise automatically — a client can request an advert
+telemetry requests. Companion request permissions come from `telemetry_modes`
+(deny, honour sender contact flags, or allow all) intersected with the request
+inverse mask, and no reply is sent without base permission. Companion self
+telemetry (`SEND_TELEMETRY_REQ` without a recipient) grants all categories
+after session ACL checks. Repeater nodes use the same providers for their
+telemetry requests and subscription pushes; see the telemetry service section
+in `docs/api.md`.
+
+Companions never advertise automatically: a client can request an advert
 (`SEND_SELF_ADVERT`), or app code can call `sensor.send_advert()` explicitly.
 
 ## 10. Repeater + private ops companion sharing one radio

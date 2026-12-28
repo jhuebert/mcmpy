@@ -97,11 +97,20 @@ Unknown commands return `RESP_CODE_ERR` with `ERR_CODE_UNSUPPORTED_CMD`;
 command argument/length validation follows MeshCore firmware error codes.
 Built-in request responders answer owner-info (`0x07`), status (`0x01`,
 RepeaterStats layout, or ServerStats for room-type companions) and telemetry
-(`0x03`, CayenneLPP voltage plus `telemetry_lpp`) requests; apps can subscribe
-to `request` events to answer custom request types. Telemetry replies are
-gated like firmware: per-category `telemetry_modes` (deny, honour sender
-contact flags `0x02/0x04/0x08`, or allow all) intersected with the request's
-inverse permission mask, and no reply is sent without base permission.
+(`0x03`, CayenneLPP battery voltage plus registered node telemetry providers)
+requests; apps can subscribe to `request` events and claim a request to answer
+custom request types. Telemetry replies are gated like firmware: per-category
+`telemetry_modes` (deny, honour sender contact flags `0x02/0x04/0x08`, or allow
+all) intersected with the request's inverse permission mask, and no reply is
+sent without base permission. Self telemetry (`SEND_TELEMETRY_REQ` without a
+recipient) grants all categories after session ACL checks and pushes built-in
+battery voltage plus registered providers in `PUSH_CODE_TELEMETRY_RESPONSE`.
+Providers are registered with the node telemetry service (`@node.telemetry`,
+`@node.raw_telemetry`), which enforces explicit permissions, channel allocation
+and LPP payload size limits. Repeater nodes also own telemetry `SUBSCRIBE` /
+`UNSUBSCRIBE` requests and push `RESPONSE` packets with the subscriber's push
+tag, timestamp and LPP payload; accepted subscriptions sample every 60 seconds
+using validated `min_deltas` snapshots held in RAM.
 Peer CLI texts (`CLI_DATA`/`CLI_COMMAND`) run commands on plain companion
 nodes only when the sender contact has the remote-CLI flag (`0x10`).
 

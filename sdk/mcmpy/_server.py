@@ -13,9 +13,13 @@ import struct
 from . import clock as _clock
 from . import storage as _storage
 from ._config import ACL_FILENAME, config_file_path
-from ._model import decode_path_len
+from ._model import Packet, decode_path_len
 from ._constants import (
     PAYLOAD_CONTROL,
+    PERM_ACL_ADMIN,
+    PERM_ACL_GUEST,
+    PERM_ACL_READ_ONLY,
+    PERM_ACL_ROLE_MASK,
     VERSION,
 )
 from .messaging import (
@@ -34,11 +38,6 @@ from .messaging import (
     TXT_TYPE_PLAIN,
 )
 
-PERM_GUEST = 0
-PERM_READ_ONLY = 1
-PERM_READ_WRITE = 2
-PERM_ADMIN = 3
-PERM_ROLE_MASK = 3
 FIRMWARE_VER_LEVEL = 2
 
 ANON_REQ_TYPE_REGIONS = 0x01
@@ -47,10 +46,6 @@ ANON_REQ_TYPE_BASIC = 0x03
 
 CTL_TYPE_NODE_DISCOVER_REQ = 0x80
 CTL_TYPE_NODE_DISCOVER_RESP = 0x90
-
-TELEM_PERM_BASE = 0x01
-TELEM_PERM_LOCATION = 0x02
-TELEM_PERM_ENVIRONMENT = 0x04
 
 MIN_LOCAL_ADVERT_INTERVAL = 60
 
@@ -200,6 +195,7 @@ class RepeaterServer:
         if pub not in self.clients:
             return False
         del self.clients[pub]
+        self.runtime.telemetry.clear_subscriber(pub)
         self._save_acl()
         return True
 
@@ -284,17 +280,17 @@ class RepeaterServer:
         else:
             perms = None
             if self.node.check_admin_password(password):
-                perms = PERM_ADMIN
+                perms = PERM_ACL_ADMIN
             elif self.runtime.read_only_password and password == self.runtime.read_only_password:
-                perms = PERM_READ_ONLY
+                perms = PERM_ACL_READ_ONLY
             elif self.runtime.guest_password and password == self.runtime.guest_password:
-                perms = PERM_GUEST
+                perms = PERM_ACL_GUEST
             elif password == "" and self.runtime.guest_password == "":
                 # MeshCore repeater treats a blank guest password as guest access.
-                perms = PERM_GUEST
+                perms = PERM_ACL_GUEST
             if perms is None:
                 return None
-            shared = perms != PERM_ADMIN
+            shared = perms != PERM_ACL_ADMIN
             if client is not None:
                 if sender_ts <= int(client.get("last_timestamp", 0)):
                     return None
@@ -317,7 +313,7 @@ class RepeaterServer:
             (
                 RESP_SERVER_LOGIN_OK,
                 0,
-                1 if (perms & PERM_ROLE_MASK) == PERM_ADMIN else 0,
+                1 if (perms & PERM_ACL_ROLE_MASK) == PERM_ACL_ADMIN else 0,
                 perms & 0xFF,
             )
         ) + _rand4() + bytes((FIRMWARE_VER_LEVEL,))
@@ -418,14 +414,46 @@ class RepeaterServer:
     def _status_bytes(self):
         return self.runtime.messaging._generic_status_payload(self.runtime)
 
-    def _telemetry_bytes(self, req_args, perms):
-        inverse = req_args[0] if req_args else 0
-        perm_mask = (~inverse) & 0xFF
-        if (perms & PERM_ROLE_MASK) == PERM_GUEST:
-            perm_mask = 0
-        include_extra = bool(perm_mask & TELEM_PERM_ENVIRONMENT)
-        return self.runtime.messaging._telemetry_payload(
-            self.runtime, include_extra=include_extra
+    def _telemetry_scope(self, req):
+        raw = req.get("raw") if req else None
+        if raw:
+            try:
+                pkt = Packet(raw)
+                if pkt.transport:
+                    name = self.runtime._resolve_region(pkt)
+                    if name is not None and name != "*":
+                        key = self.runtime._regions.get(name)
+                        if key is not None and len(key) >= 16 and any(key[:16]):
+                            return name, bytes(key[:16])
+            except Exception:
+                pass
+        name = str(getattr(self.runtime, "default_scope_name", "") or "")
+        if name == "*":
+            return name, b""
+        key = bytes(getattr(self.runtime, "default_scope_key", b"") or b"")
+        if len(key) >= 16 and any(key[:16]):
+            return name, key[:16]
+        if name:
+            for region_name, region_key in self._region_entries():
+                if region_name == name:
+                    return name, bytes(region_key[:16])
+        return name, b""
+
+    def _telemetry_deliver(self, identity, push_tag, timestamp, lpp, scope_key):
+        client = self._client_for(identity)
+        out_path = None
+        out_path_len = None
+        if client is not None:
+            out_path = bytes(client.get("out_path", b"") or b"")
+            out_path_len = int(client.get("out_path_len", 0xFF))
+        return self.runtime.messaging._send_response_push(
+            identity,
+            push_tag,
+            timestamp,
+            lpp,
+            scope_key=scope_key,
+            out_path=out_path,
+            out_path_len=out_path_len,
         )
 
     def _handle_request(self, req):
@@ -442,14 +470,33 @@ class RepeaterServer:
         if tag <= int(client.get("last_req_timestamp", 0)):
             return None
         perms = int(client.get("permissions", 0))
-        role = perms & PERM_ROLE_MASK
+        role = perms & PERM_ACL_ROLE_MASK
         req_type = data[0]
         req_args = data[1:]
+        if req_type in (
+            REQ_TYPE_GET_TELEMETRY_DATA,
+            REQ_TYPE_SUBSCRIBE,
+            REQ_TYPE_UNSUBSCRIBE,
+        ):
+            scope = self._telemetry_scope(req) if req_type == REQ_TYPE_SUBSCRIBE else None
+            outcome = self.runtime.telemetry.handle_request(
+                data,
+                tag=tag,
+                repeater=True,
+                identity=peer,
+                permissions=perms,
+                scope=scope,
+                deliver=self._telemetry_deliver,
+                budget=self.runtime.telemetry.response_budget_for_request(req.get("raw")),
+            )
+            if not outcome.is_reply:
+                return None
+            client["last_req_timestamp"] = tag
+            client["last_activity"] = int(self.runtime.now_seconds()) & 0xFFFFFFFF
+            return outcome.payload
         payload = None
         if req_type == REQ_TYPE_GET_STATUS:
             payload = self._status_bytes()
-        elif req_type == REQ_TYPE_GET_TELEMETRY_DATA:
-            payload = self._telemetry_bytes(req_args, perms)
         elif req_type == REQ_TYPE_KEEP_ALIVE:
             payload = b""
         elif req_type == REQ_TYPE_GET_OWNER_INFO:
@@ -459,7 +506,7 @@ class RepeaterServer:
                 self.runtime.owner_info or "",
             )).encode("utf-8", "replace")
         elif req_type == REQ_TYPE_GET_ACCESS_LIST:
-            if role != PERM_ADMIN:
+            if role != PERM_ACL_ADMIN:
                 return None
             if len(req_args) >= 2 and (req_args[0] != 0 or req_args[1] != 0):
                 return None
@@ -474,27 +521,6 @@ class RepeaterServer:
             payload = bytes(out)
         elif req_type == REQ_TYPE_GET_NEIGHBOURS:
             payload = self._neighbours_reply(req_args)
-        elif req_type == REQ_TYPE_SUBSCRIBE:
-            if role < PERM_READ_ONLY or len(req_args) < 8:
-                return None
-            timeout = struct.unpack_from("<H", req_args, 4)[0]
-            if timeout > 3600:
-                timeout = 3600
-            min_deltas_len = req_args[7]
-            if not (3 <= min_deltas_len <= 32):
-                payload = b"\x00" * 4
-            else:
-                client["sub"] = {
-                    "tag": struct.unpack_from("<I", req_args, 0)[0],
-                    "expiry": (int(self.runtime.now_seconds()) + timeout) & 0xFFFFFFFF,
-                }
-                scope = self.runtime.default_scope_name or ""
-                payload = struct.pack("<HH", timeout, 0) + scope.encode("utf-8", "replace")
-        elif req_type == REQ_TYPE_UNSUBSCRIBE:
-            if role < PERM_READ_ONLY:
-                return None
-            client.pop("sub", None)
-            payload = b"\x00" * 8 + _rand4()[:2]
         if payload is None:
             return None
         client["last_req_timestamp"] = tag
@@ -562,9 +588,9 @@ class RepeaterServer:
         client = self._client_for(contact.pubkey)
         if client is None:
             return False
-        role = int(client.get("permissions", 0)) & PERM_ROLE_MASK
+        role = int(client.get("permissions", 0)) & PERM_ACL_ROLE_MASK
         txt_type = int(req.get("txt_type", 0))
-        if role != PERM_ADMIN:
+        if role != PERM_ACL_ADMIN:
             return False
         if txt_type not in (TXT_TYPE_PLAIN, TXT_TYPE_CLI_DATA, TXT_TYPE_CLI_COMMAND):
             return False
@@ -855,7 +881,7 @@ class RepeaterServer:
                 return "Err - bad params"
             if len(pub) < 1:
                 return "Err - bad pubkey"
-            if (perms & PERM_ROLE_MASK) == PERM_GUEST:
+            if (perms & PERM_ACL_ROLE_MASK) == PERM_ACL_GUEST:
                 existing = None
                 for p, c in self.clients.items():
                     if p.startswith(pub):

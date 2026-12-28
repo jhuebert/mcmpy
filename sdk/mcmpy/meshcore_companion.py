@@ -529,7 +529,7 @@ class MeshCoreCompanionSession:
                 if rkind == "status":
                     frame = bytes((PUSH_CODE_STATUS_RESPONSE, 0)) + _pad(peer, 6) + data
                 elif rkind == "telemetry":
-                    frame = bytes((PUSH_CODE_TELEMETRY_RESPONSE, 0)) + _pad(peer, 6) + data
+                    frame = self._telemetry_response_frame(peer, data)
                 elif rkind == "path_discovery":
                     contact = self.runtime.contact_find(obj.get("peer", b""))
                     if contact is not None and contact.out_path_len != OUT_PATH_UNKNOWN:
@@ -1214,11 +1214,7 @@ class MeshCoreCompanionSession:
 
     def _cmd_20(self, data):  # GET_BATT_AND_STORAGE
         try:
-            from . import battery
-
-            mv = battery.voltage_mv()
-            if mv is not None and not self.runtime.battery_mv:
-                self.runtime.battery_mv = int(mv)
+            self.runtime.refresh_battery()
         except Exception:
             pass
         try:
@@ -1470,18 +1466,20 @@ class MeshCoreCompanionSession:
         self._persist()
         return [self._ok()]
 
+    def _telemetry_response_frame(self, peer, payload):
+        return (
+            bytes((PUSH_CODE_TELEMETRY_RESPONSE, 0))
+            + _pad(peer, 6)
+            + bytes(payload)
+        )
+
     def _cmd_39(self, data):  # SEND_TELEMETRY_REQ
         if not self.acl.allow_send:
             return self._deny()
         if len(data) == 3:
             # 'self' telemetry request
-            lpp = self.runtime.messaging._telemetry_payload(self.runtime)
-            frame = (
-                bytes((PUSH_CODE_TELEMETRY_RESPONSE, 0))
-                + _pad(self.runtime.pubkey, 6)
-                + lpp
-            )
-            return [frame]
+            lpp = self.runtime.telemetry.build_self_payload()
+            return [self._telemetry_response_frame(self.runtime.pubkey, lpp)]
         if len(data) < 35:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         pubkey = bytes(data[3:35])
