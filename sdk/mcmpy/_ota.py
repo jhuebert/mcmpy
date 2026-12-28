@@ -156,6 +156,13 @@ def _pending_entry(value):
     return out
 
 
+def _with_last_failed(state, new_state):
+    last_failed = _failed_entry(state.get("last_failed"))
+    if last_failed is not None:
+        new_state["last_failed"] = last_failed
+    return new_state
+
+
 def _failed_entry(value):
     base = _slot_entry(value)
     if base is None:
@@ -302,10 +309,7 @@ class FirmwareOta:
         current = self._current_record(state)
         new_state = {"current": current}
         # Writing the inactive slot consumes the previous rollback image.
-        last_failed = _failed_entry(state.get("last_failed"))
-        if last_failed is not None:
-            new_state["last_failed"] = last_failed
-        self._save_state(new_state)
+        self._save_state(_with_last_failed(state, new_state))
 
     def write_chunk(self, offset, data):
         session = self._session
@@ -417,10 +421,7 @@ class FirmwareOta:
             previous = _slot_entry(state.get("previous"))
             if previous is not None:
                 new_state["previous"] = previous
-        last_failed = _failed_entry(state.get("last_failed"))
-        if last_failed is not None:
-            new_state["last_failed"] = last_failed
-        self._save_state(new_state)
+        self._save_state(_with_last_failed(state, new_state))
         try:
             if action == "rollback":
                 self._backend.set_boot_slot(slot)
@@ -520,10 +521,7 @@ class FirmwareOta:
             new_state = {"current": current}
             if previous is not None:
                 new_state["previous"] = previous
-            last_failed = _failed_entry(state.get("last_failed"))
-            if last_failed is not None:
-                new_state["last_failed"] = last_failed
-            self._save_state(new_state)
+            self._save_state(_with_last_failed(state, new_state))
         return False
 
 

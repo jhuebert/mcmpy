@@ -25,9 +25,9 @@ from ._model import Packet
 from .messaging import Messenger
 from . import filtering as _flt
 from . import events as _events
-from .util import _mono_ms, _normalize_types, _record_error
+from .util import _is_coroutine_like, _launch_coro, _mono_ms, _record_error
 from .util import _run_background, _run_until_complete
-from .util import _sleep_ms, _spawn
+from .util import _sleep_ms
 
 _NOARG = object()
 
@@ -53,7 +53,6 @@ class Device:
         self._running = False
         self._errors = []
         self._pending_coros = []
-        self._mono_clock = False
         self._global_rx_wanted = False
         self._last_global_rx = None
         self.simulate_air = False
@@ -85,22 +84,10 @@ class Device:
             self._attach_runtime_rx_listener(node.runtime)
         return node
 
-    def remove_node(self, node):
-        try:
-            self.nodes.remove(node)
-            return True
-        except ValueError:
-            return False
-
-    def nodes_of(self, cls=None):
-        if cls is None:
-            return list(self.nodes)
-        return [n for n in self.nodes if isinstance(n, cls)]
-
     def _attach_runtime_rx_listener(self, runtime):
-        listener = lambda kind, pkt: self._on_runtime_event(kind, pkt)
-        runtime._device_rx_listener = listener
-        runtime.add_event_listener(listener)
+        runtime.add_event_listener(
+            lambda kind, pkt: self._on_runtime_event(kind, pkt)
+        )
 
     def _enable_global_rx(self):
         if self._global_rx_wanted:
@@ -109,6 +96,13 @@ class Device:
         for node in self.nodes:
             self._attach_runtime_rx_listener(node.runtime)
 
+    def _dispatch_rx(self, pkt):
+        self._dispatch_event(_flt.Events.DEVICE_RX, pkt)
+        if pkt.payload_type == PAYLOAD_ADVERT and not (pkt.flags & RX_FLAG_DUPLICATE):
+            adv = self._verify_advert(pkt)
+            if adv is not None:
+                self._dispatch_event(_flt.Events.DEVICE_ADVERT, adv)
+
     def _on_runtime_event(self, kind, pkt):
         if kind != "rx":
             return
@@ -116,11 +110,7 @@ class Device:
         if self._last_global_rx == key:
             return
         self._last_global_rx = key
-        self._dispatch_event(_flt.Events.DEVICE_RX, pkt)
-        if pkt.payload_type == PAYLOAD_ADVERT and not (pkt.flags & RX_FLAG_DUPLICATE):
-            adv = self._verify_advert(pkt)
-            if adv is not None:
-                self._dispatch_event(_flt.Events.DEVICE_ADVERT, adv)
+        self._dispatch_rx(pkt)
 
     def _apply_radio_settings(self):
         st = _radio.status()
@@ -133,11 +123,7 @@ class Device:
         desc = _flt.event_descriptor(event)
         if desc.scope != "device":
             raise ValueError("device listener requires a device event: %r" % (event,))
-        if when is not None:
-            if not hasattr(when, "evaluate"):
-                raise TypeError("when must be a filter condition")
-            if hasattr(when, "validate_for"):
-                when.validate_for(event)
+        _events.validate_condition(event, when)
         if handler is None:
             return lambda fn: self.listen(event, fn, when=when)
         sub = _events.Subscription(self, event, handler, when)
@@ -192,53 +178,32 @@ class Device:
     def _dispatch_event(self, event, source, facts=None):
         if facts is None:
             facts = self._facts_for_device(event, source)
+        needed = None
         for provider in list(self._providers):
             if not provider.active or provider.event != event:
                 continue
+            if needed is None:
+                needed = _events.listener_fields(self._subscriptions, event)
+            if not any(f in needed for f in provider.fields):
+                continue
             try:
                 value = provider.fn(source)
-                if isinstance(value, dict):
-                    for field, val in value.items():
-                        if field in provider.fields:
-                            facts.set(field, val)
-                elif len(provider.fields) == 1:
-                    facts.set(provider.fields[0], value)
             except Exception as exc:
                 self._log_error("provider", exc)
-        for sub in list(self._subscriptions):
-            if not sub.active or sub.event != event:
                 continue
-            captures = {}
-            if sub.when is not None:
-                try:
-                    outcome = sub.when.evaluate(facts)
-                except Exception as exc:
-                    self._log_error("filter", exc)
-                    continue
-                if outcome.result != _flt.MatchResult.TRUE:
-                    continue
-                captures = outcome.captures
-            ctx = _events.EventContext(
-                event, source, facts.copy(), device=self, captures=captures,
-                subscription=sub, apply_replies=False,
-            )
             try:
-                result = sub.handler(ctx)
+                _events.apply_provider_value(provider, value, facts)
             except Exception as exc:
-                self._log_error(getattr(sub.handler, "__name__", "listener"), exc)
-                continue
-            if result is not None and hasattr(result, "send") and not isinstance(
-                result, (bytes, bytearray, str, int, float, bool, tuple, list, dict)
-            ):
-                if asyncio is not None:
-                    try:
-                        asyncio.get_running_loop()
-                        if _spawn(result) is None:
-                            self._pending_coros.append(result)
-                    except Exception:
-                        self._pending_coros.append(result)
-                else:
-                    self._pending_coros.append(result)
+                self._log_error("provider_value", exc)
+        _events.dispatch_subscriptions(
+            self._subscriptions,
+            event,
+            source,
+            facts,
+            device=self,
+            on_error=self._log_error,
+            schedule=self._schedule_coro,
+        )
 
     def boot(self, fn=None):
         if fn is None:
@@ -290,17 +255,12 @@ class Device:
         except Exception as exc:
             self._log_error(getattr(fn, "__name__", "handler"), exc)
             return None
-        if res is not None and hasattr(res, "send") and not isinstance(
-            res, (bytes, bytearray, str, int, float, bool, tuple, list, dict)
-        ):
-            # Coroutine-like object returned by an async handler.
-            try:
-                asyncio.get_running_loop()
-                if _spawn(res) is None:
-                    self._pending_coros.append(res)
-            except Exception:
-                self._pending_coros.append(res)
+        if _is_coroutine_like(res):
+            self._schedule_coro(res)
         return res
+
+    def _schedule_coro(self, coro):
+        _launch_coro(coro, self._pending_coros)
 
     def _drain_pending(self):
         if not self._pending_coros or asyncio is None:
@@ -318,7 +278,6 @@ class Device:
         if now_ms is not None:
             self.now_ms = now_ms
             _clock._set_now_ms(now_ms)
-            self._mono_clock = False
         else:
             self.now_ms = _mono_ms()
             _clock._set_now_ms(self.now_ms)
@@ -458,11 +417,7 @@ class Device:
             pass
         if pkt is not None:
             self._last_global_rx = (bytes(pkt.raw), pkt.timestamp_ms)
-            self._dispatch_event(_flt.Events.DEVICE_RX, pkt)
-            if pkt.payload_type == PAYLOAD_ADVERT:
-                adv = self._verify_advert(pkt)
-                if adv is not None:
-                    self._dispatch_event(_flt.Events.DEVICE_ADVERT, adv)
+            self._dispatch_rx(pkt)
         snr_q4 = int(round(snr_db * 4))
         for node in list(self.nodes):
             if source is not None and node is source:

@@ -80,7 +80,6 @@ class BleByteTransport:
         self.ble = ble
         if uuid_cls is None:
             uuid_cls = self._bt.UUID
-        self._uuid_cls = uuid_cls
         self.name = name
         self.service_uuid_str = service_uuid
         self.service_uuid = uuid_cls(service_uuid)
@@ -88,7 +87,6 @@ class BleByteTransport:
         self.tx_uuid = uuid_cls(tx_uuid)
         self._framing = bool(framing)
         self._secure = bool(secure)
-        self._bt = bt_module if bt_module is not None else getattr(self, "_bt", None)
 
         self._irq_connect = getattr(self._bt, "_IRQ_CENTRAL_CONNECT", 1) if self._bt else 1
         self._irq_disconnect = getattr(self._bt, "_IRQ_CENTRAL_DISCONNECT", 2) if self._bt else 2
@@ -97,7 +95,6 @@ class BleByteTransport:
         # to the numeric event ids from modbluetooth.h.
         self._irq_mtu = getattr(self._bt, "_IRQ_MTU_EXCHANGED", 21) if self._bt else 21
         self._irq_passkey = getattr(self._bt, "_IRQ_PASSKEY_ACTION", 31) if self._bt else 31
-        self._irq_encryption = getattr(self._bt, "_IRQ_ENCRYPTION_UPDATE", 28) if self._bt else 28
         self._irq_get_secret = getattr(self._bt, "_IRQ_GET_SECRET", 29) if self._bt else 29
         self._irq_set_secret = getattr(self._bt, "_IRQ_SET_SECRET", 30) if self._bt else 30
         self.passkey = int(passkey or 0)
@@ -513,23 +510,6 @@ class BleByteTransport:
                         raise
                     await _sleep_ms(20)
             self.tx_bytes += len(chunk)
-
-    async def read_line(self, delimiter=b"\n", max_len=None):
-        """Read one delimiter-terminated line from the raw RX buffer."""
-        if max_len is None:
-            max_len = self.max_rx_buffer
-        while True:
-            idx = self._rx.find(delimiter)
-            if idx >= 0:
-                line = bytes(self._rx[:idx])
-                del self._rx[: idx + len(delimiter)]
-                return line
-            if len(self._rx) >= max_len:
-                self._rx = bytearray()
-                raise ValueError("BLE line exceeds buffer limit")
-            if self._closing or self._stopped:
-                return None
-            await _sleep_ms(5)
 
     def close(self):
         self._closing = True

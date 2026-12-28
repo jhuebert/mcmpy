@@ -88,6 +88,19 @@ ACK_DELAY_MS = 200
 RESPONSE_DELAY_MS = 300
 
 
+def _packet_path_len(pkt, is_flood):
+    if is_flood:
+        return encode_path_len(pkt.path_hash_size, pkt.path_hash_count)
+    return OUT_PATH_UNKNOWN
+
+
+def _direct_timeout(timeout_ms, path_len_enc):
+    return min(
+        timeout_ms,
+        DEFAULT_DIRECT_TIMEOUT_MS + path_byte_len(path_len_enc) * 250,
+    )
+
+
 def _channel_secret32(psk):
     """Pad a channel PSK to MeshCore's 32-byte GroupChannel.secret."""
     psk = bytes(psk or b"")
@@ -1008,7 +1021,9 @@ class Messenger:
         if rc != 0:
             return None
         fut = self._register_request(tag, kind)
-        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + path_byte_len(contact.out_path_len) * 250)
+        timeout = timeout_ms if is_flood else _direct_timeout(
+            timeout_ms, contact.out_path_len
+        )
         return SendResult(
             True,
             is_flood=is_flood,
@@ -1082,6 +1097,18 @@ class Messenger:
             force_flood=True, kind="path_discovery",
         )
 
+    async def _wait_request(self, tag, timeout_ms):
+        fut = self._pending_requests.get(tag)
+        if fut is None:
+            return None
+        start = _now_ms()
+        while not fut.done:
+            if _now_ms() - start >= timeout_ms:
+                self._pending_requests.pop(tag, None)
+                return None
+            await _sleep_ms(10)
+        return fut
+
     async def path_discovery(self, peer, timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS):
         """Send a path-discovery request and await forward/return path data."""
         contact = self._resolve_contact(peer)
@@ -1090,15 +1117,9 @@ class Messenger:
         result = self.send_path_discovery(contact, timeout_ms=timeout_ms)
         if result is None:
             return None
-        fut = self._pending_requests.get(result.tag)
+        fut = await self._wait_request(result.tag, timeout_ms)
         if fut is None:
             return None
-        start = _now_ms()
-        while not fut.done:
-            if _now_ms() - start >= timeout_ms:
-                self._pending_requests.pop(result.tag, None)
-                return None
-            await _sleep_ms(10)
         fresh = self.runtime.contact_find(contact.pubkey) or contact
         return {
             "peer": bytes(contact.pubkey),
@@ -1165,6 +1186,15 @@ class Messenger:
             path_hash_size=hash_size,
         )
 
+    def _anon_peer(self, peer):
+        pubkey, contact = self._resolve_peer_key(peer)
+        if pubkey is None:
+            return None, None, None
+        secret = self.runtime.backend.shared_secret(pubkey)
+        if secret is None:
+            return None, None, None
+        return pubkey, contact, secret
+
     def _resolve_peer_key(self, peer):
         """Return ``(pubkey, contact)`` for a contact, pubkey or contact name."""
         rt = self.runtime
@@ -1222,7 +1252,7 @@ class Messenger:
         fut = self._register_request(tag, kind)
         self._pending_anon[tag] = {"pubkey": pubkey, "secret": secret, "fut": fut}
         path_enc = contact.out_path_len if contact is not None else 0
-        timeout = timeout_ms if is_flood else min(timeout_ms, DEFAULT_DIRECT_TIMEOUT_MS + path_byte_len(path_enc) * 250)
+        timeout = timeout_ms if is_flood else _direct_timeout(timeout_ms, path_enc)
         return SendResult(
             True,
             is_flood=is_flood,
@@ -1249,12 +1279,8 @@ class Messenger:
         Works for peers not in the contact table; responses are matched via
         the pending anonymous shared secret.
         """
-        rt = self.runtime
-        pubkey, contact = self._resolve_peer_key(peer)
+        pubkey, contact, secret = self._anon_peer(peer)
         if pubkey is None:
-            return None
-        secret = rt.backend.shared_secret(pubkey)
-        if secret is None:
             return None
         tag = self._next_tag()
         plaintext = struct.pack("<I", tag) + bytes(data or b"")
@@ -1279,12 +1305,8 @@ class Messenger:
         because MeshCore login replies echo the server timestamp instead of the
         request timestamp.
         """
-        rt = self.runtime
-        pubkey, contact = self._resolve_peer_key(peer)
+        pubkey, contact, secret = self._anon_peer(peer)
         if pubkey is None:
-            return None
-        secret = rt.backend.shared_secret(pubkey)
-        if secret is None:
             return None
         if isinstance(password, str):
             password = password.encode("utf-8", "replace")
@@ -1416,6 +1438,24 @@ class Messenger:
             return struct.pack("<I", tag & 0xFFFFFFFF)
         return None
 
+    def send_cli_data(self, contact, reply):
+        if not reply:
+            return False
+        reply = str(reply)[:160]
+        try:
+            self.send_contact_text(
+                contact,
+                reply,
+                txt_type=TXT_TYPE_CLI_DATA,
+                attempt=0,
+                timestamp=None,
+                delay_ms=600,
+                track_ack=False,
+            )
+            return True
+        except Exception:
+            return False
+
     def _handle_peer_cli(self, contact, txt_type, text):
         """Remote CLI from a peer contact, companion-firmware style.
 
@@ -1428,23 +1468,7 @@ class Messenger:
             return False
         if contact is None or not (int(getattr(contact, "flags", 0) or 0) & 0x10):
             return False
-        reply = self.runtime.run_command(text, role="owner")
-        if reply:
-            reply = str(reply)
-            if len(reply) > 160:
-                reply = reply[:160]
-            try:
-                self.send_contact_text(
-                    contact,
-                    reply,
-                    txt_type=TXT_TYPE_CLI_DATA,
-                    attempt=0,
-                    timestamp=None,
-                    delay_ms=600,
-                    track_ack=False,
-                )
-            except Exception:
-                pass
+        self.send_cli_data(contact, self.runtime.run_command(text, role="owner"))
         return True
 
     def _send_plain_response(self, pkt, peer, secret, plaintext, delay_ms=RESPONSE_DELAY_MS):
@@ -1465,16 +1489,8 @@ class Messenger:
         res = self.send_request(peer, request, timeout_ms=timeout_ms, delay_ms=delay_ms)
         if res is None:
             return None
-        fut = self._pending_requests.get(res.tag)
-        if fut is None:
-            return None
-        start = _now_ms()
-        while not fut.done:
-            if _now_ms() - start >= timeout_ms:
-                self._pending_requests.pop(res.tag, None)
-                return None
-            await _sleep_ms(10)
-        return fut.result
+        fut = await self._wait_request(res.tag, timeout_ms)
+        return fut.result if fut is not None else None
 
     # -- receiving --------------------------------------------------------
 
@@ -1646,11 +1662,7 @@ class Messenger:
         contact, secret, dec = result
         ptype = pkt.payload_type
         is_flood = pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD)
-        path_len = (
-            encode_path_len(pkt.path_hash_size, pkt.path_hash_count)
-            if is_flood
-            else OUT_PATH_UNKNOWN
-        )
+        path_len = _packet_path_len(pkt, is_flood)
 
         if ptype == PATH:
             if len(dec) < 2:
@@ -1789,21 +1801,6 @@ class Messenger:
             tag = struct.unpack_from("<I", dec, 0)[0]
             req_data = dec[4:]
             self.decrypted_messages += 1
-            handled = self._emit(
-                "request",
-                {
-                    "peer": contact.pubkey,
-                    "contact": contact,
-                    "tag": tag,
-                    "data": bytes(req_data),
-                    "snr": pkt.snr,
-                    "rssi": pkt.rssi,
-                    "raw": pkt.raw,
-                    "is_flood": is_flood,
-                },
-            )
-            # Built-in owner-info/status/telemetry requests are answered
-            # automatically unless an app request handler returns True.
             req_info = {
                 "peer": contact.pubkey,
                 "contact": contact,
@@ -1814,6 +1811,9 @@ class Messenger:
                 "raw": pkt.raw,
                 "is_flood": is_flood,
             }
+            handled = self._emit("request", dict(req_info))
+            # Built-in owner-info/status/telemetry requests are answered
+            # automatically unless an app request handler claims them.
             reply = None if handled else self._builtin_request_reply(
                 req_data, contact, pkt, req_info, False, tag
             )
@@ -1951,11 +1951,7 @@ class Messenger:
             return
         idx, name, h, psk, dec = matched
         is_flood = pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD)
-        path_len = (
-            encode_path_len(pkt.path_hash_size, pkt.path_hash_count)
-            if is_flood
-            else OUT_PATH_UNKNOWN
-        )
+        path_len = _packet_path_len(pkt, is_flood)
         if pkt.payload_type == GRP_TXT:
             if len(dec) < 5:
                 return

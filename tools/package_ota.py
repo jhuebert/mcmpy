@@ -20,20 +20,20 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _load_format_module():
-    path = os.path.join(ROOT, "sdk", "mcmpy", "_ota_format.py")
-    spec = importlib.util.spec_from_file_location("mcmpy_ota_format", path)
+def _load_module(name, filename):
+    path = os.path.join(ROOT, "sdk", "mcmpy", filename)
+    spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
+def _load_format_module():
+    return _load_module("mcmpy_ota_format", "_ota_format.py")
+
+
 def _default_version():
-    path = os.path.join(ROOT, "sdk", "mcmpy", "_constants.py")
-    spec = importlib.util.spec_from_file_location("mcmpy_constants", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.VERSION
+    return _load_module("mcmpy_constants", "_constants.py").VERSION
 
 
 def package(board, version, image_path, output_path):

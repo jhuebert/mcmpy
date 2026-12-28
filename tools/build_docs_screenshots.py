@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANAGER_DIR = os.path.join(ROOT, "manager")
@@ -267,6 +267,39 @@ def _route_static(handler, root, path, query, head_only, page):
     return False
 
 
+class _FixtureHandler(BaseHTTPRequestHandler):
+    asset_root = ""
+    page_builder = None
+
+    def log_message(self, fmt, *args):
+        return
+
+    def _api_route(self, path, query, head_only):
+        return False
+
+    def _route(self, head_only=False):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        query = parse_qs(parsed.query)
+        if _route_static(self, self.asset_root, path, query, head_only, self.page_builder):
+            return
+        if self._api_route(path, query, head_only):
+            return
+        _http_send(
+            self,
+            404,
+            "application/json",
+            _json_payload({"error": "not found: " + path}),
+            head_only,
+        )
+
+    def do_GET(self):
+        self._route(False)
+
+    def do_HEAD(self):
+        self._route(True)
+
+
 def make_manager_handler(fixture):
     state = fixture["state"]
     apps = fixture["apps"]
@@ -274,22 +307,17 @@ def make_manager_handler(fixture):
     firmware = fixture.get("firmware") or {"ok": True, "supported": False}
     scan = fixture.get("wifi_scan") or {"ok": True, "networks": []}
 
-    class ManagerHandler(BaseHTTPRequestHandler):
-        def log_message(self, fmt, *args):
-            return
+    class ManagerHandler(_FixtureHandler):
+        asset_root = MANAGER_DIR
+        page_builder = staticmethod(manager_page)
 
-        def _route(self, head_only=False):
-            parsed = urlparse(self.path)
-            path = parsed.path
-            query = parse_qs(parsed.query)
-            if _route_static(self, MANAGER_DIR, path, query, head_only, manager_page):
-                return
+        def _api_route(self, path, query, head_only):
             if path in ("/api/info", "/api/state"):
                 _http_send(self, 200, "application/json", _json_payload(state), head_only)
-                return
+                return True
             if path == "/api/apps":
                 _http_send(self, 200, "application/json", _json_payload(apps), head_only)
-                return
+                return True
             if path == "/api/files/list":
                 vpath = (query.get("path") or ["/"])[0]
                 doc = files.get(vpath)
@@ -298,26 +326,14 @@ def make_manager_handler(fixture):
                 else:
                     status, body = 200, _json_payload(doc)
                 _http_send(self, status, "application/json", body, head_only)
-                return
+                return True
             if path == "/api/wifi/scan":
                 _http_send(self, 200, "application/json", _json_payload(scan), head_only)
-                return
+                return True
             if path == "/api/firmware":
                 _http_send(self, 200, "application/json", _json_payload(firmware), head_only)
-                return
-            _http_send(
-                self,
-                404,
-                "application/json",
-                _json_payload({"error": "not found: " + path}),
-                head_only,
-            )
-
-        def do_GET(self):
-            self._route(False)
-
-        def do_HEAD(self):
-            self._route(True)
+                return True
+            return False
 
     return ManagerHandler
 
@@ -328,19 +344,14 @@ def make_webui_handler(fixture):
     packets = fixture["packets"]
     pending = fixture.get("pending_inbox") or {}
 
-    class WebUIHandler(BaseHTTPRequestHandler):
-        def log_message(self, fmt, *args):
-            return
+    class WebUIHandler(_FixtureHandler):
+        asset_root = WEBUI_DIR
+        page_builder = staticmethod(webui_page)
 
-        def _route(self, head_only=False):
-            parsed = urlparse(self.path)
-            path = parsed.path
-            query = parse_qs(parsed.query)
-            if _route_static(self, WEBUI_DIR, path, query, head_only, webui_page):
-                return
+        def _api_route(self, path, query, head_only):
             if path == "/api/state":
                 _http_send(self, 200, "application/json", _json_payload(state), head_only)
-                return
+                return True
             if path == "/api/messages":
                 doc = {
                     "ok": True,
@@ -348,11 +359,11 @@ def make_webui_handler(fixture):
                     "pending_inbox": pending,
                 }
                 _http_send(self, 200, "application/json", _json_payload(doc), head_only)
-                return
+                return True
             if path == "/api/packets":
                 doc = {"ok": True, "packets": packets}
                 _http_send(self, 200, "application/json", _json_payload(doc), head_only)
-                return
+                return True
             if path == "/api/session":
                 doc = {
                     "ok": True,
@@ -361,11 +372,11 @@ def make_webui_handler(fixture):
                     "expires_in_s": 43200,
                 }
                 _http_send(self, 200, "application/json", _json_payload(doc), head_only)
-                return
+                return True
             if path == "/api/events":
                 if head_only:
                     _http_send(self, 200, "text/event-stream", b": fixture\n\n", True)
-                    return
+                    return True
                 try:
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
@@ -382,20 +393,8 @@ def make_webui_handler(fixture):
                         self.wfile.flush()
                 except Exception:
                     pass
-                return
-            _http_send(
-                self,
-                404,
-                "application/json",
-                _json_payload({"error": "not found: " + path}),
-                head_only,
-            )
-
-        def do_GET(self):
-            self._route(False)
-
-        def do_HEAD(self):
-            self._route(True)
+                return True
+            return False
 
     return WebUIHandler
 
@@ -510,21 +509,17 @@ def build(output_dir, only=None, verbose=True):
     if not selected:
         raise SystemExit("no screenshots selected")
     chrome = find_chrome()
-    fixtures = {}
     servers = {}
     try:
         for shot in selected:
             kind = shot["kind"]
             if kind not in servers:
-                fixture = fixtures.setdefault(kind, load_fixture(kind))
-                server = FixtureServer(kind, fixture)
+                server = FixtureServer(kind, load_fixture(kind))
                 server.__enter__()
                 servers[kind] = server
             query = shot.get("query") or {}
             url = servers[kind].url
             if query:
-                from urllib.parse import urlencode
-
                 url += "?" + urlencode(query)
             out = os.path.join(output_dir, shot["name"] + ".png")
             if verbose:

@@ -598,10 +598,6 @@
     for (var i = 0; i < nodes.length; i++) if (nodes[i].id === id) return nodes[i];
     return null;
   }
-  function repeaterNode() {
-    var node = nodeById("repeater");
-    return node && !node.pending ? node : null;
-  }
   function companionNodes() { return allNodes().filter(function (n) { return n.kind === "companion" && !n.pending; }); }
   function allCompanionNodes() { return allNodes().filter(function (n) { return n.kind === "companion"; }); }
   function hasCompanionNodes() { return allCompanionNodes().length > 0; }
@@ -666,11 +662,6 @@
     var total = 0;
     allCompanionNodes().forEach(function (n) { total += Number(n.pending_inbox || 0); });
     return total;
-  }
-  function readValue(form, name) {
-    var el = form.elements ? form.elements[name] : null;
-    if (!el) return "";
-    return el.type === "checkbox" ? el.checked : el.value;
   }
   function numberValue(value, fallback) {
     var num = parseFloat(value);
@@ -1796,7 +1787,6 @@
     if (!isFinite(n)) return "";
     return String(Number(n.toFixed(6)));
   }
-  function badgeIf(condition, text, cls) { return condition ? badge(text, cls) : ""; }
   function radioValuesFromState() {
     var rad = (S && S.radio) || {};
     return {

@@ -68,10 +68,9 @@ def _app_root():
 def _default_path(name, global_root=False):
     if not name:
         return None
-    root = (_CONFIG_ROOT if global_root or not _APP_ID else _CONFIG_ROOT.rstrip("/") + "/apps/" + _APP_ID)
-    if root.endswith("/"):
-        return root + name + "/"
-    return root + "/" + name + "/"
+    root = _CONFIG_ROOT if global_root else _app_root()
+    root = (root or "").rstrip("/")
+    return (root or "") + "/" + name + "/"
 
 
 def app_config_dir(name=None):
@@ -121,7 +120,6 @@ class Field:
         out = {
             "name": name,
             "type": self.kind,
-            "kind": self.kind,
             "default": self.default,
             "default_text": self.format(self.default),
             "help": self.help,
@@ -313,10 +311,6 @@ class BoundField:
         self.config = config
         self.name = name
         self.definition = definition
-
-    @property
-    def kind(self):
-        return self.definition.kind
 
     def get(self):
         return self.config._values[self.name]

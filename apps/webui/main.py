@@ -209,6 +209,19 @@ def _hex(value):
         return ""
 
 
+def _hex_bytes(value, label, length=None, allow_empty=False, error=None):
+    text = str(value or "").strip()
+    if not text and allow_empty:
+        return b""
+    try:
+        raw = bytes.fromhex(text)
+    except Exception:
+        raise ValueError(error or ("%s must be valid hex" % label))
+    if length is not None and len(raw) != length:
+        raise ValueError(error or ("%s must be %d bytes" % (label, length)))
+    return raw
+
+
 def _ring_append(items, item, limit):
     items.append(item)
     while len(items) > limit:
@@ -437,9 +450,16 @@ class WebUIManager:
         return {"ok": True, "catalog": catalog, "nodes": nodes}
 
     def get_filter_node(self, node_id):
-        _nid, _node, _kind, _entry = self.node_by_id(node_id)
-        snap = self.filter_snapshot(node_id)
-        return snap
+        self.node_by_id(node_id)
+        return self.filter_snapshot(node_id)
+
+    def _filter_result(self, node_id, node, document):
+        return {
+            "ok": True,
+            "id": node_id,
+            "revision": node.stage_revision(flt.Stages.RELAY),
+            "document": document.to_dict(),
+        }
 
     def set_filter_node(self, node_id, data):
         _nid, node, _kind, _entry = self.node_by_id(node_id)
@@ -459,29 +479,17 @@ class WebUIManager:
         self._build_relay_policy(document)
         for _name, policy in document.responders:
             policy.validate_for(flt.Events.MESSAGE, effects=(flt.ActionKind.REPLY,))
-        store = self._filter_store(node_id)
-        store.save(document)
+        self._filter_store(node_id).save(document)
         self._apply_node_filters(node_id, node, document)
         self._filter_errors.pop(node_id, None)
-        return {
-            "ok": True,
-            "id": node_id,
-            "revision": node.stage_revision(flt.Stages.RELAY),
-            "document": document.to_dict(),
-        }
+        return self._filter_result(node_id, node, document)
 
     def clear_filter_node(self, node_id):
         _nid, node, _kind, _entry = self.node_by_id(node_id)
         document = flt.NodeFilterDocument()
-        store = self._filter_store(node_id)
-        store.save(document)
+        self._filter_store(node_id).save(document)
         self._apply_node_filters(node_id, node, document)
-        return {
-            "ok": True,
-            "id": node_id,
-            "revision": node.stage_revision(flt.Stages.RELAY),
-            "document": document.to_dict(),
-        }
+        return self._filter_result(node_id, node, document)
 
     def _all_nodes(self):
         out = []
@@ -1413,11 +1421,7 @@ class WebUIManager:
             if psk_hex:
                 if not isinstance(psk_hex, str):
                     raise ValueError("psk_hex must be a hex string")
-                try:
-                    psk = bytes.fromhex(psk_hex.strip())
-                except Exception:
-                    raise ValueError("psk_hex must be valid hex")
-                node.add_channel(name, psk=psk)
+                node.add_channel(name, psk=_hex_bytes(psk_hex, "psk_hex"))
             else:
                 node.add_channel(name)
         elif action == "remove":
@@ -1435,11 +1439,7 @@ class WebUIManager:
         if action == "add":
             psk_hex = data.get("psk_hex")
             if psk_hex:
-                try:
-                    psk = bytes.fromhex(str(psk_hex).strip())
-                except Exception:
-                    raise ValueError("psk_hex must be valid hex")
-                node.add_region(name, psk=psk)
+                node.add_region(name, psk=_hex_bytes(psk_hex, "psk_hex"))
             else:
                 node.add_region(name)
         elif action == "remove":
@@ -1474,12 +1474,9 @@ class WebUIManager:
         pubkey_hex = http.want_str(data, "pubkey", max_len=128, allow_empty=False)
         if pubkey_hex is None:
             raise ValueError("pubkey must be 64 hex characters")
-        try:
-            pubkey = bytes.fromhex(pubkey_hex.strip())
-        except Exception:
-            raise ValueError("pubkey must be 64 hex characters")
-        if len(pubkey) != 32:
-            raise ValueError("pubkey must be 64 hex characters")
+        pubkey = _hex_bytes(
+            pubkey_hex, "pubkey", length=32, error="pubkey must be 64 hex characters"
+        )
         node.add_contact(
             name,
             pubkey,
@@ -1493,13 +1490,7 @@ class WebUIManager:
         ref = data.get("pubkey") or data.get("ref") or data.get("name")
         if ref is None:
             raise ValueError("pubkey is required")
-        resolved = ref
-        if isinstance(ref, str) and len(ref.strip()) >= 4:
-            try:
-                resolved = bytes.fromhex(ref.strip())
-            except Exception:
-                resolved = ref
-        if not node.remove_neighbor(resolved):
+        if not node.remove_neighbor(ref):
             raise KeyError("unknown neighbor %r" % (ref,))
         return {"ok": True, "reboot_required": False}
 
@@ -1510,13 +1501,7 @@ class WebUIManager:
         ref = data.get("pubkey") or data.get("ref")
         if ref is None:
             raise ValueError("pubkey is required")
-        resolved = ref
-        if isinstance(ref, str):
-            try:
-                resolved = bytes.fromhex(ref.strip())
-            except Exception:
-                resolved = ref
-        if not node.remove_acl_client(resolved):
+        if not node.remove_acl_client(ref):
             raise KeyError("unknown ACL client %r" % (ref,))
         return {"ok": True, "reboot_required": False}
 
@@ -1561,13 +1546,12 @@ class WebUIManager:
             contact = node.contact(text)
             if contact is not None:
                 return bytes(contact.pubkey)
-            try:
-                pub = bytes.fromhex(text)
-            except Exception:
-                raise ValueError("pubkey must be 64 hex characters or a contact name")
-            if len(pub) != 32:
-                raise ValueError("pubkey must be 64 hex characters")
-            return pub
+            return _hex_bytes(
+                text,
+                "pubkey",
+                length=32,
+                error="pubkey must be 64 hex characters or a contact name",
+            )
         return bytes(value)
 
     def _node_path_discovery(self, node_id, data):
@@ -1645,10 +1629,7 @@ class WebUIManager:
             if data_type is None:
                 raise ValueError("data_type is required")
             data_hex = http.want_str(data, "data_hex", max_len=512) or ""
-            try:
-                payload = bytes.fromhex(data_hex.strip()) if data_hex.strip() else b""
-            except Exception:
-                raise ValueError("data_hex must be valid hex")
+            payload = _hex_bytes(data_hex, "data_hex", allow_empty=True)
             result = node.send_channel_data(channel_name, data_type, payload)
         elif kind in ("contact", "dm", "direct"):
             peer = data.get("pubkey") or data.get("contact") or data.get("target")
@@ -1706,11 +1687,7 @@ class WebUIManager:
     # -- HTTP dispatch ------------------------------------------------------------
 
     def _header(self, headers, name):
-        want = name.lower()
-        for key, value in (headers or {}).items():
-            if str(key).lower() == want:
-                return str(value or "")
-        return ""
+        return str(http._header(headers, name) or "")
 
     def _prune_sessions(self, now):
         for token in list(self._sessions.keys()):

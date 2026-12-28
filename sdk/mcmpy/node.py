@@ -3,7 +3,7 @@
 Nodes are logical MeshCore identities attached to the device-global radio.
 Radio tuning lives in ``mcmpy.radio.config()`` and shared lifecycle/timers/
 events in ``mcmpy`` (device-level).  A node owns its persistent config,
-identity, channels, contacts, messaging and node-local handlers/gates/commands.
+identity, channels, contacts, messaging, stage policies, listeners and commands.
 
     import mcmpy as mesh
 
@@ -30,7 +30,6 @@ from ._config import (
 from ._device import get_device
 from ._model import Contact
 from ._runtime import Runtime
-from . import filtering as _flt
 
 _UNSET = object()
 DEFAULT_BOARDS_DIR = "/boards"
@@ -695,9 +694,6 @@ class BaseNode:
         return self.runtime.command(
             name, fn, admin=admin, role=role, roles=roles, when=when
         )
-
-    def remove_command(self, name):
-        return self.runtime._remove_command(name)
 
     # -- policies, responders, providers and diagnostics -------------------
 

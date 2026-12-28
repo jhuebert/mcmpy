@@ -281,13 +281,7 @@ class RateGate:
         return True
 
     def allow(self, key=None, now_ms=None):
-        now = _resolve_now(now_ms)
-        state = self._state(key, now)
-        if state[0] < 1.0:
-            return False
-        state[0] -= 1.0
-        self._table.put(key, state, now_ms=now)
-        return True
+        return self.commit(key, now_ms=now_ms)
 
     def reset(self, key=None):
         if key is None:

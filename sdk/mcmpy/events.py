@@ -5,15 +5,18 @@ Handlers receive an :class:`EventContext`, not a mutated source object, and
 request effects through explicit methods on the context.
 """
 
-import time
-
 from . import filtering as flt
+from ._model import Packet
+from .util import _is_coroutine_like
 
 
-def _now_ms():
-    if hasattr(time, "ticks_ms"):
-        return time.ticks_ms()
-    return int(time.monotonic() * 1000)
+def validate_condition(event, when):
+    if when is None:
+        return
+    if not hasattr(when, "evaluate"):
+        raise TypeError("when must be a filter condition")
+    if hasattr(when, "validate_for"):
+        when.validate_for(event)
 
 
 class Subscription:
@@ -25,11 +28,7 @@ class Subscription:
         if not callable(handler):
             raise TypeError("listener handler must be callable")
         flt.event_descriptor(event)
-        if when is not None:
-            if not hasattr(when, "evaluate"):
-                raise TypeError("when must be a filter condition")
-            if hasattr(when, "validate_for"):
-                when.validate_for(event)
+        validate_condition(event, when)
         self.owner = owner
         self.event = event
         self.handler = handler
@@ -56,11 +55,7 @@ class CommandSubscription:
     def __init__(self, owner, name, handler, when=None, required=None):
         if not callable(handler):
             raise TypeError("command handler must be callable")
-        if when is not None:
-            if not hasattr(when, "evaluate"):
-                raise TypeError("when must be a filter condition")
-            if hasattr(when, "validate_for"):
-                when.validate_for(flt.Events.COMMAND)
+        validate_condition(flt.Events.COMMAND, when)
         self.owner = owner
         self.name_ = name
         self.handler = handler
@@ -71,8 +66,9 @@ class CommandSubscription:
     def close(self):
         if not self.active:
             return False
+        if not self.owner._remove_command(self.name_, sub=self):
+            return False
         self.active = False
-        self.owner._remove_command(self.name_)
         return True
 
     def __call__(self, *args):
@@ -103,8 +99,7 @@ class EventContext:
 
     __slots__ = (
         "event", "node", "device", "source", "facts", "captures",
-        "rule", "source_name", "decision", "subscription", "_claimed",
-        "_replies", "_apply_replies",
+        "subscription", "_claimed", "_replies",
     )
 
     def __init__(
@@ -115,11 +110,7 @@ class EventContext:
         node=None,
         device=None,
         captures=None,
-        rule=None,
-        source_name=None,
-        decision=None,
         subscription=None,
-        apply_replies=True,
     ):
         self.event = event
         self.node = node
@@ -127,13 +118,9 @@ class EventContext:
         self.source = source
         self.facts = facts
         self.captures = captures or {}
-        self.rule = rule
-        self.source_name = source_name
-        self.decision = decision
         self.subscription = subscription
         self._claimed = False
         self._replies = []
-        self._apply_replies = apply_replies
 
     @property
     def claimed(self):
@@ -167,7 +154,7 @@ class EventContext:
 
     @property
     def packet(self):
-        return self.source if isinstance(self.source, flt_source_packet()) else None
+        return self.source if isinstance(self.source, Packet) else None
 
     @property
     def message(self):
@@ -175,10 +162,76 @@ class EventContext:
         return self.source if isinstance(self.source, Message) else None
 
 
-def flt_source_packet():
-    # Imported lazily to avoid a module cycle during SDK import.
-    from ._model import Packet
-    return Packet
+def listener_fields(subscriptions, event):
+    fields = set()
+    for sub in subscriptions:
+        if sub.active and sub.event == event and sub.when is not None:
+            try:
+                fields.update(flt.condition_fields(sub.when))
+            except Exception:
+                pass
+    return fields
+
+
+def apply_provider_value(provider, value, facts):
+    if isinstance(value, dict):
+        for field, val in value.items():
+            if field in provider.fields:
+                facts.set(field, val)
+    elif len(provider.fields) == 1:
+        facts.set(provider.fields[0], value)
+
+
+def dispatch_subscriptions(
+    subscriptions,
+    event,
+    source,
+    facts,
+    node=None,
+    device=None,
+    on_error=None,
+    schedule=None,
+    on_delivery=None,
+):
+    claimed = False
+    for sub in list(subscriptions):
+        if not sub.active or sub.event != event:
+            continue
+        captures = {}
+        if sub.when is not None:
+            try:
+                outcome = sub.when.evaluate(facts)
+            except Exception as exc:
+                if on_error is not None:
+                    on_error("filter", exc)
+                continue
+            if outcome.result != flt.MatchResult.TRUE:
+                continue
+            captures = outcome.captures
+        ctx = EventContext(
+            event,
+            source,
+            facts.copy(),
+            node=node,
+            device=device,
+            captures=captures,
+            subscription=sub,
+        )
+        try:
+            result = sub.handler(ctx)
+        except Exception as exc:
+            if on_error is not None:
+                on_error(getattr(sub.handler, "__name__", "listener"), exc)
+            continue
+        if _is_coroutine_like(result):
+            if schedule is not None:
+                schedule(result)
+            continue
+        if ctx.claimed:
+            claimed = True
+        if on_delivery is not None:
+            on_delivery(ctx)
+    return claimed
 
 
 class CommandContext(EventContext):
@@ -195,7 +248,6 @@ class CommandContext(EventContext):
             node=node,
             device=getattr(node, "device", None) if node is not None else None,
             captures=captures,
-            apply_replies=False,
         )
         self.name = command.name
         self.args = command.args

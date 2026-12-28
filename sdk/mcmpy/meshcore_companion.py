@@ -805,26 +805,16 @@ class MeshCoreCompanionSession:
             return [self._err(ERR_CODE_NOT_FOUND)]
         if txt_type not in (0, 1, 3):
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
-        if txt_type in (1, 3):
-            result = self.runtime.messaging.send_contact_text(
-                contact,
-                text,
-                txt_type=txt_type,
-                attempt=attempt,
-                timestamp=None,
-                track_ack=False,
-            )
-            expected_ack = 0
-        else:
-            result = self.runtime.messaging.send_contact_text(
-                contact,
-                text,
-                txt_type=txt_type,
-                attempt=attempt,
-                timestamp=timestamp,
-                track_ack=True,
-            )
-            expected_ack = result.ack
+        track_ack = txt_type == 0
+        result = self.runtime.messaging.send_contact_text(
+            contact,
+            text,
+            txt_type=txt_type,
+            attempt=attempt,
+            timestamp=timestamp if track_ack else None,
+            track_ack=track_ack,
+        )
+        expected_ack = result.ack if track_ack else 0
         if not result.success:
             return [self._err(ERR_CODE_TABLE_FULL)]
         return [self._sent_frame(expected_ack, result.is_flood, result.timeout_ms)]

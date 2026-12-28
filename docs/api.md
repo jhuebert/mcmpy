@@ -162,7 +162,7 @@ cfg = mesh.Config(
     token=mesh.Bytes(b"...", max_len=32, secret=True),
 )
 
-cfg.min_snr.schema()    # {name, type/kind, default, min, max, ..., help, secret}
+cfg.min_snr.schema()    # {name, type, default, min, max, ..., help, secret}
 cfg.schema()            # dict of all field schemas
 cfg.autosave()          # True by default; .autosave(False) for manual save
 cfg.save()              # immediate persistence (explicit/manual mode)
@@ -351,8 +351,8 @@ def tick():
 
 Typed device observers use `@mesh.listen(event, when=None)` or
 `mesh.listen(event, handler, when=None)`. Device events are
-`filtering.Events.DEVICE_RX`, `DEVICE_TX` and `DEVICE_ADVERT` (aliases
-`RAW_RX`/`RAW_TX`). `DEVICE_RX` is the pre-node-filter raw frame observer and
+`filtering.Events.DEVICE_RX`, `DEVICE_TX` and `DEVICE_ADVERT`. `DEVICE_RX` is
+the pre-node-filter raw frame observer and
 also sees duplicate frames; `DEVICE_TX` carries `Packet.origin`;
 `DEVICE_ADVERT` carries the verified/unverified `Advert` mapping. Both the
 decorator and explicit form return a subscription handle with `close()`.
@@ -373,8 +373,8 @@ Handlers receive an `mcmpy.events.EventContext`, not a mutated source object.
 `ctx.source` is the immutable packet, message, advert mapping, request mapping
 or other event object. `ctx.facts` holds the values used for matching;
 `ctx.captures` holds named MicroPython `re` match objects from successful
-positive branches. `ctx.event`, `ctx.node`, `ctx.device`, `ctx.subscription`,
-`ctx.rule`, `ctx.source_name` and `ctx.decision` complete the context.
+positive branches. `ctx.event`, `ctx.node`, `ctx.device` and `ctx.subscription`
+complete the context.
 
 Listener return values are ignored. Effects are explicit context calls:
 `ctx.claim()` claims a protocol request (synchronous handlers only) so built-in
@@ -399,7 +399,7 @@ Node listeners use `@node.listen(event, when=None)` or
 `filtering.Events.RX`, `TX`, `MESSAGE`, `ADVERT`, `REQUEST`, `RESPONSE`, `ACK`,
 `PATH`, `TRACE`, `CONTROL`, `COMMAND` and `DECISION`. Conditions are validated
 against each event's descriptor when registered: for example a rule referring
-to `Field.MESSAGE_TEXT` on raw `RX` or `Field.ADVERT_VERIFIED` on `MESSAGE` is
+to `Field.TEXT` on an admission stage or `Field.ADVERT_VERIFIED` on `MESSAGE` is
 rejected immediately. Available fields are exported by
 `flt.export_catalog()`.
 
@@ -407,7 +407,7 @@ rejected immediately. Available fields are exported by
 @node.listen(
     flt.Events.MESSAGE,
     when=flt.ValueMatch(
-        flt.Field.MESSAGE_TEXT, flt.Operator.REGEX, r"^cmd (\w+)$", capture="arg"
+        flt.Field.TEXT, flt.Operator.REGEX, r"^cmd (\w+)$", capture="arg"
     ),
 )
 def on_cmd(ctx):
@@ -417,8 +417,9 @@ def on_cmd(ctx):
 Core field names are stable strings such as `packet.payload_type`,
 `message.channel`, `message.sender`, `message.text`, `message.kind`,
 `advert.verified`, `request.data`, `command.args` and `node.battery_mv`.
-`Field.MESSAGE_SENDER`/`MESSAGE_TEXT`/`MESSAGE_CHANNEL` alias the shared
-decoded fields and `Field.PACKET_PAYLOAD` exposes raw payload bytes. Operators
+`Field.SENDER`, `Field.TEXT` and `Field.CHANNEL` are the shared decoded
+message fields (also available on decoded `RX`/`TX` views and `RELAY`);
+`Field.PACKET_PAYLOAD` exposes raw payload bytes. Operators
 are `IS`, `IN`, `INTERVAL`, `REGEX` and `CONTAINS`. Compose conditions with
 `All`, `Any` and `Not`; matching is three-valued (`TRUE`, `FALSE`, `UNKNOWN`)
 and `Not(unknown)` stays unknown. `Predicate(fn)` adds a runtime-only custom

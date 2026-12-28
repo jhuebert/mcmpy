@@ -379,7 +379,7 @@ class ManagerService:
             raise ValueError("cannot create folder: %s" % (exc,))
         return {"ok": True, "path": vpath}
 
-    def rename(self, src, dst, overwrite=False):
+    def _transfer_paths(self, src, dst, overwrite, action):
         src_v = self.virtual_path(src, allow_root=False)
         dst_v = self.virtual_path(dst, allow_root=False)
         src_a = self.actual(src_v)
@@ -388,25 +388,24 @@ class ManagerService:
             raise KeyError("path not found: %s" % src_v)
         if _storage._exists(dst_a) and not overwrite:
             raise ValueError("destination already exists: %s" % dst_v)
+        if _apps._is_dir(src_a) and dst_v.startswith(src_v.rstrip("/") + "/"):
+            raise ValueError("cannot %s a folder inside itself" % action)
+        return src_v, dst_v, src_a, dst_a
+
+    def rename(self, src, dst, overwrite=False):
+        src_v, dst_v, src_a, dst_a = self._transfer_paths(
+            src, dst, overwrite, "move"
+        )
         if src_v == dst_v:
             return {"ok": True, "from": src_v, "to": dst_v}
-        if _apps._is_dir(src_a) and dst_v.startswith(src_v.rstrip("/") + "/"):
-            raise ValueError("cannot move a folder inside itself")
         _storage.ensure_parent(dst_a)
         _apps._move_path(src_a, dst_a)
         return {"ok": True, "from": src_v, "to": dst_v}
 
     def copy(self, src, dst, overwrite=False):
-        src_v = self.virtual_path(src, allow_root=False)
-        dst_v = self.virtual_path(dst, allow_root=False)
-        src_a = self.actual(src_v)
-        dst_a = self.actual(dst_v)
-        if not _storage._exists(src_a):
-            raise KeyError("path not found: %s" % src_v)
-        if _storage._exists(dst_a) and not overwrite:
-            raise ValueError("destination already exists: %s" % dst_v)
-        if _apps._is_dir(src_a) and dst_v.startswith(src_v.rstrip("/") + "/"):
-            raise ValueError("cannot copy a folder inside itself")
+        src_v, dst_v, src_a, dst_a = self._transfer_paths(
+            src, dst, overwrite, "copy"
+        )
         if _storage._exists(dst_a):
             _apps._remove_tree(dst_a)
         _apps._copy_tree(src_a, dst_a)

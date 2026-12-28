@@ -94,6 +94,21 @@ class RepeaterServer:
     def _discover_allow(self):
         return self._rate_allow("_discover", 4, 120)
 
+    @staticmethod
+    def _new_client(pubkey, permissions=0, last_activity=0):
+        return {
+            "pubkey": pubkey,
+            "permissions": permissions,
+            "shared_login": False,
+            "last_timestamp": 0,
+            "last_req_timestamp": 0,
+            "last_activity": last_activity,
+            "out_path_len": 0xFF,
+            "out_path": b"",
+            "sync_since": 0,
+            "shared_secret": b"",
+        }
+
     # -- ACL persistence ---------------------------------------------------
 
     def _load_acl(self):
@@ -109,18 +124,16 @@ class RepeaterServer:
                 if len(pub) != 32:
                     continue
                 perms = int(item.get("permissions", 0)) & 0xFF
-                client = {
-                    "pubkey": pub,
-                    "permissions": perms,
-                    "shared_login": False,
+                client = self._new_client(
+                    pub, perms, int(item.get("last_activity", 0))
+                )
+                client.update({
                     "last_timestamp": int(item.get("last_timestamp", 0)),
                     "last_req_timestamp": int(item.get("last_req_timestamp", 0)),
-                    "last_activity": int(item.get("last_activity", 0)),
                     "out_path_len": int(item.get("out_path_len", 0xFF)),
                     "out_path": bytes.fromhex(item.get("out_path", "") or ""),
                     "sync_since": int(item.get("sync_since", 0)),
-                    "shared_secret": b"",
-                }
+                })
                 self.clients[pub] = client
                 if self.runtime.contact_find(pub) is None:
                     self.runtime.add_contact(
@@ -286,18 +299,7 @@ class RepeaterServer:
                 if sender_ts <= int(client.get("last_timestamp", 0)):
                     return None
             if client is None:
-                client = {
-                    "pubkey": peer,
-                    "permissions": 0,
-                    "shared_login": False,
-                    "last_timestamp": 0,
-                    "last_req_timestamp": 0,
-                    "last_activity": now,
-                    "out_path_len": 0xFF,
-                    "out_path": b"",
-                    "sync_since": 0,
-                    "shared_secret": b"",
-                }
+                client = self._new_client(peer, 0, now)
                 self.clients[peer] = client
             if (not shared) or int(client.get("permissions", 0)) == 0 or client.get("shared_login"):
                 client["permissions"] = perms & 0xFF
@@ -575,23 +577,7 @@ class RepeaterServer:
         client["last_activity"] = int(self.runtime.now_seconds()) & 0xFFFFFFFF
         if is_retry:
             return True
-        reply = self.execute_cli(text, ts)
-        if reply:
-            reply = str(reply)
-            if len(reply) > 160:
-                reply = reply[:160]
-            try:
-                self.runtime.messaging.send_contact_text(
-                    contact,
-                    reply,
-                    txt_type=TXT_TYPE_CLI_DATA,
-                    attempt=0,
-                    timestamp=None,
-                    delay_ms=600,
-                    track_ack=False,
-                )
-            except Exception:
-                pass
+        self.runtime.messaging.send_cli_data(contact, self.execute_cli(text, ts))
         return True
 
     # -- node discovery control -------------------------------------------
@@ -884,18 +870,9 @@ class RepeaterServer:
                 return "Err - invalid params"
             client = self.clients.get(pub)
             if client is None:
-                client = {
-                    "pubkey": pub,
-                    "permissions": perms,
-                    "shared_login": False,
-                    "last_timestamp": 0,
-                    "last_req_timestamp": 0,
-                    "last_activity": int(rt.now_seconds()) & 0xFFFFFFFF,
-                    "out_path_len": 0xFF,
-                    "out_path": b"",
-                    "sync_since": 0,
-                    "shared_secret": b"",
-                }
+                client = self._new_client(
+                    pub, perms, int(rt.now_seconds()) & 0xFFFFFFFF
+                )
                 self.clients[pub] = client
             else:
                 client["permissions"] = perms

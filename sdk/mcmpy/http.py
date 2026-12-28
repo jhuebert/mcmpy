@@ -188,24 +188,24 @@ def want_bool(data, key, default=None, required=False):
     return value
 
 
+def _header(headers, name):
+    if not headers or not name:
+        return None
+    wanted = name.lower()
+    for key, value in headers.items():
+        if str(key).lower() == wanted:
+            return value
+    return None
+
+
 def check_auth(headers, password, header=AUTH_HEADER):
     """Check HTTP Basic auth or the manager ``X-Mcmpy-Password`` header."""
     if not password:
         return False
-    headers = headers or {}
-    header = (header or "").lower()
-    given = ""
-    for key, value in headers.items():
-        if str(key).lower() == header:
-            given = value or ""
-            break
+    given = _header(headers, header) or ""
     if not given:
-        for key, value in headers.items():
-            if str(key).lower() != "authorization":
-                continue
-            auth = str(value or "")
-            if not auth.lower().startswith("basic "):
-                continue
+        auth = str(_header(headers, "authorization") or "")
+        if auth.lower().startswith("basic "):
             try:
                 decoded = binascii.a2b_base64(auth[6:].strip().encode()).decode()
             except Exception:
@@ -213,7 +213,6 @@ def check_auth(headers, password, header=AUTH_HEADER):
             _user, sep, password_part = decoded.partition(":")
             if sep:
                 given = password_part
-            break
     return given == password
 
 
@@ -239,16 +238,6 @@ class FileBody:
 
     def read(self):
         return _storage.read_file(self.path)
-
-
-def _header(headers, name):
-    if not headers:
-        return None
-    wanted = name.lower()
-    for key, value in headers.items():
-        if str(key).lower() == wanted:
-            return value
-    return None
 
 
 def etag_bytes(data):

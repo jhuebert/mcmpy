@@ -42,6 +42,7 @@ from ._filter_state import (
     RotatingBloom,
     ScoreResult,
     Scorer,
+    _ticks_ms,
     canonical_text,
     fingerprint,
     sender_text_fingerprint,
@@ -100,8 +101,6 @@ class ActionKind:
     }
 
 
-Effect = ActionKind
-
 
 class Events:
     DEVICE_RX = 1
@@ -144,9 +143,6 @@ class Events:
     IDS = {}
     for _value, _name in NAMES.items():
         IDS[_name] = _value
-
-    RAW_RX = DEVICE_RX
-    RAW_TX = DEVICE_TX
 
 
 class Stages:
@@ -342,18 +338,6 @@ class Field:
         IDS[_name] = _value
 
 
-# Convenience aliases for the shared decoded-message fields.
-Field.MESSAGE_CHANNEL = Field.CHANNEL
-Field.MESSAGE_SENDER = Field.SENDER
-Field.MESSAGE_TEXT = Field.TEXT
-Field.PACKET_SENDER = Field.SENDER
-Field.PACKET_TEXT = Field.TEXT
-Field.PACKET_CHANNEL = Field.CHANNEL
-
-# Backwards-friendly name for code that prefers a plural namespace.
-Fields = Field
-
-
 class NodeField:
     BATTERY_MV = 1
     UPTIME_S = 2
@@ -410,7 +394,6 @@ _PACKET_EVENTS = (
     Stages.ADMIT, Stages.RELAY,
 )
 _DECODED_EVENTS = (Events.RX, Events.TX, Stages.RELAY)
-_MESSAGE_EVENTS = (Events.MESSAGE, Stages.RELAY, Stages.ADMIT)
 
 
 def _field_events(field):
@@ -692,7 +675,7 @@ def stage_descriptor(stage):
     return desc
 
 
-def export_catalog(fields=None, states=None, responders=False):
+def export_catalog(fields=None, states=None):
     fields = fields or DEFAULT_FIELDS
     states = states or DEFAULT_STATES
     return {
@@ -879,27 +862,18 @@ class Facts:
     @classmethod
     def from_advert(cls, adv, catalog=None):
         facts = cls(catalog=catalog or DEFAULT_FIELDS)
-        verified = adv.get("verified") if hasattr(adv, "get") else getattr(adv, "verified", None)
-        if verified is not None:
-            facts.set(Field.ADVERT_VERIFIED, bool(verified))
-        adv_type = adv.get("adv_type") if hasattr(adv, "get") else getattr(adv, "adv_type", None)
-        if adv_type is not None:
-            facts.set(Field.ADVERT_TYPE, int(adv_type))
-        name = adv.get("name") if hasattr(adv, "get") else getattr(adv, "name", None)
-        if name is not None:
-            facts.set(Field.ADVERT_NAME, name)
-        pub = adv.get("pubkey") if hasattr(adv, "get") else getattr(adv, "pubkey", None)
-        if pub is not None:
-            facts.set(Field.ADVERT_PUBKEY, bytes(pub))
-        has_loc = adv.get("has_location") if hasattr(adv, "get") else getattr(adv, "has_location", None)
-        if has_loc is not None:
-            facts.set(Field.ADVERT_HAS_LOCATION, bool(has_loc))
-        snr = adv.get("snr") if hasattr(adv, "get") else getattr(adv, "snr", None)
-        if snr is not None:
-            facts.set(Field.SNR, snr)
-        rssi = adv.get("rssi") if hasattr(adv, "get") else getattr(adv, "rssi", None)
-        if rssi is not None:
-            facts.set(Field.RSSI, rssi)
+        for key, field, convert in (
+            ("verified", Field.ADVERT_VERIFIED, bool),
+            ("adv_type", Field.ADVERT_TYPE, int),
+            ("name", Field.ADVERT_NAME, None),
+            ("pubkey", Field.ADVERT_PUBKEY, bytes),
+            ("has_location", Field.ADVERT_HAS_LOCATION, bool),
+            ("snr", Field.SNR, None),
+            ("rssi", Field.RSSI, None),
+        ):
+            value = adv.get(key) if hasattr(adv, "get") else getattr(adv, key, None)
+            if value is not None:
+                facts.set(field, convert(value) if convert else value)
         return facts
 
     @classmethod
@@ -991,10 +965,6 @@ class _Outcome:
         self.result = result
         self.captures = captures or {}
 
-    def merge_captures(self, other):
-        for key in other:
-            self.captures[key] = other[key]
-
 
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -1070,18 +1040,12 @@ class ValueMatch:
             checked = []
             for item in value:
                 _validate_scalar(field, item, cat)
-                try:
-                    cat.encode_value(field, item)
-                except ValueError as exc:
-                    raise ValueError(str(exc))
+                cat.encode_value(field, item)
                 checked.append(item)
             value = checked
         else:
             _validate_scalar(field, value, cat)
-            try:
-                cat.encode_value(field, value)
-            except ValueError as exc:
-                raise ValueError(str(exc))
+            cat.encode_value(field, value)
             if operator == Operator.IS and value is None:
                 raise ValueError("is value must not be None")
         self.field = field
@@ -1222,21 +1186,29 @@ class Predicate:
         raise ValueError("custom predicates cannot be serialized")
 
 
+def _check_condition_items(items, label):
+    if not items:
+        raise ValueError("%s needs at least one condition" % label)
+    for item in items:
+        if not hasattr(item, "evaluate") or not hasattr(item, "to_dict"):
+            raise TypeError("%s items must be conditions" % label)
+
+
+def _validate_condition_items(items, event, catalog, state_catalog):
+    for item in items:
+        if hasattr(item, "validate_for"):
+            item.validate_for(event, catalog, state_catalog)
+
+
 class All:
     __slots__ = ("items",)
 
     def __init__(self, items):
         self.items = list(items)
-        if not self.items:
-            raise ValueError("all needs at least one condition")
-        for item in self.items:
-            if not hasattr(item, "evaluate") or not hasattr(item, "to_dict"):
-                raise TypeError("all items must be conditions")
+        _check_condition_items(self.items, "all")
 
     def validate_for(self, event, catalog=None, state_catalog=None):
-        for item in self.items:
-            if hasattr(item, "validate_for"):
-                item.validate_for(event, catalog, state_catalog)
+        _validate_condition_items(self.items, event, catalog, state_catalog)
         return self
 
     def evaluate(self, facts):
@@ -1264,16 +1236,10 @@ class Any:
 
     def __init__(self, items):
         self.items = list(items)
-        if not self.items:
-            raise ValueError("any needs at least one condition")
-        for item in self.items:
-            if not hasattr(item, "evaluate") or not hasattr(item, "to_dict"):
-                raise TypeError("any items must be conditions")
+        _check_condition_items(self.items, "any")
 
     def validate_for(self, event, catalog=None, state_catalog=None):
-        for item in self.items:
-            if hasattr(item, "validate_for"):
-                item.validate_for(event, catalog, state_catalog)
+        _validate_condition_items(self.items, event, catalog, state_catalog)
         return self
 
     def evaluate(self, facts):
@@ -1454,12 +1420,6 @@ class ReplyTemplate:
         if isinstance(cooldown_s, bool) or not isinstance(cooldown_s, int) or cooldown_s < 0:
             raise ValueError("cooldown_s must be an integer >= 0")
         self.cooldown_s = cooldown_s
-
-    @classmethod
-    def from_text(cls, text, cooldown_s=0):
-        if not isinstance(text, str) or not text:
-            raise ValueError("reply text must be non-empty")
-        return cls([TemplatePart.literal(text)], cooldown_s)
 
     @classmethod
     def from_dict(cls, data, catalog=None, state_catalog=None):
@@ -1788,12 +1748,6 @@ class Decision:
         return self.enforce and self.adaptive_exempt
 
 
-def _ticks_ms():
-    if hasattr(time, "ticks_ms"):
-        return time.ticks_ms()
-    return int(time.monotonic() * 1000)
-
-
 def _now_us():
     if hasattr(time, "ticks_us"):
         return time.ticks_us()
@@ -1806,6 +1760,46 @@ def _diff_us(start, end):
     if hasattr(time, "ticks_diff") and hasattr(time, "ticks_us"):
         return time.ticks_diff(end, start)
     return end - start
+
+
+def _evaluate_rule(rule, facts):
+    started = _now_us()
+    try:
+        outcome = rule.when.evaluate(facts)
+    except Exception as exc:
+        return None, 0, (rule.id, repr(exc))
+    return outcome, _diff_us(started, _now_us()), None
+
+
+def _update_stat(stats, key, elapsed, matched):
+    stat = stats.get(key)
+    if stat is None:
+        stat = [0, 0, 0, 0]
+        stats[key] = stat
+    stat[0] += 1
+    stat[2] += elapsed
+    if elapsed > stat[3]:
+        stat[3] = elapsed
+    if matched:
+        stat[1] += 1
+
+
+def _apply_rule_decision(decision, rule, source_name, outcome, enforce):
+    decision.matched = True
+    decision.rule_id = rule.id
+    decision.source = source_name
+    decision.kind = rule.then.kind
+    decision.reason = rule.then.reason
+    decision.captures = outcome.captures
+    decision.enforce = enforce
+    if rule.then.kind == ActionKind.DROP:
+        decision.verdict = Verdict.DROP
+    else:
+        decision.verdict = Verdict.PASS
+        if rule.then.kind == ActionKind.ALLOW:
+            decision.adaptive_exempt = True
+        elif rule.then.kind == ActionKind.REPLY:
+            decision.replies.append(rule.then.reply)
 
 
 class FilterPlan:
@@ -1847,38 +1841,17 @@ class FilterPlan:
         for source_name, source_mode, rule in self.entries:
             if not rule.enabled:
                 continue
-            started = _now_us()
-            try:
-                outcome = rule.when.evaluate(facts)
-            except Exception as exc:
-                decision.errors.append((rule.id, repr(exc)))
+            outcome, elapsed, error = _evaluate_rule(rule, facts)
+            if error is not None:
+                decision.errors.append(error)
                 continue
-            elapsed = _diff_us(started, _now_us())
-            stat = self.stats.get(rule.id)
-            if stat is not None:
-                stat[0] += 1
-                stat[2] += elapsed
-                if elapsed > stat[3]:
-                    stat[3] = elapsed
-            if outcome.result != MatchResult.TRUE:
+            matched = outcome.result == MatchResult.TRUE
+            _update_stat(self.stats, rule.id, elapsed, matched)
+            if not matched:
                 continue
-            if stat is not None:
-                stat[1] += 1
-            decision.matched = True
-            decision.rule_id = rule.id
-            decision.source = source_name
-            decision.kind = rule.then.kind
-            decision.reason = rule.then.reason
-            decision.captures = outcome.captures
-            decision.enforce = source_mode == Mode.ENFORCE
-            if rule.then.kind == ActionKind.DROP:
-                decision.verdict = Verdict.DROP
-            else:
-                decision.verdict = Verdict.PASS
-                if rule.then.kind == ActionKind.ALLOW:
-                    decision.adaptive_exempt = True
-                elif rule.then.kind == ActionKind.REPLY:
-                    decision.replies.append(rule.then.reply)
+            _apply_rule_decision(
+                decision, rule, source_name, outcome, source_mode == Mode.ENFORCE
+            )
             return decision
         if self.default == DefaultAction.DROP:
             decision.verdict = Verdict.DROP
@@ -2017,40 +1990,22 @@ class StagePolicy:
         for rule in policy.rules:
             if not rule.enabled:
                 continue
-            started = _now_us()
-            try:
-                outcome = rule.when.evaluate(facts)
-            except Exception as exc:
-                decision.errors.append((rule.id, repr(exc)))
+            outcome, elapsed, error = _evaluate_rule(rule, facts)
+            if error is not None:
+                decision.errors.append(error)
                 continue
-            elapsed = _diff_us(started, _now_us())
             key = rule.id if name is None else "%s:%s" % (name, rule.id)
-            stat = self.stats.get(key)
-            if stat is None:
-                stat = [0, 0, 0, 0]
-                self.stats[key] = stat
-            stat[0] += 1
-            stat[2] += elapsed
-            if elapsed > stat[3]:
-                stat[3] = elapsed
-            if outcome.result != MatchResult.TRUE:
+            matched = outcome.result == MatchResult.TRUE
+            _update_stat(self.stats, key, elapsed, matched)
+            if not matched:
                 continue
-            stat[1] += 1
-            decision.matched = True
-            decision.rule_id = rule.id
-            decision.source = name
-            decision.kind = rule.then.kind
-            decision.reason = rule.then.reason
-            decision.captures = outcome.captures
-            decision.enforce = policy.mode == Mode.ENFORCE
-            if rule.then.kind == ActionKind.DROP:
-                decision.verdict = Verdict.DROP
-            else:
-                decision.verdict = Verdict.PASS
-                if rule.then.kind == ActionKind.ALLOW:
-                    decision.adaptive_exempt = True
-                elif rule.then.kind == ActionKind.REPLY:
-                    decision.replies.append(rule.then.reply)
+            _apply_rule_decision(
+                decision,
+                rule,
+                name,
+                outcome,
+                decision.enforce and policy.mode == Mode.ENFORCE,
+            )
             return outcome
         return None
 
@@ -2066,7 +2021,6 @@ class StagePolicy:
         for name, policy in self.guards_before:
             self._run_policy(name, policy, facts, decision, now_ms)
             if decision.verdict == Verdict.DROP:
-                decision.enforce = decision.enforce and self.mode == Mode.ENFORCE
                 decision.time_us = _diff_us(started, _now_us())
                 return decision
 
@@ -2076,7 +2030,6 @@ class StagePolicy:
             outcome = self._run_policy(name, policy, facts, decision, now_ms)
             operator_matched = outcome is not None
             if decision.verdict == Verdict.DROP:
-                decision.enforce = decision.enforce and self.mode == Mode.ENFORCE
                 decision.time_us = _diff_us(started, _now_us())
                 return decision
             if not operator_matched and policy.default == DefaultAction.DROP:
@@ -2084,7 +2037,7 @@ class StagePolicy:
                 decision.verdict = Verdict.DROP
                 decision.source = name
                 decision.reason = "default"
-                decision.enforce = (policy.mode == Mode.ENFORCE and self.mode == Mode.ENFORCE)
+                decision.enforce = decision.enforce and policy.mode == Mode.ENFORCE
                 decision.time_us = _diff_us(started, _now_us())
                 return decision
 
@@ -2120,13 +2073,8 @@ class StagePolicy:
                 if decision.verdict == Verdict.DROP:
                     break
 
-        if not operator_matched and self.operator is None and self.default == DefaultAction.DROP:
-            if not decision.matched:
-                decision.verdict = Verdict.DROP
-        elif (not operator_matched and self.default == DefaultAction.DROP
-              and decision.verdict != Verdict.DROP):
+        if not operator_matched and self.default == DefaultAction.DROP:
             decision.verdict = Verdict.DROP
-        decision.enforce = decision.enforce and self.mode == Mode.ENFORCE
         decision.time_us = _diff_us(started, _now_us())
         return decision
 
@@ -2143,25 +2091,19 @@ class StagePolicy:
         return bool(forwarded)
 
     def to_dict(self):
-        if self.operator is None:
-            return {
-                "mode": Mode.NAMES[self.mode],
-                "default": DefaultAction.NAMES[self.default],
-                "guards_before": [name for name, _p in self.guards_before],
-                "guards_after": [name for name, _p in self.guards_after],
-                "adaptive": [name for name, _c in self.adaptive],
-                "operator": None,
-            }
-        name, policy = self.operator
-        return {
+        out = {
             "mode": Mode.NAMES[self.mode],
             "default": DefaultAction.NAMES[self.default],
-            "guards_before": [n for n, _p in self.guards_before],
-            "guards_after": [n for n, _p in self.guards_after],
-            "adaptive": [n for n, _c in self.adaptive],
-            "source": name,
-            "operator": policy.to_dict(),
+            "guards_before": [name for name, _p in self.guards_before],
+            "guards_after": [name for name, _p in self.guards_after],
+            "adaptive": [name for name, _c in self.adaptive],
+            "operator": None,
         }
+        if self.operator is not None:
+            name, policy = self.operator
+            out["source"] = name
+            out["operator"] = policy.to_dict()
+        return out
 
 
 class AdmissionPolicy(StagePolicy):
@@ -2174,13 +2116,6 @@ class RelayPolicy(StagePolicy):
     def __init__(self, **kwargs):
         kwargs["stage"] = Stages.RELAY
         StagePolicy.__init__(self, **kwargs)
-
-
-class _RateObservation:
-    __slots__ = ("key",)
-
-    def __init__(self, key):
-        self.key = key
 
 
 class RateLimitCheck:
@@ -2442,7 +2377,6 @@ class SpamFilter:
         self.enforce = bool(enforce)
         self.scorer = Scorer()
         self._history = BoundedTable(256)
-        self._seen_sender = BoundedTable(256)
         self._enabled_at = None
         self.observations = []
         self.vetoes = 0
@@ -2488,6 +2422,39 @@ class SpamFilter:
             entry.append(now)
             self._history.put(fp, entry, now_ms=now)
             self.observations.append((now, score, contributions))
+            if len(self.observations) > 64:
+                del self.observations[0]
+
+
+def _mapping(value, label):
+    if not isinstance(value, dict):
+        raise TypeError("%s must be an object" % label)
+    return value
+
+
+def _check_keys(mapping, allowed, label):
+    for key in mapping:
+        if key not in allowed:
+            raise ValueError("unknown %s key: %s" % (label, key))
+
+
+def _bool_setting(mapping, key, label):
+    value = mapping.get(key, False)
+    if not isinstance(value, bool):
+        raise TypeError("%s.%s must be boolean" % (label, key))
+    return value
+
+
+def _number_setting(mapping, key, label, default, minimum=None, positive=False):
+    value = mapping.get(key, default)
+    if not _is_number(value):
+        raise ValueError("%s.%s must be a number" % (label, key))
+    if positive:
+        if value <= 0:
+            raise ValueError("%s.%s must be > 0" % (label, key))
+    elif minimum is not None and value < minimum:
+        raise ValueError("%s.%s must be >= %s" % (label, key, minimum))
+    return value
 
 
 class NodeFilterDocument:
@@ -2533,63 +2500,46 @@ class NodeFilterDocument:
         return self
 
     def _validate_settings(self):
-        allowed_top = ("advert_limiter", "spam", "dead_pair")
-        for key in self.settings:
-            if key not in allowed_top:
-                raise ValueError("unknown filter setting: %s" % key)
+        _check_keys(self.settings, ("advert_limiter", "spam", "dead_pair"), "filter setting")
         advert = self.settings.get("advert_limiter")
         if advert is not None:
-            if not isinstance(advert, dict):
-                raise TypeError("advert_limiter must be an object")
-            for k in advert:
-                if k not in ("enabled", "limit", "window_ms"):
-                    raise ValueError("unknown advert_limiter key: %s" % k)
-            if not isinstance(advert.get("enabled", False), bool):
-                raise TypeError("advert_limiter.enabled must be boolean")
-            if not _is_number(advert.get("limit", 4)) or int(advert.get("limit", 4)) < 1:
-                raise ValueError("advert_limiter.limit must be >= 1")
-            if not _is_number(advert.get("window_ms", 60000)) or int(advert.get("window_ms", 60000)) < 1:
-                raise ValueError("advert_limiter.window_ms must be >= 1")
+            _mapping(advert, "advert_limiter")
+            _check_keys(advert, ("enabled", "limit", "window_ms"), "advert_limiter")
+            _bool_setting(advert, "enabled", "advert_limiter")
+            _number_setting(advert, "limit", "advert_limiter", 4, minimum=1)
+            _number_setting(advert, "window_ms", "advert_limiter", 60000, minimum=1)
         spam = self.settings.get("spam")
         if spam is not None:
-            if not isinstance(spam, dict):
-                raise TypeError("spam must be an object")
-            for k in spam:
-                if k not in ("enabled", "enforce", "threshold", "window_ms", "warmup_ms", "signals"):
-                    raise ValueError("unknown spam key: %s" % k)
-            if not isinstance(spam.get("enabled", False), bool):
-                raise TypeError("spam.enabled must be boolean")
-            if not isinstance(spam.get("enforce", False), bool):
-                raise TypeError("spam.enforce must be boolean")
-            if not _is_number(spam.get("threshold", 100)) or spam.get("threshold", 100) <= 0:
-                raise ValueError("spam.threshold must be > 0")
-            for k, default in (("window_ms", 60000), ("warmup_ms", 5000)):
-                val = spam.get(k, default)
-                if not _is_number(val) or val < 0:
-                    raise ValueError("spam.%s must be >= 0" % k)
+            _mapping(spam, "spam")
+            _check_keys(
+                spam,
+                ("enabled", "enforce", "threshold", "window_ms", "warmup_ms", "signals"),
+                "spam",
+            )
+            _bool_setting(spam, "enabled", "spam")
+            _bool_setting(spam, "enforce", "spam")
+            _number_setting(spam, "threshold", "spam", 100, positive=True)
+            _number_setting(spam, "window_ms", "spam", 60000, minimum=0)
+            _number_setting(spam, "warmup_ms", "spam", 5000, minimum=0)
             signals = spam.get("signals", [])
             if not isinstance(signals, list):
                 raise TypeError("spam.signals must be a list")
             for sig in signals:
                 if not isinstance(sig, dict) or not isinstance(sig.get("name"), str):
                     raise ValueError("spam signal needs a name")
-                if not _is_number(sig.get("weight", 0)) or sig.get("weight", 0) < 0:
-                    raise ValueError("spam signal weight must be >= 0")
-                cap = sig.get("cap", 0)
-                if not _is_number(cap) or cap < 0:
-                    raise ValueError("spam signal cap must be >= 0")
+                _number_setting(sig, "weight", "spam signal", 0, minimum=0)
+                _number_setting(sig, "cap", "spam signal", 0, minimum=0)
         dead = self.settings.get("dead_pair")
         if dead is not None:
-            if not isinstance(dead, dict):
-                raise TypeError("dead_pair must be an object")
-            for k in dead:
-                if k not in ("enabled", "ttl_ms", "probe_interval_ms"):
-                    raise ValueError("unknown dead_pair key: %s" % k)
-            if not isinstance(dead.get("enabled", False), bool):
-                raise TypeError("dead_pair.enabled must be boolean")
-            for k, default in (("ttl_ms", 30000), ("probe_interval_ms", 5000)):
-                if not _is_number(dead.get(k, default)) or dead.get(k, default) < 1:
-                    raise ValueError("dead_pair.%s must be >= 1" % k)
+            _mapping(dead, "dead_pair")
+            _check_keys(
+                dead, ("enabled", "ttl_ms", "probe_interval_ms"), "dead_pair"
+            )
+            _bool_setting(dead, "enabled", "dead_pair")
+            _number_setting(dead, "ttl_ms", "dead_pair", 30000, minimum=1)
+            _number_setting(
+                dead, "probe_interval_ms", "dead_pair", 5000, minimum=1
+            )
 
     @classmethod
     def from_dict(cls, data, catalog=None, state_catalog=None):
@@ -2701,15 +2651,6 @@ class FilterFile:
         return storage.atomic_write(self.path, data)
 
 
-def evaluate(policy_or_plan, facts):
-    """Evaluate a FilterPolicy or FilterPlan against facts."""
-    if isinstance(policy_or_plan, FilterPlan):
-        return policy_or_plan.evaluate(facts)
-    if isinstance(policy_or_plan, FilterPolicy):
-        return policy_or_plan.evaluate(facts)
-    raise TypeError("expected FilterPolicy or FilterPlan")
-
-
 __all__ = [
     "Action",
     "ActionKind",
@@ -2718,11 +2659,9 @@ __all__ = [
     "BatteryGateCheck",
     "DeadPairFilter",
     "Descriptor",
-    "Effect",
     "Events",
     "EVENT_DESCRIPTORS",
     "Field",
-    "Fields",
     "NodeFilterDocument",
     "Predicate",
     "QuietHoursCheck",
@@ -2770,7 +2709,6 @@ __all__ = [
     "Verdict",
     "canonical_text",
     "condition_from_dict",
-    "evaluate",
     "fingerprint",
     "sender_text_fingerprint",
     "text_fingerprint",

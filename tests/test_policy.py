@@ -228,7 +228,7 @@ class PolicyTests(unittest.TestCase):
         rev = self.rt.stage_revision(flt.Stages.ADMIT)
         bad = policy(flt.Rule(
             "bad",
-            flt.ValueMatch(flt.Field.MESSAGE_TEXT, flt.Operator.IS, "x"),
+            flt.ValueMatch(flt.Field.TEXT, flt.Operator.IS, "x"),
             flt.Action(flt.ActionKind.DROP),
         ))
         with self.assertRaises(ValueError):

@@ -59,60 +59,64 @@ def _clamp_u8(v):
     return 0 if v < 0 else (255 if v > 255 else v)
 
 
+def _lpp(channel, kind):
+    return bytes((channel & 0xFF, kind))
+
+
 def encode_voltage(channel, volts):
-    return bytes((channel & 0xFF, 0x74)) + _u16(int(round(volts * 100)))
+    return _lpp(channel, 0x74) + _u16(int(round(volts * 100)))
 
 
 def encode_current(channel, amps):
-    return bytes((channel & 0xFF, 0x75)) + _u16(int(round(amps * 1000)))
+    return _lpp(channel, 0x75) + _u16(int(round(amps * 1000)))
 
 
 def encode_temperature(channel, celsius):
-    return bytes((channel & 0xFF, 0x67)) + _s16(int(round(celsius * 10)))
+    return _lpp(channel, 0x67) + _s16(int(round(celsius * 10)))
 
 
 def encode_humidity(channel, percent):
-    return bytes((channel & 0xFF, 0x68)) + bytes((_clamp_u8(int(round(percent * 2))),))
+    return _lpp(channel, 0x68) + bytes((_clamp_u8(int(round(percent * 2))),))
 
 
 def encode_percentage(channel, percent):
-    return bytes((channel & 0xFF, 0x78)) + bytes((_clamp_u8(int(round(percent))),))
+    return _lpp(channel, 0x78) + bytes((_clamp_u8(int(round(percent))),))
 
 
 def encode_altitude(channel, meters):
-    return bytes((channel & 0xFF, 0x79)) + _s16(int(round(meters)))
+    return _lpp(channel, 0x79) + _s16(int(round(meters)))
 
 
 def encode_analog(channel, value):
-    return bytes((channel & 0xFF, 0x02)) + _s16(int(round(value * 100)))
+    return _lpp(channel, 0x02) + _s16(int(round(value * 100)))
 
 
 def encode_digital(channel, value):
-    return bytes((channel & 0xFF, 0x00, 1 if value else 0))
+    return _lpp(channel, 0x00) + bytes((1 if value else 0,))
 
 
 def encode_presence(channel, value):
-    return bytes((channel & 0xFF, 0x66, 1 if value else 0))
+    return _lpp(channel, 0x66) + bytes((1 if value else 0,))
 
 
 def encode_illuminance(channel, lux):
-    return bytes((channel & 0xFF, 0x65)) + _u16(int(round(lux)))
+    return _lpp(channel, 0x65) + _u16(int(round(lux)))
 
 
 def encode_barometer(channel, hpa):
-    return bytes((channel & 0xFF, 0x73)) + _u16(int(round(hpa * 10)))
+    return _lpp(channel, 0x73) + _u16(int(round(hpa * 10)))
 
 
 def encode_gps(channel, lat, lon, alt=0.0):
     lat_i = int(round(lat * 10000))
     lon_i = int(round(lon * 10000))
     alt_i = int(round(alt * 100))
-    return bytes((channel & 0xFF, 0x88)) + _s24(lat_i) + _s24(lon_i) + _s24(alt_i)
+    return _lpp(channel, 0x88) + _s24(lat_i) + _s24(lon_i) + _s24(alt_i)
 
 
 def encode_accelerometer(channel, x, y, z):
     return (
-        bytes((channel & 0xFF, 0x71))
+        _lpp(channel, 0x71)
         + _s16(int(round(x * 1000)))
         + _s16(int(round(y * 1000)))
         + _s16(int(round(z * 1000)))
@@ -138,11 +142,11 @@ def encode(channel, kind, value, *args):
     if kind == 0x02:
         return encode_analog(channel, value)
     if kind == 0x03:
-        return bytes((channel & 0xFF, 0x03)) + _s16(int(round(value * 100)))
+        return _lpp(channel, 0x03) + _s16(int(round(value * 100)))
     if kind == 0x00:
         return encode_digital(channel, value)
     if kind == 0x01:
-        return bytes((channel & 0xFF, 0x01, 1 if value else 0))
+        return _lpp(channel, 0x01) + bytes((1 if value else 0,))
     if kind == 0x66:
         return encode_presence(channel, value)
     if kind == 0x65:
@@ -156,10 +160,15 @@ def encode(channel, kind, value, *args):
     raise ValueError("unsupported LPP type 0x%02x" % kind)
 
 
-def _read_signed(bs):
+def _read_be(bs):
     v = 0
     for b in bs:
         v = (v << 8) | b
+    return v
+
+
+def _read_signed(bs):
+    v = _read_be(bs)
     bits = len(bs) * 8
     if v & (1 << (bits - 1)):
         v -= 1 << bits
@@ -167,10 +176,7 @@ def _read_signed(bs):
 
 
 def _read_unsigned(bs):
-    v = 0
-    for b in bs:
-        v = (v << 8) | b
-    return v
+    return _read_be(bs)
 
 
 def decode(data):
