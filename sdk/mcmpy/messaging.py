@@ -1186,6 +1186,44 @@ class Messenger:
             path_hash_size=hash_size,
         )
 
+    def _send_response_push(
+        self, peer, push_tag, timestamp, lpp, scope_key=None, delay_ms=0,
+        out_path=None, out_path_len=None,
+    ):
+        contact = self._resolve_contact(peer)
+        pubkey = peer.pubkey if hasattr(peer, "pubkey") else bytes(peer)
+        if contact is None:
+            contact = _PeerView(
+                pubkey,
+                "",
+                b"" if out_path is None else bytes(out_path),
+                OUT_PATH_UNKNOWN if out_path_len is None else int(out_path_len),
+            )
+        elif (
+            contact.out_path_len == OUT_PATH_UNKNOWN
+            and out_path_len is not None
+            and int(out_path_len) != OUT_PATH_UNKNOWN
+            and decode_path_len(int(out_path_len)) is not None
+        ):
+            contact = _ContactView(
+                contact,
+                b"" if out_path is None else bytes(out_path),
+                int(out_path_len),
+            )
+        plaintext = (
+            struct.pack(
+                "<II", int(push_tag) & 0xFFFFFFFF, int(timestamp) & 0xFFFFFFFF
+            )
+            + bytes(lpp)
+        )
+        try:
+            rc, _payload, _flood, _path, _hs, _secret = self._send_encrypted(
+                contact, RESPONSE, plaintext, delay_ms=delay_ms, scope_key=scope_key
+            )
+        except Exception:
+            return False
+        return rc == 0
+
     def _anon_peer(self, peer):
         pubkey, contact = self._resolve_peer_key(peer)
         if pubkey is None:
@@ -1373,15 +1411,6 @@ class Messenger:
             *tail,
         )
 
-    def _telemetry_payload(self, rt, include_extra=True):
-        mv = int(rt.battery_mv)
-        if mv < 0:
-            mv = 0
-        elif mv > 655350:
-            mv = 655350
-        extra = (getattr(rt, "telemetry_lpp", b"") or b"") if include_extra else b""
-        return bytes((1, 0x74)) + struct.pack(">H", mv // 10) + bytes(extra)
-
     def _builtin_request_reply(self, req_data, contact=None, pkt=None, req=None, anon=False, tag=0):
         """Default answers for status/telemetry/owner-info/login requests.
 
@@ -1416,24 +1445,15 @@ class Messenger:
                 rt, is_room=is_room
             )
         if req_type == REQ_TYPE_GET_TELEMETRY_DATA:
-            # Mirror firmware permission gating: per-category modes
-            # (0 deny, 1 honour sender contact flags, 2 allow all) from
-            # telemetry_modes bits 0-1/2-3/4-5, masked by the inverse
-            # permission byte in req_data[1]. No reply without base.
-            tm = int(getattr(rt, "telemetry_modes", 0) or 0) & 0x3F
-            cp = (int(getattr(contact, "flags", 0) or 0) >> 1) & 0x07 if contact is not None else 0
-            permissions = 0
-            for shift, bit in ((0, 0x01), (2, 0x02), (4, 0x04)):
-                mode = (tm >> shift) & 0x03
-                if mode == 2 or (mode == 1 and (cp & bit)):
-                    permissions |= bit
-            perm_mask = (~req_data[1]) & 0xFF if len(req_data) > 1 else 0xFF
-            permissions &= perm_mask
-            if not (permissions & 0x01):
-                return None
-            return struct.pack("<I", tag & 0xFFFFFFFF) + self._telemetry_payload(
-                rt, include_extra=bool(permissions & 0x06)
+            raw = pkt.raw if pkt is not None else (req.get("raw") if req else None)
+            outcome = rt.telemetry.handle_request(
+                req_data,
+                tag=tag,
+                contact=contact,
+                repeater=False,
+                budget=rt.telemetry.response_budget_for_request(raw),
             )
+            return outcome.payload if outcome.is_reply else None
         if req_type == REQ_TYPE_KEEP_ALIVE:
             return struct.pack("<I", tag & 0xFFFFFFFF)
         return None

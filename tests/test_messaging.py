@@ -115,11 +115,17 @@ class TelemetryAndPeerCliPermissionTests(unittest.TestCase):
         rt = Runtime(name="perm-node", lib_path=LIB)
         pub = b"\x22" * 32
         rt.add_contact(pub, "peer", 1, flags, last_seen=100)
-        rt.telemetry_lpp = b"EXTRA"
+        rt.telemetry.add_typed(
+            lambda: 22.5,
+            kind=mesh.LPP_TEMPERATURE,
+            permission=mesh.TELEM_PERM_LOCATION,
+            channel=2,
+        )
         return rt, rt.contact_find(pub)
 
     def test_telemetry_permission_gating(self):
         req = bytes((0x03, 0x00, 0, 0, 0))
+        extra = mesh.telemetry.encode(2, mesh.LPP_TEMPERATURE, 22.5)
         # telemetry_modes bits 0-1 base, 2-3 loc, 4-5 env (0 deny, 1 flags, 2 all)
         rt, contact = self._runtime_with_contact(0x06)  # base+loc flag bits
         rt.telemetry_modes = 0  # deny all (upstream default)
@@ -127,12 +133,11 @@ class TelemetryAndPeerCliPermissionTests(unittest.TestCase):
         rt.telemetry_modes = 0b000110  # base allow-all, loc allow-flags, env deny
         reply = rt.messaging._builtin_request_reply(req, contact=contact, tag=7)
         self.assertIsNotNone(reply)
-        self.assertIn(b"EXTRA", reply)  # loc flag allows extra telemetry
+        self.assertIn(extra, reply)  # loc flag allows location telemetry
         _, contact_no_flags = self._runtime_with_contact(0)
-        rt2 = rt
-        reply = rt2.messaging._builtin_request_reply(req, contact=contact_no_flags, tag=7)
+        reply = rt.messaging._builtin_request_reply(req, contact=contact_no_flags, tag=7)
         self.assertIsNotNone(reply)
-        self.assertNotIn(b"EXTRA", reply)  # base only without loc flag
+        self.assertNotIn(extra, reply)  # base only without loc flag
         # Inverse mask in req_data[1] excluding base suppresses the reply.
         masked = bytes((0x03, 0x01, 0, 0, 0))
         self.assertIsNone(rt.messaging._builtin_request_reply(masked, contact=contact, tag=7))

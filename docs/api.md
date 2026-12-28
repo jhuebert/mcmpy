@@ -329,12 +329,72 @@ Common methods on `BaseNode`:
   single path-return ACK.
 - Diagnostics: `stats()` (per-node C kernel counters), `reset_stats()`,
   `errors()`, `now_ms()`, `now_seconds()`, `uptime_seconds()`, `sign(data)` ->
-  Ed25519 signature, `telemetry_lpp` property (CayenneLPP bytes appended to
-  built-in telemetry responses).
+  Ed25519 signature.
+- Telemetry: `@node.telemetry(channel=None, kind=mesh.LPP_*, permission=mesh.TELEM_PERM_*)`
+  or `node.add_telemetry(...)` registers a synchronous no-argument provider
+  callback returning a scalar or tuple value (`None` omits it); `@node.raw_telemetry(permission=...)`
+  or `node.add_raw_telemetry(...)` registers a callback returning complete LPP
+  bytes. See the telemetry service section below.
 - Lifecycle: `start(now_ms=None)` starts the node runtime (normally
   `mesh.run()` starts all nodes); `stop()` syncs config and stops runtime.
   `node.runtime` is the low-level `Runtime` escape hatch; `node.save()` forces
   config snapshot/save.
+
+### Telemetry service
+
+Both `Repeater` and `Companion` expose the same callback API. The service owns
+channel allocation, permission checks, CayenneLPP encoding, payload size limits
+and repeater subscription sampling; usage is independent of event contexts,
+listeners, responders or policies.
+
+- Register providers with `@node.telemetry(channel=None, kind=...,
+  permission=...)` / `node.add_telemetry(callback, channel=None, kind=...,
+  permission=...)`, and raw LPP providers with `@node.raw_telemetry(permission=...)`
+  / `node.add_raw_telemetry(callback, ...)`. `remove_telemetry(ref=None,
+  channel=None, kind=None)` accepts the returned handle, callback, channel or
+  kind and returns whether anything was removed. `permission=` is mandatory
+  and is a non-zero `TELEM_PERM_*` mask. Explicit channels are fixed from 2
+  to 255; `channel=None` allocates the lowest unused channel from 2 upward.
+  Channel 1 is reserved for built-in battery voltage and cannot be registered
+  or overridden. Duplicate `(channel, type)` pairs raise `ValueError`;
+  multiple types may share a channel. The RAM-only registry accepts up to 32
+  entries and is rebuilt by app startup code (nothing is persisted).
+- Typed callbacks run synchronously only when a request or subscription sample
+  needs them and their permission is granted. They return a scalar (or a
+  tuple for `LPP_GPS`, `LPP_ACCELEROMETER`, `LPP_GYROMETER` and `LPP_COLOUR`),
+  or `None` to omit the entry. Exceptions are recorded in `node.errors()` and
+  the sensor is skipped. Encoder values outside the field range raise
+  `mesh.LPPRangeError` (`mesh.telemetry.LPPRangeError`, a `ValueError`); the
+  service records the error and skips that sensor instead of clamping. Raw
+  callbacks return complete LPP bytes (for example `LPP_POLYLINE` data) or
+  `None`.
+- `mesh.telemetry.encode(channel, kind, value)` accepts an upstream `LPP_*`
+  type byte and scalar or tuple value; `mesh.telemetry.decode(data)` returns
+  `{"channel", "type", "name", "value"}` dicts and stops at the LPP channel 0
+  end marker. `mesh.telemetry.merge(*chunks)` concatenates LPP bytes.
+  Permission, mode, channel, type, size and multiplier constants use upstream
+  MeshCore names and values and are exported from `mcmpy` (`TELEM_PERM_*`,
+  `TELEM_MODE_*`, `TELEM_CHANNEL_SELF`, `LPP_*`). `channel` 0..255 is accepted
+  by the low-level codec; node registrations require 2..255.
+- The unified payload builder emits the built-in channel 1 voltage first from
+  the shared battery refresh (`runtime.battery_mv`), then permitted providers
+  in registration order, skipping entries that exceed the caller's LPP budget.
+- `Companion` request telemetry derives base/location/environment grants from
+  `telemetry_modes` (deny, honour sender contact flags, or allow all),
+  intersected with the request's inverse mask; no reply is sent without base
+  permission. Companion self-telemetry grants all categories after session ACL
+  checks. `Repeater` telemetry uses the inverse request mask for authenticated
+  non-guests and gives guests built-in base voltage only.
+- `Repeater` handles `REQ_TYPE_SUBSCRIBE` / `REQ_TYPE_UNSUBSCRIBE` for clients
+  with read-only or higher ACL role. Accepted subscriptions store the push tag,
+  capped timeout (max 3600 s), captured/default flood scope and validated LPP
+  `min_deltas` (max 14 bytes) in RAM. One internal 60 s sampler timer exists
+  only while a subscription is active; app timers cannot remove it. Sampling
+  uses all telemetry categories, compares values with strict upstream deltas
+  against RAM-only previous snapshots (initial previous values are zero), and
+  pushes `RESPONSE` packets carrying push tag, unique timestamp and full LPP
+  directly when a route is known or flooded in the subscribed scope. Expired,
+  unsubscribed and removed-client state is cleared.
 
 ### Device-level lifecycle, timers and events
 

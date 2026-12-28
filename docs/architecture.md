@@ -8,8 +8,9 @@
 │   decorators · async handlers · Config · commands · sensors · net    │
 ├──────────────────────────────────────────────────────────────────────┤
 │ mcmpy  (frozen Python SDK)                                           │
-│   device services · Repeater/Companion nodes · Packet/Contact/       │
-│   Channel handles · stages · events · timers · commands · OTA engine │
+│   device services · Repeater/Companion nodes · telemetry service ·    │
+│   Packet/Contact/Channel handles · stages · events · timers · commands│
+│   OTA engine                                                         │
 ├──────────────────────────────────────────────────────────────────────┤
 │ _mcmpy C module  (MicroPython)   │  ctypes backend (CPython/tests)  │
 ├──────────────────────────────────────────────────────────────────────┤
@@ -120,6 +121,14 @@ Measured from the current build:
   has no fixed count cap by default. Packets are immutable; device RX packets
   are shared across device-level consumers and messages carry per-node
   decrypted views over the raw frame.
+- The node telemetry service keeps its provider registry (bounded to 32 heap
+  entries), permission checks, LPP payload builder and payload budgets in the
+  SDK, with no static RAM allocation and no persistence. Repeater subscription
+  push tags, scoped routing and `min_deltas` previous-value snapshots are
+  RAM-only. One internal sampler timer runs only while a subscription is
+  active; missing/expired state is cleared and provider callbacks remain
+  synchronous and permission-gated. Battery voltage comes from the shared
+  `battery` service refresh into `runtime.battery_mv`.
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`):
   - `xiao_s3_wio`: app 2,020,720 B of a 2.5 MiB OTA slot (600,720 B free);

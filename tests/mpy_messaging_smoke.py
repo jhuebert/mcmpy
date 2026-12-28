@@ -14,9 +14,11 @@ pub_b = _mcmpy.crypto_ed25519_public(seed_b)
 assert len(pub_a) == 32 and pub_a != pub_b
 
 # CayenneLPP telemetry helpers.
-assert lpp.decode(lpp.encode_voltage(1, 4.1))[0]["value"] == 4.1
-assert lpp.decode(lpp.encode_temperature(2, 21.5))[0]["value"] == 21.5
-assert lpp.decode(lpp.encode_gps(3, 40.7128, -74.006, 10.5))[0]["name"] == "gps"
+assert lpp.decode(lpp.encode(1, mesh.LPP_VOLTAGE, 4.1))[0]["value"] == 4.1
+assert lpp.decode(lpp.encode(2, mesh.LPP_TEMPERATURE, 21.5))[0]["value"] == 21.5
+assert lpp.decode(lpp.encode(3, mesh.LPP_GPS, 40.7128, -74.006, 10.5))[0]["name"] == "gps"
+x, y, z = lpp.decode(lpp.encode(4, mesh.LPP_ACCELEROMETER, (0.1, -0.2, 9.81)))[0]["value"]
+assert abs(x - 0.1) < 0.001 and abs(y + 0.2) < 0.001 and abs(z - 9.81) < 0.01
 
 # Stateless crypto primitives.
 sig = _mcmpy.crypto_ed25519_sign(seed_a, b"msg")
@@ -35,6 +37,27 @@ rt = Runtime(name="alice", seed=seed_a)
 assert rt.pubkey == pub_a and rt.backend.can_sign()
 assert rt.backend.verify(pub_a, b"msg", rt.backend.sign(b"msg"))
 assert rt.backend.shared_secret(pub_b) == ss_ab
+
+# Node telemetry service: typed provider, raw provider and battery refresh.
+mesh.battery.set_voltage_mv(4000)
+rt.telemetry.add_typed(
+    lambda: 21.5,
+    channel=2,
+    kind=mesh.LPP_TEMPERATURE,
+    permission=mesh.TELEM_PERM_ENVIRONMENT,
+)
+rt.telemetry.add_raw(
+    lambda: lpp.encode(3, mesh.LPP_SWITCH, 1),
+    permission=mesh.TELEM_PERM_ENVIRONMENT,
+)
+payload = rt.telemetry.build_payload(mesh.TELEM_PERM_ENVIRONMENT)
+assert [item["type"] for item in lpp.decode(payload)] == [
+    mesh.LPP_VOLTAGE, mesh.LPP_TEMPERATURE, mesh.LPP_SWITCH
+]
+assert rt.battery_mv == 4000
+assert rt.telemetry.remove(channel=2)
+assert not rt.telemetry.remove(channel=1, kind=mesh.LPP_VOLTAGE)
+mesh.battery.set_voltage_mv(None)
 snap_alice = rt.snapshot()
 copy = Runtime(name="copy")
 assert copy.restore(snap_alice) and copy.pubkey == pub_a and copy.backend.can_sign()

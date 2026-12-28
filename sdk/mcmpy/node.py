@@ -787,13 +787,85 @@ class BaseNode:
     def send(self, payload, **kwargs):
         return self.runtime.send(payload, **kwargs)
 
-    @property
-    def telemetry_lpp(self):
-        return self.runtime.telemetry_lpp
+    def telemetry(self, channel=None, kind=None, permission=None, fn=None):
+        """Register a typed telemetry provider (decorator form)."""
+        if fn is not None:
+            return self.add_telemetry(
+                fn, channel=channel, kind=kind, permission=permission
+            )
+        if callable(channel) and kind is not None and permission is not None:
+            return self.add_telemetry(channel, kind=kind, permission=permission)
 
-    @telemetry_lpp.setter
-    def telemetry_lpp(self, value):
-        self.runtime.telemetry_lpp = bytes(value or b"")
+        def decorator(callback):
+            return self.add_telemetry(
+                callback, channel=channel, kind=kind, permission=permission
+            )
+
+        return decorator
+
+    def add_telemetry(
+        self, callback=None, channel=None, kind=None, permission=None, fn=None
+    ):
+        """Register a telemetry provider callback; returns a handle."""
+        if callback is None and fn is not None:
+            callback = fn
+        if not callable(callback) and callback is not None:
+            if callable(permission):
+                cb = permission
+                permission, kind, channel = kind, channel, callback
+                callback = cb
+            elif callable(kind):
+                cb = kind
+                permission, kind, channel = channel, callback, None
+                callback = cb
+        elif callable(callback) and permission is None and channel is not None and kind is not None:
+            channel, kind, permission = None, channel, kind
+        return self.runtime.telemetry.add_typed(
+            callback, kind=kind, permission=permission, channel=channel
+        )
+
+    def raw_telemetry(self, channel=None, permission=None, fn=None):
+        """Register a raw LPP telemetry provider (decorator form)."""
+        if fn is not None:
+            return self.add_raw_telemetry(
+                fn, channel=channel, permission=permission
+            )
+        if callable(channel) and permission is not None:
+            return self.add_raw_telemetry(channel, permission=permission)
+
+        def decorator(callback):
+            return self.add_raw_telemetry(
+                callback, channel=channel, permission=permission
+            )
+
+        return decorator
+
+    def add_raw_telemetry(
+        self, callback=None, channel=None, permission=None, fn=None
+    ):
+        """Register a raw LPP telemetry callback; returns a handle."""
+        if callback is None and fn is not None:
+            callback = fn
+        if not callable(callback) and callback is not None:
+            if callable(permission):
+                cb = permission
+                permission, channel = channel, callback
+                callback = cb
+        return self.runtime.telemetry.add_raw(
+            callback, permission=permission, channel=channel
+        )
+
+    def remove_telemetry(self, ref=None, channel=None, kind=None):
+        """Remove telemetry providers by handle, callback, channel or kind."""
+        if isinstance(ref, int) and not isinstance(ref, bool):
+            if channel is not None and kind is None:
+                kind = channel
+                channel = ref
+                ref = None
+            elif channel is None and kind is None:
+                channel = ref
+                ref = None
+        return self.runtime.telemetry.remove(ref, channel=channel, kind=kind)
 
     def sign(self, data):
         return self.runtime.backend.sign(bytes(data))

@@ -366,6 +366,11 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   openHop reference implementations linked under *Reference implementations
   (external)*. Full MeshCore feature parity is explicitly not a goal
   (`docs/roadmap.md`); forwarding and companion interop are.
+- **Upstream protocol names and values.** Protocol values defined by upstream
+  MeshCore use upstream names and numeric values, with no local aliases or
+  renumbering. Do not invent named protocol constants where upstream leaves
+  values free-form; SDK-owned closed vocabularies may still define their own
+  constants.
 - **Do not resurrect removed surfaces.** Supervisor, app bundle/distribution,
   legacy public `Node`/`Bot`/`Runtime`, `mcmpy.sim`, JSON-lines companion
   session, non-ESP32 targets, LR1110, kernel-only images, the BLE manager and
