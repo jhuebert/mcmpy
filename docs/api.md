@@ -845,11 +845,11 @@ enabled apps. See `apps/README.md` for app authoring guidance.
 - Packet buffers are shared at device level; `Packet` objects are immutable.
   Messages decrypt per node (different identities/keys) and reference the
   same raw frame bytes.
-- Static compile-time C limits still exist in the C kernel (channels/events/queues still use
-  fixed pools; contacts grow on the heap); per-node kernels themselves are
-  allocated dynamically when nodes are created by `_mcmpy` (up to 8 per
-  device). Converting remaining C pools to lazy heap tables is tracked on the
-  roadmap.
+- Static compile-time C limits still exist in the C kernel (events, outbound
+  and dedup still use fixed hot-path pools; contacts, channels, KV and timers
+  grow on the heap); per-node kernels themselves are allocated dynamically when
+  nodes are created by `_mcmpy` (up to 8 per device). Converting remaining C
+  pools to lazy heap tables is tracked on the roadmap.
 - Firmware images freeze the selected board profile as `_mcmpy_board`; a single
   `/boards/*.json` file overrides it. ESP32 images freeze the full SDK plus
   `umqtt.simple`, `umqtt.robust`, `ntptime`, `webrepl` and `requests`, the

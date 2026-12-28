@@ -52,7 +52,8 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 
 | App | Use |
 |---|---|
-| [`webui/`](webui/README.md) | Full offline repeater/companion WebUI (uses shared WiFi) |
+| [`webui/`](webui/README.md) | Full offline repeater/companion WebUI on port `8080` (uses shared WiFi) |
+| [`bot/`](bot/README.md) | Named local channel bots with regex rules, reply substitutions and a web UI on port `8090` |
 | `bbs/` | Persistent direct-message BBS bot |
 | `room_server/` | MeshCore-compatible room server |
 | `repeater/` | Starter MeshCore repeater |
@@ -160,7 +161,20 @@ obvious **Return to manager** action that confirms and then calls
 `mesh.reboot_to_manager()`. That sets `/config/manager/manager.flag` and resets
 the board; the frozen boot hook starts manager mode on the next boot instead
 of enabled apps. The `webui` starter does this from its sidebar, account menu
-and Configure -> Power and manager section.
+and Configure -> Power and manager section. The `bot` app does this from its
+sidebar, account menu and Settings.
+
+## Web UI service ports
+
+| Service | Port |
+|---|---|
+| Manager mode | `80` |
+| WebUI app | `8080` |
+| Bots app | `8090` |
+
+Companion TCP endpoints use the port configured per companion. Keep new web
+apps in the `8090` range or document any future renumbering in the same change
+so bookmarks and manager pages stay predictable.
 
 Headless apps have no in-app surface. Document how users get back to manager:
 holding the board recovery button during startup, setting the boot flag with

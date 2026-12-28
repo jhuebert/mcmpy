@@ -53,7 +53,8 @@ version:
    WiFi network and choose the WiFi mode. Reboot and reach the manager at its
    new IP address.
 5. **Open Apps**, choose **Install app**, pick a zip, enable it, and reboot.
-   The WebUI app serves at `http://<device-ip>:8080/`.
+   The WebUI app serves at `http://<device-ip>:8080/` and the Bots app at
+   `http://<device-ip>:8090/`.
 
 ## Manager mode
 
@@ -87,7 +88,8 @@ app format, `AppContext`, packaging tool and authoring guidance.
 
 | App | What it does |
 |---|---|
-| [`apps/webui/`](apps/webui/README.md) | Offline station console with Home, Network, Messages, Traffic and Configure |
+| [`apps/webui/`](apps/webui/README.md) | Offline station console on port `8080` with Home, Network, Messages, Traffic and Configure |
+| [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, pacing and a web UI on port `8090` |
 | [`apps/room_server/`](apps/room_server/) | MeshCore-compatible room server with login, posts, signed pushes and CLI |
 | [`apps/bbs/`](apps/bbs/) | Persistent direct-message BBS bot |
 | [`apps/repeater/`](apps/repeater/) | Starter MeshCore repeater |
@@ -208,6 +210,7 @@ deployments and client connection steps.
 | Flash my board, use the manager and install apps | [docs/user-guide.md](docs/user-guide.md) |
 | Build, flash from source, package apps or connect a client | [docs/quickstart.md](docs/quickstart.md) |
 | Learn about the WebUI app | [apps/webui/README.md](apps/webui/README.md) |
+| Learn about the channel Bots app | [apps/bot/README.md](apps/bot/README.md) |
 | Author an app or package a starter | [apps/README.md](apps/README.md) |
 | Use the SDK API and decorators | [docs/api.md](docs/api.md) |
 | Copy focused recipes for bots, filters, MQTT, telemetry and more | [docs/examples.md](docs/examples.md) |

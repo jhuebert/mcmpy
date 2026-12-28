@@ -271,7 +271,7 @@ ESP-IDF rebuild to refresh its figures:
 
 | Board | Flash app used / slot free | Static RAM used / free |
 |---|---|---|
-| `xiao_s3_wio` | 2,020,720 / 600,720 B of a 2.5 MiB OTA slot (full image 2,086,256 B) | DIRAM 147,371 / 194,389 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,100,016 / 521,424 B of a 2.5 MiB OTA slot (full image 2,165,552 B) | DIRAM 147,371 / 194,389 B of 341,760 B; IRAM 16,383 / 1 B |
 | `heltec_v42` | 1,948,032 / 2,246,272 B of a 4 MiB OTA slot (full image 2,013,568 B) | DIRAM 145,367 / 196,393 B of 341,760 B; IRAM 16,383 / 1 B |
 
 On ESP32-S3, "full image" includes bootloader + partition table and the app

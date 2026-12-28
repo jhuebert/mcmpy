@@ -603,6 +603,104 @@ static void test_kernel_identity(void) {
 }
 
 
+static void test_lazy_kv_and_timers(void) {
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    CHECK(k != NULL);
+    char key[24];
+    char val[32];
+    uint8_t out[32];
+    for (int i = 0; i < MCMPY_MAX_KV; i++) {
+        snprintf(key, sizeof(key), "kv-%02d", i);
+        snprintf(val, sizeof(val), "value-%02d", i);
+        CHECK(mcmpy_kernel_kv_set(k, key, (const uint8_t *)val, strlen(val)) == 0);
+    }
+    CHECK(mcmpy_kernel_kv_count(k) == MCMPY_MAX_KV);
+    CHECK(mcmpy_kernel_kv_set(k, "overflow", (const uint8_t *)"x", 1) == -1);
+    CHECK(mcmpy_kernel_kv_set(k, "kv-10", (const uint8_t *)"updated", 7) == 0);
+    CHECK(mcmpy_kernel_kv_count(k) == MCMPY_MAX_KV);
+    CHECK(mcmpy_kernel_kv_get(k, "kv-10", out, sizeof(out)) == 7 && memcmp(out, "updated", 7) == 0);
+
+    int need = mcmpy_kernel_save(k, NULL, 0);
+    CHECK(need > 0);
+    uint8_t *buf = (uint8_t *)malloc((size_t)need);
+    CHECK(buf != NULL);
+    if (buf) {
+        CHECK(mcmpy_kernel_save(k, buf, (size_t)need) == need);
+        mcmpy_kernel_t *k2 = mcmpy_kernel_create();
+        CHECK(k2 != NULL);
+        CHECK(mcmpy_kernel_load(k2, buf, (size_t)need) == 0);
+        CHECK(mcmpy_kernel_kv_count(k2) == MCMPY_MAX_KV);
+        CHECK(mcmpy_kernel_kv_get(k2, "kv-47", out, sizeof(out)) == 8 &&
+              memcmp(out, "value-47", 8) == 0);
+        CHECK(mcmpy_kernel_kv_del(k2, "kv-10") == 0);
+        CHECK(mcmpy_kernel_kv_count(k2) == MCMPY_MAX_KV - 1);
+        CHECK(mcmpy_kernel_kv_set(k2, "new-key", (const uint8_t *)"new", 3) == 0);
+        CHECK(mcmpy_kernel_kv_count(k2) == MCMPY_MAX_KV);
+        CHECK(mcmpy_kernel_kv_key_at(k2, 0, key, sizeof(key)) == 0);
+        mcmpy_kernel_destroy(k2);
+        free(buf);
+    } else {
+        mcmpy_kernel_destroy(k);
+        return;
+    }
+
+    uint32_t tids[MCMPY_MAX_TIMERS];
+    for (int i = 0; i < MCMPY_MAX_TIMERS; i++) {
+        tids[i] = mcmpy_kernel_timer_add(k, 1000, 100, 0);
+        CHECK(tids[i] != 0);
+    }
+    CHECK(mcmpy_kernel_timer_add(k, 1000, 100, 0) == 0);
+    mcmpy_kernel_timer_cancel(k, tids[5]);
+    CHECK(tids[5] != 0);
+    CHECK(mcmpy_kernel_timer_add(k, 1000, 500, 0) != 0);
+    CHECK(mcmpy_kernel_timer_add(k, 1000, 100, 0) == 0);
+    mcmpy_kernel_destroy(k);
+}
+
+static void test_channel_growth(void) {
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    CHECK(k != NULL);
+    uint8_t psk[16];
+    memset(psk, 0x3C, sizeof(psk));
+    for (int i = 0; i < MCMPY_MAX_CHANNELS; i++) {
+        char name[32];
+        snprintf(name, sizeof(name), "chan-%03d", i);
+        uint8_t hash = (uint8_t)((i * 7) & 0xFF);
+        CHECK(mcmpy_kernel_channel_add(k, name, hash, psk, sizeof(psk)) == i);
+    }
+    CHECK(mcmpy_kernel_channel_count(k) == MCMPY_MAX_CHANNELS);
+    CHECK(mcmpy_kernel_channel_add(k, "overflow", 1, psk, sizeof(psk)) == -1);
+    mcmpy_channel_t ch;
+    CHECK(mcmpy_kernel_channel_find(k, "chan-000", &ch) == 0 && ch.hash == 0);
+    CHECK(mcmpy_kernel_channel_find(k, "chan-254", &ch) == 0 && ch.hash == (uint8_t)((254 * 7) & 0xFF));
+    /* Updating an existing channel does not grow the table. */
+    CHECK(mcmpy_kernel_channel_add(k, "chan-010", 0xEE, psk, sizeof(psk)) == 10);
+    CHECK(mcmpy_kernel_channel_count(k) == MCMPY_MAX_CHANNELS);
+    CHECK(mcmpy_kernel_channel_remove(k, "chan-010") == 0);
+    CHECK(mcmpy_kernel_channel_count(k) == MCMPY_MAX_CHANNELS - 1);
+    CHECK(mcmpy_kernel_channel_add(k, "refill", 0xEF, psk, sizeof(psk)) == MCMPY_MAX_CHANNELS - 1);
+
+    int need = mcmpy_kernel_save(k, NULL, 0);
+    CHECK(need > 0);
+    uint8_t *buf = (uint8_t *)malloc((size_t)need);
+    CHECK(buf != NULL);
+    if (buf) {
+        CHECK(mcmpy_kernel_save(k, buf, (size_t)need) == need);
+        mcmpy_kernel_t *k2 = mcmpy_kernel_create();
+        CHECK(k2 != NULL);
+        CHECK(mcmpy_kernel_load(k2, buf, (size_t)need) == 0);
+        CHECK(mcmpy_kernel_channel_count(k2) == MCMPY_MAX_CHANNELS);
+        CHECK(mcmpy_kernel_channel_find(k2, "refill", &ch) == 0 && ch.hash == 0xEF);
+        uint8_t out_psk[32];
+        uint8_t out_len = 0;
+        CHECK(mcmpy_kernel_channel_get_at(k2, 254, NULL, 0, NULL, out_psk, sizeof(out_psk), &out_len) == 0);
+        CHECK(out_len == sizeof(psk) && memcmp(out_psk, psk, sizeof(psk)) == 0);
+        mcmpy_kernel_destroy(k2);
+        free(buf);
+    }
+    mcmpy_kernel_destroy(k);
+}
+
 static void test_event_mask(void) {
     mcmpy_kernel_t *k = mcmpy_kernel_create();
     uint8_t pub[32];
@@ -651,6 +749,8 @@ int main(void) {
     test_kernel_duty_hops_loop();
     test_kernel_direct_and_limits();
     test_timers_and_state();
+    test_lazy_kv_and_timers();
+    test_channel_growth();
     test_event_mask();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

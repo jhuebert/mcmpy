@@ -164,9 +164,14 @@ sign-in screen; the session lasts 12 hours of inactivity and ends on sign-out
 or restart. With no password set, the console opens directly and marks open
 access on Home and in Configure -> Security. Fresh WebUI state starts with the
 repeater disabled and no companions. First-run setup offers enabling the
-repeater (restart, then set its identity) or adding a companion. Other apps
-have their own interfaces or run headless, such as the room server, DM BBS and
-companion starters.
+repeater (restart, then set its identity) or adding a companion.
+
+The Bots app serves on port `8090`: open `http://<device-ip>:8090/` after
+enabling it. It runs named local channel bots with ordered regex rules, reply
+substitutions, pacing and a live activity feed, with an optional password that
+is open access by default. See [apps/bot/README.md](../apps/bot/README.md).
+Other apps have their own interfaces or run headless, such as the room server,
+DM BBS and companion starters.
 
 ## Manage apps and backups
 
@@ -290,7 +295,8 @@ erasing.
 **The device changed IP address.**
 Check your router's client list, or connect to the setup AP when it is active
 and open the Device page. Use the new `http://<device-ip>/` address for the
-manager and `http://<device-ip>:8080/` for the WebUI app.
+manager, `http://<device-ip>:8080/` for the WebUI app and
+`http://<device-ip>:8090/` for the Bots app.
 
 ## Security notes
 
