@@ -96,8 +96,8 @@ Done:
   Bloom, rate-gate, correlation and scoring helpers. The WebUI app owns
   per-node filter documents and a Configure > Filters editor/API.
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
-  primitives, installable apps in `apps/` (`webui`, `room_server`, `bbs` and
-  starter apps usable as starting points), explicit manifest `files` lists
+  primitives, installable apps in `apps/` (`webui`, `bot`, `room_server`, `bbs`
+  and starter apps usable as starting points), explicit manifest `files` lists
   with optional gzip static assets, `tools/package_app.py` (compiles app zips
   to `.mpy` by default with a source option), `tools/build_app_bundles.py`,
   and `examples/python_cli.py` (admin-only MicroPython eval/exec over CLI).

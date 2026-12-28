@@ -281,6 +281,32 @@ class SharedBootTests(MultiAppBase):
         self.assertEqual(mesh.get_device()._subscriptions, [])
         self.assertEqual(mesh.get_device()._timers, {})
 
+    def test_bundled_bot_runs_alongside_other_apps(self):
+        for app_id in ("webui", "bot", "room_server"):
+            shutil.copytree(
+                os.path.join(ROOT, "apps", app_id),
+                os.path.join(self.apps_dir, app_id),
+            )
+        self.enable("webui", "bot", "room_server")
+        decision = _apps.boot_decision(apps_dir=self.apps_dir, check_button=False)
+        loaded = _apps.load_boot_apps(decision)
+        self.assertEqual([c.id for c, _ in loaded], ["webui", "bot", "room_server"])
+        by_id = {c.id: c for c, _ in loaded}
+        names = sorted(n.name() for n in mesh.get_device().nodes)
+        self.assertIn("Bots Station", names)
+        self.assertIn("Room Server", names)
+        bot_nodes = [n for n in by_id["bot"]._nodes if n.name() == "Bots Station"]
+        self.assertEqual(len(bot_nodes), 1)
+        self.assertIsNone(bot_nodes[0].port)
+        self.assertFalse(bot_nodes[0].ble)
+        self.assertIsNone(bot_nodes[0].channel("Public"))
+        self.assertEqual(
+            sorted(str(c.name) for c in bot_nodes[0].channels()), []
+        )
+        for context, _manifest in loaded:
+            context.dispose()
+        self.assertEqual(mesh.get_device().nodes, [])
+
     def test_app_id_must_be_a_python_identifier(self):
         for bad in ("Bad", "my-app", "1app", "app.x", "app/x", ""):
             with self.assertRaises(ValueError):
