@@ -106,12 +106,7 @@ bot = {
             "regex": r"^weather (.+)$",
             "sender_mode": "any",
             "senders": [],
-            "route": "any",
-            "min_hops": None,
-            "max_hops": None,
-            "min_snr": None,
-            "max_snr": None,
-            "reply": "{sender} on {channel}: {1} [{match}] {{ok}} {route} {hops} {snr} {rssi} {message}",
+            "reply": "{sender}: {1} [{match}] {{ok}} {hops} {path} {message}",
         }
     ],
 }
@@ -138,11 +133,8 @@ status, ctype, body = dispatch(
             "channel": "#weather",
             "sender": "Alice",
             "text": "weather mars",
-            "route": "flood",
             "hops": 2,
             "path": "01 02",
-            "snr": 6.5,
-            "rssi": -88,
         },
     },
 )
@@ -150,7 +142,7 @@ assert status == 200, body
 preview = json.loads(body)
 assert preview["status"] == "would_reply", preview
 assert preview["captures"] == ["mars"]
-assert preview["reply"] == "Alice on #weather: mars [weather mars] {ok} flood 2 6.5 -88 weather mars"
+assert preview["reply"] == "Alice: mars [weather mars] {ok} 2 01 02 weather mars"
 
 # Live dispatch sends with the bot name, not the shared station name.
 sent = []
@@ -184,7 +176,7 @@ assert entry["outcomes"][0]["status"] == "replied", entry
 assert entry["outcomes"][0]["rule_name"] == "Weather"
 assert len(sent) == 1
 assert sent[0][0] == "#weather"
-assert sent[0][1] == "Alice on #weather: mars [weather mars] {ok} flood 3 7.5 -90 weather mars"
+assert sent[0][1] == "Alice: mars [weather mars] {ok} 3 01 02 03 weather mars"
 assert sent[0][2] == "WeatherBot"
 
 # Pacing suppresses the next reply immediately, then global pause persists.

@@ -136,11 +136,6 @@ class BotAppTests(unittest.TestCase):
             "regex": regex,
             "sender_mode": "any",
             "senders": [],
-            "route": "any",
-            "min_hops": None,
-            "max_hops": None,
-            "min_snr": None,
-            "max_snr": None,
             "reply": reply,
         }
         rule.update(extra)
@@ -232,6 +227,10 @@ class BotAppTests(unittest.TestCase):
         self.assertEqual(snap["station"]["name"], "Bots Station")
         self.assertFalse(snap["station"]["advertises"])
         self.assertTrue(snap["station"]["headless"])
+        self.assertEqual(
+            {item["token"] for item in snap["reply_tokens"]},
+            {"match", "sender", "message", "hops", "path"},
+        )
         pubkey = snap["station"]["pubkey"]
         self.assertEqual(len(pubkey), 64)
         self.assertIsNone(self.mgr.node.port)
@@ -345,10 +344,11 @@ class BotAppTests(unittest.TestCase):
             {"name": "BadGroup", "channels": ["#weather"], "rules": [self.rule(regex="(a)", reply="{2}")]},
             {"name": "BadBrace", "channels": ["#weather"], "rules": [self.rule(reply="hello {1")]},
             {"name": "NoSenders", "channels": ["#weather"], "rules": [self.rule(sender_mode="only", senders=[])]},
-            {"name": "BadHops", "channels": ["#weather"], "rules": [self.rule(min_hops=5, max_hops=2)]},
-            {"name": "BadSnr", "channels": ["#weather"], "rules": [self.rule(min_snr=5, max_snr=2)]},
+            {"name": "RemovedChannelToken", "channels": ["#weather"], "rules": [self.rule(reply="on {channel}")]},
+            {"name": "RemovedRouteToken", "channels": ["#weather"], "rules": [self.rule(reply="via {route}")]},
+            {"name": "RemovedSnrToken", "channels": ["#weather"], "rules": [self.rule(reply="snr {snr}")]},
+            {"name": "RemovedRssiToken", "channels": ["#weather"], "rules": [self.rule(reply="rssi {rssi}")]},
             {"name": "BadRuleChannel", "channels": ["#weather"], "rules": [self.rule(channel="#other")]},
-            {"name": "BadRoute", "channels": ["#weather"], "rules": [self.rule(route="transit")]},
             {"name": "TooLongTemplate", "channels": ["#weather"], "rules": [self.rule(reply="x" * 401)]},
         ]
         for case in cases:
@@ -379,7 +379,7 @@ class BotAppTests(unittest.TestCase):
             self.rule(
                 name="General weather",
                 regex="^weather (.+)$",
-                reply="{sender}@{channel} {1}|{match}|{message}|h{hops}|{route}|{path}|s{snr}|r{rssi}",
+                reply="{sender} {1}|{match}|{message}|h{hops}|{path}",
             ),
         ]
         created = self.make_bot(name="WeatherBot", rules=rules)
@@ -401,7 +401,7 @@ class BotAppTests(unittest.TestCase):
         self.assertEqual(outcome["rule_name"], "General weather")
         self.assertEqual(
             outcome["reply"],
-            "Alice@#weather venus|weather venus|weather venus|h3|flood|01 02 03|s7.2|r-90",
+            "Alice venus|weather venus|weather venus|h3|01 02 03",
         )
         self.assertEqual(self.sent[1]["sender_name"], "WeatherBot")
         self.assertEqual(self.sent[1]["text"], outcome["reply"])
@@ -439,42 +439,36 @@ class BotAppTests(unittest.TestCase):
         self.add_channel("#weather")
         self.make_bot(
             name="EchoBot",
-            rules=[self.rule(regex="^echo (.+)$", reply="{{literal}} {1} {sender} {channel} {message}")],
+            rules=[self.rule(regex="^echo (.+)$", reply="{{literal}} {1} {sender} {message} h{hops} {path}")],
         )
         entry = self.send(text="echo hi")
         outcome = entry["outcomes"][0]
         self.assertEqual(outcome["status"], "replied")
-        self.assertEqual(outcome["reply"], "{literal} hi Alice #weather echo hi")
+        self.assertEqual(outcome["reply"], "{literal} hi Alice echo hi h3 01 02 03")
 
-    def test_sender_filters_and_packet_conditions(self):
+    def test_sender_filter_and_channel_and_regex_matching(self):
         self.add_channel("#weather")
         self.make_bot(
             name="FilterBot",
             rules=[
                 self.rule(
-                    name="Packet window",
+                    name="Sender only",
                     regex="^ping$",
                     reply="pong",
                     sender_mode="only",
                     senders=["Alice", "Bob"],
-                    route="flood",
-                    min_hops=2,
-                    max_hops=3,
-                    min_snr=5,
-                    max_snr=10,
                 )
             ],
         )
         self.assertEqual(self.send(text="ping", sender="Mallory")["outcomes"][0]["status"], "no_match")
         self.assertEqual(self.send(text="ping", sender="alice")["outcomes"][0]["status"], "no_match")
-        self.assertEqual(self.send(text="ping", sender="Alice", hops=1)["outcomes"][0]["status"], "no_match")
-        self.assertEqual(self.send(text="ping", sender="Alice", hops=4)["outcomes"][0]["status"], "no_match")
-        self.assertEqual(self.send(text="ping", sender="Alice", snr=11)["outcomes"][0]["status"], "no_match")
-        self.assertEqual(self.send(text="ping", sender="Alice", is_flood=False)["outcomes"][0]["status"], "no_match")
-        ok = self.send(text="ping", sender="Bob", hops=2, snr=5.0, is_flood=True)
+        # Packet route, hop count and signal metadata no longer affect matching.
+        ok = self.send(text="ping", sender="Alice", hops=1, snr=-20, is_flood=False)
         self.assertEqual(ok["outcomes"][0]["status"], "replied")
-        self.assertEqual(self.sent[-1]["sender_name"], "FilterBot")
-        self.assertEqual(self.sent[-1]["text"], "pong")
+        ok = self.send(text="ping", sender="Bob", hops=9, snr=20.0, is_flood=True)
+        self.assertEqual(ok["outcomes"][0]["status"], "replied")
+        self.assertEqual([s["sender_name"] for s in self.sent], ["FilterBot", "FilterBot"])
+        self.assertEqual([s["text"] for s in self.sent], ["pong", "pong"])
 
     def test_channel_rule_and_bot_channel_selection(self):
         self.add_channel("#weather")
@@ -592,11 +586,11 @@ class BotAppTests(unittest.TestCase):
             "enabled": True,
             "channels": ["#weather"],
             "min_interval_s": 0,
-            "rules": [self.rule(name="Weather", regex="^weather (.+)$", reply="Got {1} from {sender} via {route}")],
+            "rules": [self.rule(name="Weather", regex="^weather (.+)$", reply="Got {1} from {sender} hops {hops} path {path}")],
         }
         sample = {
             "channel": "#weather", "sender": "Alice", "text": "weather mars",
-            "route": "flood", "hops": 2, "path": "A4 C2", "snr": 6.5, "rssi": -88,
+            "hops": 2, "path": "A4 C2",
         }
         status, _ctype, payload = self.dispatch(
             "POST", "/api/test", {"bot": bot, "sample": sample}
@@ -605,7 +599,7 @@ class BotAppTests(unittest.TestCase):
         result = json.loads(payload)
         self.assertTrue(result["matched"])
         self.assertEqual(result["status"], "would_reply")
-        self.assertEqual(result["reply"], "Got mars from Alice via flood")
+        self.assertEqual(result["reply"], "Got mars from Alice hops 2 path A4 C2")
         self.assertEqual(result["captures"], ["mars"])
         self.assertEqual(result["rule_name"], "Weather")
         self.assertEqual(result["bytes"], len(result["reply"]))

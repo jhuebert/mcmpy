@@ -558,12 +558,6 @@ textarea.input { resize: vertical; min-height: 84px; line-height: 1.5; }
 .token-chip:hover { border-color: var(--signal); color: var(--signal-text); background: var(--signal-softer); }
 .token-chip.fact { font-family: var(--font-sans); font-size: 11px; }
 .token-empty { color: var(--ink-3); font-size: 11px; }
-.condition-box { border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); padding: 0 12px; }
-.condition-box summary { cursor: pointer; padding: 9px 0; font-size: 12px; font-weight: 600; color: var(--ink-2); list-style: none; display: flex; align-items: center; gap: 7px; }
-.condition-box summary::-webkit-details-marker { display: none; }
-.condition-box summary::after { content: "+"; margin-left: auto; color: var(--ink-3); font-weight: 500; }
-.condition-box[open] summary::after { content: "-"; }
-.condition-grid { padding: 3px 0 12px; }
 .rule-add-row { display: flex; justify-content: center; margin-top: 2px; }
 .rule-empty { padding: 22px; text-align: center; color: var(--ink-3); border: 1px dashed var(--line-strong); border-radius: var(--radius); }
 

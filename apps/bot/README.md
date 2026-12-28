@@ -45,27 +45,21 @@ A rule matches when all of its conditions pass:
 - **Senders**: anyone, or an exact list of sender display names
 - **Regex**: a case-sensitive device `re.search` over the message body, with
   numbered parenthesised captures
-- **Packet conditions**: optional route (`flood` or `direct`), hop range and
-  SNR range
 
 Channel sender names are not authenticated. Treat a sender filter as a
 convenience, not proof of identity.
 
 Replies are plain text sent as `BotName: reply`. The available substitutions
-come only from the received message and its packet metadata:
+come only from the received message and its path metadata:
 
 | Token | Value |
 |---|---|
 | `{match}` | Whole regex match |
 | `{1}`, `{2}`, ... | Numbered regex capture groups |
 | `{sender}` | Channel sender name |
-| `{channel}` | Channel name |
 | `{message}` | Message body after the sender prefix |
 | `{hops}` | Path hop count |
 | `{path}` | Formatted path hash tokens |
-| `{snr}` | Signal-to-noise ratio, one decimal |
-| `{rssi}` | Received signal strength |
-| `{route}` | `flood` or `direct` |
 
 Use `{{` and `}}` for literal braces. Templates are validated before new
 configuration becomes active: unknown tokens and capture references beyond the
@@ -86,12 +80,12 @@ The web UI is fully offline and shares the visual language of WebUI 2.0, with
 bundled Instrument Sans and IBM Plex Mono fonts and light and night palettes.
 
 - **Bots**: cards with status, channels, pacing and last reply, plus a bot
-  editor with channel selection, ordered rule cards, packet conditions, reply
-  token chips and a sticky unsaved-change bar.
+  editor with channel selection, ordered rule cards, reply token chips and a
+  sticky unsaved-change bar.
 - **Try it**: the bot editor sends the unsaved draft and a sample message to
   the device. The preview uses the same MicroPython regex engine and renderer
   as live traffic, returns captures and byte counts, and never transmits.
-  Packet details for the sample (route, hops, SNR, RSSI, path) are editable.
+  Sample hops and path tokens for `{hops}` and `{path}` are editable.
 - **Channels**: add hashtag or private channels, replace private keys, see
   which bots listen on each channel and remove unused channels.
 - **Activity**: a live, bounded, memory-only feed of observed channel messages

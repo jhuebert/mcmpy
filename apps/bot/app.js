@@ -161,8 +161,7 @@
   function defaultRule() {
     return {
       id: ruleTempId(), name: "", enabled: true, channel: "", regex: "",
-      sender_mode: "any", senders: [], route: "any",
-      min_hops: null, max_hops: null, min_snr: null, max_snr: null, reply: ""
+      sender_mode: "any", senders: [], reply: ""
     };
   }
 
@@ -177,8 +176,7 @@
         return {
           id: rule.id, name: rule.name, enabled: !!rule.enabled, channel: rule.channel,
           regex: rule.regex, sender_mode: rule.sender_mode, senders: rule.senders || [],
-          route: rule.route, min_hops: rule.min_hops, max_hops: rule.max_hops,
-          min_snr: rule.min_snr, max_snr: rule.max_snr, reply: rule.reply
+          reply: rule.reply
         };
       })
     };
@@ -590,8 +588,8 @@
     ui.testResult = null;
     if (!ui.sample || !ui.draft.channels.length || ui.draft.channels.indexOf(ui.sample.channel) < 0) {
       ui.sample = {
-        channel: ui.draft.channels[0] || "",
-        sender: "Alice", text: "", route: "flood", hops: 2, path: "A4 C2", snr: 6.5, rssi: -88
+        channel: ui.draft.channels[0] || "", sender: "Alice", text: "",
+        hops: 2, path: "A4 C2"
       };
     }
     return true;
@@ -832,12 +830,8 @@
     ui.draft.channels.forEach(function (name) {
       channelOptions += option(name, name, rule.channel === name);
     });
-    var routeOptions = option("any", "Any route", rule.route === "any") +
-      option("flood", "Flood only", rule.route === "flood") +
-      option("direct", "Direct only", rule.route === "direct");
     var senderModeOptions = option("any", "Anyone", rule.sender_mode === "any") +
       option("only", "Only these exact names", rule.sender_mode === "only");
-    var anyConditions = rule.route !== "any" || rule.min_hops !== null || rule.max_hops !== null || rule.min_snr !== null || rule.max_snr !== null;
     var tokens = ruleTokenHtml(rule);
     return '<article class="rule-card' + (rule.enabled ? "" : " rule-disabled") + '" data-rule="' + attr(rule.id) + '">' +
       '<div class="rule-head"><span class="rule-index">' + (index + 1) + '</span>' +
@@ -858,17 +852,9 @@
       '<span class="field-help">Comma separated, case-sensitive display names. Channel names are not authenticated, so treat sender filters as a convenience, not proof of identity.</span></div>' +
       '<div class="field"><label>Message matches regex</label><input class="input mono" data-rule-field="regex" value="' + attr(rule.regex) + '" maxlength="' + state.limits.max_regex_len + '" placeholder="^weather (.+)$" autocomplete="off" spellcheck="false">' +
       '<span class="field-help">Case-sensitive regular expression search over the message body. Parentheses create numbered captures for the reply. Empty never matches.</span></div>' +
-      '<details class="condition-box"' + (anyConditions ? " open" : "") + '><summary>Optional packet conditions' + (anyConditions ? " (active)" : " (any route, hops and SNR)") + '</summary>' +
-      '<div class="form-grid cols-3 condition-grid">' +
-      '<div class="field"><label>Route</label><select class="input" data-rule-field="route">' + routeOptions + '</select></div>' +
-      '<div class="field"><label>Min hops</label><input class="input" type="number" min="0" max="63" step="1" data-rule-field="min_hops" value="' + attr(rule.min_hops === null || rule.min_hops === undefined ? "" : rule.min_hops) + '" placeholder="Any"></div>' +
-      '<div class="field"><label>Max hops</label><input class="input" type="number" min="0" max="63" step="1" data-rule-field="max_hops" value="' + attr(rule.max_hops === null || rule.max_hops === undefined ? "" : rule.max_hops) + '" placeholder="Any"></div>' +
-      '<div class="field"><label>Min SNR</label><input class="input" type="number" min="-40" max="40" step="0.1" data-rule-field="min_snr" value="' + attr(rule.min_snr === null || rule.min_snr === undefined ? "" : rule.min_snr) + '" placeholder="Any"></div>' +
-      '<div class="field"><label>Max SNR</label><input class="input" type="number" min="-40" max="40" step="0.1" data-rule-field="max_snr" value="' + attr(rule.max_snr === null || rule.max_snr === undefined ? "" : rule.max_snr) + '" placeholder="Any"></div>' +
-      '</div></details>' +
       '<div class="field"><div class="rule-reply-head"><label>Reply text</label><span class="budget-hint js-reply-budget">Up to ' + replyBudget(ui.draft.name) + ' bytes</span></div>' +
       '<div class="token-wrap js-rule-tokens">' + tokens + '</div>' +
-      '<textarea class="input" rows="3" data-rule-field="reply" maxlength="' + state.limits.max_reply_template + '" placeholder="Thanks {sender}, got {1} on {channel}">' + esc(rule.reply) + '</textarea>' +
+      '<textarea class="input" rows="3" data-rule-field="reply" maxlength="' + state.limits.max_reply_template + '" placeholder="Thanks {sender}, got {1}">' + esc(rule.reply) + '</textarea>' +
       '<span class="field-help">Insert tokens with the chips or type them. Use {{ and }} for literal braces. Replies over the wire limit are skipped, never truncated.</span></div>' +
       '</div></article>';
   }
@@ -903,17 +889,14 @@
     }
     return '<section class="panel preview-panel"><div class="panel-head"><div><h2 class="panel-title">Try it on this station</h2><p class="panel-sub">Uses the device regex engine and reply renderer on your unsaved draft. No message is transmitted.</p></div>' + icon("spark") + '</div>' +
       '<div class="panel-body">' +
-      '<div class="field"><label for="sampleChannel">Sample channel</label><select id="sampleChannel" class="input" data-sample-field="channel"' + (draft.channels.length ? "" : " disabled") + '>' + channelOptions + '</select></div>' +
       '<div class="form-grid">' +
       '<div class="field"><label for="sampleSender">Sender</label><input id="sampleSender" class="input" data-sample-field="sender" maxlength="31" value="' + attr(sample.sender) + '" placeholder="Alice"></div>' +
-      '<div class="field"><label for="sampleRoute">Route</label><select id="sampleRoute" class="input" data-sample-field="route">' + option("flood", "Flood", sample.route === "flood") + option("direct", "Direct", sample.route === "direct") + '</select></div>' +
+      '<div class="field"><label for="sampleChannel">Sample channel</label><select id="sampleChannel" class="input" data-sample-field="channel"' + (draft.channels.length ? "" : " disabled") + '>' + channelOptions + '</select></div>' +
       '</div>' +
       '<div class="field"><label for="sampleText">Message body</label><textarea id="sampleText" class="input" rows="3" data-sample-field="text" placeholder="weather mars">' + esc(sample.text) + '</textarea></div>' +
       '<button type="button" class="btn primary wide" data-action="test-bot" id="testBotBtn">' + icon("play") + 'Test message</button>' +
       '<details class="sample-details"><summary>Sample packet details</summary><div class="form-grid cols-2">' +
       '<div class="field"><label>Hops</label><input class="input" type="number" min="0" max="63" data-sample-field="hops" value="' + attr(sample.hops) + '"></div>' +
-      '<div class="field"><label>SNR</label><input class="input" type="number" min="-40" max="40" step="0.1" data-sample-field="snr" value="' + attr(sample.snr) + '"></div>' +
-      '<div class="field"><label>RSSI</label><input class="input" type="number" min="-150" max="20" data-sample-field="rssi" value="' + attr(sample.rssi) + '"></div>' +
       '<div class="field"><label>Path tokens</label><input class="input mono" data-sample-field="path" maxlength="191" value="' + attr(sample.path) + '" placeholder="A4 C2"></div>' +
       '</div></details>' +
       '<div id="testResult">' + renderTestResultHtml() + '</div>' +
@@ -1075,20 +1058,16 @@
         rule.regex = target.value;
         var tokenWrap = card.querySelector(".js-rule-tokens");
         if (tokenWrap) tokenWrap.innerHTML = ruleTokenHtml(rule);
-      } else if (ruleField === "route") rule.route = target.value;
-      else if (ruleField === "min_hops" || ruleField === "max_hops") rule[ruleField] = parseNumberField(target.value, true);
-      else if (ruleField === "min_snr" || ruleField === "max_snr") rule[ruleField] = parseNumberField(target.value, false);
-      else if (ruleField === "reply") rule.reply = target.value;
+      } else if (ruleField === "reply") rule.reply = target.value;
       markDirty();
       return;
     }
 
     if (target.hasAttribute("data-sample-field")) {
       var sampleField = target.getAttribute("data-sample-field");
-      if (sampleField === "channel" || sampleField === "route") ui.sample[sampleField] = target.value;
-      else if (sampleField === "sender" || sampleField === "text" || sampleField === "path") ui.sample[sampleField] = target.value;
-      else if (sampleField === "hops") ui.sample.hops = parseNumberField(target.value, true);
-      else if (sampleField === "snr" || sampleField === "rssi") ui.sample[sampleField] = parseNumberField(target.value, false);
+      if (sampleField === "channel" || sampleField === "sender" || sampleField === "text" || sampleField === "path") {
+        ui.sample[sampleField] = target.value;
+      } else if (sampleField === "hops") ui.sample.hops = parseNumberField(target.value, true);
       return;
     }
   }
@@ -1210,9 +1189,8 @@
     var sample = ui.sample || {};
     var payload = { bot: cleanBotPayload(ui.draft), sample: {
       channel: sample.channel || "", sender: sample.sender || "", text: sample.text || "",
-      route: sample.route || "flood", hops: sample.hops === null || sample.hops === undefined ? 0 : sample.hops,
-      path: sample.path || "", snr: sample.snr === null || sample.snr === undefined ? 0 : sample.snr,
-      rssi: sample.rssi === null || sample.rssi === undefined ? -70 : sample.rssi
+      hops: sample.hops === null || sample.hops === undefined ? 0 : sample.hops,
+      path: sample.path || ""
     } };
     api("/api/test", { method: "POST", body: payload }).then(function (result) {
       ui.testResult = result;

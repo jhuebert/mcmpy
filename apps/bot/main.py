@@ -75,19 +75,13 @@ STATIC_FILES = {
 REPLY_TOKENS = (
     {"token": "match", "label": "Matched text", "hint": "The whole regex match"},
     {"token": "sender", "label": "Sender", "hint": "Channel sender name"},
-    {"token": "channel", "label": "Channel", "hint": "Channel name"},
     {"token": "message", "label": "Message", "hint": "Message body after sender"},
     {"token": "hops", "label": "Hops", "hint": "Path hop count"},
     {"token": "path", "label": "Path", "hint": "Path hash tokens"},
-    {"token": "snr", "label": "SNR", "hint": "Signal-to-noise ratio"},
-    {"token": "rssi", "label": "RSSI", "hint": "Received signal strength"},
-    {"token": "route", "label": "Route", "hint": "flood or direct"},
 )
 
-_FACT_TOKENS = ("sender", "channel", "message", "hops", "path", "snr", "rssi", "route")
-_ROUTE_NAMES = ("any", "flood", "direct")
+_FACT_TOKENS = ("sender", "message", "hops", "path")
 _SENDER_MODES = ("any", "only")
-_NO_MATCH = object()
 
 
 class _AuthError(Exception):
@@ -163,29 +157,6 @@ def _int_value(raw, key, default, minimum, maximum):
     if value < minimum or value > maximum:
         raise ValueError("%s must be %d..%d" % (key, minimum, maximum))
     return value
-
-
-def _optional_int(raw, key, minimum, maximum):
-    value = raw.get(key)
-    if value is None or value == "":
-        return None
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError("%s must be an integer or blank" % key)
-    if value < minimum or value > maximum:
-        raise ValueError("%s must be %d..%d" % (key, minimum, maximum))
-    return value
-
-
-def _optional_float(raw, key, minimum, maximum):
-    value = raw.get(key)
-    if value is None or value == "":
-        return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError("%s must be a number or blank" % key)
-    value = float(value)
-    if value != value or value < minimum or value > maximum:
-        raise ValueError("%s must be %s..%s" % (key, minimum, maximum))
-    return round(value, 2)
 
 
 def _hex_bytes(value, label, length=None, allow_empty=False):
@@ -398,8 +369,6 @@ def _render_template(parts, view, match):
             continue
         if value == "sender":
             pieces.append(str(view.get("sender", "")))
-        elif value == "channel":
-            pieces.append(str(view.get("channel", "")))
         elif value == "message":
             pieces.append(str(view.get("text", "")))
         elif value == "hops":
@@ -409,12 +378,6 @@ def _render_template(parts, view, match):
             if not path:
                 return None, "packet path is unavailable"
             pieces.append(str(path))
-        elif value == "snr":
-            pieces.append("%.1f" % float(view.get("snr", 0.0)))
-        elif value == "rssi":
-            pieces.append(str(int(view.get("rssi", 0))))
-        elif value == "route":
-            pieces.append(str(view.get("route", "flood")))
         else:
             return None, "unknown reply token {%s}" % value
     return "".join(pieces), None
@@ -471,17 +434,6 @@ def _normalize_rule(raw, index, channels):
             raise ValueError("sender filter needs at least one exact sender name")
         if len(senders) > MAX_SENDER_NAMES:
             raise ValueError("at most %d sender names are supported per rule" % MAX_SENDER_NAMES)
-    route = raw.get("route", "any") or "any"
-    if not isinstance(route, str) or route not in _ROUTE_NAMES:
-        raise ValueError("rule route must be any, flood or direct")
-    min_hops = _optional_int(raw, "min_hops", 0, 63)
-    max_hops = _optional_int(raw, "max_hops", 0, 63)
-    if min_hops is not None and max_hops is not None and min_hops > max_hops:
-        raise ValueError("rule minimum hops must not exceed maximum hops")
-    min_snr = _optional_float(raw, "min_snr", -40.0, 40.0)
-    max_snr = _optional_float(raw, "max_snr", -40.0, 40.0)
-    if min_snr is not None and max_snr is not None and min_snr > max_snr:
-        raise ValueError("rule minimum SNR must not exceed maximum SNR")
     reply_src = raw.get("reply", "")
     if not isinstance(reply_src, str):
         raise ValueError("rule reply must be a string")
@@ -494,11 +446,6 @@ def _normalize_rule(raw, index, channels):
         "regex": regex_text,
         "sender_mode": sender_mode,
         "senders": senders,
-        "route": route,
-        "min_hops": min_hops,
-        "max_hops": max_hops,
-        "min_snr": min_snr,
-        "max_snr": max_snr,
         "reply": reply_src,
     }
     compiled = {
@@ -511,11 +458,6 @@ def _normalize_rule(raw, index, channels):
         "groups": groups,
         "sender_mode": sender_mode,
         "senders": senders,
-        "route": route,
-        "min_hops": min_hops,
-        "max_hops": max_hops,
-        "min_snr": min_snr,
-        "max_snr": max_snr,
         "parts": parts,
     }
     return plain, compiled
@@ -610,18 +552,6 @@ def _match_rule(rule, view):
     if rule["channel"] and rule["channel"] != view["channel"]:
         return None
     if rule["sender_mode"] == "only" and view["sender"] not in rule["senders"]:
-        return None
-    if rule["route"] != "any" and rule["route"] != view["route"]:
-        return None
-    hops = int(view["hops"])
-    if rule["min_hops"] is not None and hops < rule["min_hops"]:
-        return None
-    if rule["max_hops"] is not None and hops > rule["max_hops"]:
-        return None
-    snr = float(view["snr"])
-    if rule["min_snr"] is not None and snr < rule["min_snr"]:
-        return None
-    if rule["max_snr"] is not None and snr > rule["max_snr"]:
         return None
     try:
         return rule["regex_obj"].search(view["text"])
@@ -1288,27 +1218,15 @@ class BotsManager:
         sample_path = sample_path.strip()
         if len(sample_path) > 191:
             raise ValueError("sample path is too long")
-        route = raw.get("route", "flood")
-        if route not in ("flood", "direct"):
-            raise ValueError("sample route must be flood or direct")
         hops = raw.get("hops", 0)
         if isinstance(hops, bool) or not isinstance(hops, int) or hops < 0 or hops > 63:
             raise ValueError("sample hops must be 0..63")
-        snr = raw.get("snr", 0.0)
-        if isinstance(snr, bool) or not isinstance(snr, (int, float)) or snr < -40 or snr > 40:
-            raise ValueError("sample SNR must be -40..40")
-        rssi = raw.get("rssi", -70)
-        if isinstance(rssi, bool) or not isinstance(rssi, int) or rssi < -150 or rssi > 20:
-            raise ValueError("sample RSSI must be -150..20")
         return {
             "channel": channel,
             "sender": sender,
             "text": text,
             "hops": int(hops),
             "path": sample_path,
-            "snr": float(snr),
-            "rssi": int(rssi),
-            "route": route,
         }
 
     def test_bot(self, data):
