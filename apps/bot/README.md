@@ -78,6 +78,30 @@ Each bot has a minimum reply interval across all of its channels. The global
 reboot does not resume paused bots unexpectedly. Disabled bots keep their
 configuration and are skipped.
 
+## Scheduled posts
+
+Each bot can also post on a timer without waiting for an inbound message. Add
+up to four scheduled posts per bot (16 across the station). Each schedule has:
+
+- an enabled switch, optional name and a post channel from the bot's channels
+- an interval from 30 seconds to 7 days (604800 seconds)
+- a plain text template using `{time}` (UTC), `{date}` (UTC), `{uptime}` and
+  `{battery}`, plus `{{` and `}}` for literal braces
+
+A scheduled post is sent as `BotName: text` on its channel. Posts over the
+160-byte wire budget are skipped, never truncated. Missing values such as an
+unsynchronised clock or unavailable battery voltage skip the post and record
+the reason. Scheduled posts respect the bot enabled switch, schedule enabled
+switch and global **Pause all replies** switch.
+
+The first post runs one interval after the schedule is saved or loaded. Missed
+intervals are skipped rather than caught up, so a reboot or busy stretch never
+floods the channel. Each schedule shows its next run and last send time in the
+editor, and **Send now** posts the saved schedule immediately. Activity entries
+for schedule sends use route `schedule` and outcome statuses `scheduled`,
+`too_long`, `missing_value` or `error`. Schedule timing and last-send state are
+RAM-only; schedule definitions persist in `/config/apps/bot/state.json`.
+
 ## Web UI
 
 The web UI is fully offline and follows the shared field console style, with

@@ -222,3 +222,33 @@ assert state["activity"] == []
 assert [b["name"] for b in state["bots"]] == ["WeatherBot"]
 assert [c["name"] for c in state["channels"]] == ["#weather", "#noop"]
 assert state["bots"][0]["id"] == bot_id
+
+
+# Scheduled posts validate, render and send through the saved bot endpoint.
+status, ctype, body = dispatch("POST", "/api/pause", {"paused": False})
+assert status == 200, body
+state = json.loads(dispatch("GET", "/api/state")[2])
+assert state["schedule_tokens"] and state["limits"]["max_schedules_per_bot"] == 4
+bot = state["bots"][0]
+bot["schedules"] = [{
+    "name": "Smoke schedule",
+    "enabled": True,
+    "channel": "#weather",
+    "every_s": 60,
+    "text": "scheduled {uptime} {{ok}}",
+}]
+status, ctype, body = dispatch("PUT", "/api/bots/" + bot["id"], bot)
+assert status == 200, body
+schedule = json.loads(body)["state"]["bots"][0]["schedules"][0]
+assert schedule["id"] == "s1" and schedule["next_run_in_s"] > 0
+sent = []
+mgr.node.runtime.messaging.send_channel_text = fake_send
+status, ctype, body = dispatch(
+    "POST", "/api/bots/" + bot["id"] + "/schedules/s1/send", {}
+)
+assert status == 200, body
+result = json.loads(body)
+assert result["outcome"]["status"] == "scheduled", result
+assert result["outcome"]["reply"].startswith("scheduled "), result
+assert " {ok}" in result["outcome"]["reply"]
+assert len(sent) == 1 and sent[0][2] == "WeatherBot", sent

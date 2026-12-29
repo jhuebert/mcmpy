@@ -6,12 +6,14 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
+from mcmpy import clock  # noqa: E402
 from mcmpy import filtering as flt  # noqa: E402
 from mcmpy import http  # noqa: E402
 from mcmpy.messaging import Message  # noqa: E402
@@ -140,6 +142,17 @@ class BotAppTests(unittest.TestCase):
         }
         rule.update(extra)
         return rule
+
+    def schedule(self, **extra):
+        schedule = {
+            "name": "Morning",
+            "enabled": True,
+            "channel": "#weather",
+            "every_s": 3600,
+            "text": "Good morning at {time}",
+        }
+        schedule.update(extra)
+        return schedule
 
     def message(self, channel="#weather", sender="Alice", text="weather mars",
                 hops=3, path=None, snr=7.25, rssi=-90,
@@ -937,6 +950,214 @@ class BotAppTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual([b["name"] for b in json.loads(payload)["state"]["bots"]], ["RenamedBot"])
         self.assertEqual(self.dispatch("DELETE", "/api/bots/" + second["id"])[0], 404)
+
+    # -- scheduled posts -------------------------------------------------------
+
+    def test_schedule_validation_limits_and_persistence(self):
+        self.add_channel("#weather")
+        self.add_channel("#other")
+        created = self.make_bot(
+            name="ScheduleBot",
+            channels=["#weather"],
+            schedules=[
+                self.schedule(id="s1", name="Hourly", text="Hi at {time} on {date} {uptime} {battery} {{ok}}"),
+            ],
+        )
+        bot = created["state"]["bots"][0]
+        self.assertEqual(bot["schedules"][0]["id"], "s1")
+        self.assertEqual(bot["schedules"][0]["channel"], "#weather")
+        self.assertEqual(bot["schedules"][0]["every_s"], 3600)
+        self.assertGreater(bot["schedules"][0]["next_run_in_s"], 0)
+        snap = self.snapshot()
+        self.assertEqual(snap["schedule_tokens"][0]["token"], "time")
+        self.assertEqual(snap["limits"]["max_schedules_per_bot"], 4)
+        self.assertEqual(snap["limits"]["schedule_min_s"], 30)
+
+        # Auto-assigned schedule ids and persistence across reload.
+        created2 = self.make_bot(
+            name="SecondBot",
+            channels=["#other"],
+            schedules=[self.schedule(channel="#other", text="plain")],
+        )
+        self.assertEqual(created2["state"]["bots"][1]["schedules"][0]["id"], "s1")
+        with open(self.state_path(), "r") as f:
+            doc = json.loads(f.read())
+        self.assertEqual(len(doc["bots"][0]["schedules"]), 1)
+        self.assertEqual(doc["bots"][0]["schedules"][0]["text"].split(" ")[0], "Hi")
+        self.reload_manager()
+        snap = self.snapshot()
+        self.assertEqual(snap["bots"][0]["schedules"][0]["name"], "Hourly")
+        self.assertEqual(snap["bots"][1]["schedules"][0]["channel"], "#other")
+        self.assertEqual(snap["activity"], [])
+        self.assertIsNone(snap["bots"][0]["schedules"][0]["last_sent_at"])
+
+        bad_schedules = [
+            self.schedule(channel="#missing"),
+            self.schedule(channel=""),
+            self.schedule(every_s=1),
+            self.schedule(every_s=9999999),
+            self.schedule(text=""),
+            self.schedule(text="bad {token}"),
+            self.schedule(text="unclosed {time"),
+            self.schedule(text="unmatched }"),
+            self.schedule(text="x" * 401),
+            self.schedule(id="bad id"),
+        ]
+        for sched in bad_schedules:
+            doc = {
+                "name": "BadScheduleBot",
+                "channels": ["#weather"],
+                "rules": [self.rule()],
+                "schedules": [sched],
+            }
+            self.assertEqual(self.dispatch("POST", "/api/bots", doc)[0], 400, sched)
+        # Per-bot and duplicate schedule id limits.
+        doc = {
+            "name": "TooMany",
+            "channels": ["#weather"],
+            "rules": [self.rule()],
+            "schedules": [self.schedule() for _ in range(5)],
+        }
+        self.assertEqual(self.dispatch("POST", "/api/bots", doc)[0], 400)
+        doc["schedules"] = [self.schedule(id="dup"), self.schedule(id="dup")]
+        self.assertEqual(self.dispatch("POST", "/api/bots", doc)[0], 400)
+        # Schedule channel must be one of the bot's channels.
+        doc["name"] = "Mismatch"
+        doc["schedules"] = [self.schedule(channel="#other")]
+        self.assertEqual(self.dispatch("POST", "/api/bots", doc)[0], 400)
+
+    def test_schedule_tick_renders_tokens_and_records_activity(self):
+        self.add_channel("#weather")
+        clock.set_unix(1800000000)
+        clock._set_now_ms(0)
+        self.make_bot(
+            name="WxBot",
+            schedules=[
+                self.schedule(
+                    id="s1", every_s=60,
+                    text="now {time} date {date} up {uptime} bat {battery} {{ok}}",
+                )
+            ],
+        )
+        with mock.patch.object(self.mod.battery, "voltage_mv", return_value=4100):
+            self.mgr.tick_schedules(now_ms=59000, now_s=1800000059)
+            self.assertEqual(self.sent, [])
+            self.mgr.tick_schedules(now_ms=60000, now_s=1800000060)
+            self.assertEqual(len(self.sent), 1)
+            # Missed intervals are skipped, not caught up in a burst.
+            self.mgr.tick_schedules(now_ms=120000, now_s=1800000120)
+            self.assertEqual(len(self.sent), 2)
+            self.mgr.tick_schedules(now_ms=120001, now_s=1800000121)
+            self.assertEqual(len(self.sent), 2)
+            # Next due time advanced to 120000 + 60000, not 60000 + 300000.
+            self.mgr.tick_schedules(now_ms=180000, now_s=1800000180)
+            self.assertEqual(len(self.sent), 3)
+        self.assertEqual(len(self.sent), 3)
+        sent = self.sent[0]
+        self.assertEqual(sent["channel"], "#weather")
+        self.assertEqual(sent["sender_name"], "WxBot")
+        self.assertIn("now 08:00 UTC date 2027-01-15", sent["text"])
+        self.assertIn("up 0s bat 4.10V {ok}", sent["text"])
+        self.assertLessEqual(len(sent["wire"].encode()), 160)
+        snap = self.snapshot()
+        schedule = snap["bots"][0]["schedules"][0]
+        self.assertEqual(schedule["last_sent_at"], 1800000180)
+        self.assertGreater(schedule["next_run_in_s"], 0)
+        activity = snap["activity"][-1]
+        self.assertEqual(activity["route"], "schedule")
+        self.assertEqual(activity["sender"], "WxBot")
+        self.assertEqual(activity["outcomes"][0]["status"], "scheduled")
+        self.assertEqual(activity["outcomes"][0]["schedule_id"], "s1")
+        self.assertEqual(activity["outcomes"][0]["bytes"], len(sent["text"].encode()))
+        self.assertEqual(snap["stats"], {"observed": 0, "replies": 0})
+
+
+    def test_schedule_pause_disable_failures_and_send_now(self):
+        self.add_channel("#weather")
+        clock.set_unix(1800000000)
+        clock._set_now_ms(0)
+        created = self.make_bot(
+            name="RelayBot",
+            schedules=[
+                self.schedule(id="s1", every_s=30, text="tick {time}"),
+                self.schedule(id="s2", every_s=30, text="x" * 200),
+            ],
+        )
+        bot_id = created["id"]
+        self.mgr.tick_schedules(now_ms=30000, now_s=1800000030)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0]["sender_name"], "RelayBot")
+        self.assertEqual(self.mgr.activity[-1]["outcomes"][0]["status"], "too_long")
+        self.assertIn("limit is", self.mgr.activity[-1]["outcomes"][0]["error"])
+
+        # Pause advances timers without sending.
+        self.mgr.set_pause({"paused": True})
+        self.mgr.tick_schedules(now_ms=60000, now_s=1800000060)
+        self.assertEqual(len(self.sent), 1)
+        self.mgr.set_pause({"paused": False})
+        self.mgr.tick_schedules(now_ms=89999, now_s=1800000070)
+        self.assertEqual(len(self.sent), 1)
+        self.mgr.tick_schedules(now_ms=90000, now_s=1800000080)
+        self.assertEqual(len(self.sent), 2)
+
+        # Disabled schedule and disabled bot are skipped.
+        snap = self.snapshot()
+        updated = dict(snap["bots"][0])
+        updated["schedules"] = [dict(item) for item in snap["bots"][0]["schedules"]]
+        updated["schedules"][0]["enabled"] = False
+        updated["schedules"][1]["enabled"] = False
+        status, _ctype, payload = self.dispatch("PUT", "/api/bots/" + bot_id, updated)
+        self.assertEqual(status, 200, payload)
+        self.mgr.tick_schedules(now_ms=120000, now_s=1800000100)
+        self.assertEqual(len(self.sent), 2)
+        updated["schedules"][0]["enabled"] = True
+        updated["enabled"] = False
+        status, _ctype, payload = self.dispatch("PUT", "/api/bots/" + bot_id, updated)
+        self.assertEqual(status, 200, payload)
+        self.mgr.tick_schedules(now_ms=150000, now_s=1800000110)
+        self.assertEqual(len(self.sent), 2)
+
+        # Explicit send now works on the saved bot regardless of pause.
+        self.mgr.set_pause({"paused": True})
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/bots/" + bot_id + "/schedules/s1/send", {}
+        )
+        self.assertEqual(status, 200, payload)
+        result = json.loads(payload)
+        self.assertEqual(result["outcome"]["status"], "scheduled")
+        self.assertEqual(result["outcome"]["reply"], "tick 08:00 UTC")
+        self.assertEqual(len(self.sent), 3)
+        self.assertEqual(self.dispatch("POST", "/api/bots/" + bot_id + "/schedules/missing/send", {})[0], 404)
+
+        # Missing battery or an unsynced clock skip the post and record why.
+        self.mgr.set_pause({"paused": False})
+        clock._set_now_ms(0)
+        clock.set_unix(0)
+        status, _ctype, payload = self.dispatch(
+            "POST", "/api/bots/" + bot_id + "/schedules/s1/send", {}
+        )
+        self.assertEqual(status, 200, payload)
+        result = json.loads(payload)
+        self.assertEqual(result["outcome"]["status"], "missing_value")
+        self.assertIn("clock", result["outcome"]["error"])
+        self.assertEqual(len(self.sent), 3)
+        clock.set_unix(1800000000)
+        with mock.patch.object(self.mod.battery, "voltage_mv", return_value=None):
+            updated = dict(self.snapshot()["bots"][0])
+            updated["enabled"] = True
+            updated["schedules"] = [dict(item) for item in self.snapshot()["bots"][0]["schedules"]]
+            updated["schedules"][0]["text"] = "battery {battery}"
+            updated["schedules"][1]["text"] = "x" * 200
+            status, _ctype, payload = self.dispatch("PUT", "/api/bots/" + bot_id, updated)
+            self.assertEqual(status, 200, payload)
+            status, _ctype, payload = self.dispatch(
+                "POST", "/api/bots/" + bot_id + "/schedules/s1/send", {}
+            )
+        self.assertEqual(status, 200, payload)
+        result = json.loads(payload)
+        self.assertEqual(result["outcome"]["status"], "missing_value")
+        self.assertIn("battery", result["outcome"]["error"])
+        self.assertEqual(len(self.sent), 3)
 
 
 if __name__ == "__main__":
