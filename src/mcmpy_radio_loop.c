@@ -178,7 +178,7 @@ static int radio_ready(const mcmpy_radio_loop_t *loop) {
 
 int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, const mcmpy_radio_ops_t *ops,
                           void *radio, mcmpy_kernel_t *kernel) {
-    if (!loop || !ops || !radio || !kernel) {
+    if (!loop || !ops || !radio) {
         return -1;
     }
     memset(loop, 0, sizeof(*loop));
@@ -188,7 +188,7 @@ int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, const mcmpy_radio_ops_t *ops
         memset(loop, 0, sizeof(*loop));
         return -1;
     }
-    if (mcmpy_radio_loop_add_kernel(loop, kernel) != 0) {
+    if (kernel && mcmpy_radio_loop_add_kernel(loop, kernel) != 0) {
         radio_loop_free_storage(loop);
         memset(loop, 0, sizeof(*loop));
         return -1;

@@ -81,9 +81,9 @@ assert state["device"]["needs_setup"] is True
 status, ctype, body = dispatch("POST", "/api/repeater", {"name": "Hilltop", "latitude": 47.6})[:3]
 assert status == 200, body
 assert mgr.repeater.name() == "Hilltop"
-status, ctype, body = dispatch("POST", "/api/radio", {"sf": 9, "freq_mhz": 869.525})[:3]
-assert status == 200, body
-assert mesh.radio.config().sf.get() == 9
+status, ctype, body = dispatch("POST", "/api/radio", {"sf": 9})[:3]
+assert status == 404, body
+assert mesh.radio.config().sf.get() == 8
 status, ctype, body = dispatch("POST", "/api/setup", {"repeater": {"name": "Hilltop 2"}})[:3]
 assert status == 200 and json.loads(body)["ok"]
 status, ctype, body = dispatch("GET", "/api/filters")[:3]

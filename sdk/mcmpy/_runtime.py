@@ -120,7 +120,6 @@ class Runtime:
         self.multi_acks = 0
         self.ble_pin = 0
         self.tuning_rx_ms = 0
-        self.tuning_af_ms = 1000
         self.adv_type = 1
         self.repeat_en = 0
         self.guest_password = ""
@@ -1884,12 +1883,16 @@ class Runtime:
         self.preamble = st["preamble"]
         self.preamble_auto = st.get("preamble_auto", True)
         self.tx_power = st["tx_power"]
+        self.airtime_factor = float(st["airtime_factor"])
+        self.cad_enabled = 1 if st["cad_enabled"] else 0
         try:
             self.backend.set_radio_params(
                 self.freq_khz, self.bw_hz, self.sf, self.cr
             )
             self.backend.set_preamble(self.preamble)
             self.backend.set_tx_power(self.tx_power)
+            self.backend.set_airtime_factor(float(self.airtime_factor))
+            self.backend.set_cad_enabled(bool(self.cad_enabled))
         except Exception:
             pass
 
@@ -1919,10 +1922,12 @@ class Runtime:
         return True
 
     def set_rx_duty_cycle(self, rx_ms, sleep_ms):
-        """Configure SX1262 low-power RX duty cycle (0, 0 = continuous)."""
+        """Configure raw SX1262 low-power RX duty cycle (0, 0 = continuous)."""
         if rx_ms < 0 or sleep_ms < 0 or (rx_ms == 0) != (sleep_ms == 0):
             return False
-        return bool(self.backend.set_rx_duty_cycle(int(rx_ms), int(sleep_ms)))
+        return bool(
+            self.backend.set_rx_duty_cycle(int(rx_ms) * 1000, int(sleep_ms) * 1000)
+        )
 
     def kv_set(self, key, value):
         if isinstance(value, str):
@@ -1979,6 +1984,11 @@ class Runtime:
             int(st["cr"]),
         )
 
+    def _update_global_radio(self, values):
+        result = _radio.update_config(values)
+        self.apply_radio_settings(result["radio"])
+        return result
+
     def _fw_set_radio(self, text):
         parts = text.replace(",", " ").split()
         if len(parts) < 4:
@@ -1992,15 +2002,12 @@ class Runtime:
             return "Error, invalid radio params"
         if not _radio._valid_params(freq_khz, bw_hz, sf, cr, 150000):
             return "Error, invalid radio params"
-        cfg = _radio.config()
         try:
-            cfg.freq_khz.set(freq_khz)
-            cfg.bw_hz.set(bw_hz)
-            cfg.sf.set(sf)
-            cfg.cr.set(cr)
-        except (TypeError, ValueError):
-            return "Error, invalid radio params"
-        self.apply_radio_settings(_radio.status())
+            self._update_global_radio(
+                {"freq_khz": freq_khz, "bw_hz": bw_hz, "sf": sf, "cr": cr}
+            )
+        except (TypeError, ValueError, OSError) as exc:
+            return "Error, %s" % (exc or "invalid radio params")
         return "OK"
 
     def set_clock(self, epoch):
@@ -2023,10 +2030,9 @@ class Runtime:
         if key == "tx":
             return "> %d" % int(_radio.status()["tx_power"])
         if key == "af":
-            return "> %s" % _fw_ftoa(getattr(rt, "airtime_factor", 1.0))
+            return "> %s" % _fw_ftoa(_radio.status()["airtime_factor"])
         if key == "dutycycle":
-            af = float(getattr(rt, "airtime_factor", 1.0))
-            return "> %.1f%%" % (100.0 / (af + 1.0))
+            return "> %.1f%%" % float(_radio.status()["tx_duty_cycle"])
         if key == "repeat":
             return "> %s" % ("on" if getattr(rt, "repeat_en", 0) else "off")
         if key == "lat":
@@ -2096,8 +2102,9 @@ class Runtime:
         if key == "agc.reset.interval":
             return "> %d" % int(getattr(rt, "agc_reset_interval", 0))
         if key == "cad":
-            busy = int(_radio.status().get("cad_busy_count", 0) or 0)
-            return "> %s; channel busy: %d" % ("on" if getattr(rt, "cad_enabled", 0) else "off", busy)
+            st = _radio.status()
+            busy = int(st.get("cad_busy_count", 0) or 0)
+            return "> %s; channel busy: %d" % ("on" if st.get("cad_enabled") else "off", busy)
         if key.startswith("wifi."):
             return self._fw_get_wifi(key)
         # custom vars: get <name> falls back to custom.<name>
@@ -2222,20 +2229,19 @@ class Runtime:
                 freq_khz = int(round(float(value) * 1000))
             except Exception:
                 return "Error, invalid frequency"
-            cfg = _radio.config()
+            current = _radio.status()
             if not _radio._valid_params(
                 freq_khz,
-                int(cfg.bw_hz.get()),
-                int(cfg.sf.get()),
-                int(cfg.cr.get()),
+                int(current["bw_hz"]),
+                int(current["sf"]),
+                int(current["cr"]),
                 150000,
             ):
                 return "Error, invalid frequency"
             try:
-                cfg.freq_khz.set(freq_khz)
-            except (TypeError, ValueError):
-                return "Error, invalid frequency"
-            rt.apply_radio_settings(_radio.status())
+                self._update_global_radio({"freq_khz": freq_khz})
+            except (TypeError, ValueError, OSError) as exc:
+                return "Error, %s" % (exc or "invalid frequency")
             return "OK"
         if key == "tx":
             try:
@@ -2245,30 +2251,28 @@ class Runtime:
             if not (-9 <= power <= 22):
                 return "Error, invalid tx power"
             try:
-                _radio.config().tx_power.set(power)
-            except (TypeError, ValueError):
-                return "Error, invalid tx power"
-            rt.apply_radio_settings(_radio.status())
+                self._update_global_radio({"tx_power": power})
+            except (TypeError, ValueError, OSError) as exc:
+                return "Error, %s" % (exc or "invalid tx power")
             return "OK"
         if key == "af":
             af = _fw_parse_float(value, -1.0)
             if af < 0 or af > 9:
                 return "ERROR: af must be 0-9"
-            rt.airtime_factor = af
-            rt.tuning_af_ms = int(round(af * 1000))
-            rt.persist_settings()
-            rt._apply_kernel_limits()
+            try:
+                self._update_global_radio({"tx_duty_cycle": 100.0 / (af + 1.0)})
+            except (TypeError, ValueError, OSError) as exc:
+                return "ERROR: %s" % (exc or "af must be 0-9")
             return "OK"
         if key == "dutycycle":
             dc = _fw_parse_float(value, 0.0)
             if dc < 1 or dc > 100:
                 return "ERROR: dutycycle must be 1-100"
-            af = (100.0 / dc) - 1.0
-            rt.airtime_factor = af
-            rt.tuning_af_ms = int(round(af * 1000))
-            rt.persist_settings()
-            rt._apply_kernel_limits()
-            return "OK - %.1f%%" % (100.0 / (af + 1.0))
+            try:
+                self._update_global_radio({"tx_duty_cycle": dc})
+            except (TypeError, ValueError, OSError) as exc:
+                return "ERROR: %s" % (exc or "dutycycle must be 1-100")
+            return "OK - %.1f%%" % float(_radio.status()["tx_duty_cycle"])
         if key == "repeat":
             on = _fw_parse_bool(value)
             rt.repeat_en = 1 if on else 0
@@ -2410,9 +2414,10 @@ class Runtime:
             rt.persist_settings()
             return "OK - interval rounded to %d" % secs
         if key == "cad":
-            rt.cad_enabled = 1 if _fw_parse_bool(value) else 0
-            rt.persist_settings()
-            rt._apply_kernel_limits()
+            try:
+                self._update_global_radio({"cad_enabled": bool(_fw_parse_bool(value))})
+            except (TypeError, ValueError, OSError) as exc:
+                return "Error, %s" % (exc,)
             return "OK"
         if key == "prv.key":
             if not allow_secrets:

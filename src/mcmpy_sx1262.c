@@ -1,6 +1,7 @@
 /* SX1262 LoRa driver for the mcmpy radio HAL. */
 #include "mcmpy_radio.h"
 
+#include <math.h>
 #include <string.h>
 
 #define SX1262_CMD_SET_STANDBY 0x80
@@ -437,23 +438,75 @@ int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
     dev->cad_active = 0;
     dev->rx_activity_at = 0;
     dev->rx_header_seen = 0;
-    dev->rx_duty_rx_ms = 0;
-    dev->rx_duty_sleep_ms = 0;
+    dev->rx_duty_rx_us = 0;
+    dev->rx_duty_sleep_us = 0;
     set_antenna(dev, 0);
     return MCMPY_RADIO_OK;
 }
 
-static int start_rx_duty_cycle_raw(mcmpy_sx1262_t *dev, uint32_t rx_ms, uint32_t sleep_ms) {
-    int rc = set_standby_mode(dev, 1);
+#define RXPS_MIN_PERIOD_US 1000u
+#define RXPS_MAX_PERIOD_US 30000000u
+#define RXPS_TICK_US 15.625
+
+static double rxps_sync_symbols(uint8_t sf) {
+    return sf <= 6 ? 6.25 : 4.25;
+}
+
+/* Apply the SX1262 RXPS transition/timer rules mirrored from the MeshCore
+ * RXPowerSaving guard.  The configured sleep period includes the TCXO wake
+ * transition; the command encodes only the remaining sleep ticks. */
+static int adjust_rxps_periods(const mcmpy_sx1262_t *dev, uint32_t rx_us, uint32_t sleep_us,
+                               uint32_t *effective_rx_us, uint32_t *sleep_ticks_out) {
+    const uint32_t max_ticks = 0xFFFFFFu;
+    if (!dev || !effective_rx_us || !sleep_ticks_out || dev->cfg.sf < 5 ||
+        dev->cfg.sf > 12 || dev->cfg.bw_hz == 0) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    uint32_t transition_us = dev->cfg.tcxo_mv ? dev->cfg.tcxo_start_us + 1000u : 1000u;
+    if (sleep_us <= transition_us) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    uint64_t rx_ticks = (uint64_t)rx_us * 8u / 125u;
+    uint64_t sleep_ticks = (uint64_t)(sleep_us - transition_us) * 8u / 125u;
+    if (rx_ticks == 0 || rx_ticks > max_ticks || sleep_ticks == 0 || sleep_ticks > max_ticks) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    double bw_khz = (double)dev->cfg.bw_hz / 1000.0;
+    double need = ceil((32.0 + rxps_sync_symbols(dev->cfg.sf) + 8.0 + 1.0) * 64.0 *
+                       (double)(1UL << dev->cfg.sf) / bw_khz);
+    if (!(need > 0.0 && need <= (double)max_ticks)) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    uint32_t rt = (uint32_t)rx_ticks;
+    uint32_t candidate = rt > 64u ? ((rt - 1u) & ~63u) + 1u : ((rt + 62u) & ~63u) + 1u;
+    for (; candidate <= max_ticks && (candidate & 63u) <= 62u; candidate++) {
+        uint32_t reload = (uint32_t)((sleep_ticks + 2u * (candidate & 0xFFFFu) +
+                                      ((candidate & 63u) << 18)) & max_ticks);
+        if ((double)reload >= need) {
+            *effective_rx_us = (uint32_t)(((uint64_t)candidate * 125u + 7u) / 8u);
+            *sleep_ticks_out = (uint32_t)sleep_ticks;
+            return MCMPY_RADIO_OK;
+        }
+    }
+    return MCMPY_RADIO_ERR_ARG;
+}
+
+static int start_rx_duty_cycle_raw(mcmpy_sx1262_t *dev, uint32_t rx_us, uint32_t sleep_us) {
+    if (rx_us < RXPS_MIN_PERIOD_US || rx_us > RXPS_MAX_PERIOD_US ||
+        sleep_us < RXPS_MIN_PERIOD_US || sleep_us > RXPS_MAX_PERIOD_US) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    uint32_t effective_rx_us = 0;
+    uint32_t sleep_ticks = 0;
+    int rc = adjust_rxps_periods(dev, rx_us, sleep_us, &effective_rx_us, &sleep_ticks);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_standby_mode(dev, 1);
     if (rc != MCMPY_RADIO_OK) return rc;
     rc = set_buffer_base(dev, 0xFF, 0x00);
     if (rc != MCMPY_RADIO_OK) return rc;
     rc = set_packet_params(dev, 0xFF);
     if (rc != MCMPY_RADIO_OK) return rc;
-    if (rx_ms > 0x3FFFFu) rx_ms = 0x3FFFFu;
-    if (sleep_ms > 0x3FFFFu) sleep_ms = 0x3FFFFu;
-    uint32_t rx_ticks = rx_ms * 64u;      /* 15.625 us units, max 24-bit */
-    uint32_t sleep_ticks = sleep_ms * 64u;
+    uint32_t rx_ticks = (uint32_t)(((uint64_t)effective_rx_us * 8u) / 125u);
     uint8_t args[6] = {
         (uint8_t)(rx_ticks >> 16), (uint8_t)(rx_ticks >> 8), (uint8_t)rx_ticks,
         (uint8_t)(sleep_ticks >> 16), (uint8_t)(sleep_ticks >> 8), (uint8_t)sleep_ticks,
@@ -465,31 +518,31 @@ static int start_rx_duty_cycle_raw(mcmpy_sx1262_t *dev, uint32_t rx_ms, uint32_t
     dev->cad_active = 0;
     dev->rx_activity_at = 0;
     dev->rx_header_seen = 0;
-    dev->rx_duty_rx_ms = rx_ms;
-    dev->rx_duty_sleep_ms = sleep_ms;
+    dev->rx_duty_rx_us = rx_us;
+    dev->rx_duty_sleep_us = sleep_us;
     set_antenna(dev, 0);
     return MCMPY_RADIO_OK;
 }
 
-int mcmpy_sx1262_set_rx_duty_cycle(mcmpy_sx1262_t *dev, uint32_t rx_ms, uint32_t sleep_ms) {
+int mcmpy_sx1262_set_rx_duty_cycle(mcmpy_sx1262_t *dev, uint32_t rx_us, uint32_t sleep_us) {
     if (!dev || !dev->initialized) {
         return MCMPY_RADIO_ERR_ARG;
     }
-    if (rx_ms == 0 || sleep_ms == 0) {
-        if (rx_ms == 0 && sleep_ms == 0) {
+    if (rx_us == 0 || sleep_us == 0) {
+        if (rx_us == 0 && sleep_us == 0) {
             return mcmpy_sx1262_start_rx(dev, 0);
         }
         return MCMPY_RADIO_ERR_ARG;
     }
-    return start_rx_duty_cycle_raw(dev, rx_ms, sleep_ms);
+    return start_rx_duty_cycle_raw(dev, rx_us, sleep_us);
 }
 
 int mcmpy_sx1262_resume_rx(mcmpy_sx1262_t *dev) {
     if (!dev || !dev->initialized) {
         return MCMPY_RADIO_ERR_ARG;
     }
-    if (dev->rx_duty_rx_ms && dev->rx_duty_sleep_ms) {
-        return start_rx_duty_cycle_raw(dev, dev->rx_duty_rx_ms, dev->rx_duty_sleep_ms);
+    if (dev->rx_duty_rx_us && dev->rx_duty_sleep_us) {
+        return start_rx_duty_cycle_raw(dev, dev->rx_duty_rx_us, dev->rx_duty_sleep_us);
     }
     return mcmpy_sx1262_start_rx(dev, 0);
 }
@@ -817,8 +870,8 @@ static int sx_op_set_preamble(void *ctx, uint16_t preamble) {
 static int sx_op_set_tx_power(void *ctx, int8_t dbm) {
     return mcmpy_sx1262_set_tx_power((mcmpy_sx1262_t *)ctx, dbm);
 }
-static int sx_op_set_rx_duty_cycle(void *ctx, uint32_t rx_ms, uint32_t sleep_ms) {
-    return mcmpy_sx1262_set_rx_duty_cycle((mcmpy_sx1262_t *)ctx, rx_ms, sleep_ms);
+static int sx_op_set_rx_duty_cycle(void *ctx, uint32_t rx_us, uint32_t sleep_us) {
+    return mcmpy_sx1262_set_rx_duty_cycle((mcmpy_sx1262_t *)ctx, rx_us, sleep_us);
 }
 static int sx_op_start_tx(void *ctx, const uint8_t *data, size_t len) {
     return mcmpy_sx1262_start_tx((mcmpy_sx1262_t *)ctx, data, len);

@@ -292,4 +292,29 @@ assert _mcmpy.radio_status()[1] == 1
 
 _mcmpy.radio_deinit()
 assert _mcmpy.radio_status()[0] == 0
+
+# Radio-only init works without any attached kernel (manager mode).
+rt.dispose()
+_mcmpy.radio_init(
+    spi,
+    cs,
+    busy,
+    reset=reset,
+    antenna=antenna,
+    freq_hz=869525000,
+    bw_hz=62500,
+    sf=8,
+    cr=5,
+    preamble=32,
+    tx_power=22,
+    tcxo_mv=1800,
+    tcxo_start_us=5000,
+    rx_boost=1,
+)
+st = _mcmpy.radio_status()
+assert st[0] == 1 and st[11] == 0 and st[12] == 0, st
+assert _mcmpy.radio_set_frequency(915000000) == 0
+assert bus.freq_reg == ((915000000 << 25) // 32000000) & 0xFFFFFFFF
+_mcmpy.radio_deinit()
+assert _mcmpy.radio_status()[0] == 0
 print("MicroPython radio smoke test: OK")

@@ -445,10 +445,16 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   fields; user code uses node methods. User settings always live in separate
   `Config` objects. Standalone configs are not visible to node/companion `get`/
   `set` commands unless explicitly registered on the node runtime.
-- Radio settings are device-wide and not persisted in node configs; `/main.py`
-  declares them each boot. Radio defaults mirror MeshCore: CR 5, automatic
-  preamble length (32 symbols for SF <= 8, 16 for SF > 8), RX duty cycle
-  available. Changing `sf` adjusts automatic preamble accordingly.
+- Radio configuration is device-global: `/config/radio/config.json` owns tuning,
+  TX duty cycle, CAD/LBT and the guarded RX power saving presets (`off`,
+  `conservative`, `balanced`, `max`). Manager mode's LoRa view is the only
+  editor; apps expose no radio editors, routes or snapshot fields. Manager mode
+  initializes the SX1262 at startup without kernels so `POST /api/radio` applies
+  live, persisting valid config even when hardware apply fails; CLI/companion
+  radio commands update the global config and propagate to every node. Node
+  configs keep only per-node rx/tx/direct delay, path hash and flood settings,
+  and SX1262 duty timing stays in microseconds with the MeshCore RXPS timer
+  guard.
 
 ### Apps and manager mode
 

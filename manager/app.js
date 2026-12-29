@@ -198,6 +198,8 @@ async function enterShell(){
   $("#appShell").classList.remove("hidden");
   updateHeader();
   populateDevice();
+  populateWifi();
+  populateLora();
   await loadApps();
   switchView(state.view||"apps");
   if(state.files.entries.length===0)await goFiles(state.files.path||"/",{push:false});
@@ -232,9 +234,13 @@ function switchView(name){
   showSection(name);
   if(name==="apps")setViewTitle("Apps","Install, update and switch device apps.");
   else if(name==="files")setViewTitle("Files","Browse, upload, download and edit device files.");
+  else if(name==="wifi")setViewTitle("WiFi","Shared device network settings.");
+  else if(name==="lora")setViewTitle("LoRa","Shared device radio settings.");
   else setViewTitle("Device","Board, flash, RAM, storage and device settings.");
   if(name==="apps")loadApps().catch(fail);
   else if(name==="files")goFiles(state.files.path||"/",{push:false}).catch(fail);
+  else if(name==="wifi")populateWifi();
+  else if(name==="lora")populateLora();
   else if(name==="device"){
     populateDevice();
     loadFirmware().catch(fail);
@@ -1066,6 +1072,8 @@ async function refreshInfo(){
   state.info=info;
   updateHeader();
   populateDevice();
+  populateWifi();
+  populateLora();
 }
 async function bulkCopyMove(mode){
   const paths=Array.from(state.files.selected);
@@ -1381,7 +1389,6 @@ function syncWifiModeHelp(){
 function populateDevice(){
   const info=state.info||{};
   const dev=info.device||{};
-  const net=info.network||{};
   const enabledApps=info.enabled_apps||state.apps.enabled||[];
   const ramParts=[];
   if(dev.ram_kb)ramParts.push(fmtCapacityKb(dev.ram_kb)+" SRAM");
@@ -1395,6 +1402,10 @@ function populateDevice(){
     '<dt>mcmpy version</dt><dd>'+esc(dev.version||"?")+'</dd>'+
     '<dt>SDK API</dt><dd>'+esc(dev.api_version||"?")+'</dd>'+
     '<dt>Enabled apps</dt><dd>'+(enabledApps.length?esc(enabledApps.join(", ")):"none")+'</dd>';
+}
+function populateWifi(){
+  const info=state.info||{};
+  const net=info.network||{};
   $("#wifiMode").value=net.mode||"sta_ap";
   syncWifiModeHelp();
   $("#apSsid").value=net.ap_ssid||"mcmpy-manager";
@@ -1405,6 +1416,88 @@ function populateDevice(){
   $("#apPassword").placeholder=net.ap_password_set?"Leave blank to keep current":"At least 8 characters";
   $("#staPassword").placeholder=net.sta_password_set?"Leave blank to keep current":"Optional";
 }
+function loraPreambleHint(){
+  const el=$("#loraPreambleHint");
+  if(!el)return;
+  const sf=parseInt($("#loraSf").value,10)||8;
+  const pre=parseInt($("#loraPreamble").value,10)||0;
+  const auto=sf>8?16:32;
+  el.textContent="0 uses automatic preamble ("+auto+" symbols for SF"+sf+"). Effective: "+(pre||auto)+" symbols.";
+}
+function loraRxpsHint(){
+  const el=$("#loraRxpsHint");
+  if(!el)return;
+  const radio=(state.info||{}).radio||{};
+  const mode=$("#loraRxps").value;
+  if(mode==="off"){ el.textContent="Continuous RX. Safe presets derive awake/sleep timing from SF, bandwidth and the configured preamble."; return; }
+  if(radio.rx_power_saving===mode && radio.rx_power_saving_rx_us && radio.rx_power_saving_sleep_us){
+    el.textContent="Saved timing: "+((Number(radio.rx_power_saving_rx_us)/1000).toFixed(1))+" ms awake / "+((Number(radio.rx_power_saving_sleep_us)/1000).toFixed(1))+" ms asleep.";
+  } else {
+    el.textContent="Guarded RX duty preset; timing is derived from SF, bandwidth and the configured preamble after saving.";
+  }
+}
+function populateLora(){
+  const info=state.info||{};
+  const r=info.radio||{};
+  if($("#loraFreq") && r.freq_mhz != null) $("#loraFreq").value=Number(r.freq_mhz).toFixed(3);
+  if($("#loraBw") && r.bw_khz != null) $("#loraBw").value=String(Number(r.bw_khz));
+  if($("#loraSf") && r.sf != null) $("#loraSf").value=String(parseInt(r.sf,10));
+  if($("#loraCr") && r.cr != null) $("#loraCr").value=String(parseInt(r.cr,10));
+  if($("#loraTx") && r.tx_power != null) $("#loraTx").value=String(parseInt(r.tx_power,10));
+  if($("#loraPreamble") && r.preamble != null) $("#loraPreamble").value=String(parseInt(r.preamble,10));
+  if($("#loraDuty") && r.tx_duty_cycle != null) $("#loraDuty").value=String(Number(r.tx_duty_cycle));
+  if($("#loraCad")) $("#loraCad").checked=!!r.cad_enabled;
+  if($("#loraRxps") && r.rx_power_saving) $("#loraRxps").value=r.rx_power_saving;
+  const configErr=r.rx_power_saving_error||r.error||"";
+  const applyErr=r.apply_error||"";
+  const badge=$("#loraBadge");
+  if(badge){
+    const ready=!!r.initialized;
+    if(ready && !applyErr && !configErr){ badge.textContent="Radio ready"; badge.className="badge ok"; }
+    else if(ready){ badge.textContent="Apply warning"; badge.className="badge warn"; }
+    else { badge.textContent="Not initialized"; badge.className="badge err"; }
+  }
+  const notice=$("#loraNotice");
+  if(notice){
+    if(configErr){notice.hidden=false;notice.className="msg err";notice.textContent=configErr;}
+    else if(applyErr){notice.hidden=false;notice.className="msg warn";notice.textContent="Saved config; hardware apply warning: "+applyErr;}
+    else {notice.hidden=true;notice.textContent="";}
+  }
+  loraPreambleHint();
+  loraRxpsHint();
+}
+$("#loraSf").addEventListener("change",loraPreambleHint);
+$("#loraPreamble").addEventListener("input",loraPreambleHint);
+$("#loraRxps").addEventListener("change",loraRxpsHint);
+$("#loraForm").addEventListener("submit",async function(ev){
+  ev.preventDefault();
+  const body={
+    freq_mhz:Number($("#loraFreq").value),
+    bw_khz:Number($("#loraBw").value),
+    sf:parseInt($("#loraSf").value,10),
+    cr:parseInt($("#loraCr").value,10),
+    tx_power:parseInt($("#loraTx").value,10),
+    preamble:parseInt($("#loraPreamble").value,10)||0,
+    tx_duty_cycle:Number($("#loraDuty").value),
+    cad_enabled:$("#loraCad").checked,
+    rx_power_saving:$("#loraRxps").value
+  };
+  if(!isFinite(body.freq_mhz)||!isFinite(body.bw_khz)||!isFinite(body.sf)||!isFinite(body.cr)||!isFinite(body.tx_power)||!isFinite(body.tx_duty_cycle)){
+    toast("Enter valid LoRa values","err");return;
+  }
+  try{
+    const res=await api("POST","/api/radio",body);
+    const notice=$("#loraNotice");
+    if(res.applied){
+      if(notice){notice.hidden=true;notice.textContent="";}
+      toast("LoRa settings saved and applied","ok");
+    } else {
+      if(notice){notice.hidden=false;notice.className="msg warn";notice.textContent="Saved; radio hardware apply warning: "+(res.error||"unknown error");}
+      toast("LoRa settings saved; hardware apply needs attention","err");
+    }
+    await refreshInfo();
+  }catch(err){fail(err);}
+});
 $("#wifiMode").addEventListener("change",syncWifiModeHelp);
 $("#passwordForm").addEventListener("submit",async function(ev){
   ev.preventDefault();

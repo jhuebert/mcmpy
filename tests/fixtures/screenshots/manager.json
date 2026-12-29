@@ -59,7 +59,28 @@
     "enabled_apps": [
       "repeater",
       "companions"
-    ]
+    ],
+    "radio": {
+      "freq_khz": 869618,
+      "freq_mhz": 869.618,
+      "bw_hz": 62500,
+      "bw_khz": 62.5,
+      "sf": 8,
+      "cr": 5,
+      "tx_power": 22,
+      "preamble": 0,
+      "preamble_effective": 32,
+      "preamble_auto": true,
+      "tx_duty_cycle": 50.0,
+      "cad_enabled": true,
+      "rx_power_saving": "off",
+      "rx_power_saving_rx_us": 0,
+      "rx_power_saving_sleep_us": 0,
+      "rx_power_saving_error": "",
+      "initialized": true,
+      "apply_error": "",
+      "board": "xiao_s3_wio"
+    }
   },
   "apps": {
     "ok": true,
@@ -70,7 +91,7 @@
         "valid": true,
         "name": "Companions",
         "version": "1.0.0",
-        "description": "Companion manager for multiple MeshCore companions, messaging, BLE and TCP endpoints, routes and radio settings.",
+        "description": "Companion manager for multiple MeshCore companions, messaging, BLE and TCP endpoint ports and routes.",
         "entry": "main",
         "api_version": 1,
         "size": 46220,
@@ -85,7 +106,7 @@
         "valid": true,
         "name": "Repeater",
         "version": "1.0.0",
-        "description": "Repeater station console for identity, forwarding, policies, filters, radio settings and live traffic diagnostics.",
+        "description": "Repeater station console for identity, forwarding, policies, filters and live traffic diagnostics.",
         "entry": "main",
         "api_version": 1,
         "size": 52480,

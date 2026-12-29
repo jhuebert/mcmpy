@@ -1051,15 +1051,13 @@ class MeshCoreCompanionSession:
                     break
             if not allowed:
                 return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        cfg = _radio.config()
         try:
-            cfg.freq_khz.set(freq_khz)
-            cfg.bw_hz.set(bw)
-            cfg.sf.set(sf)
-            cfg.cr.set(cr)
-        except (TypeError, ValueError):
+            result = _radio.update_config(
+                {"freq_khz": freq_khz, "bw_hz": bw, "sf": sf, "cr": cr}
+            )
+        except (TypeError, ValueError, OSError):
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        self.runtime.apply_radio_settings(_radio.status())
+        self.runtime.apply_radio_settings(result["radio"])
         self.runtime.repeat_en = 1 if repeat else 0
         try:
             self.runtime.set_forwarding(bool(self.runtime.repeat_en))
@@ -1077,10 +1075,10 @@ class MeshCoreCompanionSession:
         if power < -9 or power > MAX_TX_POWER:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         try:
-            _radio.config().tx_power.set(power)
-        except (TypeError, ValueError):
+            result = _radio.update_config({"tx_power": power})
+        except (TypeError, ValueError, OSError):
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
-        self.runtime.apply_radio_settings(_radio.status())
+        self.runtime.apply_radio_settings(result["radio"])
         return [self._ok()]
 
     def _cmd_13(self, data):  # RESET_PATH
@@ -1238,10 +1236,14 @@ class MeshCoreCompanionSession:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         rx_ms, af_ms = struct.unpack_from("<II", data, 0)
         self.runtime.tuning_rx_ms = rx_ms
-        self.runtime.tuning_af_ms = af_ms
         self.runtime.rx_delay_base = rx_ms / 1000.0
-        self.runtime.airtime_factor = af_ms / 1000.0
-        self.runtime._apply_kernel_limits()
+        try:
+            result = _radio.update_config(
+                {"tx_duty_cycle": 100.0 / (af_ms / 1000.0 + 1.0)}
+            )
+        except (TypeError, ValueError, OSError):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        self.runtime.apply_radio_settings(result["radio"])
         self._persist()
         return [self._ok()]
 

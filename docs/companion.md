@@ -52,8 +52,8 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 | 8 | SET_ADVERT_NAME | updates node name, OK |
 | 9 | ADD_UPDATE_CONTACT | adds/updates core contact including path/lat-lon/timestamps, OK |
 | 10 | SYNC_NEXT_MESSAGE | returns next queued CONTACT_MSG_RECV[_V3], CHANNEL_MSG_RECV[_V3] or CHANNEL_DATA_RECV, else NO_MORE_MESSAGES |
-| 11 | SET_RADIO_PARAMS | validates frequency/bandwidth/SF/CR, optional repeat flag + allowed repeat frequency, updates global RadioConfig immediately and persists it, OK |
-| 12 | SET_RADIO_TX_POWER | validates and updates global RadioConfig power immediately and persists it, OK |
+| 11 | SET_RADIO_PARAMS | validates frequency/bandwidth/SF/CR, optional repeat flag + allowed repeat frequency, updates the global device `RadioConfig` for every node immediately and persists it, OK |
+| 12 | SET_RADIO_TX_POWER | validates and updates global device `RadioConfig` TX power for every node immediately and persists it, OK |
 | 13 | RESET_PATH | clears a contact's learned out_path, OK/NOT_FOUND |
 | 14 | SET_ADVERT_LATLON | stores microdegree lat/lon, OK |
 | 15 | REMOVE_CONTACT | removes by full pubkey, OK/NOT_FOUND |
@@ -62,7 +62,7 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 | 18 | IMPORT_CONTACT | verifies/imports a raw advert frame, OK/ILLEGAL_ARG |
 | 19 | REBOOT | persists and reboots (requires `reboot` argument) |
 | 20 | GET_BATT_AND_STORAGE | BATT_AND_STORAGE frame (battery/storage) |
-| 21 / 43 | SET/GET_TUNING_PARAMS | stores rx/airtime tuning ms values and returns them |
+| 21 / 43 | SET/GET_TUNING_PARAMS | stores the node's rx delay tuning and updates the global TX duty/airtime setting (affects all nodes), returns current values |
 | 22 | DEVICE_QUERY | DEVICE_INFO (fw code 14, max contacts/channels, BLE PIN, model/version, repeat, path hash mode; model is `mcmpy` plus the embedded board name when available; advertises the kernel ceilings of 254 contacts and 255 channels); records app protocol version for V3 message frames |
 | 23 / 24 | EXPORT/IMPORT_PRIVATE_KEY | 64-byte Ed25519 private key export/import with MeshCore key validation |
 | 25 | SEND_RAW_DATA | sends raw custom payload with an encoded direct path, OK |
@@ -142,19 +142,21 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   byte 127, which clients read as 254. A no-argument `GET_CHANNEL` returns all
   255 slot frames at once. Companion endpoints are disabled by default
   (`port=None, ble=False`).
-  Radio tuning lives in the device-global persisted `RadioConfig`
-  (`/config/radio/config.json`), shared with co-located repeaters.
-  `admin` defaults to true; pass `admin=False` or configure
+  Radio tuning, TX duty cycle, CAD and RX power saving live in the
+  device-global persisted `RadioConfig` (`/config/radio/config.json`), shared
+  by every node and edited centrally in manager mode. Companion radio/tuning
+  commands affect all nodes on the device. `admin` defaults to true; pass
+  `admin=False` or configure
   `tls_cert`/`tls_key` and the ACL/read-only/allow-secrets options for
   untrusted networks.
 - Repeater forwarding enforces the upstream limits in the C kernel: a
   duty-cycle airtime budget (1-hour window, duty = 1/(1+airtime factor),
-  held packets emit once budget refills), flood hop limits
-  (`flood.max`, `flood.max.unscoped`, `flood.max.advert`), and flood loop
-  detection (`loop.detect` off/minimal/moderate/strict). These are set via
-  the repeater CLI (`set af`, `set dutycycle`, `set flood.max*`,
-  `set loop.detect`) and `CMD_SET_TUNING_PARAMS`, and persist in node
-  config.
+  held packets emit once budget refills) uses the global TX duty cycle, while
+  flood hop limits (`flood.max`, `flood.max.unscoped`, `flood.max.advert`) and
+  flood loop detection (`loop.detect` off/minimal/moderate/strict) remain
+  node config. These are set via the repeater CLI (`set af`, `set dutycycle`,
+  `set flood.max*`, `set loop.detect`) and `CMD_SET_TUNING_PARAMS`; global
+  duty/CAD changes apply to every node.
 - Direct-message ACKs follow MeshCore: matched ACKs push
   `PUSH_CODE_SEND_CONFIRMED`. With `node.multi_acks(True)` (SELF_INFO
   `multi_acks` / `CMD_SET_OTHER_PARAMS`), direct-path DM ACKs send a multipart

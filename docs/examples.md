@@ -328,8 +328,9 @@ frames before node filtering, owns a dedicated headless Companion identity and
 publishes MeshCore packet, status and passive neighbour documents to up to six
 custom MQTT or WebSocket brokers.
 
-Configure radio, identity, region, intervals and brokers in the app UI on port
-8400. WiFi and the shared web password come from manager mode. The app supports
+Configure identity, region, intervals and brokers in the app UI on port 8400.
+WiFi, LoRa radio settings and the shared web password come from manager mode.
+The app supports
 username/password, observer JWT and no authentication, explicit per-broker TLS
 verification choices, bounded shared capture with independent broker cursors,
 keepalive and reconnect backoff. See the app README for the documents, topics
@@ -800,15 +801,15 @@ share one radio and one manager-owned web password:
   Repeater node. It provides Home, Network (contacts, neighbours, regions, ACL,
   routes and traces), Traffic (live packet stream, inspector, adverts and RF
   diagnostics), and Configure (identity/position, adverts, forwarding,
-  passwords, per-node filters/policies, radio settings, console, read-only
-  WiFi status, access status, backup and restart/return to manager).
+  passwords, per-node filters/policies, console, read-only WiFi status, access
+  status, backup and restart/return to manager).
 - **`apps/companions/`** (app id `companions`, port `8100`) manages multiple
   Companion nodes. It provides Home, Network per companion (contacts, channels,
   neighbours, regions, routes/traces/path discovery), Messages (channels and
   direct chats observed without draining inboxes, browser mirror and
   notifications), and Configure (companion cards with add/edit/remove, endpoint
-  ports in `8101-8199`, BLE picker and live PIN, radio settings, console,
-  read-only WiFi status, access status, backup and restart/return to manager).
+  ports in `8101-8199`, BLE picker and live PIN, console, read-only WiFi
+  status, access status, backup and restart/return to manager).
   It has no Traffic view and no filter editor.
 
 Both apps use the same manager-owned password and `mcmpy_session` SSO cookie.
@@ -823,14 +824,16 @@ Fresh app state lives under `/config/apps/repeater/state.json` and
 Old `/config/apps/webui/` data is not migrated. The Companions app has no
 small hard-coded companion cap: TCP ports stay in `8101-8199`, new companions
 default to the next free port, and current firmware node-pool exhaustion is
-reported per node instead of taking down the app. Radio settings are device
-wide and editable from both apps until per-node radio settings land.
+reported per node instead of taking down the app. Shared LoRa radio settings,
+TX duty cycle, CAD and RX power saving are edited centrally in manager mode's
+LoRa view (`POST /api/radio`) and apply to every node; app snapshots and UIs
+carry no radio configuration.
 
 The JSON APIs are pure request dispatch on `RepeaterManager` and
 `CompanionsManager`. Both expose `GET/POST/DELETE /api/session`,
 `GET /api/state[?compact=1]`, `GET /api/events` (SSE), `GET /api/backup`,
-`POST /api/backup/import`, `POST /api/radio`, `/api/clock/sync`,
-`/api/reboot`, `/api/manager`, and per-node actions. The Repeater app adds
+`POST /api/backup/import`, `/api/clock/sync`, `/api/reboot`, `/api/manager`,
+and per-node actions. The Repeater app adds
 `/api/repeater`, `/api/packets`, `/api/filters`, `/api/filters/nodes/<id>`,
 `/api/setup`, `/api/advert` and node regions/contacts/command/advert/discover/
 trace plus `neighbors/remove` and `acl/remove`. The Companions app adds

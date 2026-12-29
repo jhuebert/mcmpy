@@ -2,7 +2,7 @@
   "id": "companions",
   "name": "Companions",
   "version": "1.0.0",
-  "description": "Companion manager for multiple MeshCore companions, messaging, BLE and TCP endpoint ports, routes and radio settings.",
+  "description": "Companion manager for multiple MeshCore companions, messaging, BLE and TCP endpoint ports and routes.",
   "api_version": 1,
   "entry": "main",
   "files": [

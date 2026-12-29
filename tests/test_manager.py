@@ -192,7 +192,10 @@ class ManagerAuthAndFileTests(ManagerBase):
                        b'id="memoryText"', b'id="sideMemoryBar"', b'id="deviceMemoryBar"',
                        b"Storage and memory", b'id="newFileBtn"',
                        b'id="i-rename"', b'id="i-file-plus"',
-                       b'id="wifiMode"', b"STA only (fallback AP)"):
+                       b'id="wifiMode"', b"STA only (fallback AP)",
+                       b'data-nav="wifi"', b'data-nav="lora"',
+                       b'id="viewWifi"', b'id="viewLora"', b'id="loraForm"',
+                       b'id="loraRxps"', b'id="loraCad"'):
             self.assertIn(marker, html)
         self.assertNotIn(b'data-nav="configs"', html)
         self.assertNotIn(b"<style>", html)
@@ -556,6 +559,79 @@ class ManagerAppTests(ManagerBase):
         # WiFi scan reports unavailable cleanly on CPython.
         status, _ct, _p = self.call("GET", "/api/wifi/scan")
         self.assertEqual(status, 400)
+
+
+    def test_radio_config(self):
+        self.setup_password()
+        state = self.json_call("GET", "/api/state")
+        radio = state["radio"]
+        self.assertEqual(radio["freq_mhz"], 869.618)
+        self.assertEqual(radio["freq_khz"], 869618)
+        self.assertEqual(radio["bw_khz"], 62.5)
+        self.assertEqual(radio["sf"], 8)
+        self.assertEqual(radio["cr"], 5)
+        self.assertEqual(radio["tx_power"], 22)
+        self.assertEqual(radio["preamble"], 0)
+        self.assertEqual(radio["preamble_effective"], 32)
+        self.assertTrue(radio["preamble_auto"])
+        self.assertEqual(radio["tx_duty_cycle"], 50.0)
+        self.assertTrue(radio["cad_enabled"])
+        self.assertEqual(radio["rx_power_saving"], "off")
+        self.assertEqual(radio["rx_power_saving_rx_us"], 0)
+        self.assertEqual(radio["rx_power_saving_sleep_us"], 0)
+        self.assertFalse(radio["initialized"])
+        res = self.json_call("POST", "/api/radio", {
+            "freq_mhz": 915.0,
+            "bw_khz": 125.0,
+            "sf": 9,
+            "cr": 6,
+            "tx_power": 17,
+            "preamble": 16,
+            "tx_duty_cycle": 10.0,
+            "cad_enabled": False,
+            "rx_power_saving": "conservative",
+        })
+        self.assertTrue(res["ok"])
+        self.assertFalse(res["applied"])
+        self.assertIn("radio", res)
+        state = self.json_call("GET", "/api/state")
+        radio = state["radio"]
+        self.assertEqual(radio["freq_khz"], 915000)
+        self.assertEqual(radio["bw_khz"], 125.0)
+        self.assertEqual(radio["sf"], 9)
+        self.assertEqual(radio["cr"], 6)
+        self.assertEqual(radio["tx_power"], 17)
+        self.assertEqual(radio["preamble"], 16)
+        self.assertEqual(radio["preamble_effective"], 16)
+        self.assertFalse(radio["preamble_auto"])
+        self.assertEqual(radio["tx_duty_cycle"], 10.0)
+        self.assertFalse(radio["cad_enabled"])
+        self.assertEqual(radio["rx_power_saving"], "conservative")
+        self.assertGreater(radio["rx_power_saving_rx_us"], 0)
+        self.assertGreater(radio["rx_power_saving_sleep_us"], 0)
+        saved = os.path.join(self.root, "config", "radio", "config.json")
+        with open(saved) as f:
+            doc = json.load(f)
+        self.assertEqual(doc["freq_khz"], 915000)
+        self.assertEqual(doc["bw_hz"], 125000)
+        self.assertEqual(doc["sf"], 9)
+        self.assertEqual(doc["cr"], 6)
+        self.assertEqual(doc["tx_power"], 17)
+        self.assertEqual(doc["preamble"], 16)
+        self.assertEqual(doc["tx_duty_cycle"], 10.0)
+        self.assertFalse(doc["cad_enabled"])
+        self.assertEqual(doc["rx_power_saving"], "conservative")
+        # Validation rejects bad values and invalid RXPS geometry unchanged.
+        self.json_call("POST", "/api/radio", {"sf": 99}, expect=400)
+        self.json_call("POST", "/api/radio", {"tx_duty_cycle": 0}, expect=400)
+        self.json_call("POST", "/api/radio", {"rx_power_saving": "bogus"}, expect=400)
+        self.json_call(
+            "POST", "/api/radio", {"preamble": 8, "rx_power_saving": "balanced"}, expect=400
+        )
+        radio = self.json_call("GET", "/api/state")["radio"]
+        self.assertEqual(radio["sf"], 9)
+        self.assertEqual(radio["preamble"], 16)
+        self.assertEqual(radio["rx_power_saving"], "conservative")
 
 
 class AppLauncherTests(ManagerBase):

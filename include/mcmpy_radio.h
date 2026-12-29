@@ -71,8 +71,8 @@ typedef struct {
     uint8_t rx_active;
     uint8_t initialized;
     uint8_t cad_active;
-    uint32_t rx_duty_rx_ms;    /* 0 = continuous RX */
-    uint32_t rx_duty_sleep_ms;
+    uint32_t rx_duty_rx_us;    /* 0 = continuous RX */
+    uint32_t rx_duty_sleep_us;
     /* Reception-in-progress tracking for is_receiving() (upstream
      * CustomSX1262::isReceiving state). */
     uint32_t rx_activity_at;
@@ -113,7 +113,7 @@ typedef struct {
     int (*set_modem)(void *ctx, uint32_t bw_hz, uint8_t sf, uint8_t cr);
     int (*set_preamble)(void *ctx, uint16_t preamble_len);
     int (*set_tx_power)(void *ctx, int8_t dbm);
-    int (*set_rx_duty_cycle)(void *ctx, uint32_t rx_ms, uint32_t sleep_ms);
+    int (*set_rx_duty_cycle)(void *ctx, uint32_t rx_us, uint32_t sleep_us);
     int (*start_tx)(void *ctx, const uint8_t *data, size_t len);
     uint16_t (*poll_irq)(void *ctx);
     int (*read_rx)(void *ctx, uint8_t *buf, size_t cap, size_t *out_len, int16_t *snr_q4,
@@ -153,9 +153,10 @@ int mcmpy_sx1262_set_tx_power(mcmpy_sx1262_t *dev, int8_t dbm);
 
 /* timeout_ms == 0 means continuous RX (0xFFFFFF). */
 int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms);
-/* Low-power RX duty cycle: receive for rx_ms, sleep for sleep_ms, repeat.
- * Passing 0 for both restores continuous RX. */
-int mcmpy_sx1262_set_rx_duty_cycle(mcmpy_sx1262_t *dev, uint32_t rx_ms, uint32_t sleep_ms);
+/* Low-power RX power saving: receive for rx_us, sleep for sleep_us, repeat.
+ * Periods are the configured RXPS periods; the driver applies the SX1262
+ * transition and timer workarounds. Passing 0 for both restores continuous RX. */
+int mcmpy_sx1262_set_rx_duty_cycle(mcmpy_sx1262_t *dev, uint32_t rx_us, uint32_t sleep_us);
 /* Re-enter the configured RX mode (duty cycle if set, else continuous). */
 int mcmpy_sx1262_resume_rx(mcmpy_sx1262_t *dev);
 int mcmpy_sx1262_start_tx(mcmpy_sx1262_t *dev, const uint8_t *data, size_t len);

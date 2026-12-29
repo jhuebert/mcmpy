@@ -38,6 +38,7 @@
 <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h7V3M8 21v-7h8v7"/></symbol>
 <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
 <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r=".8" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-lora" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9.2 9.2 0 0 0 0 13M18.5 5.5a9.2 9.2 0 0 1 0 13"/></symbol>
 </svg>
 
 <div id="authScreen">
@@ -54,6 +55,8 @@
       <button class="nav-btn active" data-nav="apps" type="button"><svg><use href="#i-apps"/></svg><span>Apps</span></button>
       <button class="nav-btn" data-nav="files" type="button"><svg><use href="#i-files"/></svg><span>Files</span></button>
       <button class="nav-btn" data-nav="device" type="button"><svg><use href="#i-device"/></svg><span>Device</span></button>
+      <button class="nav-btn" data-nav="wifi" type="button"><svg><use href="#i-wifi"/></svg><span>WiFi</span></button>
+      <button class="nav-btn" data-nav="lora" type="button"><svg><use href="#i-lora"/></svg><span>LoRa</span></button>
     </nav>
     <div class="sidebar-foot">
       <div class="row"><span>Storage</span><b id="sideStorage">-</b></div>
@@ -171,6 +174,12 @@
             <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Change password</button></div>
           </form>
         </div>
+        <div class="card">
+          <div class="section-head"><div><h2>Restart</h2><p>Reboot the device into the active app, or back into manager mode when no app is active.</p></div></div>
+          <div class="form-actions" style="margin-top:0;padding-top:0;border-top:0;justify-content:flex-start"><button class="btn danger" id="deviceRebootBtn" type="button"><svg><use href="#i-power"/></svg>Reboot device</button></div>
+        </div>
+      </section>
+      <section class="view" data-view="wifi" id="viewWifi">
         <div class="card" id="wifiCard">
           <div class="section-head"><div><h2>WiFi</h2><p>Shared device network settings. Choose AP only, STA only, or both. STA only keeps the setup AP available while disconnected and turns it off after joining.</p></div></div>
           <form id="wifiForm" autocomplete="off">
@@ -196,9 +205,26 @@
               <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Save network settings</button></div>
           </form>
         </div>
-        <div class="card">
-          <div class="section-head"><div><h2>Restart</h2><p>Reboot the device into the active app, or back into manager mode when no app is active.</p></div></div>
-          <div class="form-actions" style="margin-top:0;padding-top:0;border-top:0;justify-content:flex-start"><button class="btn danger" id="deviceRebootBtn" type="button"><svg><use href="#i-power"/></svg>Reboot device</button></div>
+      </section>
+
+      <section class="view" data-view="lora" id="viewLora">
+        <div class="card" id="loraCard">
+          <div class="section-head"><div><h2>LoRa</h2><p>Shared device radio settings. Changes apply live to the radio hardware and to every node started later.</p></div><span class="badge" id="loraBadge">Not initialized</span></div>
+          <form id="loraForm" autocomplete="off">
+            <div class="form-grid">
+              <div class="field"><label for="loraFreq">Frequency (MHz)</label><input id="loraFreq" type="number" step="0.001" min="150" max="2500" required><div class="help">Common MeshCore band: 869.618 MHz.</div></div>
+              <div class="field"><label for="loraBw">Bandwidth (kHz)</label><input id="loraBw" type="number" step="0.1" min="7" max="500" required><div class="help">62.5 kHz is the MeshCore default; 125 and 250 kHz are common.</div></div>
+              <div class="field"><label for="loraSf">Spreading factor</label><select id="loraSf"><option value="5">SF5</option><option value="6">SF6</option><option value="7">SF7</option><option value="8">SF8</option><option value="9">SF9</option><option value="10">SF10</option><option value="11">SF11</option><option value="12">SF12</option></select></div>
+              <div class="field"><label for="loraCr">Coding rate (4/x)</label><select id="loraCr"><option value="5">4/5</option><option value="6">4/6</option><option value="7">4/7</option><option value="8">4/8</option></select></div>
+              <div class="field"><label for="loraTx">TX power (dBm)</label><input id="loraTx" type="number" min="-9" max="22" step="1" required></div>
+              <div class="field"><label for="loraPreamble">Preamble symbols</label><input id="loraPreamble" type="number" min="0" max="65535" step="1" required><div class="help" id="loraPreambleHint"></div></div>
+              <div class="field"><label for="loraDuty">TX duty cycle (%)</label><input id="loraDuty" type="number" min="1" max="100" step="0.1" required><div class="help">Default 50%. Lower it for regional limits such as EU 868 MHz.</div></div>
+              <div class="field"><label class="check"><input id="loraCad" type="checkbox"><span>CAD/LBT before TX</span></label><div class="help">Hardware channel activity detection before transmitting, applied device-wide.</div></div>
+              <div class="field"><label for="loraRxps">RX power saving</label><select id="loraRxps"><option value="off">Off (continuous RX)</option><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="max">Max safe saving</option></select><div class="help" id="loraRxpsHint"></div></div>
+            </div>
+            <div class="msg" id="loraNotice" hidden></div>
+            <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Save LoRa settings</button></div>
+          </form>
         </div>
       </section>
     </main>

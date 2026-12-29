@@ -25,6 +25,8 @@ class ScreenshotFixtureTests(unittest.TestCase):
         self.assertEqual(manager["state"]["device"]["board"], "xiao_s3_wio")
         self.assertNotIn("features", manager["state"])
         self.assertEqual(manager["state"]["enabled_apps"], ["repeater", "companions"])
+        self.assertEqual(manager["state"]["radio"]["freq_mhz"], 869.618)
+        self.assertEqual(manager["state"]["radio"]["rx_power_saving"], "off")
         self.assertEqual(
             [a["id"] for a in manager["apps"]["apps"]],
             ["companions", "repeater", "bbs", "bot"],
@@ -84,6 +86,7 @@ class ScreenshotFixtureTests(unittest.TestCase):
             self.assertEqual(state["device"]["port"], 8100)
             self.assertNotIn("board", state["device"])
             self.assertNotIn("wifi", state)
+            self.assertNotIn("radio", state)
             self.assertEqual(state["app"]["id"], "companions")
             messages = self._get_json(server.url + "api/messages?limit=128")
             self.assertGreater(len(messages["messages"]), 0)
@@ -100,6 +103,8 @@ class ScreenshotFixtureTests(unittest.TestCase):
             self.assertGreater(len(packets["packets"]), 0)
             filters = self._get_json(server.url + "api/filters")
             self.assertEqual(filters["nodes"][0]["id"], "repeater")
+            state = self._get_json(server.url + "api/state")
+            self.assertNotIn("radio", state)
 
     def test_doc_image_references_and_generated_files_exist(self):
         rel_pages = (

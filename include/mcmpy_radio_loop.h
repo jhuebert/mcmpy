@@ -68,7 +68,9 @@ struct mcmpy_radio_loop_s {
     uint8_t noise_floor_samples;
 };
 
-/* Wire the kernel's TX callback to the loop and ensure RX is active. */
+/* Wire the kernel's TX callback to the loop and ensure RX is active.
+ * kernel may be NULL for radio-only use (manager mode); kernels can be
+ * attached later with mcmpy_radio_loop_add_kernel(). */
 int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, const mcmpy_radio_ops_t *ops,
                           void *radio, mcmpy_kernel_t *kernel);
 /* Add another logical-node kernel to the shared radio fan-out/TX queue. */

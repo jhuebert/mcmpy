@@ -2,7 +2,7 @@
 #
 # Captures every radio frame before node filtering, shares a bounded RAM ring
 # across up to six independently configured MQTT/WebSocket brokers, and serves
-# a local web UI for identity, radio, broker, status and neighbour settings.
+# a local web UI for identity, broker, status and neighbour settings.
 # WiFi, TLS trust and the shared web password belong to manager mode.
 import os
 
@@ -19,7 +19,7 @@ except ImportError:  # pragma: no cover
 import time
 
 import mcmpy as mesh
-from mcmpy import auth, battery, clock, filtering as flt, http, mqtt, net, radio, storage
+from mcmpy import auth, battery, clock, filtering as flt, http, mqtt, net, storage
 
 from . import observer_protocol as proto
 
@@ -199,43 +199,6 @@ def _model_name():
     except Exception:
         pass
     return "mcmpy"
-
-
-def _radio_values():
-    cfg = radio.config()
-    out = {}
-    for key, default in (
-        ("freq_khz", 0),
-        ("bw_hz", 0),
-        ("sf", 0),
-        ("cr", 0),
-        ("tx_power", 0),
-        ("preamble", 0),
-    ):
-        try:
-            out[key] = int(getattr(cfg, key).get())
-        except Exception:
-            out[key] = default
-    return out
-
-
-def _radio_text(values):
-    return "%.3fMHz %.1fkHz SF%d CR%d %ddBm" % (
-        values.get("freq_khz", 0) / 1000.0,
-        values.get("bw_hz", 0) / 1000.0,
-        values.get("sf", 0),
-        values.get("cr", 0),
-        values.get("tx_power", 0),
-    )
-
-
-def _noise_floor():
-    try:
-        stats = radio.stats()
-        value = stats.get("noise_floor_dbm")
-        return int(value) if value is not None else None
-    except Exception:
-        return None
 
 
 def _default_reset():
@@ -587,10 +550,8 @@ class ObserverManager:
         origin = settings["origin"] or self.node.name()
         origin_id = bytes(self.node.pubkey).hex().upper()
         now = int(clock.now_seconds())
-        values = _radio_values()
         stats = {
             "battery_mv": battery.voltage_mv(),
-            "noise_floor": _noise_floor(),
             "packets_received": self.captured_rx,
             "packets_sent": self.captured_tx,
             "queue_len": len(self.records),
@@ -600,7 +561,6 @@ class ObserverManager:
             origin_id,
             _model_name(),
             _firmware_version(),
-            _radio_text(values),
             now,
             clock.uptime_seconds(),
             stats,
@@ -871,26 +831,6 @@ class ObserverManager:
                 "when": int(clock.now_seconds()),
             }
 
-    def apply_radio(self, data):
-        cfg = radio.config()
-        freq_khz = http.want_int(data, "freq_khz", min=150000, max=2500000)
-        freq_mhz = http.want_float(data, "freq_mhz", min=150.0, max=2500.0)
-        if freq_mhz is not None:
-            freq_khz = int(round(freq_mhz * 1000))
-        if freq_khz is not None:
-            cfg.freq_khz.set(freq_khz)
-        for key, field, lo, hi in (
-            ("bw_hz", cfg.bw_hz, 7000, 500000),
-            ("sf", cfg.sf, 5, 12),
-            ("cr", cfg.cr, 5, 8),
-            ("tx_power", cfg.tx_power, -9, 22),
-            ("preamble", cfg.preamble, 0, 65535),
-        ):
-            value = http.want_int(data, key, min=lo, max=hi)
-            if value is not None:
-                field.set(value)
-        return {"ok": True, "radio": _radio_values(), "restart_required": False}
-
     def sync_clock(self):
         if asyncio is None:
             raise ValueError("asyncio unavailable on this port")
@@ -953,7 +893,6 @@ class ObserverManager:
         except Exception:
             wifi = {}
         now = int(clock.now_seconds())
-        values = _radio_values()
         return {
             "ok": True,
             "app": {
@@ -973,7 +912,6 @@ class ObserverManager:
                 _public_broker(self.state["brokers"][i], self._runtime[i])
                 for i in range(BROKER_SLOTS)
             ],
-            "radio": dict(values, text=_radio_text(values)),
             "network": wifi,
             "clock": {
                 "synced": now >= MIN_VALID_TIME,
@@ -1115,8 +1053,6 @@ class ObserverManager:
                 data = http.parse_json_body(body)
                 if path_only == "/api/settings":
                     return http.json_response(200, self.update_settings(data))
-                if path_only == "/api/radio":
-                    return http.json_response(200, self.apply_radio(data))
                 return http.json_response(404, {"error": "not found: " + path_only})
             return http.json_response(404, {"error": "not found: " + path_only})
         except KeyError as exc:

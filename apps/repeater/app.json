@@ -2,7 +2,7 @@
   "id": "repeater",
   "name": "Repeater",
   "version": "1.0.0",
-  "description": "Repeater station console for identity, forwarding, policies, filters, radio settings and live traffic diagnostics.",
+  "description": "Repeater station console for identity, forwarding, policies, filters and live traffic diagnostics.",
   "api_version": 1,
   "entry": "main",
   "files": [

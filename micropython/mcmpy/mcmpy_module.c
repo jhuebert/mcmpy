@@ -1106,7 +1106,6 @@ static void radio_shutdown_driver(void) {
 }
 
 static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
-    mcmpy_kernel_t *k = require_kernel();
     enum {
         ARG_spi,
         ARG_cs,
@@ -1154,7 +1153,6 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         radio_shutdown_driver();
     }
     mcmpy_radio_loop_deinit(&g_radio_loop);
-    (void)k;
     radio_clear_refs();
     MP_STATE_VM(mpy_radio_spi) = args[ARG_spi].u_obj;
     MP_STATE_VM(mpy_radio_cs) = args[ARG_cs].u_obj;
@@ -1202,11 +1200,6 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
             first = g_slots[i]->kernel;
             break;
         }
-    }
-    if (!first) {
-        radio_shutdown_driver();
-        radio_clear_refs();
-        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("no mcmpy kernel for radio init"));
     }
     rc = mcmpy_radio_loop_init(&g_radio_loop, g_radio_ops, g_radio_ctx, first);
     if (rc != MCMPY_RADIO_OK && !g_hal_error) {

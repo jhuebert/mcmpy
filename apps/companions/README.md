@@ -2,7 +2,7 @@
 
 The Companions app manages multiple MeshCore companion nodes on one ESP32
 mcmpy board, with messaging, BLE selection, TCP endpoint ports, contacts,
-channels, routes, radio settings and a local offline web UI. It is a standalone
+channels, routes and a local offline web UI. It is a standalone
 app and can run alongside the Repeater and Bot apps.
 
 The UI listens on port `8100` and uses the shared WiFi settings from manager
@@ -49,9 +49,10 @@ use port `0`.
   TCP/BLE clients still receive them.
 - **Configure**: companion cards with add/edit/remove, endpoint port, role,
   read-only and secrets flags, pending restart and node-limit state, manual
-  advert, BLE PIN; the single BLE companion picker; radio settings; owner
-  console per companion; manager-managed access and sign-in status;
-  backup/restore; and restart/return to manager.
+  advert, BLE PIN; the single BLE companion picker; owner console per
+  companion; manager-managed access and sign-in status; backup/restore; and
+  restart/return to manager. Radio settings are managed centrally in manager
+  mode.
 
 The app is focused on companion duties. It has no Traffic packet view and no
 filter/policy editor. Those live in the Repeater app.
@@ -70,10 +71,10 @@ Companion topology, BLE selection and setup flag live in
 `/config/apps/companions/state.json`. Companion node configs and learned
 identities/contacts/channels live under `/config/apps/companions/<name>/`.
 Endpoint, role, BLE and topology edits require a restart; names, BLE PIN and
-companion contents apply live. Radio settings are device-wide in
-`/config/radio/config.json` and are shared with the Repeater app; both apps
-can edit them. Fresh state starts with an empty companion list and add
-onboarding. Existing WebUI data under `/config/apps/webui/` is not migrated.
+companion contents apply live. Shared radio settings live in
+`/config/radio/config.json` and are managed in manager mode. Fresh state starts
+with an empty companion list and add onboarding. Existing WebUI data under
+`/config/apps/webui/` is not migrated.
 
 ## Access, WiFi and ports
 

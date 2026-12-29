@@ -190,7 +190,43 @@ static void fake_set_rx(fake_t *f, const uint8_t *data, size_t len, int8_t snr_r
     f->irq = MCMPY_IRQ_RX_DONE;
 }
 
+static void test_radio_only_loop(void) {
+    fake_t f;
+    memset(&f, 0, sizeof(f));
+    f.status = 0xA2;
+    mcmpy_radio_hal_t hal;
+    memset(&hal, 0, sizeof(hal));
+    hal.ctx = &f;
+    hal.spi_xfer = xfer;
+    hal.cs = cs;
+    hal.busy = busy;
+    hal.millis = millis_fn;
+    hal.delay_ms = delay_ms;
+    mcmpy_sx1262_config_t cfg;
+    mcmpy_sx1262_default_config(&cfg);
+    cfg.tcxo_mv = 0;
+    mcmpy_sx1262_t radio;
+    CHECK(mcmpy_sx1262_init(&radio, &hal, &cfg) == MCMPY_RADIO_OK);
+    mcmpy_radio_loop_t loop;
+    CHECK(mcmpy_radio_loop_init(&loop, &mcmpy_sx1262_radio_ops, &radio, NULL) == 0);
+    CHECK(loop.kernel == NULL && loop.kernel_count == 0);
+    mcmpy_radio_loop_poll(&loop, 1000);
+    CHECK(f.rx_active == 1);
+
+    /* A kernel can attach later (manager/radio restart style). */
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    uint8_t pub[32];
+    memset(pub, 0x5A, sizeof(pub));
+    mcmpy_kernel_set_identity(k, pub, "late-kernel");
+    CHECK(mcmpy_radio_loop_add_kernel(&loop, k) == 0);
+    CHECK(loop.kernel_count == 1 && loop.kernel == k);
+    mcmpy_radio_loop_deinit(&loop);
+    mcmpy_kernel_set_tx_cb(k, NULL, NULL);
+    mcmpy_kernel_destroy(k);
+}
+
 int main(void) {
+    test_radio_only_loop();
     fake_t f;
     memset(&f, 0, sizeof(f));
     f.status = 0xA2;
@@ -324,7 +360,7 @@ int main(void) {
     CHECK(loop.tx_in_flight == 0 && loop.tx_count == 0);
 
     /* Low-power RX duty cycle: loop re-arms via 0x94 after RX and TX. */
-    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&radio, 100, 900) == MCMPY_RADIO_OK);
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&radio, 100000, 900000) == MCMPY_RADIO_OK);
     CHECK(radio.rx_active == 1 && f.duty_count == 1);
     int duty_before = f.duty_count;
     fake_set_rx(&f, frame, (size_t)flen, -20, 80);

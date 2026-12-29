@@ -6,7 +6,7 @@ mcmpy turns supported ESP32-S3 LoRa boards into MeshCore nodes you can manage
 from a browser and extend in ordinary MicroPython. A portable C kernel owns the
 radio fast path and protocol state, a frozen `mcmpy` SDK provides `Repeater`,
 `Companion` and device services, and firmware includes a built-in offline
-manager for files, apps and shared WiFi settings.
+manager for files, apps and shared WiFi and LoRa settings.
 
 One radio can run a repeater, multiple companions, and headless bots or
 sensors at the same time. Every received frame fans out to each node, and each
@@ -31,8 +31,10 @@ MeshCore clients and other nodes can join the same mesh.
 - **Use apps that are ready to run.** Repeater, Companions, Bots, the BBS,
   Observer and Stats are installable bundles with first-party web consoles,
   plus focused starter examples under `examples/`.
-- **Configure WiFi once.** Manager mode owns shared WiFi settings and mode
-  (AP only, STA only with fallback AP, or AP + STA), and apps reuse them.
+- **Configure WiFi and LoRa once.** Manager mode owns shared WiFi settings and
+  mode (AP only, STA only with fallback AP, or AP + STA) plus the global LoRa
+  radio config (frequency, bandwidth, SF, CR, TX power, preamble, TX duty
+  cycle, CAD/LBT and safe RX power saving presets), and apps reuse them.
 - **Build your own app.** Write Python with the mcmpy SDK, package it as a zip,
   and install it from the manager.
 - **Share one radio across nodes.** Run a repeater next to a companion, keep a
@@ -63,8 +65,8 @@ version:
 ## Manager mode
 
 Firmware includes manager mode as a built-in fallback when no app is enabled or
-an app needs recovery. It owns files, apps, and shared WiFi while it is
-running, and never runs at the same time as enabled apps. Apps are standalone
+an app needs recovery. It owns files, apps, shared WiFi and shared LoRa radio
+settings while it is running, and never runs at the same time as enabled apps. Apps are standalone
 packages: enabling any number of them starts them together on the next boot,
 each with its own configs, module namespace and nodes. An app that fails to
 start is rolled back and skipped, and repeated failures quarantine only that
@@ -77,8 +79,10 @@ app.
   Upload files or folders, edit text files, create folders, extract or download
   zips, and copy, move or delete items in bulk.
 - **Device**: board and software details, storage usage, firmware OTA upload
-  and rollback, manager password, shared WiFi mode, station and access-point
-  settings, and reboot.
+  and rollback, manager password and reboot.
+- **WiFi**: shared WiFi mode, setup access point and home network settings.
+- **LoRa**: shared radio tuning, TX duty cycle, CAD/LBT and RX power saving,
+  applied live to the radio hardware and to every node.
 - **Recovery and return**: apps with a UI should offer a **Return to manager**
   action. Manager mode also wins when no enabled app can start, startup with
   no enabled app, or the board recovery button gesture.
@@ -92,8 +96,8 @@ app format, `AppContext`, packaging tool and authoring guidance.
 
 | App | What it does |
 |---|---|
-| [`apps/repeater/`](apps/repeater/README.md) | Repeater console on `8000` with identity, forwarding, filters, radio, traffic and diagnostics |
-| [`apps/companions/`](apps/companions/README.md) | Companion manager on `8100` for multiple companions, messaging, BLE/TCP endpoints, routes and radio |
+| [`apps/repeater/`](apps/repeater/README.md) | Repeater console on `8000` with identity, forwarding, filters, traffic and diagnostics |
+| [`apps/companions/`](apps/companions/README.md) | Companion manager on `8100` for multiple companions, messaging, BLE/TCP endpoints and routes |
 | [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, pacing and a web UI on `8200` |
 | [`apps/bbs/`](apps/bbs/README.md) | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console on `8300` |
 | [`apps/observer/`](apps/observer/README.md) | Receive-only observer on `8400` with six MQTT/WebSocket uplinks and passive neighbour publication |
@@ -103,8 +107,8 @@ Focused starter example app packages live under [`examples/`](examples/):
 `repeater`, `companion_ble`, `companion_tcp` and `python_cli`.
 
 App configs are scoped by app id under `/config/apps/<id>/`, so apps do not
-collide. Device-wide radio, network and manager settings stay directly under
-`/config/` and are shared with manager mode. Any number of enabled apps run
+collide. Device-wide LoRa, network and manager settings stay directly under
+`/config/` and are managed in manager mode. Any number of enabled apps run
 together, each unaware of the others and unable to reach another app's nodes;
 shared platform services such as WiFi start on demand and are shared safely.
 
@@ -194,8 +198,9 @@ deployments and client connection steps.
   No hidden clock or hot-path allocation. See
   [docs/architecture.md](docs/architecture.md).
 - **Radio layer**: the SX1262 driver sits behind one HAL and radio loop, with
-  board profiles for SPI pins, RF switches, FEM truth tables, PA limits and
-  battery ADC calibration. See [docs/radio.md](docs/radio.md).
+  shared global tuning, TX duty cycle, CAD/LBT and guarded RX power saving
+  presets, plus board profiles for SPI pins, RF switches, FEM truth tables, PA
+  limits and battery ADC calibration. See [docs/radio.md](docs/radio.md).
 - **Frozen SDK**: `Repeater`, `Companion`, `Config`, `Packet`, `Message` and
   device decorators live in `sdk/mcmpy/` and are frozen into firmware. Apps
   live under `/apps/<id>/` on LittleFS, and firmware freezes the boot hook plus

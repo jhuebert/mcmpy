@@ -184,6 +184,41 @@ def _load_assets():
     return assets
 
 
+def _radio_view():
+    try:
+        from . import radio
+
+        cfg = radio.config()
+        st = radio.status()
+        return {
+            "freq_khz": int(cfg.freq_khz.get()),
+            "freq_mhz": int(cfg.freq_khz.get()) / 1000.0,
+            "bw_hz": int(cfg.bw_hz.get()),
+            "bw_khz": int(cfg.bw_hz.get()) / 1000.0,
+            "sf": int(cfg.sf.get()),
+            "cr": int(cfg.cr.get()),
+            "tx_power": int(cfg.tx_power.get()),
+            "preamble": int(cfg.preamble.get()),
+            "preamble_effective": int(st.get("preamble", 0) or 0),
+            "preamble_auto": bool(st.get("preamble_auto", True)),
+            "tx_duty_cycle": float(cfg.tx_duty_cycle.get()),
+            "cad_enabled": bool(cfg.cad_enabled.get()),
+            "rx_power_saving": str(cfg.rx_power_saving.get()),
+            "rx_power_saving_rx_us": int(st.get("rx_power_saving_rx_us", 0) or 0),
+            "rx_power_saving_sleep_us": int(st.get("rx_power_saving_sleep_us", 0) or 0),
+            "rx_power_saving_error": str(st.get("rx_power_saving_error", "") or ""),
+            "initialized": bool(st.get("initialized", False)),
+            "apply_error": str(st.get("apply_error", "") or ""),
+            "board": str(st.get("board", "") or ""),
+        }
+    except Exception as exc:
+        return {
+            "error": str(exc) or type(exc).__name__,
+            "initialized": False,
+            "apply_error": str(exc) or type(exc).__name__,
+        }
+
+
 class ManagerService:
     """Pure request dispatcher for the manager HTTP API."""
 
@@ -592,6 +627,7 @@ class ManagerService:
             })
             doc["enabled_apps"] = _apps.enabled_app_ids(self._apps_dir())
             doc["apps_root"] = "/apps"
+            doc["radio"] = _radio_view()
         return doc
 
     def save_wifi(self, data):
@@ -653,6 +689,59 @@ class ManagerService:
         except Exception as exc:
             raise ValueError("WiFi scan unavailable: %s" % (exc,))
         return {"ok": True, "networks": networks[:32]}
+
+    def save_radio(self, data):
+        try:
+            from . import radio
+        except Exception as exc:
+            raise ValueError("radio support unavailable: %s" % (exc,))
+        if not isinstance(data, dict):
+            raise ValueError("request body must be a JSON object")
+        updates = {}
+        if "freq_mhz" in data:
+            freq_mhz = http.want_float(data, "freq_mhz", min=150.0, max=2500.0)
+            if freq_mhz is not None:
+                updates["freq_khz"] = int(round(freq_mhz * 1000))
+        elif "freq_khz" in data:
+            freq_khz = http.want_int(data, "freq_khz", min=150000, max=2500000)
+            if freq_khz is not None:
+                updates["freq_khz"] = freq_khz
+        if "bw_khz" in data:
+            bw_khz = http.want_float(data, "bw_khz", min=7.0, max=500.0)
+            if bw_khz is not None:
+                updates["bw_hz"] = int(round(bw_khz * 1000))
+        elif "bw_hz" in data:
+            bw_hz = http.want_int(data, "bw_hz", min=7000, max=500000)
+            if bw_hz is not None:
+                updates["bw_hz"] = bw_hz
+        for key, lo, hi in (
+            ("sf", 5, 12),
+            ("cr", 5, 8),
+            ("tx_power", -9, 22),
+            ("preamble", 0, 65535),
+        ):
+            value = http.want_int(data, key, min=lo, max=hi)
+            if value is not None:
+                updates[key] = value
+        duty = http.want_float(data, "tx_duty_cycle", min=1.0, max=100.0)
+        if duty is not None:
+            updates["tx_duty_cycle"] = duty
+        cad = http.want_bool(data, "cad_enabled")
+        if cad is not None:
+            updates["cad_enabled"] = cad
+        rxps = http.want_str(data, "rx_power_saving", max_len=16, allow_empty=False)
+        if rxps is not None:
+            updates["rx_power_saving"] = rxps
+        try:
+            result = radio.update_config(updates, strict_save=True)
+        except (TypeError, ValueError, OSError) as exc:
+            raise ValueError(str(exc) or "invalid radio settings")
+        return {
+            "ok": True,
+            "applied": bool(result.get("applied")),
+            "error": str(result.get("error", "") or ""),
+            "radio": _radio_view(),
+        }
 
     def change_password(self, data):
         current = http.want_str(data, "current", max_len=64, required=True)
@@ -864,6 +953,8 @@ class ManagerService:
                 )
             if path_only == "/api/wifi":
                 return http.json_response(200, self.save_wifi(data))
+            if path_only == "/api/radio":
+                return http.json_response(200, self.save_radio(data))
             if path_only == "/api/reboot":
                 self.pending_reboot = True
                 return http.json_response(200, {"ok": True, "reboot": True})
@@ -932,6 +1023,13 @@ async def run_manager(service=None):
         await net.start_saved()
     except Exception as exc:
         print("mcmpy manager: WiFi start failed (%s)" % (exc,))
+    try:
+        from . import radio
+
+        if not radio._ensure_init():
+            print("mcmpy manager: radio hardware unavailable")
+    except Exception as exc:
+        print("mcmpy manager: radio init failed (%s)" % (exc,))
     try:
         await start_manager_http(service)
         print("mcmpy manager: HTTP UI on port %d" % service.manager_port)
