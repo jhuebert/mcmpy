@@ -854,7 +854,8 @@ gzip`, a content ETag and conditional requests. Both source and compiled
 packages run on supported MicroPython firmware. Installed manifests from
 before the `files` field are invalid and require reinstalling the app. See
 `docs/user-guide.md` for the user flow and `apps/repeater/README.md`,
-`apps/companions/README.md` and `apps/bot/README.md` for the premier apps.
+`apps/companions/README.md`, `apps/bot/README.md`, `apps/observer/README.md`,
+`apps/stats/README.md` and `apps/bridge/README.md` for the premier apps.
 
 Apps with a browser UI, terminal/CLI or other user-facing control surface
 should provide a clear **Return to manager** action that confirms and calls

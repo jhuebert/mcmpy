@@ -104,7 +104,10 @@ Done:
   primitives, premier installable apps in `apps/` (`repeater` port `8000`,
   `companions` port `8100` with TCP endpoints `8101-8199`, `bot` port `8200`,
   `bbs` port `8300`, `observer` port `8400` with six MQTT/WebSocket uplinks,
-  `stats` port `8500` with read-only aggregate device and kernel diagnostics),
+  `stats` port `8500` with read-only aggregate device and kernel diagnostics,
+  `bridge` port `8600` with bearer-token REST/SSE, pairing, OpenAPI and
+  signed outbound webhooks for external services and the Home Assistant
+  integration),
   focused starter example app packages in
   `examples/` (`repeater`, `companion_ble`, `companion_tcp`, `python_cli`),
   explicit manifest `files` lists with optional gzip static assets,
@@ -149,6 +152,13 @@ Remaining validation and follow-ups:
 - Stats app hardware validation: live heap, flash, radio loop queue, kernel
   resource and observed traffic readings while sharing the radio with other
   apps, plus manual refresh and Return to manager on ESP32.
+- Bridge app hardware validation: pairing and bearer-token HTTP calls, SSE
+  event delivery, signed webhook delivery over TLS, memory use with a full
+  event ring and webhook queue, and on-air channel/DM send and receive while
+  sharing the radio.
+- Home Assistant integration validation against a live HA 2026.11+ instance:
+  Marketplace install, pairing flow, options, events, actions, offline and
+  reauth behavior.
 - Low-power deep-sleep wake-on-radio (RX duty cycle is done).
 - Hardware validation of ESP32 A/B OTA on Heltec boards and true power-loss
   safety during partition writes, boot selection, and state updates.
