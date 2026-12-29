@@ -15,38 +15,34 @@
 extern "C" {
 #endif
 
-#define MCMPY_RADIO_LOOP_TX_QUEUE 4
-#define MCMPY_RADIO_LOOP_MAX_KERNELS 8
+#define MCMPY_RADIO_LOOP_TX_QUEUE_INITIAL 4
+#define MCMPY_RADIO_LOOP_TX_QUEUE_MAX 16
 
 typedef struct mcmpy_radio_loop_s mcmpy_radio_loop_t;
 
 typedef struct {
     mcmpy_radio_loop_t *loop;
     mcmpy_kernel_t *kernel;
-    uint8_t index;
 } mcmpy_radio_loop_tx_ctx_t;
+
+typedef struct {
+    uint8_t frame[MCMPY_MAX_FRAME];
+    uint16_t len;
+    uint8_t priority;
+    uint8_t cad;
+    mcmpy_kernel_t *source;
+} mcmpy_radio_loop_tx_entry_t;
 
 struct mcmpy_radio_loop_s {
     const mcmpy_radio_ops_t *ops;
     void *radio;
-    mcmpy_kernel_t *kernel; /* first kernel (compatibility) */
-    mcmpy_kernel_t *kernels[MCMPY_RADIO_LOOP_MAX_KERNELS];
-    mcmpy_radio_loop_tx_ctx_t tx_ctxs[MCMPY_RADIO_LOOP_MAX_KERNELS];
-    uint8_t kernel_count;
-    uint8_t tx_frames[MCMPY_RADIO_LOOP_TX_QUEUE][MCMPY_MAX_FRAME];
-    uint16_t tx_lens[MCMPY_RADIO_LOOP_TX_QUEUE];
-    uint8_t tx_prios[MCMPY_RADIO_LOOP_TX_QUEUE];
-    /* Local loopback delivery mask (bit i = kernels[i]) and radio-TX
-     * suppression flag per queued frame. Co-located kernels cannot hear
-     * the shared radio's own transmissions, so queued frames are also
-     * delivered directly to the other attached kernels like over-air RX;
-     * frames positively addressed to a co-located kernel (direct first
-     * hop, or zero-hop direct datagram destination) skip LoRa TX entirely. */
-    uint8_t tx_targets[MCMPY_RADIO_LOOP_TX_QUEUE];
-    uint8_t tx_suppress[MCMPY_RADIO_LOOP_TX_QUEUE];
-    /* Per-frame CAD requirement, latched at queue time from the source
-     * kernel's cad_enabled preference (upstream getCADEnabled). */
-    uint8_t tx_cad[MCMPY_RADIO_LOOP_TX_QUEUE];
+    mcmpy_kernel_t *kernel; /* first attached kernel (compatibility) */
+    mcmpy_kernel_t **kernels;
+    mcmpy_radio_loop_tx_ctx_t **tx_ctxs;
+    uint16_t kernel_count;
+    uint16_t kernel_cap;
+    mcmpy_radio_loop_tx_entry_t *tx_entries;
+    uint16_t tx_cap;
     uint8_t tx_count;
     uint8_t tx_in_flight;
     /* Non-blocking CAD/LBT state (upstream Dispatcher checkSend):
@@ -77,6 +73,10 @@ int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, const mcmpy_radio_ops_t *ops
                           void *radio, mcmpy_kernel_t *kernel);
 /* Add another logical-node kernel to the shared radio fan-out/TX queue. */
 int mcmpy_radio_loop_add_kernel(mcmpy_radio_loop_t *loop, mcmpy_kernel_t *kernel);
+/* Remove a kernel from the fan-out/TX queue and detach its TX callback. */
+int mcmpy_radio_loop_remove_kernel(mcmpy_radio_loop_t *loop, mcmpy_kernel_t *kernel);
+/* Detach all kernels, free loop storage, and reset the loop struct. */
+void mcmpy_radio_loop_deinit(mcmpy_radio_loop_t *loop);
 
 /* Service radio IRQs, deliver RX frames to the kernel, start queued TX and
  * return to continuous RX when idle. Call after mcmpy_kernel_tick(). */

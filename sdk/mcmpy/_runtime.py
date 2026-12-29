@@ -861,6 +861,7 @@ class Runtime:
         self._channel_psk_cache = None
         self._channel_cache = {}
         self._companion_session = None
+        self.backend.close()
 
     def is_running(self):
         return bool(self._running)

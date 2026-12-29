@@ -8,6 +8,7 @@
 #include "py/obj.h"
 #include "py/nlr.h"
 #include "py/mphal.h"
+#include "py/gc.h"
 
 #include "mcmpy.h"
 #include "mcmpy_crypto.h"
@@ -24,10 +25,14 @@
 
 #include "py/objlist.h"
 
-#define MCMPY_MAX_KERNELS 8
 #define CB_KIND_TX 0
 #define CB_KIND_GATE 1
 #define CB_KIND_FORWARD 2
+#define MCMPY_SLOT_BITS 12
+#define MCMPY_SLOT_LIMIT (1u << MCMPY_SLOT_BITS)
+#define MCMPY_SLOT_MASK (MCMPY_SLOT_LIMIT - 1u)
+#define MCMPY_GEN_BITS (30 - MCMPY_SLOT_BITS)
+#define MCMPY_GEN_MASK ((1u << MCMPY_GEN_BITS) - 1u)
 
 MP_REGISTER_ROOT_POINTER(mp_obj_t mpy_cb_table);
 MP_REGISTER_ROOT_POINTER(mp_obj_t mpy_radio_spi);
@@ -36,9 +41,17 @@ MP_REGISTER_ROOT_POINTER(mp_obj_t mpy_radio_busy);
 MP_REGISTER_ROOT_POINTER(mp_obj_t mpy_radio_reset);
 MP_REGISTER_ROOT_POINTER(mp_obj_t mpy_radio_antenna);
 
-static mcmpy_kernel_t *g_kernels[MCMPY_MAX_KERNELS];
+typedef struct {
+    mcmpy_kernel_t *kernel;
+    uint32_t generation;
+    uint16_t index;
+} mpy_kernel_slot_t;
+
+static mpy_kernel_slot_t **g_slots = NULL;
+static size_t g_slot_count = 0;
+static size_t g_slot_cap = 0;
 static mcmpy_kernel_t *g_kernel = NULL;
-static int g_active_handle = -1;
+static mpy_kernel_slot_t *g_active_slot = NULL;
 static mcmpy_sx1262_t g_sx_radio;
 static const mcmpy_radio_ops_t *g_radio_ops = NULL;
 static void *g_radio_ctx = NULL;
@@ -65,59 +78,71 @@ static int get_bytes(mp_obj_t obj, const uint8_t **data, size_t *len) {
     return 0;
 }
 
-static void cb_table_ensure(void) {
+static void cb_table_ensure(size_t min_len) {
     if (MP_STATE_VM(mpy_cb_table) == MP_OBJ_NULL) {
-        mp_obj_t table = mp_obj_new_list(0, NULL);
-        for (int i = 0; i < MCMPY_MAX_KERNELS * 3; i++) {
-            mp_obj_list_append(table, mp_const_none);
-        }
-        MP_STATE_VM(mpy_cb_table) = table;
+        MP_STATE_VM(mpy_cb_table) = mp_obj_new_list(0, NULL);
+    }
+    size_t len = 0;
+    mp_obj_t *items = NULL;
+    mp_obj_list_get(MP_STATE_VM(mpy_cb_table), &len, &items);
+    while (len < min_len) {
+        mp_obj_list_append(MP_STATE_VM(mpy_cb_table), mp_const_none);
+        len++;
     }
 }
 
-static mp_obj_t cb_table_get(int handle, int kind) {
-    if (handle < 0 || handle >= MCMPY_MAX_KERNELS || MP_STATE_VM(mpy_cb_table) == MP_OBJ_NULL) {
+static mp_obj_t cb_table_get(int slot_index, int kind) {
+    if (slot_index < 0 || MP_STATE_VM(mpy_cb_table) == MP_OBJ_NULL) {
         return MP_OBJ_NULL;
     }
     size_t len = 0;
     mp_obj_t *items = NULL;
     mp_obj_list_get(MP_STATE_VM(mpy_cb_table), &len, &items);
-    size_t idx = (size_t)handle * 3 + (size_t)kind;
+    size_t idx = (size_t)slot_index * 3 + (size_t)kind;
     if (idx >= len || items[idx] == mp_const_none || items[idx] == MP_OBJ_NULL) {
         return MP_OBJ_NULL;
     }
     return items[idx];
 }
 
-static void cb_table_set(int handle, int kind, mp_obj_t cb) {
-    if (handle < 0 || handle >= MCMPY_MAX_KERNELS) {
+static void cb_table_set(int slot_index, int kind, mp_obj_t cb) {
+    if (slot_index < 0) {
         return;
     }
-    cb_table_ensure();
+    cb_table_ensure((size_t)slot_index * 3 + 3);
     size_t len = 0;
     mp_obj_t *items = NULL;
     mp_obj_list_get(MP_STATE_VM(mpy_cb_table), &len, &items);
-    size_t idx = (size_t)handle * 3 + (size_t)kind;
+    size_t idx = (size_t)slot_index * 3 + (size_t)kind;
     if (idx < len) {
         items[idx] = (cb == MP_OBJ_NULL) ? mp_const_none : cb;
     }
 }
 
-static void *cb_ctx_for_handle(int handle) {
-    return (void *)(uintptr_t)(handle + 1);
+static void cb_table_clear(int slot_index) {
+    if (slot_index < 0 || MP_STATE_VM(mpy_cb_table) == MP_OBJ_NULL) {
+        return;
+    }
+    size_t len = 0;
+    mp_obj_t *items = NULL;
+    mp_obj_list_get(MP_STATE_VM(mpy_cb_table), &len, &items);
+    size_t base = (size_t)slot_index * 3;
+    for (size_t i = base; i < base + 3 && i < len; i++) {
+        items[i] = mp_const_none;
+    }
 }
 
-static int cb_handle_from_ctx(void *ctx) {
+static int cb_slot_from_ctx(void *ctx) {
     if (!ctx) {
         return -1;
     }
-    return (int)((uintptr_t)ctx) - 1;
+    return ((mpy_kernel_slot_t *)ctx)->index;
 }
 
 static void mpy_tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms,
                       uint8_t priority) {
     (void)priority;
-    int handle = cb_handle_from_ctx(ctx);
+    int handle = cb_slot_from_ctx(ctx);
     mp_obj_t cb = cb_table_get(handle, CB_KIND_TX);
     if (cb == MP_OBJ_NULL) {
         return;
@@ -137,7 +162,7 @@ static void mpy_tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32_t airt
 
 static int mpy_gate_cb_common(void *ctx, const uint8_t *frame, size_t len, int16_t snr_q4, int16_t rssi,
                               uint8_t route, uint8_t payload_type, uint32_t timestamp_ms, int kind) {
-    int handle = cb_handle_from_ctx(ctx);
+    int handle = cb_slot_from_ctx(ctx);
     mp_obj_t cb = cb_table_get(handle, kind);
     if (cb == MP_OBJ_NULL) {
         return MCMPY_ACTION_PASS;
@@ -174,34 +199,147 @@ static int mpy_forward_gate_cb(void *ctx, const uint8_t *frame, size_t len, int1
                               CB_KIND_FORWARD);
 }
 
-static int kernel_alloc_slot(void) {
-    cb_table_ensure();
-    for (int i = 0; i < MCMPY_MAX_KERNELS; i++) {
-        if (g_kernels[i] == NULL) {
-            mcmpy_kernel_t *k = mcmpy_kernel_create();
-            if (k == NULL) {
-                mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("mcmpy kernel allocation failed"));
-            }
-            g_kernels[i] = k;
-            g_kernel = k;
-            g_active_handle = i;
-            return i;
+static int handle_decode(int handle, uint16_t *slot_index, uint32_t *generation) {
+    if (handle < 0) {
+        return -1;
+    }
+    uint32_t raw = (uint32_t)handle;
+    uint32_t index = raw & MCMPY_SLOT_MASK;
+    uint32_t gen = raw >> MCMPY_SLOT_BITS;
+    if (index >= g_slot_count) {
+        return -1;
+    }
+    mpy_kernel_slot_t *slot = g_slots[index];
+    if (!slot || !slot->kernel || slot->generation != gen) {
+        return -1;
+    }
+    *slot_index = (uint16_t)index;
+    *generation = gen;
+    return 0;
+}
+
+static int slot_table_reserve(void) {
+    if (g_slot_count < g_slot_cap) {
+        return 0;
+    }
+    if (g_slot_count >= MCMPY_SLOT_LIMIT) {
+        return -1;
+    }
+    size_t cap = g_slot_cap ? g_slot_cap * 2 : 4;
+    if (cap > MCMPY_SLOT_LIMIT) {
+        cap = MCMPY_SLOT_LIMIT;
+    }
+    mpy_kernel_slot_t **grown = (mpy_kernel_slot_t **)calloc(cap, sizeof(*grown));
+    if (!grown) {
+        return -1;
+    }
+    if (g_slot_count) {
+        memcpy(grown, g_slots, g_slot_count * sizeof(*grown));
+    }
+    free(g_slots);
+    g_slots = grown;
+    g_slot_cap = cap;
+    return 0;
+}
+
+static int slot_alloc(mcmpy_kernel_t *kernel, mpy_kernel_slot_t **slot_out, int *handle_out) {
+    size_t index = g_slot_count;
+    int reuse = 0;
+    for (size_t i = 0; i < g_slot_count; i++) {
+        if (g_slots[i] && g_slots[i]->kernel == NULL) {
+            index = i;
+            reuse = 1;
+            break;
         }
     }
-    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("too many mcmpy kernels"));
+    if (!reuse) {
+        if (slot_table_reserve() != 0) {
+            return -1;
+        }
+        index = g_slot_count;
+    }
+    mpy_kernel_slot_t *slot = reuse ? g_slots[index] : NULL;
+    if (!slot) {
+        slot = (mpy_kernel_slot_t *)calloc(1, sizeof(*slot));
+        if (!slot) {
+            return -1;
+        }
+        slot->index = (uint16_t)index;
+    }
+    if (!reuse) {
+        g_slots[index] = slot;
+        g_slot_count++;
+    }
+    slot->kernel = kernel;
+    slot->generation = (slot->generation + 1) & MCMPY_GEN_MASK;
+    if (slot->generation == 0) {
+        slot->generation = 1;
+    }
+    *slot_out = slot;
+    *handle_out = (int)((slot->generation << MCMPY_SLOT_BITS) | (uint32_t)index);
+    return 0;
+}
+
+static int kernel_alloc_slot(void) {
+    for (int attempt = 0; attempt < 2; attempt++) {
+        mcmpy_kernel_t *k = mcmpy_kernel_create();
+        if (k != NULL) {
+            mpy_kernel_slot_t *slot = NULL;
+            int handle = -1;
+            if (slot_alloc(k, &slot, &handle) == 0) {
+                g_kernel = k;
+                g_active_slot = slot;
+                return handle;
+            }
+            mcmpy_kernel_destroy(k);
+        }
+        if (attempt == 0) {
+            gc_collect();
+        }
+    }
+    mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("mcmpy kernel allocation failed"));
     return -1;
 }
 
+static int kernel_release_handle(int handle) {
+    uint16_t index = 0;
+    uint32_t generation = 0;
+    if (handle_decode(handle, &index, &generation) != 0) {
+        return -1;
+    }
+    mpy_kernel_slot_t *slot = g_slots[index];
+    mcmpy_kernel_t *k = slot->kernel;
+    if (g_radio_loop.ops) {
+        (void)mcmpy_radio_loop_remove_kernel(&g_radio_loop, k);
+    }
+    mcmpy_kernel_set_tx_cb(k, NULL, NULL);
+    mcmpy_kernel_set_gate_cb(k, NULL, NULL);
+    mcmpy_kernel_set_forward_gate_cb(k, NULL, NULL);
+    cb_table_clear(slot->index);
+    mcmpy_kernel_destroy(k);
+    slot->kernel = NULL;
+    if (g_active_slot == slot) {
+        g_kernel = NULL;
+        g_active_slot = NULL;
+    }
+    return 0;
+}
+
 static void kernel_select_impl(int handle) {
-    if (handle < 0 || handle >= MCMPY_MAX_KERNELS || g_kernels[handle] == NULL) {
+    uint16_t index = 0;
+    uint32_t generation = 0;
+    if (handle_decode(handle, &index, &generation) != 0) {
         mp_raise_msg(&mp_type_ValueError, MP_ERROR_TEXT("invalid mcmpy kernel handle"));
     }
-    g_kernel = g_kernels[handle];
-    g_active_handle = handle;
+    mpy_kernel_slot_t *slot = g_slots[index];
+    g_kernel = slot->kernel;
+    g_active_slot = slot;
 }
 
 static mp_obj_t kernel_init_seed_common(const uint8_t *seed, const uint8_t *pubkey, const char *name,
                                         uint32_t freq_khz, uint32_t bw_hz, uint8_t sf, uint8_t cr) {
+    mcmpy_kernel_t *prev_kernel = g_kernel;
+    mpy_kernel_slot_t *prev_slot = g_active_slot;
     int handle = kernel_alloc_slot();
     mcmpy_kernel_t *k = g_kernel;
     if (seed) {
@@ -214,7 +352,17 @@ static mp_obj_t kernel_init_seed_common(const uint8_t *seed, const uint8_t *pubk
     mcmpy_kernel_set_gate_cb(k, NULL, NULL);
     mcmpy_kernel_set_forward_gate_cb(k, NULL, NULL);
     if (g_radio_ready) {
-        mcmpy_radio_loop_add_kernel(&g_radio_loop, k);
+        int add_rc = mcmpy_radio_loop_add_kernel(&g_radio_loop, k);
+        if (add_rc != 0) {
+            gc_collect();
+            add_rc = mcmpy_radio_loop_add_kernel(&g_radio_loop, k);
+        }
+        if (add_rc != 0) {
+            (void)kernel_release_handle(handle);
+            g_kernel = prev_kernel;
+            g_active_slot = prev_slot;
+            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("mcmpy kernel allocation failed"));
+        }
     }
     return mp_obj_new_int(handle);
 }
@@ -258,15 +406,28 @@ static mp_obj_t mpy_kernel_select(mp_obj_t handle_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_kernel_select_obj, mpy_kernel_select);
 
+static mp_obj_t mpy_kernel_release(mp_obj_t handle_obj) {
+    int handle = mp_obj_get_int(handle_obj);
+    if (kernel_release_handle(handle) != 0) {
+        mp_raise_msg(&mp_type_ValueError, MP_ERROR_TEXT("invalid mcmpy kernel handle"));
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_kernel_release_obj, mpy_kernel_release);
+
+static int active_slot_index(void) {
+    return g_active_slot ? (int)g_active_slot->index : -1;
+}
+
 static mp_obj_t mpy_set_tx_callback(mp_obj_t cb_obj) {
     require_kernel();
-    int handle = g_active_handle;
+    int slot_index = active_slot_index();
     if (cb_obj == mp_const_none || cb_obj == MP_OBJ_NULL) {
-        cb_table_set(handle, CB_KIND_TX, MP_OBJ_NULL);
+        cb_table_set(slot_index, CB_KIND_TX, MP_OBJ_NULL);
         mcmpy_kernel_set_tx_cb(g_kernel, NULL, NULL);
     } else {
-        cb_table_set(handle, CB_KIND_TX, cb_obj);
-        mcmpy_kernel_set_tx_cb(g_kernel, mpy_tx_cb, cb_ctx_for_handle(handle));
+        cb_table_set(slot_index, CB_KIND_TX, cb_obj);
+        mcmpy_kernel_set_tx_cb(g_kernel, mpy_tx_cb, g_active_slot);
     }
     return mp_const_none;
 }
@@ -274,13 +435,13 @@ static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_tx_callback_obj, mpy_set_tx_callback);
 
 static mp_obj_t mpy_set_gate(mp_obj_t cb_obj) {
     require_kernel();
-    int handle = g_active_handle;
+    int slot_index = active_slot_index();
     if (cb_obj == mp_const_none || cb_obj == MP_OBJ_NULL) {
-        cb_table_set(handle, CB_KIND_GATE, MP_OBJ_NULL);
+        cb_table_set(slot_index, CB_KIND_GATE, MP_OBJ_NULL);
         mcmpy_kernel_set_gate_cb(g_kernel, NULL, NULL);
     } else {
-        cb_table_set(handle, CB_KIND_GATE, cb_obj);
-        mcmpy_kernel_set_gate_cb(g_kernel, mpy_gate_cb, cb_ctx_for_handle(handle));
+        cb_table_set(slot_index, CB_KIND_GATE, cb_obj);
+        mcmpy_kernel_set_gate_cb(g_kernel, mpy_gate_cb, g_active_slot);
     }
     return mp_const_none;
 }
@@ -288,13 +449,13 @@ static MP_DEFINE_CONST_FUN_OBJ_1(mpy_set_gate_obj, mpy_set_gate);
 
 static mp_obj_t mpy_set_forward_gate(mp_obj_t cb_obj) {
     require_kernel();
-    int handle = g_active_handle;
+    int slot_index = active_slot_index();
     if (cb_obj == mp_const_none || cb_obj == MP_OBJ_NULL) {
-        cb_table_set(handle, CB_KIND_FORWARD, MP_OBJ_NULL);
+        cb_table_set(slot_index, CB_KIND_FORWARD, MP_OBJ_NULL);
         mcmpy_kernel_set_forward_gate_cb(g_kernel, NULL, NULL);
     } else {
-        cb_table_set(handle, CB_KIND_FORWARD, cb_obj);
-        mcmpy_kernel_set_forward_gate_cb(g_kernel, mpy_forward_gate_cb, cb_ctx_for_handle(handle));
+        cb_table_set(slot_index, CB_KIND_FORWARD, cb_obj);
+        mcmpy_kernel_set_forward_gate_cb(g_kernel, mpy_forward_gate_cb, g_active_slot);
     }
     return mp_const_none;
 }
@@ -957,6 +1118,7 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
     if (g_radio_ready) {
         radio_shutdown_driver();
     }
+    mcmpy_radio_loop_deinit(&g_radio_loop);
     (void)k;
     radio_clear_refs();
     MP_STATE_VM(mpy_radio_spi) = args[ARG_spi].u_obj;
@@ -999,27 +1161,41 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
     }
     g_radio_ops = &mcmpy_sx1262_radio_ops;
     g_radio_ctx = &g_sx_radio;
-    int first = -1;
-    for (int i = 0; i < MCMPY_MAX_KERNELS; i++) {
-        if (g_kernels[i] != NULL) {
-            first = i;
+    mcmpy_kernel_t *first = NULL;
+    for (size_t i = 0; i < g_slot_count; i++) {
+        if (g_slots[i] && g_slots[i]->kernel) {
+            first = g_slots[i]->kernel;
             break;
         }
     }
-    if (first < 0) {
+    if (!first) {
         radio_shutdown_driver();
         radio_clear_refs();
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("no mcmpy kernel for radio init"));
     }
-    rc = mcmpy_radio_loop_init(&g_radio_loop, g_radio_ops, g_radio_ctx, g_kernels[first]);
+    rc = mcmpy_radio_loop_init(&g_radio_loop, g_radio_ops, g_radio_ctx, first);
+    if (rc != MCMPY_RADIO_OK && !g_hal_error) {
+        gc_collect();
+        rc = mcmpy_radio_loop_init(&g_radio_loop, g_radio_ops, g_radio_ctx, first);
+    }
     if (rc != MCMPY_RADIO_OK || g_hal_error) {
         radio_shutdown_driver();
         radio_clear_refs();
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("radio loop init failed"));
     }
-    for (int i = 0; i < MCMPY_MAX_KERNELS; i++) {
-        if (g_kernels[i] != NULL && i != first) {
-            mcmpy_radio_loop_add_kernel(&g_radio_loop, g_kernels[i]);
+    for (size_t i = 0; i < g_slot_count; i++) {
+        if (g_slots[i] && g_slots[i]->kernel && g_slots[i]->kernel != first) {
+            int add_rc = mcmpy_radio_loop_add_kernel(&g_radio_loop, g_slots[i]->kernel);
+            if (add_rc != 0) {
+                gc_collect();
+                add_rc = mcmpy_radio_loop_add_kernel(&g_radio_loop, g_slots[i]->kernel);
+            }
+            if (add_rc != 0) {
+                mcmpy_radio_loop_deinit(&g_radio_loop);
+                radio_shutdown_driver();
+                radio_clear_refs();
+                mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("mcmpy radio loop allocation failed"));
+            }
         }
     }
     g_radio_ready = 1;
@@ -1034,9 +1210,10 @@ static mp_obj_t mpy_radio_deinit(void) {
         g_radio_ops = NULL;
         g_radio_ctx = NULL;
     }
-    for (int i = 0; i < MCMPY_MAX_KERNELS; i++) {
-        if (g_kernels[i] != NULL) {
-            mcmpy_kernel_set_tx_cb(g_kernels[i], NULL, NULL);
+    mcmpy_radio_loop_deinit(&g_radio_loop);
+    for (size_t i = 0; i < g_slot_count; i++) {
+        if (g_slots[i] && g_slots[i]->kernel) {
+            mcmpy_kernel_set_tx_cb(g_slots[i]->kernel, NULL, NULL);
         }
     }
     radio_clear_refs();
@@ -1369,16 +1546,22 @@ static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_ed25519_shared_secret_obj, mpy_crypt
 extern const mp_obj_module_t mpy_mcmpy_module;
 
 static mp_obj_t mpy_module_init(void) {
-    for (int i = 0; i < MCMPY_MAX_KERNELS; i++) {
-        if (g_kernels[i] != NULL) {
-            mcmpy_kernel_destroy(g_kernels[i]);
+    mcmpy_radio_loop_deinit(&g_radio_loop);
+    for (size_t i = 0; i < g_slot_count; i++) {
+        if (g_slots[i]) {
+            if (g_slots[i]->kernel) {
+                mcmpy_kernel_destroy(g_slots[i]->kernel);
+            }
+            free(g_slots[i]);
         }
     }
-    memset(g_kernels, 0, sizeof(g_kernels));
+    free(g_slots);
+    g_slots = NULL;
+    g_slot_count = 0;
+    g_slot_cap = 0;
     g_kernel = NULL;
-    g_active_handle = -1;
+    g_active_slot = NULL;
     memset(&g_sx_radio, 0, sizeof(g_sx_radio));
-    memset(&g_radio_loop, 0, sizeof(g_radio_loop));
     g_radio_ops = NULL;
     g_radio_ctx = NULL;
     g_radio_ready = 0;
@@ -1400,6 +1583,7 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_init), MP_ROM_PTR(&mpy_init_obj) },
     { MP_ROM_QSTR(MP_QSTR_init_seed), MP_ROM_PTR(&mpy_init_seed_obj) },
     { MP_ROM_QSTR(MP_QSTR_kernel_select), MP_ROM_PTR(&mpy_kernel_select_obj) },
+    { MP_ROM_QSTR(MP_QSTR_kernel_release), MP_ROM_PTR(&mpy_kernel_release_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_tx_callback), MP_ROM_PTR(&mpy_set_tx_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_gate), MP_ROM_PTR(&mpy_set_gate_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_forward_gate), MP_ROM_PTR(&mpy_set_forward_gate_obj) },

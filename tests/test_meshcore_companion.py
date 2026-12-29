@@ -114,8 +114,8 @@ class ProtocolUnitTests(unittest.TestCase):
         f = self.cmd(CMD_DEVICE_QUERY, b"\x03")[0]
         self.assertEqual(f[0], RESP_CODE_DEVICE_INFO)
         self.assertEqual(f[1], 14)
-        self.assertEqual(f[2], 50)
-        self.assertEqual(f[3], 8)
+        self.assertEqual(f[2], 127)
+        self.assertEqual(f[3], 255)
         self.assertEqual(len(f), 82)
         self.assertEqual(f[8:20].rstrip(b"\x00"), b"2026-12-18")
         self.assertEqual(f[20:60].rstrip(b"\x00"), b"mcmpy")
@@ -254,17 +254,28 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(info[1], hashlib.sha256(secret).digest()[0])
         self.assertEqual(info[2], secret)
 
-        # GET_CHANNEL with no argument returns all 8 slots.
+        # GET_CHANNEL with no argument returns all 255 slots.
         frames = self.cmd(CMD_GET_CHANNEL)
-        self.assertEqual(len(frames), 8)
+        self.assertEqual(len(frames), 255)
         self.assertEqual(frames[0][2:34].rstrip(b"\x00"), b"home")
         self.assertEqual(frames[2][2:34].rstrip(b"\x00"), b"")
+
+        # Channel indices follow the kernel ceiling, not a fixed 8-slot table.
+        high_secret = bytes(range(16, 32))
+        high_name = b"chan40".ljust(32, b"\x00")
+        self.assertEqual(self.cmd(CMD_SET_CHANNEL, bytes((40,)) + high_name + high_secret)[0], b"\x00")
+        f = self.cmd(CMD_GET_CHANNEL, b"\x28")[0]
+        self.assertEqual(f[0], RESP_CODE_CHANNEL_INFO)
+        self.assertEqual(f[1], 40)
+        self.assertEqual(f[2:34].rstrip(b"\x00"), b"chan40")
+        self.assertEqual(f[34:50], high_secret)
+        self.assertEqual(self.rt.channel_at(40)[0], "chan40")
 
         # Empty name clears the slot.
         self.assertEqual(self.cmd(CMD_SET_CHANNEL, bytes((1,)) + b"\x00" * 32 + b"\x00" * 16)[0], b"\x00")
         self.assertEqual(self.cmd(CMD_GET_CHANNEL, b"\x01")[0][2:34], b"\x00" * 32)
         self.assertEqual(self.cmd(CMD_SET_CHANNEL, b"\x00")[0][0], RESP_CODE_ERR)
-        self.assertEqual(self.cmd(CMD_GET_CHANNEL, b"\x09")[0][1], ERR_CODE_NOT_FOUND)
+        self.assertEqual(self.cmd(CMD_GET_CHANNEL, b"\xff")[0][1], ERR_CODE_NOT_FOUND)
 
     def test_radio_params_and_stats(self):
         params = struct.pack("<IIBB", 915000, 125000, 9, 6)

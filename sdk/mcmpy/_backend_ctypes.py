@@ -119,6 +119,8 @@ class CtypesBackend:
 
         lib.mcmpy_kernel_create.restype = c.c_void_p
         lib.mcmpy_kernel_create.argtypes = []
+        lib.mcmpy_kernel_destroy.argtypes = [c.c_void_p]
+        lib.mcmpy_kernel_destroy.restype = None
         lib.mcmpy_kernel_set_identity.argtypes = [c.c_void_p, u8p, c.c_char_p]
         lib.mcmpy_kernel_set_identity.restype = None
         lib.mcmpy_kernel_set_identity_seed.argtypes = [c.c_void_p, u8p, c.c_char_p]
@@ -247,6 +249,7 @@ class CtypesBackend:
         self.k = lib.mcmpy_kernel_create()
         if not self.k:
             raise MemoryError("mcmpy kernel allocation failed")
+        self._closed = False
         self._tx_ref = None
         self._gate_ref = None
         self._forward_gate_ref = None
@@ -724,6 +727,17 @@ class CtypesBackend:
         if arr is None:
             return False
         return self.lib.mcmpy_kernel_load(self.k, arr, len(data)) == 0
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        if self.k:
+            self.lib.mcmpy_kernel_destroy(self.k)
+            self.k = None
+            self._tx_ref = None
+            self._gate_ref = None
+            self._forward_gate_ref = None
 
 
 # -- stateless Ed25519 helpers (usable without creating a Runtime) ----------

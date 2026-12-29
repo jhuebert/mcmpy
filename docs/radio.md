@@ -160,9 +160,11 @@ derives hardware bring-up settings and builds the `machine.SPI`/`Pin` objects
 and antenna/FEM callback (`find_profile`, `init_radio`, `radio_config`).
 
 On the C side, each logical node owns a kernel handle while the radio loop
-fans out each received frame to all kernels and services one shared TX queue
-(`mcmpy_radio_loop_add_kernel()`); a companion kernel has forwarding disabled
-so only the repeater relays.
+fans out each received frame to all attached kernels and services one shared,
+growable TX queue (`mcmpy_radio_loop_add_kernel()` /
+`mcmpy_radio_loop_remove_kernel()`); the kernel list is RAM-bounded rather than
+a fixed slot count, and a companion kernel has forwarding disabled so only the
+repeater relays.
 
 `tests/mpy_radio_smoke.py` runs this glue on the MicroPython unix port with
 fake SPI/Pin objects and a simulated SX1262: init sequence, RX -> kernel
@@ -264,15 +266,17 @@ dispatch, bumps the version and attaches the board images to a GitHub release.
 
 ## Measured image footprints
 
-Clean build with pinned MicroPython `v1.29.0` (ESP-IDF `v5.4.2`). The
-`xiao_s3_wio` row includes manager mode, the OTA runtime and the frozen boot
-hook; the Heltec row predates manager mode and the OTA runtime and needs an
-ESP-IDF rebuild to refresh its figures:
+Clean build with pinned MicroPython `v1.29.0` (ESP-IDF `v5.4.2`). All rows
+include manager mode, the OTA runtime and the frozen boot hook:
 
 | Board | Flash app used / slot free | Static RAM used / free |
 |---|---|---|
-| `xiao_s3_wio` | 2,100,016 / 521,424 B of a 2.5 MiB OTA slot (full image 2,165,552 B) | DIRAM 147,371 / 194,389 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v42` | 1,948,032 / 2,246,272 B of a 4 MiB OTA slot (full image 2,013,568 B) | DIRAM 145,367 / 196,393 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v3` | 2,149,072 / 472,368 B of a 2.5 MiB OTA slot (full image 2,214,608 B) | DIRAM 141,699 / 200,061 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4` | 2,154,768 / 2,039,536 B of a 4 MiB OTA slot (full image 2,220,304 B) | DIRAM 144,255 / 197,505 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v42` | 2,154,784 / 2,039,520 B of a 4 MiB OTA slot (full image 2,220,320 B) | DIRAM 144,255 / 197,505 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v43` | 2,154,784 / 2,039,520 B of a 4 MiB OTA slot (full image 2,220,320 B) | DIRAM 144,255 / 197,505 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4_r8` | 2,158,192 / 2,036,112 B of a 4 MiB OTA slot (full image 2,223,728 B) | DIRAM 147,715 / 194,045 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,112,624 / 508,816 B of a 2.5 MiB OTA slot (full image 2,178,160 B) | DIRAM 146,195 / 195,565 B of 341,760 B; IRAM 16,383 / 1 B |
 
 On ESP32-S3, "full image" includes bootloader + partition table and the app
 is `micropython.bin`; remaining physical flash is registered as LittleFS at

@@ -18,7 +18,8 @@ extern "C" {
 #define MCMPY_VERSION "0.4.0"
 #define MCMPY_API_VERSION 1
 
-/* Wire / memory limits (MeshCore compatible sizes). */
+/* Wire / memory limits (MeshCore compatible sizes). Pool limits are ceilings
+ * for lazy heap tables; initial capacities are independent constants. */
 #define MCMPY_MAX_FRAME 256
 #define MCMPY_MAX_PAYLOAD 184
 #define MCMPY_MAX_PATH 64

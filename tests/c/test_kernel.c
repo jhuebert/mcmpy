@@ -737,6 +737,131 @@ static void test_event_mask(void) {
 }
 
 
+static void test_lazy_pools_and_limits(void) {
+    /* Caps are bounds for lazy heap tables, not static struct storage. */
+    CHECK(mcmpy_kernel_size() < 4096);
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    CHECK(k != NULL);
+    uint8_t pub[32];
+    memset(pub, 0x5A, sizeof(pub));
+    mcmpy_kernel_set_identity(k, pub, "pool-node");
+    mcmpy_kernel_set_forwarding(k, 0);
+    mcmpy_kernel_set_event_mask(k, 1u << MCMPY_PAYLOAD_RAW_CUSTOM, 0);
+    uint8_t raw[MCMPY_MAX_FRAME];
+
+    /* Event ring grows past its initial 4 slots and keeps FIFO order. */
+    for (int i = 0; i < 6; i++) {
+        uint8_t payload[2] = {0xE0, (uint8_t)i};
+        size_t len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1, payload, 2);
+        CHECK(mcmpy_kernel_rx_frame(k, 100 + (uint32_t)i, raw, len, -20, -70) == MCMPY_RX_LOCAL);
+    }
+    mcmpy_event_t ev;
+    for (int i = 0; i < 6; i++) {
+        CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.type == MCMPY_EVENT_RX &&
+              ev.timestamp_ms == 100 + (uint32_t)i);
+    }
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+
+    /* The event ring keeps its ceiling and drops events past MCMPY_MAX_EVENTS. */
+    for (int i = 0; i < MCMPY_MAX_EVENTS + 1; i++) {
+        uint8_t payload[2] = {0xE1, (uint8_t)i};
+        size_t len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1, payload, 2);
+        CHECK(mcmpy_kernel_rx_frame(k, 500 + (uint32_t)i, raw, len, -20, -70) == MCMPY_RX_LOCAL);
+    }
+    for (int i = 0; i < MCMPY_MAX_EVENTS; i++) {
+        CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.timestamp_ms == 500 + (uint32_t)i);
+    }
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+    mcmpy_stats_t st;
+    mcmpy_kernel_stats(k, &st);
+    CHECK(st.events_dropped == 1);
+
+    /* Outbound queue grows past its initial 2 slots; all frames stay queued. */
+    for (int i = 0; i < 6; i++) {
+        uint8_t payload[2] = {0xF0, (uint8_t)i};
+        CHECK(mcmpy_kernel_send_packet(k, 200, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 2,
+                                       NULL, 0, 1, 100000) == 0);
+    }
+    mcmpy_kernel_stats(k, &st);
+    CHECK(st.tx_queue_len == 6);
+    tx_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    mcmpy_kernel_set_tx_cb(k, tx_cb, &cap);
+    mcmpy_kernel_tick(k, 100200);
+    CHECK(cap.count == 6);
+
+    /* Outbound queue stops at MCMPY_MAX_OUTBOUND and counts drops. */
+    memset(&cap, 0, sizeof(cap));
+    for (int i = 0; i < MCMPY_MAX_OUTBOUND + 1; i++) {
+        uint8_t payload[2] = {0xF1, (uint8_t)i};
+        int rc = mcmpy_kernel_send_packet(k, 2000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 2,
+                                          NULL, 0, 1, 100000);
+        CHECK(rc == (i < MCMPY_MAX_OUTBOUND ? 0 : -1));
+    }
+    mcmpy_kernel_stats(k, &st);
+    CHECK(st.tx_queue_len == MCMPY_MAX_OUTBOUND && st.tx_queue_drops == 1);
+    mcmpy_kernel_tick(k, 102000);
+    CHECK(cap.count == MCMPY_MAX_OUTBOUND);
+
+    /* Dedup ring grows past its initial 16 slots and keeps old history. */
+    mcmpy_kernel_set_event_mask(k, 0, 0);
+    for (int i = 0; i < 20; i++) {
+        uint8_t payload[2] = {0xD0, (uint8_t)i};
+        size_t len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1, payload, 2);
+        CHECK(mcmpy_kernel_rx_frame(k, 300, raw, len, -20, -70) == MCMPY_RX_LOCAL);
+    }
+    uint8_t first_payload[2] = {0xD0, 0};
+    size_t first_len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1,
+                                    first_payload, 2);
+    CHECK(mcmpy_kernel_rx_frame(k, 301, raw, first_len, -20, -70) == MCMPY_RX_DUPLICATE);
+
+    /* Dedup stops growing at MCMPY_DEDUP_SLOTS and evicts the oldest hash. */
+    for (int i = 0; i < MCMPY_DEDUP_SLOTS + 10; i++) {
+        uint8_t payload[2] = {0xEE, (uint8_t)i};
+        size_t len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1, payload, 2);
+        CHECK(mcmpy_kernel_rx_frame(k, 302, raw, len, -20, -70) == MCMPY_RX_LOCAL);
+    }
+    uint8_t last_payload[2] = {0xEE, (uint8_t)(MCMPY_DEDUP_SLOTS + 9)};
+    size_t last_len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1,
+                                   last_payload, 2);
+    CHECK(mcmpy_kernel_rx_frame(k, 303, raw, last_len, -20, -70) == MCMPY_RX_DUPLICATE);
+    first_len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1,
+                             first_payload, 2);
+    CHECK(mcmpy_kernel_rx_frame(k, 304, raw, first_len, -20, -70) == MCMPY_RX_LOCAL);
+
+    /* Snapshot load clears transient pools and works with no pools allocated. */
+    int need = mcmpy_kernel_save(k, NULL, 0);
+    CHECK(need > 0);
+    uint8_t *buf = (uint8_t *)malloc((size_t)need);
+    CHECK(buf != NULL);
+    if (buf) {
+        CHECK(mcmpy_kernel_save(k, buf, (size_t)need) == need);
+        size_t base = mcmpy_kernel_size();
+        mcmpy_kernel_t *k2 = (mcmpy_kernel_t *)malloc(base);
+        CHECK(k2 != NULL);
+        if (k2) {
+            CHECK(mcmpy_kernel_init(k2, base) == k2);
+            CHECK(mcmpy_kernel_load(k2, buf, (size_t)need) == 0);
+            mcmpy_kernel_set_forwarding(k2, 0);
+            mcmpy_kernel_set_event_mask(k2, 1u << MCMPY_PAYLOAD_RAW_CUSTOM, 0);
+            mcmpy_event_t ev2;
+            uint8_t payload[2] = {0xD0, 0};
+            size_t len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1,
+                                      payload, 2);
+            CHECK(mcmpy_kernel_rx_frame(k2, 400, raw, len, -20, -70) == MCMPY_RX_LOCAL);
+            CHECK(mcmpy_kernel_pop_event(k2, &ev2) == 1);
+            mcmpy_kernel_destroy(k2);
+        }
+        CHECK(mcmpy_kernel_load(k, buf, (size_t)need) == 0);
+        mcmpy_kernel_stats(k, &st);
+        CHECK(st.tx_queue_len == 0);
+        CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+        CHECK(mcmpy_kernel_rx_frame(k, 302, raw, first_len, -20, -70) == MCMPY_RX_LOCAL);
+        free(buf);
+    }
+    mcmpy_kernel_destroy(k);
+}
+
 int main(void) {
     test_crypto();
     test_kernel_identity();
@@ -752,6 +877,7 @@ int main(void) {
     test_lazy_kv_and_timers();
     test_channel_growth();
     test_event_mask();
+    test_lazy_pools_and_limits();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

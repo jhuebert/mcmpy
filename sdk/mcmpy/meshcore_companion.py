@@ -188,8 +188,10 @@ ERR_CODE_ILLEGAL_ARG = 6
 
 FIRMWARE_VER_CODE = 14
 ADV_TYPE_CHAT = 1
-MAX_CONTACTS = 100
-MAX_CHANNELS = 8
+# Kernel ceilings (MCMPY_MAX_CHANNELS and contact table cap in src/mcmpy_kernel.c).
+# DEVICE_INFO encodes max contacts as a half count byte, so 255 rounds down to 254.
+MAX_CONTACTS = 255
+MAX_CHANNELS = 255
 MAX_TX_POWER = 22
 MAX_CHANNEL_DATA_LENGTH = 167
 MAX_GROUP_DATA_LENGTH = 165

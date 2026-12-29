@@ -11,7 +11,9 @@ Done:
 - Generic radio ops vtable + radio loop with an SX1262 driver, tested against
   simulated SPI (`tests/c/test_sx1262.c`, `tests/c/test_radio_loop.c`).
 - `_mcmpy` MicroPython C module + ctypes backend for CPython; per-node kernel
-  handles share one global radio through the radio loop.
+  handles are dynamically allocated, released on node disposal, and share one
+  global radio through the radio loop. Kernel pools and radio-loop queues grow
+  lazily on the heap within their ceilings, so node count is RAM-bound.
 - Public SDK around abstract `BaseNode` with `Repeater` and `Companion`:
   - one global radio shared by all nodes, RX fan-out; one repeater max,
     multiple companions allowed; headless companions (`port=None, ble=False`)
@@ -132,13 +134,9 @@ Remaining validation and follow-ups:
   optional device-wide backup; manual app bundles are implemented.
 - Verify all firmware build matrix targets in CI (Heltec V3/V4/V4.2/V4.3/V4-R8
   and XIAO S3 WIO) and publish release artifacts.
-- Convert remaining static C kernel pools (event ring, dedup,
-  outbound) to lazily allocated tables; make kernel and radio-loop node
-  capacity dynamic beyond the fixed 8-slot `_mcmpy` handle pool, with lazy
-  per-node pools, and add flash-backed lazy contact storage so 16, 32 or more
-  companions are practical and unused nodes consume less RAM. The Companions
-  app already allows more than 8 configured nodes and reports current pool
-  exhaustion per companion.
+- Add flash-backed lazy contact storage so large contact lists and unused
+  companions consume less RAM. The Companions app allows more than 8 configured
+  nodes, and kernel/radio node capacity is dynamic and RAM-bounded.
 - BBS follow-up: room protocol behavior (room advert, login/permissions/sync,
   signed pushes) and any remaining `room_server` features.
 - Companion extensions still open: optional USB serial transport and hardware

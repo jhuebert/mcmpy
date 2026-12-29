@@ -39,6 +39,15 @@ typedef struct {
     uint8_t psk_len;
 } channel_entry_t;
 
+typedef struct {
+    uint8_t hash[MCMPY_MAX_HASH];
+    uint8_t used;
+} dedup_slot_t;
+
+#define MCMPY_EVENTS_INITIAL 4
+#define MCMPY_OUTBOUND_INITIAL 2
+#define MCMPY_DEDUP_INITIAL 16
+
 struct mcmpy_kernel {
     uint32_t magic;
 
@@ -75,16 +84,19 @@ struct mcmpy_kernel {
 
     mcmpy_stats_t stats;
 
-    uint8_t dedup[MCMPY_DEDUP_SLOTS][MCMPY_MAX_HASH];
-    uint8_t dedup_used[MCMPY_DEDUP_SLOTS];
+    dedup_slot_t *dedup;
+    uint16_t dedup_cap;
+    uint16_t dedup_count;
     uint16_t dedup_next;
 
-    mcmpy_event_t events[MCMPY_MAX_EVENTS];
+    mcmpy_event_t *events;
+    uint16_t ev_cap;
     uint16_t ev_head;
     uint16_t ev_tail;
     uint16_t ev_count;
 
-    outbound_t outbound[MCMPY_MAX_OUTBOUND];
+    outbound_t *outbound;
+    uint16_t outbound_cap;
     uint32_t tx_seq;
 
     mcmpy_timer_t *timers;
@@ -120,6 +132,11 @@ static void copy_str(char *dst, size_t cap, const char *src) {
     }
     dst[i] = 0;
 }
+
+static int events_reserve(mcmpy_kernel_t *k, uint16_t need);
+static int outbound_reserve(mcmpy_kernel_t *k, uint16_t need);
+static int dedup_reserve(mcmpy_kernel_t *k, uint16_t need);
+static int kernel_pools_init(mcmpy_kernel_t *k);
 
 size_t mcmpy_kernel_size(void) {
     return sizeof(struct mcmpy_kernel);
@@ -157,6 +174,11 @@ mcmpy_kernel_t *mcmpy_kernel_create(void) {
     mcmpy_kernel_t *k = mcmpy_kernel_init(mem, sizeof(struct mcmpy_kernel));
     if (!k) {
         free(mem);
+        return NULL;
+    }
+    if (kernel_pools_init(k) != 0) {
+        mcmpy_kernel_destroy(k);
+        return NULL;
     }
     return k;
 }
@@ -164,6 +186,26 @@ mcmpy_kernel_t *mcmpy_kernel_create(void) {
 void mcmpy_kernel_destroy(mcmpy_kernel_t *k) {
     if (!k) {
         return;
+    }
+    if (k->dedup) {
+        free(k->dedup);
+        k->dedup = NULL;
+        k->dedup_cap = 0;
+        k->dedup_count = 0;
+        k->dedup_next = 0;
+    }
+    if (k->events) {
+        free(k->events);
+        k->events = NULL;
+        k->ev_cap = 0;
+        k->ev_head = 0;
+        k->ev_tail = 0;
+        k->ev_count = 0;
+    }
+    if (k->outbound) {
+        free(k->outbound);
+        k->outbound = NULL;
+        k->outbound_cap = 0;
     }
     if (k->contacts) {
         free(k->contacts);
@@ -268,6 +310,113 @@ static int timer_reserve(mcmpy_kernel_t *k, uint16_t need) {
         return -1;
     }
     k->timers = (mcmpy_timer_t *)grown;
+    return 0;
+}
+
+static int events_reserve(mcmpy_kernel_t *k, uint16_t need) {
+    if (need > MCMPY_MAX_EVENTS) {
+        return -1;
+    }
+    if (k->ev_cap >= need) {
+        return 0;
+    }
+    uint16_t cap = k->ev_cap ? k->ev_cap : MCMPY_EVENTS_INITIAL;
+    if (cap > MCMPY_MAX_EVENTS) {
+        cap = MCMPY_MAX_EVENTS;
+    }
+    while (cap < need) {
+        uint16_t next = (uint16_t)(cap * 2);
+        if (next <= cap || next > MCMPY_MAX_EVENTS) {
+            cap = MCMPY_MAX_EVENTS;
+            break;
+        }
+        cap = next;
+    }
+    if (cap < need) {
+        cap = need;
+    }
+    mcmpy_event_t *grown = (mcmpy_event_t *)malloc((size_t)cap * sizeof(*grown));
+    if (!grown) {
+        return -1;
+    }
+    for (uint16_t i = 0; i < k->ev_count; i++) {
+        uint16_t src = (uint16_t)((k->ev_tail + i) % k->ev_cap);
+        grown[i] = k->events[src];
+    }
+    free(k->events);
+    k->events = grown;
+    k->ev_cap = cap;
+    k->ev_tail = 0;
+    k->ev_head = (uint16_t)(k->ev_count % cap);
+    return 0;
+}
+
+static int outbound_reserve(mcmpy_kernel_t *k, uint16_t need) {
+    uint16_t old_cap = k->outbound_cap;
+    int ok = 0;
+    void *grown = table_reserve(k->outbound, &k->outbound_cap, sizeof(outbound_t), need,
+                                MCMPY_MAX_OUTBOUND, MCMPY_OUTBOUND_INITIAL, &ok);
+    if (!ok) {
+        return -1;
+    }
+    if (k->outbound_cap > old_cap) {
+        memset((outbound_t *)grown + old_cap, 0,
+               (size_t)(k->outbound_cap - old_cap) * sizeof(outbound_t));
+    }
+    k->outbound = (outbound_t *)grown;
+    return 0;
+}
+
+static int dedup_reserve(mcmpy_kernel_t *k, uint16_t need) {
+    if (need > MCMPY_DEDUP_SLOTS) {
+        return -1;
+    }
+    if (k->dedup_cap >= need) {
+        return 0;
+    }
+    uint16_t cap = k->dedup_cap ? k->dedup_cap : MCMPY_DEDUP_INITIAL;
+    if (cap > MCMPY_DEDUP_SLOTS) {
+        cap = MCMPY_DEDUP_SLOTS;
+    }
+    while (cap < need) {
+        uint16_t next = (uint16_t)(cap * 2);
+        if (next <= cap || next > MCMPY_DEDUP_SLOTS) {
+            cap = MCMPY_DEDUP_SLOTS;
+            break;
+        }
+        cap = next;
+    }
+    if (cap < need) {
+        cap = need;
+    }
+    dedup_slot_t *grown = (dedup_slot_t *)calloc(cap, sizeof(*grown));
+    if (!grown) {
+        return -1;
+    }
+    if (k->dedup_count) {
+        uint16_t start = (k->dedup_count >= k->dedup_cap) ? k->dedup_next : 0;
+        for (uint16_t i = 0; i < k->dedup_count; i++) {
+            uint16_t src = (uint16_t)((start + i) % k->dedup_cap);
+            grown[i] = k->dedup[src];
+        }
+    }
+    free(k->dedup);
+    k->dedup = grown;
+    k->dedup_cap = cap;
+    k->dedup_next = (uint16_t)(k->dedup_count % cap);
+    return 0;
+}
+
+static int kernel_pools_init(mcmpy_kernel_t *k) {
+    if (events_reserve(k, MCMPY_EVENTS_INITIAL) != 0) {
+        return -1;
+    }
+    if (outbound_reserve(k, MCMPY_OUTBOUND_INITIAL) != 0) {
+        return -1;
+    }
+    if (dedup_reserve(k, MCMPY_DEDUP_INITIAL) != 0) {
+        return -1;
+    }
     return 0;
 }
 
@@ -489,8 +638,12 @@ static int push_event(mcmpy_kernel_t *k, const mcmpy_event_t *ev) {
         k->stats.events_dropped++;
         return 0;
     }
+    if (k->ev_count >= k->ev_cap && events_reserve(k, (uint16_t)(k->ev_count + 1)) != 0) {
+        k->stats.events_dropped++;
+        return 0;
+    }
     k->events[k->ev_head] = *ev;
-    k->ev_head = (uint16_t)((k->ev_head + 1) % MCMPY_MAX_EVENTS);
+    k->ev_head = (uint16_t)((k->ev_head + 1) % k->ev_cap);
     k->ev_count++;
     return 1;
 }
@@ -500,7 +653,7 @@ int mcmpy_kernel_pop_event(mcmpy_kernel_t *k, mcmpy_event_t *out) {
         return 0;
     }
     *out = k->events[k->ev_tail];
-    k->ev_tail = (uint16_t)((k->ev_tail + 1) % MCMPY_MAX_EVENTS);
+    k->ev_tail = (uint16_t)((k->ev_tail + 1) % k->ev_cap);
     k->ev_count--;
     return 1;
 }
@@ -535,9 +688,16 @@ static void emit_packet_event(mcmpy_kernel_t *k, uint8_t type, uint8_t flags, co
     push_event(k, &ev);
 }
 
+static int dedup_ensure(mcmpy_kernel_t *k) {
+    if (k->dedup) {
+        return 0;
+    }
+    return dedup_reserve(k, MCMPY_DEDUP_INITIAL);
+}
+
 static int dedup_seen(mcmpy_kernel_t *k, const uint8_t hash[MCMPY_MAX_HASH]) {
-    for (uint16_t i = 0; i < MCMPY_DEDUP_SLOTS; i++) {
-        if (k->dedup_used[i] && memcmp(k->dedup[i], hash, MCMPY_MAX_HASH) == 0) {
+    for (uint16_t i = 0; i < k->dedup_cap; i++) {
+        if (k->dedup[i].used && memcmp(k->dedup[i].hash, hash, MCMPY_MAX_HASH) == 0) {
             return 1;
         }
     }
@@ -545,10 +705,21 @@ static int dedup_seen(mcmpy_kernel_t *k, const uint8_t hash[MCMPY_MAX_HASH]) {
 }
 
 static void dedup_mark(mcmpy_kernel_t *k, const uint8_t hash[MCMPY_MAX_HASH]) {
+    if (!k->dedup || k->dedup_cap == 0) {
+        return;
+    }
+    if (k->dedup_count >= k->dedup_cap && k->dedup_cap < MCMPY_DEDUP_SLOTS) {
+        if (dedup_reserve(k, (uint16_t)(k->dedup_cap + 1)) != 0) {
+            /* Allocation failed: keep the existing ring and overwrite oldest. */
+        }
+    }
     uint16_t idx = k->dedup_next;
-    memcpy(k->dedup[idx], hash, MCMPY_MAX_HASH);
-    k->dedup_used[idx] = 1;
-    k->dedup_next = (uint16_t)((idx + 1) % MCMPY_DEDUP_SLOTS);
+    if (k->dedup_count < k->dedup_cap) {
+        k->dedup_count++;
+    }
+    memcpy(k->dedup[idx].hash, hash, MCMPY_MAX_HASH);
+    k->dedup[idx].used = 1;
+    k->dedup_next = (uint16_t)((idx + 1) % k->dedup_cap);
 }
 
 static int queue_outbound(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *frame, size_t len,
@@ -562,20 +733,30 @@ static int queue_outbound(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
     if (mcmpy_packet_parse(frame, len, &pkt) == 0) {
         uint8_t hash[MCMPY_MAX_HASH];
         mcmpy_packet_hash(&pkt, hash);
-        if (!dedup_seen(k, hash)) {
+        if (dedup_ensure(k) == 0 && !dedup_seen(k, hash)) {
             dedup_mark(k, hash);
         }
     }
-    for (int i = 0; i < MCMPY_MAX_OUTBOUND; i++) {
-        if (!k->outbound[i].used) {
-            outbound_t *o = &k->outbound[i];
-            o->used = 1;
-            o->due_ms = now_ms + delay_ms;
-            o->priority = priority;
-            o->seq = ++k->tx_seq;
-            o->len = (uint16_t)len;
-            memcpy(o->frame, frame, len);
-            return 0;
+    for (;;) {
+        for (uint16_t i = 0; i < k->outbound_cap; i++) {
+            if (!k->outbound[i].used) {
+                outbound_t *o = &k->outbound[i];
+                o->used = 1;
+                o->due_ms = now_ms + delay_ms;
+                o->priority = priority;
+                o->seq = ++k->tx_seq;
+                o->len = (uint16_t)len;
+                memcpy(o->frame, frame, len);
+                return 0;
+            }
+        }
+        if (k->outbound_cap >= MCMPY_MAX_OUTBOUND) {
+            break;
+        }
+        uint16_t need = k->outbound_cap ? (uint16_t)(k->outbound_cap + 1)
+                                        : MCMPY_OUTBOUND_INITIAL;
+        if (outbound_reserve(k, need) != 0) {
+            break;
         }
     }
     k->stats.tx_queue_drops++;
@@ -648,7 +829,8 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
 
     uint8_t hash[MCMPY_MAX_HASH];
     mcmpy_packet_hash(&pkt, hash);
-    if (dedup_seen(k, hash)) {
+    int dedup_ok = dedup_ensure(k) == 0;
+    if (dedup_ok && dedup_seen(k, hash)) {
         k->stats.rx_dup++;
         /* Duplicates never forward or reach node handlers, but observers and
          * companion RX logging still see every received frame (MeshCore
@@ -657,7 +839,9 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
                           now_ms, 0);
         return MCMPY_RX_DUPLICATE;
     }
-    dedup_mark(k, hash);
+    if (dedup_ok) {
+        dedup_mark(k, hash);
+    }
     k->stats.rx_valid++;
 
     uint8_t route = mcmpy_packet_route(&pkt);
@@ -814,7 +998,7 @@ static void tick_outbound(mcmpy_kernel_t *k, uint32_t now_ms) {
     duty_refill(k, now_ms);
     for (;;) {
         int best = -1;
-        for (int i = 0; i < MCMPY_MAX_OUTBOUND; i++) {
+        for (int i = 0; i < k->outbound_cap; i++) {
             outbound_t *o = &k->outbound[i];
             if (!o->used || o->due_ms > now_ms) {
                 continue;
@@ -1303,7 +1487,7 @@ void mcmpy_kernel_stats(mcmpy_kernel_t *k, mcmpy_stats_t *out) {
     }
     *out = k->stats;
     uint32_t queued = 0;
-    for (int i = 0; i < MCMPY_MAX_OUTBOUND; i++) {
+    for (uint16_t i = 0; i < k->outbound_cap; i++) {
         if (k->outbound[i].used) {
             queued++;
         }
@@ -1624,8 +1808,14 @@ int mcmpy_kernel_load(mcmpy_kernel_t *k, const uint8_t *buf, size_t len) {
     }
     /* Restoring replaces node state; drop transient dedup/outbound/event data
      * from whatever identity was active before the load. */
-    memset(k->dedup_used, 0, sizeof(k->dedup_used));
-    memset(k->outbound, 0, sizeof(k->outbound));
+    if (k->dedup) {
+        memset(k->dedup, 0, (size_t)k->dedup_cap * sizeof(*k->dedup));
+    }
+    k->dedup_count = 0;
+    k->dedup_next = 0;
+    if (k->outbound) {
+        memset(k->outbound, 0, (size_t)k->outbound_cap * sizeof(*k->outbound));
+    }
     k->ev_head = 0;
     k->ev_tail = 0;
     k->ev_count = 0;

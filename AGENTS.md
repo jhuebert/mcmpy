@@ -163,8 +163,9 @@ authoritative for mcmpy behavior. Do not edit them as part of an mcmpy task.
 - `include/mcmpy.h` and `src/mcmpy_kernel.c`: portable C kernel. Owns identity
   key handling, contacts, channels/PSKs, KV store, timers, dedup ring, policy
   engine, outbound queue, event ring, RX/TX stats, and binary snapshots. Time is
-  caller-supplied (`now_ms`); no hidden clock, no hot-path allocation. Fixed
-  pool limits are macros in `include/mcmpy.h`.
+  caller-supplied (`now_ms`); no hidden clock and no per-frame allocation once
+  pools are sized. Pool limits in `include/mcmpy.h` are ceilings for lazy heap
+  tables; initial capacities are independent constants.
 - `src/mcmpy_packet.c`: MeshCore packet parse/write, path hash append/consume,
   packet hash (SHA-256 truncated to 8 bytes), airtime estimate, exposed through
   `mcmpy_packet_*` helpers.
@@ -182,9 +183,10 @@ authoritative for mcmpy behavior. Do not edit them as part of an mcmpy task.
 ### MicroPython binding and image build
 
 - `micropython/mcmpy/mcmpy_module.c`: the `_mcmpy` C module. Holds GC roots,
-  native SPI fast path, SX1262 radio init glue, per-node kernel handles (up to
-  `MCMPY_MAX_KERNELS`), gate/TX callbacks, and RX fan-out to all kernels. Keep
-  hardware/protocol logic in the kernel/drivers, not here.
+  native SPI fast path, SX1262 radio init glue, dynamically grown per-node
+  kernel slots with generation handles and release, gate/TX callbacks, and RX
+  fan-out to all kernels. Keep hardware/protocol logic in the kernel/drivers,
+  not here.
 - `micropython/mcmpy/micropython.mk` and `micropython/mcmpy/micropython.cmake`:
   C source lists for make-based and CMake-based ports. `Makefile` has its own
   source lists. All three must stay in sync.
@@ -493,8 +495,9 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   SPI to validate command sequences, register values and IRQ handling, not RF
   behavior.
 - `mcmpy_radio_loop_poll()` services IRQs, feeds RX to every attached kernel,
-  starts queued TX, counts queue drops and returns to RX when idle. Up to
-  `MCMPY_RADIO_LOOP_MAX_KERNELS` kernels share one loop.
+  starts queued TX, counts queue drops and returns to RX when idle. Kernels
+  attach and detach dynamically with `mcmpy_radio_loop_add_kernel()` and
+  `mcmpy_radio_loop_remove_kernel()`; capacity is RAM-bounded.
 - Board profiles are strict JSON validated by `mcmpy.boards.validate_profile`
   (required fields, MCU/radio schema, FEM truth table and PA cap, battery ADC
   calibration). The selected `boards/<id>.json` profile is embedded in each
