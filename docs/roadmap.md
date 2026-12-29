@@ -101,7 +101,8 @@ Done:
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
   primitives, premier installable apps in `apps/` (`repeater` port `8000`,
   `companions` port `8100` with TCP endpoints `8101-8199`, `bot` port `8200`,
-  `bbs` port `8300`), focused starter example app packages in
+  `bbs` port `8300`, `observer` port `8400` with six MQTT/WebSocket uplinks),
+  focused starter example app packages in
   `examples/` (`repeater`, `companion_ble`, `companion_tcp`, `python_cli`),
   explicit manifest `files` lists with optional gzip static assets,
   `tools/package_app.py` (compiles app zips to `.mpy` by default with a source
@@ -142,6 +143,10 @@ Remaining validation and follow-ups:
   signed pushes) and any remaining `room_server` features.
 - Companion extensions still open: optional USB serial transport and hardware
   validation of BLE pairing/PIN.
+- Observer app hardware validation: real RX capture and passive neighbour
+  tracking while sharing the radio, concurrent MQTT/WebSocket TLS sessions
+  with up to six brokers, heap limits per board, clock/network recovery and
+  unverified TLS behaviour on ESP32.
 - Low-power deep-sleep wake-on-radio (RX duty cycle is done).
 - Hardware validation of ESP32 A/B OTA on Heltec boards and true power-loss
   safety during partition writes, boot selection, and state updates.

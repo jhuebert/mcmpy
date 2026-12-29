@@ -40,7 +40,7 @@ class AppTemplateTests(unittest.TestCase):
         "companion_tcp",
         "python_cli",
     )
-    PREMIER_APPS = ("bbs", "bot", "companions", "repeater")
+    PREMIER_APPS = ("bbs", "bot", "companions", "observer", "repeater")
 
     def test_starter_apps_compile_and_validate(self):
         sys.path.insert(0, os.path.join(ROOT, "sdk"))

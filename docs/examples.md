@@ -320,63 +320,24 @@ rpt.set_policy(
 )
 ```
 
-## 6. MQTT observer as user application
+## 6. Observer app
 
-Observer behaviour is not a firmware module: it is an app using device-level
-`@mesh.listen(flt.Events.DEVICE_RX|DEVICE_TX)`, immutable shared packets, `util.Queue`, and user-side
-schema/JWT encoding. Connected images include `mcmpy.net`/`mcmpy.mqtt` plus
-the frozen micropython-lib networking bundle (`umqtt.simple`/`umqtt.robust`,
-`ntptime`, `requests`, `webrepl`).
+Observer behaviour is not a firmware module. The installable
+[`apps/observer`](../apps/observer/README.md) app captures device RX and TX
+frames before node filtering, owns a dedicated headless Companion identity and
+publishes MeshCore packet, status and passive neighbour documents to up to six
+custom MQTT or WebSocket brokers.
 
-```python
-import json
-import mcmpy as mesh
-from mcmpy import clock, util
+Configure radio, identity, region, intervals and brokers in the app UI on port
+8400. WiFi and the shared web password come from manager mode. The app supports
+username/password, observer JWT and no authentication, explicit per-broker TLS
+verification choices, bounded shared capture with independent broker cursors,
+keepalive and reconnect backoff. See the app README for the documents, topics
+and limits.
 
-OBS = mesh.Config(
-    "mqtt_observer",
-    iata=mesh.Str("SEA", min_len=3, max_len=3),
-    origin=mesh.Str(""),
-    interval=mesh.Int(300, min=1, max=3600),
-)
-queue = util.Queue(8)                 # RAM only, drop-oldest
-node = mesh.Companion("observer", port=None, ble=False)
-
-# Device RX capture includes duplicate frames, before node stage decisions.
-@mesh.listen(flt.Events.DEVICE_RX)
-def capture_rx(ctx):
-    queue.push(("rx", ctx.source))
-
-@mesh.listen(flt.Events.DEVICE_TX)
-def capture_tx(ctx):
-    queue.push(("tx", ctx.source))
-
-def packet_doc(pkt, direction, origin):
-    # App-local formatting matching the MeshCore observer schema.
-    doc = {
-        "timestamp": clock.iso(),
-        "hash": pkt.packet_hash.hex().upper(),
-        "origin": origin,
-        "type": "PACKET",
-        "direction": direction,
-        "len": str(len(pkt.raw)),
-        "packet_type": str(pkt.payload_type),
-        "route": pkt.route_char,
-        "payload_len": str(pkt.payload_len),
-        "raw": pkt.raw.hex().upper(),
-        "origin_id": node.pubkey.hex().upper(),
-    }
-    if direction == "rx":
-        doc["SNR"] = str(pkt.snr)
-        doc["RSSI"] = str(pkt.rssi)
-        doc["score"] = str(int(pkt.score * 1000))
-        if pkt.is_direct:
-            doc["path"] = [t.hex() for t in pkt.path_tokens()]
-    return doc
-```
-
-Authentication and the MQTT client loop are app code too (Ed25519 JWT for
-public MeshCore analyzers or username/password for a private broker).
+Connected images include `mcmpy.net`/`mcmpy.mqtt` plus the frozen
+micropython-lib networking bundle (`umqtt.simple`/`umqtt.robust`, `ntptime`,
+`requests`, `webrepl`).
 
 ## 7. Home Assistant over MQTT
 
@@ -924,9 +885,12 @@ config under `/config/apps/bot/station/`. The app has CPython tests in
   `network` module.
 - **MQTT**: `mcmpy.mqtt` is the optional async MQTT 3.1.1 client
   (`Client`/`Message`, QoS 0 publish/subscribe, async `connect`, `subscribe`,
-  `next_message`, `publish_async`; no WebSocket support). Firmware images
-  also freeze `umqtt.simple`/`umqtt.robust` (synchronous clients) and
-  `ntptime` from micropython-lib.
+  `next_message`, `publish_async`). URLs may use `mqtt://`, `mqtts://`,
+  `ws://` or `wss://` for MQTT over WebSocket binary frames; `verify_tls=False`
+  explicitly disables certificate and hostname validation, and `ping()` sends
+  a keepalive that also detects a stalled connection. Firmware images also
+  freeze `umqtt.simple`/`umqtt.robust` (synchronous clients) and `ntptime`
+  from micropython-lib.
 - **NTP**: `mcmpy.net.sync_time()` performs SNTP over UDP and steps the shared
   device clock; `ntptime` is also frozen into firmware images.
 - **mDNS**: ESP32 MicroPython ports have the ESP-IDF mDNS responder/`.local`

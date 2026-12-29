@@ -57,6 +57,7 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 | [`repeater/`](repeater/README.md) | `8000` | Repeater console for identity, forwarding, policies, filters, radio settings and live traffic diagnostics |
 | [`bot/`](bot/README.md) | `8200` | Named local channel bots with regex rules, reply substitutions, pacing and a web UI |
 | [`bbs/`](bbs/README.md) | `8300` | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console |
+| [`observer/`](observer/README.md) | `8400` | Receive-only MeshCore observer with six MQTT/WebSocket uplinks, a web UI and passive neighbour publication |
 
 Every app under `apps/` ships an offline web UI with local fonts, static
 assets listed in its manifest and a **Return to manager** action. Starter
@@ -155,6 +156,7 @@ App web ports are 100 apart, one block per app:
 | Companions app | `8100-8199` (`8100` UI, companion TCP endpoints `8101-8199`) |
 | Bot app | `8200-8299` |
 | BBS app | `8300-8399` (`8300` operator console) |
+| Observer app | `8400-8499` (`8400` UI) |
 
 Companion TCP endpoints in the Companions app default to the next free port in
 `8101-8199`, and validation keeps endpoints inside that block. Standalone

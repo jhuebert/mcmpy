@@ -139,10 +139,10 @@ apps request shared startup with `await net.ensure_started(...)` without
 overriding the saved hostname. Manager mode owns the shared web password and
 SSO cookie through `mesh.auth`; web apps read it without coupling to each
 other. App UI port blocks are 100 apart: Repeater `8000`, Companions `8100`
-(TCP endpoints `8101-8199`), Bots `8200`, and BBS `8300`. Every app under
-`apps/` ships an offline web UI with local fonts and **Return to manager**.
-There is no legacy `/main.py` boot path; install an app package or use the
-REPL for development.
+(TCP endpoints `8101-8199`), Bots `8200`, BBS `8300` and Observer `8400`.
+Every app under `apps/` ships an offline web UI with local fonts and
+**Return to manager**. There is no legacy `/main.py` boot path; install an app
+package or use the REPL for development.
 
 ## Develop on the host
 
