@@ -140,9 +140,9 @@ Measured from the current build:
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
   hook:
-  - `xiao_s3_wio`: app 2,124,528 B of a 2.5 MiB OTA slot (496,912 B free);
+  - `xiao_s3_wio`: app 2,124,960 B of a 2.5 MiB OTA slot (496,480 B free);
     DIRAM 147,515 B used / 194,245 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 2,166,656 B of a 4 MiB OTA slot (2,027,648 B free);
+  - `heltec_v42`: app 2,167,088 B of a 4 MiB OTA slot (2,027,216 B free);
     DIRAM 144,255 B used / 197,505 B free of 341,760 B; IRAM 16,383 / 1 B.
   See [docs/radio.md](radio.md#measured-image-footprints) for the full board
   table.
@@ -168,9 +168,9 @@ Measured from the current build:
 - Shared platform services stay device-global: `radio`, `clock`, `battery`,
   `auth` and a single on-demand network startup (`net.ensure_started`) shared
   by concurrent callers. Manager mode owns the global radio configuration
-  (`/config/radio/config.json`: radio tuning, TX duty cycle, CAD/LBT and safe
-  RX power saving presets) and initializes the SX1262 at startup so changes
-  apply live. Apps do not expose radio editors; diagnostics remain read-only in
+  (`/config/radio/config.json`: radio tuning, TX duty cycle, CAD/LBT,
+  interference threshold, AGC reset interval and safe RX power saving presets)
+  and initializes the SX1262 at startup so changes apply live. Apps do not expose radio editors; diagnostics remain read-only in
   Stats. `auth` owns the manager-set salted password hash in
   `/config/manager/config.json` and issues stateless HMAC-signed session tokens;
   apps read it through the frozen SDK rather than reading manager files, and
@@ -236,8 +236,9 @@ files are flat JSON key/value documents (unknown/deleted keys ignored on load,
 new fields saved with defaults) and autosave dirty changes with atomic write +
 `.bak` fallback. The device-global `RadioConfig` at
 `/config/radio/config.json` is the authoritative persisted radio tuning,
-global TX duty cycle, CAD enable and RX power saving preset; node startup
-applies it over any radio fields carried in a kernel snapshot. Manager mode
+global TX duty cycle, CAD enable, interference threshold, AGC reset interval
+and RX power saving preset; node startup applies it over any radio fields
+carried in a kernel snapshot. Manager mode
 edits it through its LoRa view and applies it live without a kernel.
 `/config/firmware/state.json` is a narrow sidecar for OTA current/previous slot
 metadata and pending boot confirmation; firmware images and app files stay on

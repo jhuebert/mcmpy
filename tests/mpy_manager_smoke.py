@@ -66,19 +66,25 @@ status, payload = call("GET", "/api/state", None, auth)
 state = json.loads(payload)
 assert state["radio"]["freq_mhz"] == 869.618
 assert state["radio"]["bw_khz"] == 62.5
+assert state["radio"]["int_thresh"] == 0
+assert state["radio"]["agc_reset_interval"] == 0
 assert state["radio"]["rx_power_saving"] == "off"
 status, payload = call("POST", "/api/radio", {
     "freq_mhz": 915.0, "bw_khz": 125.0, "sf": 9, "cr": 6,
     "tx_power": 17, "preamble": 16, "tx_duty_cycle": 10.0,
-    "cad_enabled": False, "rx_power_saving": "conservative",
+    "cad_enabled": False, "int_thresh": 12, "agc_reset_interval": 32,
+    "rx_power_saving": "conservative",
 }, auth)
 assert status == 200, payload
 res = json.loads(payload)
 assert res["ok"] and res["applied"] is False
 assert res["radio"]["freq_khz"] == 915000 and res["radio"]["sf"] == 9
+assert res["radio"]["int_thresh"] == 12 and res["radio"]["agc_reset_interval"] == 32
 assert res["radio"]["rx_power_saving"] == "conservative"
 assert res["radio"]["rx_power_saving_rx_us"] > 0
 status, payload = call("POST", "/api/radio", {"sf": 99}, auth)
+assert status == 400, payload
+status, payload = call("POST", "/api/radio", {"int_thresh": 300}, auth)
 assert status == 400, payload
 status, payload = call("POST", "/api/files/mkdir", {"path": "/notes"}, auth)
 assert status == 200, payload

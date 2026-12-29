@@ -24,11 +24,14 @@ filters, handles and (for a repeater) forwards independently.
     `bw_hz` (62500), `sf` (8), `cr` (5), `tx_power` (22), `preamble`
     (0 = automatic by SF: 32 symbols for SF<=8, 16 for SF>8; 1..65535 pins
     an explicit length), `tx_duty_cycle` (50.0 percent, 1..100),
-    `cad_enabled` (True), and `rx_power_saving` (`off`, `conservative`,
-    `balanced`, `max`). Field changes validate, apply immediately to hardware
-    and every node, and autosave. Construction and reads do not write flash.
-    All LoRa settings are device-wide and owned only here; repeaters and
-    companions do not keep radio, duty-cycle or CAD fields in node configs.
+    `cad_enabled` (True), `int_thresh` (0, RSSI interference threshold in dB
+    above the noise floor; 0 disables), `agc_reset_interval` (0..1020 seconds;
+    0 disables), and `rx_power_saving` (`off`, `conservative`, `balanced`,
+    `max`). Field changes validate, autosave, and propagate to every node;
+    enforced radio fields apply immediately to hardware. Construction and
+    reads do not write flash. All LoRa settings are device-wide and owned only
+    here; repeaters and companions do not keep radio, duty-cycle, CAD,
+    interference or AGC fields in node configs.
   - `radio.update_config(values, save=True, strict_save=False)` validates a
     partial update as one batch (including the combined RX power saving timing
     and preamble), writes the global config, applies hardware, and propagates
@@ -44,8 +47,9 @@ filters, handles and (for a repeater) forwards independently.
   - `radio.status()` -> dict with `board`, `initialized`, `apply_error`,
     effective values (`preamble` resolved, `preamble_auto` derived from
     `config().preamble == 0`, plus `tx_duty_cycle`, `airtime_factor`,
-    `cad_enabled`, `rx_power_saving`, `rx_power_saving_rx_us`,
-    `rx_power_saving_sleep_us`, `rx_power_saving_error`), `noise_floor_dbm`,
+    `cad_enabled`, `int_thresh`, `agc_reset_interval`, `rx_power_saving`,
+    `rx_power_saving_rx_us`, `rx_power_saving_sleep_us`,
+    `rx_power_saving_error`), `noise_floor_dbm`,
     `cad_busy_count`, `rx_frames`, `tx_dropped`, `tx_queue_len`,
     `tx_queue_capacity`, `tx_queue_limit`, `kernel_count`, `kernel_capacity`,
     `tx_in_flight`, `last_rx_snr_db` and `last_rx_rssi_dbm`. Queue and
@@ -63,8 +67,9 @@ filters, handles and (for a repeater) forwards independently.
   - `radio.set_rx_duty_cycle(rx_ms, sleep_ms)` raw non-persisted duty-cycle
     override (0, 0 restores continuous RX), `radio.deinit()`.
   - Companion `SET_RADIO_PARAMS`/`SET_RADIO_TX_POWER` and repeater CLI
-    `set radio`/`set freq`/`set tx`/`set dutycycle`/`set af`/`set cad` update
-    the same global `RadioConfig` immediately for every node on the device.
+    `set radio`/`set freq`/`set tx`/`set dutycycle`/`set af`/`set cad`/
+    `set int.thresh`/`set agc.reset.interval` update the same global
+    `RadioConfig` immediately for every node on the device.
     `SET_TUNING_PARAMS`/`GET_TUNING_PARAMS` keep `rxdelay` per node while the
     airtime/duty-cycle component updates the global radio config.
 - **`clock`** — shared device clock:
@@ -276,8 +281,8 @@ wrapper or metadata header:
   `manual_add_contacts`, `telemetry_modes`, `advert_loc_policy`, `ble_pin`,
   per-node forwarding tuning/flood settings, `guest_password`,
   `read_only_password`, `allow_read_only`, `owner_info`, `default_scope_*`,
-  and `state`. Global radio tuning, TX duty cycle, CAD and RX power saving are
-  not node fields. Fresh
+  and `state`. Global radio tuning, TX duty cycle, CAD, interference
+  threshold, AGC reset and RX power saving are not node fields. Fresh
   configs take schema defaults directly (for example Repeater `repeat=True`,
   `advert_loc_policy=2`, `direct_tx_delay_factor=0.3`; a fresh node's display
   name defaults to the config name). Core node implementations own writes to
@@ -286,8 +291,9 @@ wrapper or metadata header:
   constructor raises `TypeError`; pass the config name string instead.
 - `RadioConfig` is the device-global fixed schema returned by `radio.config()`
   and stored at `/config/radio/config.json`; see the radio service above.
-  Radio tuning, TX duty cycle, CAD enable and RX power saving are not stored in
-  node configs. Manager mode's **LoRa** view owns editing them.
+  Radio tuning, TX duty cycle, CAD enable, interference threshold, AGC reset
+  and RX power saving are not stored in node configs. Manager mode's **LoRa**
+  view owns editing them.
 
 ### Nodes
 
@@ -900,7 +906,8 @@ enabled apps. See `apps/README.md` for app authoring guidance.
   `mcmpy.storage`). Under an app, `<config-dir>` is
   `/config/apps/<app-id>/<name>/`. Radio tuning, duty cycle, CAD and RX power
   saving live in the fixed `RadioConfig` at `/config/radio/config.json`; node
-  configs do not carry radio `sys.*` KV entries or duty/CAD fields.
+  configs do not carry radio `sys.*` KV entries or duty/CAD/interference/AGC
+  fields.
   Device-global network settings live at
   `/config/network/config.json` and manager settings (including the shared web
   password salt/hash) at `/config/manager/config.json`. Autosave is default;

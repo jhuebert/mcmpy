@@ -123,9 +123,10 @@ boards can also override the embedded image profile by copying one
   replace those with direct GPIO register writes if needed.
 
 Radio is a device-wide singleton service imported as `radio`; nodes never
-create, own or persist radio settings. Tuning, regional duty limits, CAD/LBT
-and RX power saving live in one fixed-schema `RadioConfig` at
-`/config/radio/config.json`, returned by `radio.config()`:
+create, own or persist radio settings. Tuning, regional duty limits, CAD/LBT,
+interference threshold, AGC reset interval and RX power saving live in one
+fixed-schema `RadioConfig` at `/config/radio/config.json`, returned by
+`radio.config()`:
 
 ```python
 from mcmpy import radio
@@ -141,17 +142,21 @@ cfg.preamble.set(0)
 cfg.preamble.set(16)         # pinned override
 cfg.tx_duty_cycle.set(10.0)  # global TX duty percent, 1..100
 cfg.cad_enabled.set(True)    # global CAD/LBT before TX
+cfg.int_thresh.set(12)       # RSSI threshold above noise floor, dB; 0 disables
+cfg.agc_reset_interval.set(32)  # AGC reset seconds; 0 disables
 cfg.rx_power_saving.set("balanced")  # off|conservative|balanced|max
 ```
 
 Defaults are `869618` kHz, `62500` Hz, SF 8, CR 5, 22 dBm, `preamble=0`,
-`tx_duty_cycle=50.0`, `cad_enabled=True` and `rx_power_saving="off"`. Field
-changes validate, persist atomically, and apply immediately to hardware and
-every node runtime. Construction and reads write nothing. Repeaters and
-companions have no radio, duty-cycle or CAD fields in their node configs.
-Repeater CLI `set radio`/`set freq`/`set tx`/`set dutycycle`/`set af`/
-`set cad` and companion `SET_RADIO_PARAMS`/`SET_RADIO_TX_POWER` update the same
-global `RadioConfig` and therefore affect every node on the device.
+`tx_duty_cycle=50.0`, `cad_enabled=True`, `int_thresh=0`,
+`agc_reset_interval=0` and `rx_power_saving="off"`. Field changes validate,
+persist atomically, propagate to every node runtime, and apply enforced radio
+fields immediately to hardware. Construction and reads write nothing.
+Repeaters and companions have no radio, duty-cycle, CAD, interference or AGC
+fields in their node configs. Repeater CLI `set radio`/`set freq`/`set tx`/
+`set dutycycle`/`set af`/`set cad`/`set int.thresh`/`set agc.reset.interval`
+and companion `SET_RADIO_PARAMS`/`SET_RADIO_TX_POWER` update the same global
+`RadioConfig` and therefore affect every node on the device.
 
 An explicit preamble is validated (1..65535 symbols) and applied live via
 `mcmpy_sx1262_set_preamble()` (re-writes packet params and restarts the
@@ -161,8 +166,10 @@ estimates used for forwarding delays and TX statistics. Changing preamble is a
 network-wide compatibility decision: all nodes on the mesh must use the same
 value. `radio.status()` reports the effective `preamble`, derives
 `preamble_auto` from `config().preamble == 0`, and includes the derived
-`tx_duty_cycle`, `airtime_factor` (`100 / duty - 1`), `cad_enabled` and RX power
-saving periods.
+`tx_duty_cycle`, `airtime_factor` (`100 / duty - 1`), `cad_enabled`,
+`int_thresh`, `agc_reset_interval` and RX power saving periods. `int_thresh`
+and `agc_reset_interval` are stored global preferences; the radio loop and
+driver do not yet enforce RSSI interference deferral or periodic AGC reset.
 
 `mesh.run()` lazily initializes the configured SX1262 radio from a single
 board profile in `/boards/`, or from the profile embedded in the
@@ -222,7 +229,9 @@ Hardware channel activity detection runs before radio TX when the global
 manager's LoRa view, `set cad on|off` CLI and `radio.config().cad_enabled`
 control it, `get cad` replies `> on; channel busy: N` with the detected-scan
 count, also in `radio.status()["cad_busy_count"]`). Every node shares this
-setting. The check is per queued frame in the non-blocking radio loop,
+setting. The global `int_thresh` preference is intended for RSSI interference
+deferral above the sampled noise floor and `agc_reset_interval` for periodic
+SX1262 AGC resets, but neither is enforced by the radio loop/driver yet. The check is per queued frame in the non-blocking radio loop,
 mirroring upstream Dispatcher `checkSend()`:
 
 - A passive reception guard runs first for every TX: while preamble or
@@ -299,12 +308,12 @@ include manager mode, the OTA runtime and the frozen boot hook:
 
 | Board | Flash app used / slot free | Static RAM used / free |
 |---|---|---|
-| `heltec_v3` | 2,160,864 / 460,576 B of a 2.5 MiB OTA slot (full image 2,226,400 B) | DIRAM 141,699 / 200,061 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v4` | 2,166,640 / 2,027,664 B of a 4 MiB OTA slot (full image 2,232,176 B) | DIRAM 144,255 / 197,505 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v42` | 2,166,656 / 2,027,648 B of a 4 MiB OTA slot (full image 2,232,192 B) | DIRAM 144,255 / 197,505 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v43` | 2,166,640 / 2,027,664 B of a 4 MiB OTA slot (full image 2,232,176 B) | DIRAM 144,255 / 197,505 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v4_r8` | 2,170,064 / 2,024,240 B of a 4 MiB OTA slot (full image 2,235,600 B) | DIRAM 147,715 / 194,045 B of 341,760 B; IRAM 16,383 / 1 B |
-| `xiao_s3_wio` | 2,124,528 / 496,912 B of a 2.5 MiB OTA slot (full image 2,190,064 B) | DIRAM 147,515 / 194,245 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v3` | 2,161,296 / 460,144 B of a 2.5 MiB OTA slot (full image 2,226,832 B) | DIRAM 141,699 / 200,061 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4` | 2,167,072 / 2,027,232 B of a 4 MiB OTA slot (full image 2,232,608 B) | DIRAM 144,255 / 197,505 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v42` | 2,167,088 / 2,027,216 B of a 4 MiB OTA slot (full image 2,232,624 B) | DIRAM 144,255 / 197,505 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v43` | 2,167,088 / 2,027,216 B of a 4 MiB OTA slot (full image 2,232,624 B) | DIRAM 144,255 / 197,505 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4_r8` | 2,170,496 / 2,023,808 B of a 4 MiB OTA slot (full image 2,236,032 B) | DIRAM 147,715 / 194,045 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,124,960 / 496,480 B of a 2.5 MiB OTA slot (full image 2,190,496 B) | DIRAM 147,515 / 194,245 B of 341,760 B; IRAM 16,383 / 1 B |
 
 On ESP32-S3, "full image" includes bootloader + partition table and the app
 is `micropython.bin`; remaining physical flash is registered as LittleFS at
@@ -326,5 +335,7 @@ runtime (`~2.9 MiB` on 8 MB boards, `~7.9 MiB` on 16 MB Heltec V4 boards).
 - On-air validation on real ESP32-S3 boards (radio IRQ/TX/RX, TCP companion,
   BLE companion, WiFi STA/AP, TLS)
 - Region enforcement in the kernel (duty-cycle budget is implemented)
+- Radio-loop/driver enforcement of global `int_thresh` interference deferral
+  and periodic `agc_reset_interval` resets
 - Deep-sleep wake-on-radio (guarded RXPS presets are implemented)
 - Direct-register GPIO fast path (SPI is already native C on machine.SPI ports)

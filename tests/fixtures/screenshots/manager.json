@@ -73,6 +73,8 @@
       "preamble_auto": true,
       "tx_duty_cycle": 50.0,
       "cad_enabled": true,
+      "int_thresh": 0,
+      "agc_reset_interval": 0,
       "rx_power_saving": "off",
       "rx_power_saving_rx_us": 0,
       "rx_power_saving_sleep_us": 0,

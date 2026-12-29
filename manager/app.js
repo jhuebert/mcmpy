@@ -1447,6 +1447,8 @@ function populateLora(){
   if($("#loraPreamble") && r.preamble != null) $("#loraPreamble").value=String(parseInt(r.preamble,10));
   if($("#loraDuty") && r.tx_duty_cycle != null) $("#loraDuty").value=String(Number(r.tx_duty_cycle));
   if($("#loraCad")) $("#loraCad").checked=!!r.cad_enabled;
+  if($("#loraIntThresh") && r.int_thresh != null) $("#loraIntThresh").value=String(parseInt(r.int_thresh,10));
+  if($("#loraAgcReset") && r.agc_reset_interval != null) $("#loraAgcReset").value=String(parseInt(r.agc_reset_interval,10));
   if($("#loraRxps") && r.rx_power_saving) $("#loraRxps").value=r.rx_power_saving;
   const configErr=r.rx_power_saving_error||r.error||"";
   const applyErr=r.apply_error||"";
@@ -1480,9 +1482,11 @@ $("#loraForm").addEventListener("submit",async function(ev){
     preamble:parseInt($("#loraPreamble").value,10)||0,
     tx_duty_cycle:Number($("#loraDuty").value),
     cad_enabled:$("#loraCad").checked,
+    int_thresh:parseInt($("#loraIntThresh").value,10),
+    agc_reset_interval:parseInt($("#loraAgcReset").value,10),
     rx_power_saving:$("#loraRxps").value
   };
-  if(!isFinite(body.freq_mhz)||!isFinite(body.bw_khz)||!isFinite(body.sf)||!isFinite(body.cr)||!isFinite(body.tx_power)||!isFinite(body.tx_duty_cycle)){
+  if(!isFinite(body.freq_mhz)||!isFinite(body.bw_khz)||!isFinite(body.sf)||!isFinite(body.cr)||!isFinite(body.tx_power)||!isFinite(body.tx_duty_cycle)||!isFinite(body.int_thresh)||!isFinite(body.agc_reset_interval)){
     toast("Enter valid LoRa values","err");return;
   }
   try{

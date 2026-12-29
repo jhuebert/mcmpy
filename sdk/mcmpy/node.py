@@ -234,8 +234,6 @@ class BaseNode:
             ("flood_max_unscoped", "flood_max_unscoped", int),
             ("flood_max_advert", "flood_max_advert", int),
             ("loop_detect", "loop_detect", int),
-            ("int_thresh", "int_thresh", int),
-            ("agc_reset_interval", "agc_reset_interval", int),
             ("allow_read_only", "allow_read_only", _flag),
             ("guest_password", "guest_password", str),
             ("read_only_password", "read_only_password", str),
@@ -325,8 +323,6 @@ class BaseNode:
         self._set_cfg("rx_delay_base", float(getattr(rt, "rx_delay_base", 0.0)))
         self._set_cfg("tx_delay_factor", float(getattr(rt, "tx_delay_factor", 0.5)))
         self._set_cfg("direct_tx_delay_factor", float(getattr(rt, "direct_tx_delay_factor", 0.2)))
-        self._set_cfg("int_thresh", int(getattr(rt, "int_thresh", 0)) & 0xFF)
-        self._set_cfg("agc_reset_interval", int(getattr(rt, "agc_reset_interval", 0)) & 0xFFFF)
         if include_state:
             try:
                 state = rt.snapshot()

@@ -26,6 +26,8 @@ class ScreenshotFixtureTests(unittest.TestCase):
         self.assertNotIn("features", manager["state"])
         self.assertEqual(manager["state"]["enabled_apps"], ["repeater", "companions"])
         self.assertEqual(manager["state"]["radio"]["freq_mhz"], 869.618)
+        self.assertEqual(manager["state"]["radio"]["int_thresh"], 0)
+        self.assertEqual(manager["state"]["radio"]["agc_reset_interval"], 0)
         self.assertEqual(manager["state"]["radio"]["rx_power_saving"], "off")
         self.assertEqual(
             [a["id"] for a in manager["apps"]["apps"]],

@@ -25,7 +25,8 @@ and files. Manager mode remains standalone and owns device settings.
 - **Memory**: MicroPython heap used, free and total, plus board PSRAM.
 - **Flash and storage**: LittleFS usage and flash chip capacity.
 - **Radio and link**: shared radio settings, global TX duty cycle, CAD/LBT
-  state, RX power saving preset and derived awake/asleep timing, noise floor,
+  state, interference threshold, AGC reset interval, RX power saving preset and
+  derived awake/asleep timing, noise floor,
   CAD busy count, radio loop RX frames and dropped TX, TX queue usage and
   allocated capacity, attached kernels, last RX SNR/RSSI and TX in flight
   state.

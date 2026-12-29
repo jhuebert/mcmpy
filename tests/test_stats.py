@@ -104,6 +104,8 @@ class StatsAppTests(unittest.TestCase):
         self.assertIn("used_kb", state["storage"])
         self.assertEqual(state["radio"]["tx_queue_limit"], 0)
         self.assertIn("noise_floor_dbm", state["radio"])
+        self.assertEqual(state["radio"]["int_thresh"], 0)
+        self.assertEqual(state["radio"]["agc_reset_interval"], 0)
         self.assertIn("mode", state["wifi"])
         self.assertEqual(state["traffic"]["rx_frames"], 0)
         self.assertEqual(state["traffic"]["tx_frames"], 0)

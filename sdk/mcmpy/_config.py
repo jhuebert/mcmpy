@@ -610,8 +610,6 @@ _NODE_FIELDS = {
     "rx_delay_base": Float(0.0, min=0.0, max=20.0, help="flood rx delay base"),
     "tx_delay_factor": Float(0.5, min=0.0, max=2.0, help="flood tx delay factor"),
     "direct_tx_delay_factor": Float(0.2, min=0.0, max=2.0, help="direct tx delay factor"),
-    "int_thresh": Int(0, min=0, max=255, help="interference threshold"),
-    "agc_reset_interval": Int(0, min=0, max=1020, help="AGC reset interval seconds"),
     "state": Bytes(b"", secret=True, help="opaque core node state snapshot"),
 }
 
@@ -663,6 +661,18 @@ _RADIO_FIELDS = {
         help="TX duty cycle percent 1..100; lower for regional limits",
     ),
     "cad_enabled": Bool(True, help="hardware CAD/LBT before TX (OpenHop default on)"),
+    "int_thresh": Int(
+        0,
+        min=0,
+        max=255,
+        help="RSSI interference threshold above noise floor in dB (0 disables)",
+    ),
+    "agc_reset_interval": Int(
+        0,
+        min=0,
+        max=1020,
+        help="AGC reset interval seconds (0 disables)",
+    ),
     "rx_power_saving": _Choice(
         "off",
         ("off", "conservative", "balanced", "max"),

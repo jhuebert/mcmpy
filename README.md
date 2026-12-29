@@ -34,7 +34,8 @@ MeshCore clients and other nodes can join the same mesh.
 - **Configure WiFi and LoRa once.** Manager mode owns shared WiFi settings and
   mode (AP only, STA only with fallback AP, or AP + STA) plus the global LoRa
   radio config (frequency, bandwidth, SF, CR, TX power, preamble, TX duty
-  cycle, CAD/LBT and safe RX power saving presets), and apps reuse them.
+  cycle, CAD/LBT, interference threshold, AGC reset interval and safe RX power
+  saving presets), and apps reuse them.
 - **Build your own app.** Write Python with the mcmpy SDK, package it as a zip,
   and install it from the manager.
 - **Share one radio across nodes.** Run a repeater next to a companion, keep a
@@ -81,8 +82,9 @@ app.
 - **Device**: board and software details, storage usage, firmware OTA upload
   and rollback, manager password and reboot.
 - **WiFi**: shared WiFi mode, setup access point and home network settings.
-- **LoRa**: shared radio tuning, TX duty cycle, CAD/LBT and RX power saving,
-  applied live to the radio hardware and to every node.
+- **LoRa**: shared radio tuning, TX duty cycle, CAD/LBT, interference
+  threshold, AGC reset interval and RX power saving, applied live to the radio
+  hardware and to every node.
 - **Recovery and return**: apps with a UI should offer a **Return to manager**
   action. Manager mode also wins when no enabled app can start, startup with
   no enabled app, or the board recovery button gesture.

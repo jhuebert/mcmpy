@@ -91,7 +91,7 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 | 62 | SEND_CHANNEL_DATA | encrypted GRP_DATA datagram (flood or direct path), OK |
 | 63 / 64 | SET/GET_DEFAULT_FLOOD_SCOPE | stores name (31 bytes) + 16-byte key or returns it (empty frame when unset) |
 | 65 | SEND_RAW_PACKET | priority + raw frame → `send_raw` |
-| 66 | RUN_CLI_COMMAND | runs `runtime.run_command` (admin sessions) including firmware-style commands (`get/set radio`, `tx`, `af`, `dutycycle`, `rxdelay`, `name`, `ver`, `board`, `clock`, `reboot`, `poweroff`, ...), returns CLI_REPLY (truncated to 168 bytes) |
+| 66 | RUN_CLI_COMMAND | runs `runtime.run_command` (admin sessions) including firmware-style commands (`get/set radio`, `tx`, `af`, `dutycycle`, `rxdelay`, `int.thresh`, `agc.reset.interval`, `name`, `ver`, `board`, `clock`, `reboot`, `poweroff`, ...), returns CLI_REPLY (truncated to 168 bytes) |
 
 Unknown commands return `RESP_CODE_ERR` with `ERR_CODE_UNSUPPORTED_CMD`;
 command argument/length validation follows MeshCore firmware error codes.
@@ -142,9 +142,10 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   byte 127, which clients read as 254. A no-argument `GET_CHANNEL` returns all
   255 slot frames at once. Companion endpoints are disabled by default
   (`port=None, ble=False`).
-  Radio tuning, TX duty cycle, CAD and RX power saving live in the
-  device-global persisted `RadioConfig` (`/config/radio/config.json`), shared
-  by every node and edited centrally in manager mode. Companion radio/tuning
+  Radio tuning, TX duty cycle, CAD, interference threshold, AGC reset interval
+  and RX power saving live in the device-global persisted `RadioConfig`
+  (`/config/radio/config.json`), shared by every node and edited centrally in
+  manager mode. Companion radio/tuning
   commands affect all nodes on the device. `admin` defaults to true; pass
   `admin=False` or configure
   `tls_cert`/`tls_key` and the ACL/read-only/allow-secrets options for

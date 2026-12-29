@@ -203,6 +203,8 @@ def _radio_view():
             "preamble_auto": bool(st.get("preamble_auto", True)),
             "tx_duty_cycle": float(cfg.tx_duty_cycle.get()),
             "cad_enabled": bool(cfg.cad_enabled.get()),
+            "int_thresh": int(cfg.int_thresh.get()),
+            "agc_reset_interval": int(cfg.agc_reset_interval.get()),
             "rx_power_saving": str(cfg.rx_power_saving.get()),
             "rx_power_saving_rx_us": int(st.get("rx_power_saving_rx_us", 0) or 0),
             "rx_power_saving_sleep_us": int(st.get("rx_power_saving_sleep_us", 0) or 0),
@@ -719,6 +721,8 @@ class ManagerService:
             ("cr", 5, 8),
             ("tx_power", -9, 22),
             ("preamble", 0, 65535),
+            ("int_thresh", 0, 255),
+            ("agc_reset_interval", 0, 1020),
         ):
             value = http.want_int(data, key, min=lo, max=hi)
             if value is not None:

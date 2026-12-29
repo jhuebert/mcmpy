@@ -297,6 +297,8 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(cfg.preamble.get(), 0)  # 0 = automatic by SF
         self.assertEqual(cfg.tx_duty_cycle.get(), 50.0)
         self.assertTrue(cfg.cad_enabled.get())
+        self.assertEqual(cfg.int_thresh.get(), 0)
+        self.assertEqual(cfg.agc_reset_interval.get(), 0)
         self.assertEqual(cfg.rx_power_saving.get(), "off")
         before = mesh.radio.status()
         self.assertEqual(before["preamble"], 32)
@@ -305,8 +307,9 @@ class NodeApiTests(unittest.TestCase):
             "rx_frames", "tx_dropped", "tx_queue_len", "tx_queue_capacity",
             "tx_queue_limit", "kernel_count", "kernel_capacity", "tx_in_flight",
             "last_rx_snr_db", "last_rx_rssi_dbm", "noise_floor_dbm", "cad_busy_count",
-            "tx_duty_cycle", "airtime_factor", "cad_enabled", "rx_power_saving",
-            "rx_power_saving_rx_us", "rx_power_saving_sleep_us", "rx_power_saving_error",
+            "tx_duty_cycle", "airtime_factor", "cad_enabled", "int_thresh",
+            "agc_reset_interval", "rx_power_saving", "rx_power_saving_rx_us",
+            "rx_power_saving_sleep_us", "rx_power_saving_error",
         ):
             self.assertIn(key, before)
         self.assertIsNone(before["last_rx_snr_db"])
@@ -318,6 +321,8 @@ class NodeApiTests(unittest.TestCase):
         cfg.tx_power.set(17)
         cfg.tx_duty_cycle.set(10.0)
         cfg.cad_enabled.set(False)
+        cfg.int_thresh.set(12)
+        cfg.agc_reset_interval.set(32)
         st = mesh.radio.status()
         self.assertEqual(st["freq_khz"], 915000)
         self.assertEqual(st["cr"], 6)
@@ -327,6 +332,8 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(st["tx_duty_cycle"], 10.0)
         self.assertEqual(st["airtime_factor"], 9.0)
         self.assertFalse(st["cad_enabled"])
+        self.assertEqual(st["int_thresh"], 12)
+        self.assertEqual(st["agc_reset_interval"], 32)
         self.assertTrue(os.path.exists(radio_file))
         r = mesh.Repeater("rglob", lib_path=LIB)
         self.assertEqual((r.runtime.freq_khz, r.runtime.sf), (915000, 9))
@@ -334,6 +341,8 @@ class NodeApiTests(unittest.TestCase):
         self.assertTrue(r.runtime.preamble_auto)
         self.assertAlmostEqual(r.runtime.airtime_factor, 9.0, places=6)
         self.assertEqual(r.runtime.cad_enabled, 0)
+        for key in ("int_thresh", "agc_reset_interval"):
+            self.assertNotIn(key, r.config().schema())
         cfg.sf.set(7)
         self.assertEqual(mesh.radio.status()["preamble"], 32)
         self.assertEqual(r.runtime.preamble, 32)
@@ -366,6 +375,10 @@ class NodeApiTests(unittest.TestCase):
             cfg.tx_power.set(30)
         with self.assertRaises(ValueError):
             cfg.preamble.set(-1)
+        with self.assertRaises(ValueError):
+            cfg.int_thresh.set(256)
+        with self.assertRaises(ValueError):
+            cfg.agc_reset_interval.set(1024)
         # Config persistence across a reload of the config object.
         mesh.radio._radio_config = None
         cfg2 = mesh.radio.config()
@@ -377,6 +390,8 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(cfg2.preamble.get(), 0)
         self.assertEqual(cfg2.tx_duty_cycle.get(), 10.0)
         self.assertFalse(cfg2.cad_enabled.get())
+        self.assertEqual(cfg2.int_thresh.get(), 12)
+        self.assertEqual(cfg2.agc_reset_interval.get(), 32)
         self.assertEqual(cfg2.rx_power_saving.get(), "off")
         # Node snapshots no longer carry radio configuration in KV.
         self.assertIsNone(r.runtime.kv_get("sys.freq"))
@@ -417,13 +432,26 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(rpt.runtime.cad_enabled, 0)
         self.assertEqual(comp.runtime.cad_enabled, 0)
         self.assertEqual(rpt.server.execute_cli("get cad"), "> off; channel busy: 0")
+        self.assertEqual(rpt.server.execute_cli("set int.thresh 12"), "OK")
+        self.assertEqual(
+            comp.runtime.run_command("set agc.reset.interval 30", role="admin"),
+            "OK - interval rounded to 28",
+        )
+        self.assertEqual(comp.runtime.run_command("get int.thresh", role="admin"), "> 12")
+        self.assertEqual(rpt.server.execute_cli("get agc.reset.interval"), "> 28")
+        self.assertEqual(mesh.radio.status()["int_thresh"], 12)
+        self.assertEqual(mesh.radio.status()["agc_reset_interval"], 28)
         res = mesh.radio.update_config({
             "freq_khz": 869618,
             "rx_power_saving": "max",
             "cad_enabled": True,
             "tx_duty_cycle": 50.0,
+            "int_thresh": 20,
+            "agc_reset_interval": 40,
         })
         self.assertEqual(res["radio"]["rx_power_saving"], "max")
+        self.assertEqual(res["radio"]["int_thresh"], 20)
+        self.assertEqual(res["radio"]["agc_reset_interval"], 40)
         self.assertGreater(res["radio"]["rx_power_saving_rx_us"], 0)
         self.assertEqual(rpt.runtime.cad_enabled, 1)
         self.assertEqual(comp.runtime.cad_enabled, 1)
@@ -432,6 +460,8 @@ class NodeApiTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mesh.radio.update_config({"preamble": 8, "rx_power_saving": "balanced"})
         self.assertEqual(cf.rx_power_saving.get(), "max")
+        self.assertEqual(cf.int_thresh.get(), 20)
+        self.assertEqual(cf.agc_reset_interval.get(), 40)
 
     def test_live_radio_apply_and_rxps_periods(self):
         class FakeRadioModule:

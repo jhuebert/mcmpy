@@ -189,6 +189,8 @@ def _effective():
         "tx_duty_cycle": duty,
         "airtime_factor": airtime_factor,
         "cad_enabled": bool(cfg.cad_enabled.get()),
+        "int_thresh": int(cfg.int_thresh.get()),
+        "agc_reset_interval": int(cfg.agc_reset_interval.get()),
         "rx_power_saving": mode,
         "rx_power_saving_rx_us": rx_us,
         "rx_power_saving_sleep_us": sleep_us,

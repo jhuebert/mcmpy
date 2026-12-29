@@ -20,9 +20,10 @@ Done:
     act as bots/sensors.
   - typed standalone `Config` plus fixed node config schemas returned by
     `node.config()`, and device-global `RadioConfig` returned by
-    `radio.config()` for shared tuning, TX duty cycle, CAD/LBT and RX power
-    saving. Manager mode owns the WiFi and LoRa views and applies radio changes
-    live; apps expose no radio editors.
+    `radio.config()` for shared tuning, TX duty cycle, CAD/LBT, interference
+    threshold, AGC reset interval and RX power saving. Manager mode owns the
+    WiFi and LoRa views and applies radio changes live; apps expose no radio
+    editors.
   - device lifecycle `@mesh.boot`, `@mesh.shutdown`, `@mesh.every`,
     `@mesh.after`; typed device/node listeners via `@mesh.listen` and
     `@node.listen` with condition matching, contexts, captures, fact providers
@@ -44,8 +45,8 @@ Done:
   config autosave with `.bak` fallback, embedded `_mcmpy_board` profile.
 - Radio defaults match MeshCore: CR 5, preamble 0 (automatic: 32 symbols for
   SF<=8, 16 for SF>8; explicit override supported), 50% global TX duty cycle,
-  CAD/LBT on and RX power saving off, persisted in the device-global
-  `RadioConfig`. Safe RXPS presets (`off`, `conservative`, `balanced`, `max`)
+  CAD/LBT on, interference threshold 0, AGC reset interval 0 and RX power
+  saving off, persisted in the device-global `RadioConfig`. Safe RXPS presets (`off`, `conservative`, `balanced`, `max`)
   use the guarded MeshCore level calculator to derive microsecond RX awake/
   sleep periods from SF, bandwidth and preamble. Manager mode initializes the
   SX1262 without kernels and applies settings live.

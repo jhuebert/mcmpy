@@ -127,7 +127,8 @@ Platform services are device-wide and shared safely. `radio`, `clock`,
 (`mode`, `sta_ssid`, `sta_password`, `sta_hostname`, `ap_ssid`, `ap_password`)
 live in `/config/network/config.json`; shared LoRa settings (frequency,
 bandwidth, spreading factor, coding rate, TX power, preamble, TX duty cycle,
-CAD/LBT and RX power saving) live in `/config/radio/config.json`. Both are
+CAD/LBT, interference threshold, AGC reset interval and RX power saving) live
+in `/config/radio/config.json`. Both are
 configured in manager mode. Apps do not duplicate WiFi or radio provisioning;
 they may read `radio.status()` for diagnostics. If an app needs the network,
 call `await net.ensure_started(hostname=..., timeout_ms=...)`; the first caller
