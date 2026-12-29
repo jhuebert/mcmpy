@@ -16,7 +16,7 @@ Public API:
     ``mcmpy.net``, ``mcmpy.mqtt`` and ``mcmpy.http``.
 """
 
-from . import battery, clock, filtering, http, mqtt, net, radio, util
+from . import auth, battery, clock, filtering, http, mqtt, net, radio, util
 from . import telemetry
 from .telemetry import LPPRangeError
 from ._constants import (
@@ -225,6 +225,7 @@ __all__ = [
     "BaseNode",
     "Repeater",
     "Companion",
+    "auth",
     "radio",
     "clock",
     "battery",

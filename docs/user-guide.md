@@ -84,9 +84,12 @@ returns whenever the home network is unavailable:
 Connect your phone or computer to `mcmpy-manager` using the default passphrase,
 then open `http://192.168.4.1/` in a browser.
 
-On first visit the manager asks you to create a password. Use at least 8
-characters and keep it somewhere safe; the same password gates every file and
-app operation. You can change it later on the **Device** page.
+On first visit the manager asks you to create a shared web password. Use at
+least 8 characters and keep it somewhere safe; the same manager-owned password
+gates manager file and app operations and signs you in to every enabled web app
+on the same host. You can change it later on the **Device** page. Changing the
+password invalidates existing app sessions. The manager stores only a salted
+SHA-256 hash; an older plaintext manager password is reset on update.
 
 The manager works entirely offline. Its HTML, CSS and JavaScript are served
 from the device firmware, not from the internet.
@@ -152,26 +155,37 @@ running. A failed enabled app is also skipped and shown as faulted after
 repeated failed starts; enable, reinstall or roll back it to clear the fault.
 Manager mode starts only when no runnable app remains.
 
-The WebUI app includes **Return to manager** in its sidebar, account menu and
-Configure -> Power and manager section. If an app has no in-app manager
-action, restart the board and hold the boot button during startup to select
-manager mode. Manager mode also takes over automatically when no enabled app
-can start.
+The Repeater, Companions and Bots apps include **Return to manager** in their
+sidebar, account menu and Configure -> Power and manager or Settings view. If
+an app has no in-app manager action, restart the board and hold the boot
+button during startup to select manager mode. Manager mode also takes over
+automatically when no enabled app can start.
 
-The WebUI app serves on port `8080`: open `http://<device-ip>:8080/` after
-enabling it. When a WebUI password is configured, sign in on the formatted
-sign-in screen; the session lasts 12 hours of inactivity and ends on sign-out
-or restart. With no password set, the console opens directly and marks open
-access on Home and in Configure -> Security. Fresh WebUI state starts with the
-repeater disabled and no companions. First-run setup offers enabling the
-repeater (restart, then set its identity) or adding a companion.
+Each web app gets its own 100-port block:
 
-The Bots app serves on port `8090`: open `http://<device-ip>:8090/` after
-enabling it. It runs named local channel bots with ordered regex rules, reply
-substitutions, pacing and a live activity feed, with an optional password that
-is open access by default. See [apps/bot/README.md](../apps/bot/README.md).
-Other apps have their own interfaces or run headless, such as the room server,
-DM BBS and companion starters.
+| App | URL |
+|---|---|
+| Repeater | `http://<device-ip>:8000/` |
+| Companions | `http://<device-ip>:8100/` |
+| Bots | `http://<device-ip>:8200/` |
+| BBS (headless today) | `8300` reserved |
+
+Apps use the shared manager-owned password and single sign-on cookie. Sign in
+once on the same hostname or IP and manager plus all enabled apps accept the
+session; signing out clears the cookie for every app in that browser. With no
+password set, apps open directly and mark open access. Sessions last 12 hours
+of inactivity, slide on use and end when the password changes. Fresh state
+starts with the single Repeater node in the Repeater app, an empty companion
+list in the Companions app, and no BBS or Bot nodes beyond their own defaults.
+Existing WebUI data under `/config/apps/webui/` is not migrated.
+
+The Companions app manages multiple companions, messaging, BLE selection and
+TCP endpoints in `8101-8199`. The Repeater app covers repeater identity,
+forwarding, filters/policies, radio settings and traffic diagnostics. Radio
+settings are device-wide and can be edited from both apps. The Bots app runs
+named local channel bots with ordered regex rules, reply substitutions, pacing
+and a live activity feed. The DM BBS app is headless. Focused starter example
+packages live under `examples/`.
 
 ## Manage apps and backups
 
@@ -295,19 +309,21 @@ erasing.
 **The device changed IP address.**
 Check your router's client list, or connect to the setup AP when it is active
 and open the Device page. Use the new `http://<device-ip>/` address for the
-manager, `http://<device-ip>:8080/` for the WebUI app and
-`http://<device-ip>:8090/` for the Bots app.
+manager, `http://<device-ip>:8000/` for the Repeater app, `:8100/` for the
+Companions app and `:8200/` for the Bots app. Sign in again because cookies
+are scoped to the host.
 
 ## Security notes
 
 - Change the default setup AP passphrase and set a manager password on every
   device you deploy.
-- Change the default repeater admin password (`password`) in the repeater app
+- Change the default repeater admin password (`password`) in the Repeater app
   or through a MeshCore client.
 - Change the default companion BLE pairing PIN (`123456`) if you use BLE
   companion access on a crowded device.
 - App backups contain secrets. Treat backup zips like passwords.
-- Manager mode and installed apps are owner-controlled code on your device.
+- Manager mode, the shared web password and installed apps are owner-controlled
+  code on your device.
   Firmware OTA uses the manager password for uploads and verifies the package
   board id, size and SHA-256, but packages are not cryptographically signed.
   Only install apps and firmware from sources you trust.

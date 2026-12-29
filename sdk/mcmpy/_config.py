@@ -667,7 +667,8 @@ class NetworkConfig(Config):
 
 
 _MANAGER_FIELDS = {
-    "password": Str("", max_len=64, secret=True, help="manager setup password"),
+    "password_salt": Str("", max_len=64, secret=True, help="shared web password salt"),
+    "password_hash": Str("", max_len=64, secret=True, help="shared web password hash"),
 }
 
 

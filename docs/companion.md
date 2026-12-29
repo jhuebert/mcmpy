@@ -157,7 +157,7 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   ACK followed 300 ms later by the final ACK; multipart ACKs are accepted on
   receive.
 - `CMD_RUN_CLI_COMMAND` is disabled unless `companion.admin` is true. It
-  dispatches `runtime.run_command` with the session role; `examples/python_cli.py`
+  dispatches `runtime.run_command` with the session role; `examples/python_cli/main.py`
   registers an admin-only `py` eval/exec command (see docs/examples.md §17).
   `Companion(..., adv_type=ADV_TYPE_ROOM)` reports and advertises the room type.
   As an exception matching the binary private-key commands, direct-client

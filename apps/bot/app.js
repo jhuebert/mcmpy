@@ -2,14 +2,10 @@
   "use strict";
 
   var PREFIX = "mcmpy-bots:v1:";
-  var TOKEN_KEY = PREFIX + "token";
   var THEME_KEY = PREFIX + "theme";
-  var SESSION_HEADER = "X-Mcmpy-Session";
 
   var state = null;
   var session = { auth_required: false, authenticated: true };
-  var token = "";
-  try { token = sessionStorage.getItem(TOKEN_KEY) || ""; } catch (e) { token = ""; }
 
   var lastEventSeq = 0;
   var streamAbort = null;
@@ -209,20 +205,10 @@
 
   // -- network and auth -------------------------------------------------------
 
-  function storeToken(value) {
-    token = value || "";
-    try {
-      if (token) sessionStorage.setItem(TOKEN_KEY, token);
-      else sessionStorage.removeItem(TOKEN_KEY);
-    } catch (e) {}
-    if (token) try { sessionStorage.setItem("mcmpy-bots:last-auth", "1"); } catch (e2) {}
-  }
-
   function request(path, options, handleAuth) {
     options = options || {};
     var headers = { "Accept": "application/json" };
-    if (token) headers[SESSION_HEADER] = token;
-    var init = { method: options.method || "GET", headers: headers };
+    var init = { method: options.method || "GET", headers: headers, credentials: "same-origin" };
     if (options.body !== undefined && options.body !== null) {
       headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(options.body);
@@ -235,7 +221,6 @@
           var error = new Error(data.error || ("Request failed (" + response.status + ")"));
           error.status = response.status;
           if (handleAuth && response.status === 401 && session && session.auth_required) {
-            storeToken("");
             session.authenticated = false;
             showLogin("Session expired. Sign in again to continue.");
           }
@@ -287,8 +272,7 @@
     err.hidden = true;
     button.disabled = true;
     button.textContent = "Signing in...";
-    request("/api/session", { method: "POST", body: { password: password } }, false).then(function (data) {
-      storeToken(data.token || "");
+    request("/api/session", { method: "POST", body: { password: password } }, false).then(function () {
       return fetchSession().then(function (status) {
         session = status;
         showApp();
@@ -310,7 +294,6 @@
 
   function logout() {
     api("/api/session", { method: "DELETE" }).catch(function () {}).then(function () {
-      storeToken("");
       return fetchSession().then(function (status) {
         session = status;
         if (status.auth_required && !status.authenticated) showLogin("Signed out.");
@@ -404,12 +387,10 @@
     setConnection("connecting", "Connecting");
     streamAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
     var headers = { "Accept": "text/event-stream" };
-    if (token) headers[SESSION_HEADER] = token;
     fetch("/api/events?since=" + encodeURIComponent(lastEventSeq), {
-      method: "GET", headers: headers, signal: streamAbort ? streamAbort.signal : undefined
+      method: "GET", headers: headers, credentials: "same-origin", signal: streamAbort ? streamAbort.signal : undefined
     }).then(function (response) {
       if (response.status === 401 && session.auth_required) {
-        storeToken("");
         session.authenticated = false;
         showLogin("Session expired. Sign in again to continue.");
         return null;
@@ -507,7 +488,7 @@
     var pauseChip = $("pauseChip");
     pauseChip.classList.toggle("paused", !!state.paused);
     $("pauseChipLabel").textContent = state.paused ? "Replies paused" : "Replies active";
-    $("logoutMenu").hidden = !(session.auth_required && token);
+    $("logoutMenu").hidden = !session.auth_required;
     updateThemeButtons();
   }
 
@@ -1521,22 +1502,21 @@
     html += '<div class="settings-layout"><div class="settings-main">';
 
     // Access
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Access and sign-in</h2><p class="panel-sub">One optional password protects this web UI and its API.</p></div>' +
+    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Access and sign-in</h2><p class="panel-sub">The shared web password is managed in manager mode and protects every app on this device.</p></div>' +
       '<span class="badge ' + (state.password_set ? "ok" : "warn") + '">' + (state.password_set ? "Password set" : "Open access") + '</span></div>' +
       '<div class="panel-body">' +
       (!state.password_set
-        ? '<div class="banner warn">' + icon("alert") + '<div class="banner-body"><strong>Open access is active.</strong><span>Anyone who can reach port ' + state.app.port + ' on this network can change bots, rules, channels and pause state. Add a password for shared or untrusted networks.</span></div></div>'
+        ? '<div class="banner warn">' + icon("alert") + '<div class="banner-body"><strong>Open access is active.</strong><span>Anyone who can reach port ' + state.app.port + ' on this network can change bots, rules, channels and pause state. Set the shared password in manager mode.</span></div></div>'
         : '') +
-      '<dl class="info-list"><div class="info-row"><dt class="info-label">Sign-in</dt><dd>' + (state.password_set ? "Password required" : "Open access on this network") + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Sessions</dt><dd>Stored in this browser tab, end on sign-out, after 12 hours idle or when the station restarts.</dd></div>' +
+      '<dl class="info-list"><div class="info-row"><dt class="info-label">Sign-in</dt><dd>' + (state.password_set ? "Shared device password required" : "Open access on this network") + '</dd></div>' +
+      '<div class="info-row"><dt class="info-label">Sessions</dt><dd>Shared single sign-on cookie across manager and enabled apps on this host. Signing out clears it for every app in this browser.</dd></div>' +
       '<div class="info-row"><dt class="info-label">Failed attempts</dt><dd>Five wrong passwords lock sign-in for 30 seconds.</dd></div>' +
       '<div class="info-row"><dt class="info-label">Channel keys</dt><dd>Write-only. Never returned by the API or shown after saving.</dd></div></dl>' +
       '<div class="settings-actions">' +
       (state.password_set
-        ? '<button type="button" class="btn primary" data-action="change-password">' + icon("shield") + 'Change password</button>' +
-          '<button type="button" class="btn danger" data-action="remove-password">Remove password</button>' +
-          '<button type="button" class="btn secondary" data-action="settings-logout">' + icon("logout") + 'Sign out</button>'
-        : '<button type="button" class="btn primary" data-action="set-password">' + icon("shield") + 'Set a password</button>') +
+        ? '<button type="button" class="btn secondary" data-action="settings-logout">' + icon("logout") + 'Sign out</button>'
+        : '') +
+      '<button type="button" class="btn primary" data-action="manager">' + icon("shield") + 'Manage password in manager</button>' +
       '</div></div></section>';
 
     // Reply control
@@ -1574,7 +1554,7 @@
       '<div class="info-row"><dt class="info-label">Web UI port</dt><dd class="mono">' + esc(state.app.port) + '</dd></div>' +
       '<div class="info-row"><dt class="info-label">Limits</dt><dd>' + state.limits.max_bots + ' bots / ' + state.limits.max_rules_per_bot + ' rules each / ' + state.limits.max_channels + ' channels</dd></div>' +
       '<div class="info-row"><dt class="info-label">Saved data</dt><dd>Bots, rules and settings live under /config/apps/bot/. Channel keys live in the station node config.</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Memory-only</dt><dd>Activity, pacing, bot reply timers and sessions clear on reboot.</dd></div>' +
+      '<div class="info-row"><dt class="info-label">Memory-only</dt><dd>Activity, pacing and bot reply timers clear on reboot. Shared sign-in uses a browser cookie across apps.</dd></div>' +
       '<div class="info-row"><dt class="info-label">Inspect</dt><dd>Messages are evaluated locally on the device. The preview test uses the same regex and renderer.</dd></div>' +
       '</dl></div></section>';
 
@@ -1591,73 +1571,6 @@
     }).catch(function (error) {
       toast(error.message || "Could not change pause state", "error");
       updateChrome();
-    });
-  }
-
-  function openPasswordDialog(change) {
-    var dlg = $("appDialog");
-    dlg.className = "dialog";
-    dlg.innerHTML = '<form class="dialog-form" id="passwordForm" novalidate>' +
-      '<div class="dialog-head"><div><h2 class="dialog-title">' + (change ? "Change password" : "Set a password") + '</h2>' +
-      '<p class="dialog-sub">Shared password for the Bots web UI and API.</p></div></div>' +
-      '<div class="dialog-body">' +
-      '<div class="field"><label for="newPassword">New password</label><input id="newPassword" class="input" type="password" name="password" minlength="8" maxlength="128" autocomplete="new-password" required></div>' +
-      '<div class="field"><label for="confirmPassword">Confirm password</label><input id="confirmPassword" class="input" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></div>' +
-      '<span class="field-help">At least 8 characters. Setting or changing the password signs out every other browser session and returns a fresh session for this browser.</span>' +
-      '<p class="form-error" id="passwordError" hidden></p></div>' +
-      '<div class="dialog-foot"><button type="button" class="btn secondary" data-dialog-cancel>Cancel</button><button type="submit" class="btn primary">' + (change ? "Change password" : "Set password") + '</button></div></form>';
-    var form = dlg.querySelector("form");
-    var p1 = dlg.querySelector("#newPassword");
-    var p2 = dlg.querySelector("#confirmPassword");
-    var error = dlg.querySelector("#passwordError");
-    dlg.querySelector("[data-dialog-cancel]").addEventListener("click", function () { dlg.close(); });
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      error.hidden = true;
-      var value = p1.value;
-      if (value.length < state.limits.min_password_len) {
-        error.textContent = "Password must be at least " + state.limits.min_password_len + " characters";
-        error.hidden = false;
-        return;
-      }
-      if (value !== p2.value) {
-        error.textContent = "Passwords do not match";
-        error.hidden = false;
-        return;
-      }
-      api("/api/security", { method: "POST", body: { password: value } }).then(function (data) {
-        storeToken(data.token || "");
-        session = { auth_required: true, authenticated: true };
-        applyState(data.state);
-        dlg.close();
-        renderRoute();
-        toast("Password updated. Other sessions were signed out.", "ok");
-      }).catch(function (err) {
-        error.textContent = err.message || "Could not update password";
-        error.hidden = false;
-      });
-    });
-    dlg.showModal();
-    setTimeout(function () { try { p1.focus(); } catch (e) {} }, 30);
-  }
-
-  function removePassword() {
-    confirmDialog({
-      title: "Remove the Bots password?",
-      body: "The web UI and API become open access on this network. Anyone able to reach the device can edit bots, channels and rules.",
-      confirmLabel: "Remove password",
-      danger: true
-    }).then(function (ok) {
-      if (!ok) return;
-      return api("/api/security", { method: "POST", body: { password: "" } }).then(function (data) {
-        storeToken("");
-        session = { auth_required: false, authenticated: true };
-        applyState(data.state);
-        renderRoute();
-        toast("Open access enabled", "ok");
-      }).catch(function (error) {
-        toast(error.message || "Could not remove password", "error");
-      });
     });
   }
 
@@ -1836,15 +1749,6 @@
       case "remove-channel":
         removeChannel(target.getAttribute("data-channel"));
         return;
-      case "set-password":
-        openPasswordDialog(false);
-        return;
-      case "change-password":
-        openPasswordDialog(true);
-        return;
-      case "remove-password":
-        removePassword();
-        return;
       case "settings-logout":
       case "logout":
         logout();
@@ -1925,7 +1829,7 @@
       event.preventDefault();
       var password = $("loginPassword").value;
       if (!password) {
-        $("loginError").textContent = "Enter the Bots password";
+        $("loginError").textContent = "Enter the shared device password";
         $("loginError").hidden = false;
         return;
       }
@@ -1959,12 +1863,10 @@
     fetchSession().then(function (status) {
       session = status;
       if (status.auth_required && !status.authenticated) {
-        if (token) storeToken("");
         showLogin("");
         return;
       }
       showApp();
-      if (!status.auth_required) storeToken("");
       return loadInitialState().catch(function (error) {
         if (!$("login").hidden) return;
         $("boot").hidden = false;

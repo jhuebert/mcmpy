@@ -126,9 +126,12 @@ def parse_json_body(body):
     return doc
 
 
-def json_response(status, doc):
-    """Return a ``(status, content_type, body)`` JSON response tuple."""
-    return status, "application/json", json.dumps(doc).encode()
+def json_response(status, doc, headers=None):
+    """Return a JSON response tuple, with headers as a fourth item when given."""
+    body = json.dumps(doc).encode()
+    if headers is not None:
+        return status, "application/json", body, headers
+    return status, "application/json", body
 
 
 def want_str(data, key, default=None, max_len=None, allow_empty=True, required=False):
@@ -214,6 +217,39 @@ def check_auth(headers, password, header=AUTH_HEADER):
             if sep:
                 given = password_part
     return given == password
+
+
+def cookie(headers, name):
+    """Return one cookie value from request headers, or an empty string."""
+    raw = str(_header(headers, "cookie") or "")
+    if not raw or not name:
+        return ""
+    for part in raw.split(";"):
+        key, sep, value = part.strip().partition("=")
+        if sep and key.strip() == name:
+            return value.strip()
+    return ""
+
+
+def set_cookie_header(
+    name, value, max_age=None, path="/", http_only=True, same_site="Strict"
+):
+    """Build a Set-Cookie header value for a shared device session cookie."""
+    parts = ["%s=%s" % (name, value)]
+    if path:
+        parts.append("Path=%s" % path)
+    if max_age is not None:
+        parts.append("Max-Age=%d" % int(max_age))
+    if http_only:
+        parts.append("HttpOnly")
+    if same_site:
+        parts.append("SameSite=%s" % same_site)
+    return "; ".join(parts)
+
+
+def clear_cookie_header(name, path="/"):
+    """Build a Set-Cookie header value that expires a cookie in the browser."""
+    return set_cookie_header(name, "", max_age=0, path=path)
 
 
 # -- static files / SSE -------------------------------------------------------

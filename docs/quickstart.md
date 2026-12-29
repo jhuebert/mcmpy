@@ -107,12 +107,14 @@ letter). `entry` is an extensionless module path, for example `main` for
 `files` is the complete packaging list: each item is `{"path": "..."}`,
 optionally with `"compress": true` for static assets served through
 `http.StaticFiles`. It must list `__init__.py` and `<entry>.py`. Unlisted
-files are never packaged. Starter apps can be installed as is or copied as a
-starting point. See [apps/README.md](../apps/README.md) for the app format,
-`AppContext` API, return-to-manager guidance and the app table.
+files are never packaged. Starter example app packages live under
+[`examples/`](../examples/) and can be installed as is or copied as a starting
+point; premier installable apps live under [`apps/`](../apps/). See
+[apps/README.md](../apps/README.md) for the app format, `AppContext` API,
+return-to-manager guidance, port blocks and the app table.
 
 ```bash
-cp -r apps/repeater my_app
+cp -r examples/repeater my_app
 # edit my_app/app.json (including its files list) and my_app/main.py setup(app)
 tools/package_app.py my_app
 # upload dist/mcmpy-app-my_app-<version>.zip from manager mode: Apps -> Install app
@@ -133,7 +135,11 @@ under `/config/radio/`, `/config/network/` and `/config/manager/`. Apps are
 standalone packages: helper modules import within their own package, no app
 depends on another, and several enabled apps run together on one shared device
 loop. Shared WiFi mode and credentials are provisioned in manager mode, and
-apps request shared startup with `await net.ensure_started(...)`. There is no
+apps request shared startup with `await net.ensure_started(...)` without
+overriding the saved hostname. Manager mode owns the shared web password and
+SSO cookie through `mesh.auth`; web apps read it without coupling to each
+other. App UI port blocks are 100 apart: Repeater `8000`, Companions `8100`
+(TCP endpoints `8101-8199`), Bots `8200`, and BBS reserves `8300`. There is no
 legacy `/main.py` boot path; install an app package or use the REPL for
 development.
 

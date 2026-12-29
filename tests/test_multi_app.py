@@ -255,25 +255,33 @@ class SharedBootTests(MultiAppBase):
                 _apps.run_apps({"mode": "apps", "apps": [], "apps_dir": self.apps_dir})
         self.assertEqual(loaded, [])
 
-    def test_bundled_webui_bbs_and_room_server_load_together(self):
-        for app_id in ("webui", "bbs", "room_server"):
+    def test_bundled_repeater_companions_bbs_and_bot_load_together(self):
+        for app_id in ("repeater", "companions", "bbs", "bot"):
             shutil.copytree(
                 os.path.join(ROOT, "apps", app_id),
                 os.path.join(self.apps_dir, app_id),
             )
-        self.enable("webui", "bbs", "room_server")
+        self.enable("repeater", "companions", "bbs", "bot")
         decision = _apps.boot_decision(apps_dir=self.apps_dir, check_button=False)
         self.assertEqual([a["app"] for a in decision["apps"]],
-                         ["webui", "bbs", "room_server"])
+                         ["repeater", "companions", "bbs", "bot"])
         loaded = _apps.load_boot_apps(decision)
-        self.assertEqual([c.id for c, _ in loaded], ["webui", "bbs", "room_server"])
+        self.assertEqual([c.id for c, _ in loaded],
+                         ["repeater", "companions", "bbs", "bot"])
         by_id = {c.id: c for c, _ in loaded}
-        self.assertEqual(sorted(n.name() for n in mesh.get_device().nodes),
-                         ["Room Server", "bbs"])
+        nodes = mesh.get_device().nodes
+        self.assertTrue(any(type(n).__name__ == "Repeater" for n in nodes))
+        self.assertIn("bbs", [n.name() for n in nodes])
+        self.assertIn("Bots Station", [n.name() for n in nodes])
         self.assertEqual(
-            by_id["webui"].config_dir(),
-            os.path.join(self.root, "config", "apps", "webui") + "/",
+            by_id["repeater"].config_dir(),
+            os.path.join(self.root, "config", "apps", "repeater") + "/",
         )
+        self.assertEqual(
+            by_id["companions"].config_dir(),
+            os.path.join(self.root, "config", "apps", "companions") + "/",
+        )
+        self.assertEqual(by_id["repeater"]._nodes[0].port if hasattr(by_id["repeater"]._nodes[0], "port") else None, None)
         self.assertTrue(mesh.get_device()._subscriptions)
         for context, _manifest in loaded:
             context.dispose()
@@ -281,20 +289,20 @@ class SharedBootTests(MultiAppBase):
         self.assertEqual(mesh.get_device()._subscriptions, [])
         self.assertEqual(mesh.get_device()._timers, {})
 
-    def test_bundled_bot_runs_alongside_other_apps(self):
-        for app_id in ("webui", "bot", "room_server"):
+    def test_bundled_bot_runs_alongside_repeater_and_companions(self):
+        for app_id in ("repeater", "companions", "bot"):
             shutil.copytree(
                 os.path.join(ROOT, "apps", app_id),
                 os.path.join(self.apps_dir, app_id),
             )
-        self.enable("webui", "bot", "room_server")
+        self.enable("repeater", "companions", "bot")
         decision = _apps.boot_decision(apps_dir=self.apps_dir, check_button=False)
         loaded = _apps.load_boot_apps(decision)
-        self.assertEqual([c.id for c, _ in loaded], ["webui", "bot", "room_server"])
+        self.assertEqual([c.id for c, _ in loaded], ["repeater", "companions", "bot"])
         by_id = {c.id: c for c, _ in loaded}
         names = sorted(n.name() for n in mesh.get_device().nodes)
         self.assertIn("Bots Station", names)
-        self.assertIn("Room Server", names)
+        self.assertIn("repeater", names)
         bot_nodes = [n for n in by_id["bot"]._nodes if n.name() == "Bots Station"]
         self.assertEqual(len(bot_nodes), 1)
         self.assertIsNone(bot_nodes[0].port)
@@ -311,8 +319,8 @@ class SharedBootTests(MultiAppBase):
         for bad in ("Bad", "my-app", "1app", "app.x", "app/x", ""):
             with self.assertRaises(ValueError):
                 _apps.validate_app_id(bad)
-        self.assertEqual(_apps.validate_app_id("room_server2"), "room_server2")
-        with open(os.path.join(ROOT, "apps", "webui", "app.json")) as f:
+        self.assertEqual(_apps.validate_app_id("companions2"), "companions2")
+        with open(os.path.join(ROOT, "apps", "companions", "app.json")) as f:
             doc = json.load(f)
         self.assertIn("__init__.py", [item["path"] for item in doc["files"]])
 

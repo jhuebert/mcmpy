@@ -376,6 +376,7 @@ class OtaManagerTests(unittest.TestCase):
             ota=self.ota,
         )
         self.password = "secret123"
+        self.session_token = ""
 
     def tearDown(self):
         mesh.reset()
@@ -385,18 +386,23 @@ class OtaManagerTests(unittest.TestCase):
     def call(self, method, path, body=None, auth=True):
         raw = b"" if body is None else json.dumps(body).encode()
         headers = {}
-        if auth:
-            headers["x-mcmpy-password"] = self.password
+        if auth and self.session_token:
+            headers["cookie"] = "mcmpy_session=" + self.session_token
         return self.svc.dispatch(method, path, raw, headers)
 
     def json_call(self, method, path, body=None, auth=True, expect=200):
-        status, ctype, payload = self.call(method, path, body, auth=auth)
+        result = self.call(method, path, body, auth=auth)
+        status, ctype, payload = result[0], result[1], result[2]
         self.assertEqual(status, expect, payload)
         self.assertEqual(ctype, "application/json")
-        return json.loads(payload)
+        doc = json.loads(payload)
+        if expect == 200 and isinstance(doc, dict) and doc.get("token"):
+            self.session_token = doc["token"]
+        return doc
 
     def setup_password(self):
-        self.json_call("POST", "/api/setup", {"password": self.password}, auth=False)
+        doc = self.json_call("POST", "/api/setup", {"password": self.password}, auth=False)
+        self.session_token = doc["token"]
 
     def test_manager_firmware_endpoints_and_auth(self):
         self.setup_password()

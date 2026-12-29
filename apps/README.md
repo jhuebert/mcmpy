@@ -1,13 +1,14 @@
 # Apps
 
-Each directory here is a standalone app package: an `app.json` manifest, an
-`__init__.py` package marker and its files. An app never imports, calls or
-depends on another installed app, and several apps can be enabled and run
-together on one device. The starter apps can be installed as is from manager
-mode, or copied and edited as a starting point for your own app.
+Each directory here is a standalone premier app package: an `app.json`
+manifest, an `__init__.py` package marker and its files. An app never imports,
+calls or depends on another installed app, and several apps can be enabled and
+run together on one device. Minimal starter packages live under
+[`examples/`](../examples/) and can be installed as is or copied as a starting
+point for your own app.
 
 ```bash
-cp -r apps/repeater my_app
+cp -r examples/repeater my_app
 # edit my_app/app.json (id, name, version, description, entry, files)
 # and my_app/main.py
 tools/package_app.py my_app
@@ -50,17 +51,15 @@ Static responses include content ETags and `Cache-Control: public, no-cache`,
 so browsers revalidate unchanged assets with `If-None-Match` and receive
 `304 Not Modified`.
 
-| App | Use |
-|---|---|
-| [`webui/`](webui/README.md) | Full offline repeater/companion WebUI on port `8080` (uses shared WiFi) |
-| [`bot/`](bot/README.md) | Named local channel bots with regex rules, reply substitutions and a web UI on port `8090` |
-| `bbs/` | Persistent direct-message BBS bot |
-| `room_server/` | MeshCore-compatible room server |
-| `repeater/` | Starter MeshCore repeater |
-| `companion_ble/` | Starter BLE companion |
-| `companion_tcp/` | Starter TCP companion using shared WiFi settings |
-| `repeater_companion/` | Starter repeater and companion sharing one radio |
-| `repeater_remote_admin/` | Starter repeater with password-gated admin commands |
+| App | Port | Use |
+|---|---:|---|
+| [`companions/`](companions/README.md) | `8100` | Companion manager for multiple companions, messaging, BLE and TCP endpoints, routes and radio settings |
+| [`repeater/`](repeater/README.md) | `8000` | Repeater console for identity, forwarding, policies, filters, radio settings and live traffic diagnostics |
+| [`bot/`](bot/README.md) | `8200` | Named local channel bots with regex rules, reply substitutions, pacing and a web UI |
+| `bbs/` | `8300` reserved | Persistent direct-message BBS bot (headless today) |
+
+Starter example app packages under `examples/`: `repeater`, `companion_ble`,
+`companion_tcp` and `python_cli`. They are not published as release bundles.
 
 ## App entry and context
 
@@ -119,20 +118,53 @@ for a named config directory. Keep app documentation in a top-level
 included unless explicitly listed. Shared screenshots belong under
 `docs/images/`.
 
-Platform services are device-wide and shared safely. `radio`, `clock` and
-`battery` are single device services. Shared WiFi credentials (`mode`,
-`sta_ssid`, `sta_password`, `sta_hostname`, `ap_ssid`, `ap_password`) live in
-`/config/network/config.json` and are configured in manager mode. Starter apps
-do not duplicate WiFi provisioning. If an app needs the network, call
-`await net.ensure_started(hostname=..., timeout_ms=...)`; the first caller
+Platform services are device-wide and shared safely. `radio`, `clock`,
+`battery` and `auth` are single device services. Shared WiFi credentials
+(`mode`, `sta_ssid`, `sta_password`, `sta_hostname`, `ap_ssid`, `ap_password`)
+live in `/config/network/config.json` and are configured in manager mode.
+Starter apps do not duplicate WiFi provisioning. If an app needs the network,
+call `await net.ensure_started(hostname=..., timeout_ms=...)`; the first caller
 starts the saved network mode and supervisor, and concurrent callers receive
-the same result or error. LoRa-only apps never call it, so WiFi stays off.
+the same result or error. Leave the saved hostname alone unless overridden
+explicitly so apps do not overwrite each other. LoRa-only apps never call it,
+so WiFi stays off.
+
+Web apps share one manager-owned password and single sign-on session cookie:
+
+- Manager mode sets and changes the password via `mesh.auth.set_password()`;
+  the credential is stored as a salted SHA-256 hash in
+  `/config/manager/config.json`. Public app code never reads that file directly.
+- `mesh.auth.verify_password(password)` checks a sign-in;
+  `mesh.auth.issue_session()`, `verify_session(token)` and
+  `refresh_session(token)` manage stateless HMAC-signed tokens derived from the
+  stored credential. Changing the password invalidates all existing sessions.
+- The shared `mcmpy_session` cookie is HttpOnly and scoped to host (not port),
+  so one sign-in covers manager and every enabled web app on the same host.
+  Signing out clears the cookie for all apps in that browser. Password expiry
+  is 12 hours and slides on use when the app refreshes near half-life.
+- With no manager password set, web apps run open access and show a warning.
+
+App web ports are 100 apart, one block per app:
+
+| Service | Port block |
+|---|---:|
+| Manager mode | `80` |
+| Repeater app | `8000-8099` |
+| Companions app | `8100-8199` (`8100` UI, companion TCP endpoints `8101-8199`) |
+| Bot app | `8200-8299` |
+| BBS app | `8300-8399` reserved |
+
+Companion TCP endpoints in the Companions app default to the next free port in
+`8101-8199`, and validation keeps endpoints inside that block. Standalone
+examples still use port `5000` by convention.
 
 Device-wide hardware limits still apply across apps: one repeater, one
-BLE-enabled companion and the kernel node slot pool. An app that tries to
+BLE-enabled companion and the shared kernel node pool. An app that tries to
 create a conflicting node or bind a port already in use fails its own startup
 and is skipped; other enabled apps keep running. Apps must not assume another
-installed app exists.
+installed app exists. The Companions app has no small hard-coded companion cap
+and reports node-pool exhaustion per companion instead of taking down the app;
+dynamic node capacity is a later kernel follow-up.
 
 ## Boot behavior and failures
 
@@ -160,21 +192,8 @@ Apps with a browser UI or other user-facing control surface should include an
 obvious **Return to manager** action that confirms and then calls
 `mesh.reboot_to_manager()`. That sets `/config/manager/manager.flag` and resets
 the board; the frozen boot hook starts manager mode on the next boot instead
-of enabled apps. The `webui` starter does this from its sidebar, account menu
-and Configure -> Power and manager section. The `bot` app does this from its
-sidebar, account menu and Settings.
-
-## Web UI service ports
-
-| Service | Port |
-|---|---|
-| Manager mode | `80` |
-| WebUI app | `8080` |
-| Bots app | `8090` |
-
-Companion TCP endpoints use the port configured per companion. Keep new web
-apps in the `8090` range or document any future renumbering in the same change
-so bookmarks and manager pages stay predictable.
+of enabled apps. The `companions`, `repeater` and `bot` apps include this from
+their sidebar, account menu and power/settings views.
 
 Headless apps have no in-app surface. Document how users get back to manager:
 holding the board recovery button during startup, setting the boot flag with

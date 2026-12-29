@@ -38,16 +38,16 @@ class AppTemplateTests(unittest.TestCase):
         "repeater",
         "companion_ble",
         "companion_tcp",
-        "repeater_companion",
-        "repeater_remote_admin",
+        "python_cli",
     )
+    PREMIER_APPS = ("bbs", "bot", "companions", "repeater")
 
     def test_starter_apps_compile_and_validate(self):
         sys.path.insert(0, os.path.join(ROOT, "sdk"))
         from mcmpy import _apps
 
         for app_id in self.STARTERS:
-            app_dir = os.path.join(ROOT, "apps", app_id)
+            app_dir = os.path.join(ROOT, "examples", app_id)
             path = os.path.join(app_dir, "main.py")
             with open(path, "r") as f:
                 source = f.read()
@@ -60,8 +60,7 @@ class AppTemplateTests(unittest.TestCase):
             self.assertIsNotNone(_apps.resolve_entry_path(app_dir, manifest["entry"]))
             code = "\n".join(line.split("#", 1)[0] for line in source.splitlines())
             self.assertNotIn("radio.settings", code)
-            if app_id != "repeater_remote_admin":
-                self.assertNotIn("send_advert", code)
+            self.assertNotIn("send_advert", code)
             self.assertNotIn("boot_advert", code)
             self.assertNotIn("@mesh.every", code)
             self.assertNotIn("@mesh.boot", code)
@@ -72,8 +71,11 @@ class AppTemplateTests(unittest.TestCase):
 
         self.assertFalse(os.path.exists(os.path.join(ROOT, "templates")))
         manifest_paths = glob.glob(os.path.join(ROOT, "apps", "*", "app.json"))
-        self.assertGreaterEqual(len(manifest_paths), len(self.STARTERS) + 3)
-        for manifest_path in manifest_paths:
+        self.assertEqual(
+            sorted(os.path.basename(os.path.dirname(p)) for p in manifest_paths),
+            sorted(self.PREMIER_APPS),
+        )
+        for manifest_path in manifest_paths + glob.glob(os.path.join(ROOT, "examples", "*", "app.json")):
             app_dir = os.path.dirname(manifest_path)
             manifest = _apps.validate_manifest(
                 _apps.load_manifest(app_dir), os.path.basename(app_dir)
@@ -83,10 +85,10 @@ class AppTemplateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             fake = fake_mpy_cross(tmp)
             env = dict(os.environ, MPY_CROSS=fake)
-            bundle = os.path.join(tmp, "webui.zip")
+            bundle = os.path.join(tmp, "companions.zip")
             res = subprocess.run(
                 [sys.executable, os.path.join(ROOT, "tools", "package_app.py"),
-                 os.path.join(ROOT, "apps", "webui"), "--output", bundle],
+                 os.path.join(ROOT, "apps", "companions"), "--output", bundle],
                 capture_output=True, text=True, env=env,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
@@ -108,7 +110,7 @@ class AppTemplateTests(unittest.TestCase):
                 doc = json.loads(zf.read("app.json").decode())
                 self.assertEqual(doc["entry"], "main")
                 self.assertTrue(zf.read("main.mpy").startswith(b"FAKE-MPY\n"))
-                with open(os.path.join(ROOT, "apps", "webui", "app.js"), "rb") as f:
+                with open(os.path.join(ROOT, "apps", "companions", "app.js"), "rb") as f:
                     source_js = f.read()
                 self.assertEqual(gzip.decompress(zf.read("app.js.gz")), source_js)
             out_dir = os.path.join(tmp, "bundles")
@@ -120,7 +122,7 @@ class AppTemplateTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             names = os.listdir(out_dir)
             self.assertNotIn("mcmpy-manager.html", names)
-            for app_id in self.STARTERS:
+            for app_id in self.PREMIER_APPS:
                 matches = [
                     n for n in names
                     if n.startswith("mcmpy-app-%s-" % app_id) and n.endswith(".zip")
@@ -363,26 +365,26 @@ class ToolTests(unittest.TestCase):
         self.assertNotIn("set -euo", res.stdout)
         self.assertNotIn("--main", res.stdout)
         res = subprocess.run(
-            [script, "heltec_v3", "--file", "apps/repeater/main.py:apps/repeater/main.py",
+            [script, "heltec_v3", "--file", "examples/repeater/main.py:apps/repeater/main.py",
              "--port", "/dev/ttyUSB0", "--no-flash", "--dry-run"],
             capture_output=True, text=True, cwd=ROOT,
         )
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("cp apps/repeater/main.py :apps/repeater/main.py", res.stdout)
+        self.assertIn("cp examples/repeater/main.py :apps/repeater/main.py", res.stdout)
         self.assertIn("mpremote connect /dev/ttyUSB0 reset", res.stdout)
         res = subprocess.run(
             [
                 script, "xiao_s3_wio",
-                "--file", "apps/webui/index.html:webui/index.html",
-                "--file", "apps/webui/app.js:webui/app.js",
+                "--file", "apps/companions/index.html:companions/index.html",
+                "--file", "apps/companions/app.js:companions/app.js",
                 "--port", "/dev/ttyACM0", "--no-flash", "--dry-run",
             ],
             capture_output=True, text=True, cwd=ROOT,
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("os.mkdir", res.stdout)
-        self.assertIn("cp apps/webui/index.html :webui/index.html", res.stdout)
-        self.assertIn("cp apps/webui/app.js :webui/app.js", res.stdout)
+        self.assertIn("cp apps/companions/index.html :companions/index.html", res.stdout)
+        self.assertIn("cp apps/companions/app.js :companions/app.js", res.stdout)
         res = subprocess.run(
             [script, "xiao_s3_wio", "--firmware", "fw.bin", "--port", "/dev/ttyACM0",
              "--dry-run"],
