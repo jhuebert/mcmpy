@@ -66,6 +66,43 @@ class BackendTests(unittest.TestCase):
         self.assertIsNone(rt.kv_get("a"))
         self.assertEqual(rt.stats()["tx_total"], 0)
 
+    def test_diagnostics_reports_aggregate_table_capacity(self):
+        rt = make_rt("diag")
+        d = rt.diagnostics()
+        self.assertGreater(d["memory"]["kernel_bytes"], 0)
+        self.assertGreater(d["memory"]["table_bytes"], 0)
+        self.assertEqual(
+            d["memory"]["total_bytes"],
+            d["memory"]["kernel_bytes"] + d["memory"]["table_bytes"],
+        )
+        self.assertEqual(d["resources"]["contacts"]["limit"], 255)
+        self.assertEqual(d["resources"]["channels"]["limit"], 255)
+        self.assertEqual(d["resources"]["kv"]["limit"], 48)
+        self.assertEqual(d["resources"]["timers"]["limit"], 32)
+        self.assertEqual(d["resources"]["events"]["limit"], 32)
+        self.assertEqual(d["resources"]["outbound"]["limit"], 16)
+        self.assertEqual(d["resources"]["dedup"]["limit"], 160)
+        self.assertEqual(d["resources"]["events"]["allocated"], 4)
+        self.assertEqual(d["resources"]["outbound"]["allocated"], 2)
+        self.assertEqual(d["resources"]["dedup"]["allocated"], 16)
+        initial_tables = d["memory"]["table_bytes"]
+
+        for i in range(5):
+            self.assertEqual(rt.add_contact(bytes((0x30 + i,)) + b"\x00" * 31, "c%d" % i), i)
+        self.assertEqual(rt.add_channel("diag", psk=b"secret"), mesh.Channel("diag", 0x2B))
+        self.assertTrue(rt.kv_set("diag", b"v"))
+        tid = rt.backend.timer_add(0, 100, 0)
+        self.assertTrue(tid)
+        after = rt.diagnostics()
+        self.assertEqual(after["resources"]["contacts"]["used"], 5)
+        self.assertGreaterEqual(after["resources"]["contacts"]["allocated"], 5)
+        self.assertEqual(after["resources"]["channels"]["used"], 1)
+        self.assertEqual(after["resources"]["kv"]["used"], 1)
+        self.assertEqual(after["resources"]["timers"]["used"], 1)
+        self.assertEqual(after["resources"]["timers"]["slots"], 1)
+        self.assertGreater(after["memory"]["table_bytes"], initial_tables)
+        rt.dispose()
+
     def test_dispose_releases_kernel(self):
         rt = make_rt("dispose")
         self.assertIsNotNone(rt.backend.k)

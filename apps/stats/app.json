@@ -1,0 +1,46 @@
+{
+  "id": "stats",
+  "name": "Stats",
+  "version": "1.0.0",
+  "description": "Read-only device and kernel diagnostics dashboard for system, memory, flash, radio, network, traffic and resource usage.",
+  "api_version": 1,
+  "entry": "main",
+  "files": [
+    {
+      "path": "__init__.py"
+    },
+    {
+      "path": "main.py"
+    },
+    {
+      "path": "index.html",
+      "compress": true
+    },
+    {
+      "path": "style.css",
+      "compress": true
+    },
+    {
+      "path": "app.js",
+      "compress": true
+    },
+    {
+      "path": "favicon.svg"
+    },
+    {
+      "path": "fonts/instrument-sans.woff2"
+    },
+    {
+      "path": "fonts/plex-mono-400.woff2"
+    },
+    {
+      "path": "fonts/plex-mono-500.woff2"
+    },
+    {
+      "path": "fonts/LICENSE-instrument-sans.txt"
+    },
+    {
+      "path": "fonts/LICENSE-ibm-plex-mono.txt"
+    }
+  ]
+}

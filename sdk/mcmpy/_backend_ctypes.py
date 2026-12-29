@@ -108,10 +108,40 @@ class CtypesBackend:
                 ("tx_queue_len", c.c_uint32),
             ]
 
+        class Diag(c.Structure):
+            _fields_ = [
+                ("kernel_bytes", c.c_uint32),
+                ("table_bytes", c.c_uint32),
+                ("contact_count", c.c_uint32),
+                ("contact_cap", c.c_uint32),
+                ("contact_limit", c.c_uint32),
+                ("channel_count", c.c_uint32),
+                ("channel_cap", c.c_uint32),
+                ("channel_limit", c.c_uint32),
+                ("kv_count", c.c_uint32),
+                ("kv_cap", c.c_uint32),
+                ("kv_limit", c.c_uint32),
+                ("timer_active", c.c_uint32),
+                ("timer_slots", c.c_uint32),
+                ("timer_cap", c.c_uint32),
+                ("timer_limit", c.c_uint32),
+                ("event_count", c.c_uint32),
+                ("event_cap", c.c_uint32),
+                ("event_limit", c.c_uint32),
+                ("outbound_count", c.c_uint32),
+                ("outbound_cap", c.c_uint32),
+                ("outbound_limit", c.c_uint32),
+                ("dedup_count", c.c_uint32),
+                ("dedup_cap", c.c_uint32),
+                ("dedup_cursor", c.c_uint32),
+                ("dedup_limit", c.c_uint32),
+            ]
+
         self.Event = Event
         self.Contact = Contact
         self.Channel = Channel
         self.Stats = Stats
+        self.Diag = Diag
 
         lib = self.lib
         P = c.POINTER
@@ -223,6 +253,8 @@ class CtypesBackend:
         lib.mcmpy_kernel_stats.restype = None
         lib.mcmpy_kernel_reset_stats.argtypes = [c.c_void_p]
         lib.mcmpy_kernel_reset_stats.restype = None
+        lib.mcmpy_kernel_diag.argtypes = [c.c_void_p, P(Diag)]
+        lib.mcmpy_kernel_diag.restype = None
         lib.mcmpy_kernel_save.argtypes = [c.c_void_p, u8p, c.c_size_t]
         lib.mcmpy_kernel_save.restype = c.c_int
         lib.mcmpy_kernel_load.argtypes = [c.c_void_p, u8p, c.c_size_t]
@@ -711,6 +743,37 @@ class CtypesBackend:
 
     def reset_stats(self):
         self.lib.mcmpy_kernel_reset_stats(self.k)
+
+    def diag(self):
+        d = self.Diag()
+        self.lib.mcmpy_kernel_diag(self.k, self._ctypes.byref(d))
+        return (
+            d.kernel_bytes,
+            d.table_bytes,
+            d.contact_count,
+            d.contact_cap,
+            d.contact_limit,
+            d.channel_count,
+            d.channel_cap,
+            d.channel_limit,
+            d.kv_count,
+            d.kv_cap,
+            d.kv_limit,
+            d.timer_active,
+            d.timer_slots,
+            d.timer_cap,
+            d.timer_limit,
+            d.event_count,
+            d.event_cap,
+            d.event_limit,
+            d.outbound_count,
+            d.outbound_cap,
+            d.outbound_limit,
+            d.dedup_count,
+            d.dedup_cap,
+            d.dedup_cursor,
+            d.dedup_limit,
+        )
 
     def snapshot(self):
         need = self.lib.mcmpy_kernel_save(self.k, None, 0)

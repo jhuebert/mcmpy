@@ -19,7 +19,7 @@ _KERNEL_BOUND = frozenset(
         "contact_set_meta", "contact_set_sync_since", "channels", "channel_find", "channel_add",
         "channel_remove", "channel_get_at", "channel_set_at", "set_name",
         "get_name", "set_radio", "set_preamble", "kv_set", "kv_get", "kv_del", "kv_list",
-        "stats", "reset_stats", "save_state", "load_state", "pubkey",
+        "stats", "reset_stats", "diag", "save_state", "load_state", "pubkey",
         "can_sign", "sign", "shared_secret",
     )
 )
@@ -275,6 +275,9 @@ class MicroPythonBackend:
 
     def reset_stats(self):
         self._m.reset_stats()
+
+    def diag(self):
+        return self._m.diag()
 
     def snapshot(self):
         return self._m.save_state()

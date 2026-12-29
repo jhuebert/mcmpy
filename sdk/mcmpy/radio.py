@@ -133,6 +133,16 @@ def status():
     out["initialized"] = _initialized
     noise_floor = 0
     cad_busy = 0
+    rx_frames = 0
+    tx_dropped = 0
+    tx_queue_len = 0
+    tx_queue_capacity = 0
+    tx_queue_limit = 0
+    kernel_count = 0
+    kernel_capacity = 0
+    tx_in_flight = False
+    last_rx_snr_db = 0
+    last_rx_rssi_dbm = 0
     if _mod is not None and hasattr(_mod, "radio_status"):
         try:
             st = _mod.radio_status()
@@ -140,10 +150,40 @@ def status():
                 noise_floor = int(st[6])
             if len(st) > 7:
                 cad_busy = int(st[7])
+            if len(st) > 3:
+                rx_frames = int(st[3])
+            if len(st) > 4:
+                tx_dropped = int(st[4])
+            if len(st) > 8:
+                tx_queue_len = int(st[8])
+            if len(st) > 9:
+                tx_queue_capacity = int(st[9])
+            if len(st) > 10:
+                tx_queue_limit = int(st[10])
+            if len(st) > 11:
+                kernel_count = int(st[11])
+            if len(st) > 12:
+                kernel_capacity = int(st[12])
+            if len(st) > 13:
+                tx_in_flight = bool(st[13])
+            if len(st) > 14:
+                last_rx_snr_db = int(st[14]) / 4.0
+            if len(st) > 15:
+                last_rx_rssi_dbm = int(st[15])
         except Exception:
             pass
     out["noise_floor_dbm"] = noise_floor
     out["cad_busy_count"] = cad_busy
+    out["rx_frames"] = rx_frames
+    out["tx_dropped"] = tx_dropped
+    out["tx_queue_len"] = tx_queue_len
+    out["tx_queue_capacity"] = tx_queue_capacity
+    out["tx_queue_limit"] = tx_queue_limit
+    out["kernel_count"] = kernel_count
+    out["kernel_capacity"] = kernel_capacity
+    out["tx_in_flight"] = tx_in_flight
+    out["last_rx_snr_db"] = last_rx_snr_db if rx_frames > 0 else None
+    out["last_rx_rssi_dbm"] = last_rx_rssi_dbm if rx_frames > 0 else None
     return out
 
 

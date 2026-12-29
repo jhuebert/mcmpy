@@ -255,19 +255,18 @@ class SharedBootTests(MultiAppBase):
                 _apps.run_apps({"mode": "apps", "apps": [], "apps_dir": self.apps_dir})
         self.assertEqual(loaded, [])
 
-    def test_bundled_repeater_companions_bbs_and_bot_load_together(self):
-        for app_id in ("repeater", "companions", "bbs", "bot"):
+    def test_bundled_repeater_companions_bbs_bot_and_stats_load_together(self):
+        bundled = ("repeater", "companions", "bbs", "bot", "stats")
+        for app_id in bundled:
             shutil.copytree(
                 os.path.join(ROOT, "apps", app_id),
                 os.path.join(self.apps_dir, app_id),
             )
-        self.enable("repeater", "companions", "bbs", "bot")
+        self.enable(*bundled)
         decision = _apps.boot_decision(apps_dir=self.apps_dir, check_button=False)
-        self.assertEqual([a["app"] for a in decision["apps"]],
-                         ["repeater", "companions", "bbs", "bot"])
+        self.assertEqual([a["app"] for a in decision["apps"]], list(bundled))
         loaded = _apps.load_boot_apps(decision)
-        self.assertEqual([c.id for c, _ in loaded],
-                         ["repeater", "companions", "bbs", "bot"])
+        self.assertEqual([c.id for c, _ in loaded], list(bundled))
         by_id = {c.id: c for c, _ in loaded}
         nodes = mesh.get_device().nodes
         self.assertTrue(any(type(n).__name__ == "Repeater" for n in nodes))

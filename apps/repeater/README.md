@@ -34,21 +34,21 @@ the Companions and Bot apps.
 
 ## What it covers
 
-- **Home**: attention items, RX/TX history, device radio summary, forwarding
-  counters, storage and quick actions.
+- **Home**: attention items, RX/TX activity history, repeater node status,
+  forwarding counters and quick actions.
 - **Network**: repeater contacts, neighbours, regions, ACL clients, routes and
   direct traces.
 - **Traffic**: live `DEVICE_RX`/`DEVICE_TX` packet ring with type and route
-  filters, packet inspector, advert history, RF context pulse chart and
-  recorded errors. The packet ring is bounded RAM only.
+  filters, packet inspector, advert history, RX/TX pulse chart and recorded
+  errors. The packet ring is bounded RAM only.
 - **Configure**: identity and position with browser geolocation fill, advert
   location policy, zero-hop and flood advert intervals, path hash mode,
   forwarding and login switches, multi-ACK and access passwords; the per-node
   JSON policy editor with relay rules, responder policies, adaptive services
   (`advert_limiter`, `spam`, `dead_pair`), validation before apply and recent
   decision records; device-wide radio settings (frequency, bandwidth, SF, CR,
-  TX power, preamble 0 = automatic, TX duty cycle); owner console; read-only
-  WiFi status; manager-managed access and sign-in status; backup/restore; and
+  TX power, preamble 0 = automatic, TX duty cycle); owner console;
+  manager-managed access and sign-in status; backup/restore; and
   restart/return to manager.
 
 The repeater never exposes messaging, channels or channels-based chat. Contact

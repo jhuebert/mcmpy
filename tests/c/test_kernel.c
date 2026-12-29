@@ -862,6 +862,70 @@ static void test_lazy_pools_and_limits(void) {
     mcmpy_kernel_destroy(k);
 }
 
+static void test_kernel_diag(void) {
+    mcmpy_diag_t d;
+    mcmpy_kernel_diag(NULL, &d);
+    CHECK(d.kernel_bytes == 0 && d.table_bytes == 0);
+
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    CHECK(k != NULL);
+    mcmpy_kernel_diag(k, &d);
+    CHECK(d.kernel_bytes == mcmpy_kernel_size());
+    CHECK(d.kernel_bytes > 0);
+    CHECK(d.table_bytes > 0);
+    CHECK(d.contact_count == 0 && d.contact_cap == 0 && d.contact_limit == MCMPY_MAX_CONTACTS);
+    CHECK(d.channel_count == 0 && d.channel_cap == 0 && d.channel_limit == MCMPY_MAX_CHANNELS);
+    CHECK(d.kv_count == 0 && d.kv_cap == 0 && d.kv_limit == MCMPY_MAX_KV);
+    CHECK(d.timer_active == 0 && d.timer_slots == 0 && d.timer_cap == 0 && d.timer_limit == MCMPY_MAX_TIMERS);
+    CHECK(d.event_count == 0 && d.event_cap > 0 && d.event_cap <= MCMPY_MAX_EVENTS &&
+          d.event_limit == MCMPY_MAX_EVENTS);
+    CHECK(d.outbound_count == 0 && d.outbound_cap > 0 && d.outbound_cap <= MCMPY_MAX_OUTBOUND &&
+          d.outbound_limit == MCMPY_MAX_OUTBOUND);
+    CHECK(d.dedup_count == 0 && d.dedup_cap > 0 && d.dedup_cap <= MCMPY_DEDUP_SLOTS &&
+          d.dedup_limit == MCMPY_DEDUP_SLOTS && d.dedup_cursor == 0);
+
+    uint32_t initial_table_bytes = d.table_bytes;
+    for (int i = 0; i < 5; i++) {
+        uint8_t pub[MCMPY_PUBKEY_SIZE];
+        memset(pub, 0, sizeof(pub));
+        pub[0] = (uint8_t)(0x10 + i);
+        char name[8];
+        name[0] = 'c';
+        name[1] = (char)('0' + i);
+        name[2] = 0;
+        CHECK(mcmpy_kernel_contact_add(k, pub, name, 1, 0, 10) == i);
+    }
+    CHECK(mcmpy_kernel_channel_add(k, "diag", 0x42, NULL, 0) == 0);
+    CHECK(mcmpy_kernel_kv_set(k, "diag", (const uint8_t *)"v", 1) == 0);
+    uint32_t tid = mcmpy_kernel_timer_add(k, 100, 10, 0);
+    CHECK(tid != 0);
+
+    uint8_t raw[MCMPY_MAX_FRAME];
+    uint8_t payload[1] = {0x7A};
+    CHECK(mcmpy_kernel_send_packet(k, 100, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 1,
+                                   NULL, 0, 1, 0) == 0);
+    uint8_t rx_payload[1] = {0x7B};
+    size_t len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1,
+                              rx_payload, 1);
+    CHECK(len > 0);
+    int rx_rc = mcmpy_kernel_rx_frame(k, 100, raw, len, -20, -70);
+    CHECK(rx_rc == MCMPY_RX_OK || rx_rc == MCMPY_RX_LOCAL);
+
+    mcmpy_kernel_diag(k, &d);
+    CHECK(d.contact_count == 5 && d.contact_cap >= 5);
+    CHECK(d.channel_count == 1 && d.channel_cap >= 1);
+    CHECK(d.kv_count == 1 && d.kv_cap >= 1);
+    CHECK(d.timer_active == 1 && d.timer_slots == 1 && d.timer_cap >= 1);
+    CHECK(d.outbound_count >= 1);
+    CHECK(d.dedup_count >= 1);
+    CHECK(d.table_bytes > initial_table_bytes);
+
+    mcmpy_kernel_timer_cancel(k, tid);
+    mcmpy_kernel_diag(k, &d);
+    CHECK(d.timer_active == 0 && d.timer_slots == 1);
+    mcmpy_kernel_destroy(k);
+}
+
 int main(void) {
     test_crypto();
     test_kernel_identity();
@@ -878,6 +942,7 @@ int main(void) {
     test_channel_growth();
     test_event_mask();
     test_lazy_pools_and_limits();
+    test_kernel_diag();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

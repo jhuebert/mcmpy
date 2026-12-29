@@ -58,6 +58,7 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 | [`bot/`](bot/README.md) | `8200` | Named local channel bots with regex rules, reply substitutions, pacing and a web UI |
 | [`bbs/`](bbs/README.md) | `8300` | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console |
 | [`observer/`](observer/README.md) | `8400` | Receive-only MeshCore observer with six MQTT/WebSocket uplinks, a web UI and passive neighbour publication |
+| [`stats/`](stats/README.md) | `8500` | Read-only device and kernel diagnostics dashboard for system, memory, flash, radio, network, traffic and resource usage |
 
 Every app under `apps/` ships an offline web UI with local fonts, static
 assets listed in its manifest and a **Return to manager** action. Starter
@@ -157,18 +158,19 @@ App web ports are 100 apart, one block per app:
 | Bot app | `8200-8299` |
 | BBS app | `8300-8399` (`8300` operator console) |
 | Observer app | `8400-8499` (`8400` UI) |
+| Stats app | `8500-8599` (`8500` UI) |
 
 Companion TCP endpoints in the Companions app default to the next free port in
 `8101-8199`, and validation keeps endpoints inside that block. Standalone
 examples still use port `5000` by convention.
 
 Device-wide hardware limits still apply across apps: one repeater, one
-BLE-enabled companion and the shared kernel node pool. An app that tries to
+BLE-enabled companion and the shared kernel node pools. An app that tries to
 create a conflicting node or bind a port already in use fails its own startup
 and is skipped; other enabled apps keep running. Apps must not assume another
-installed app exists. The Companions app has no small hard-coded companion cap
-and reports node-pool exhaustion per companion instead of taking down the app;
-dynamic node capacity is a later kernel follow-up.
+installed app exists. Node count and per-node kernel tables grow on demand up
+to their fixed ceilings or available RAM; the Companions app reports current
+node-pool exhaustion per companion instead of taking down the app.
 
 ## Boot behavior and failures
 
@@ -196,8 +198,8 @@ Apps with a browser UI or other user-facing control surface should include an
 obvious **Return to manager** action that confirms and then calls
 `mesh.reboot_to_manager()`. That sets `/config/manager/manager.flag` and resets
 the board; the frozen boot hook starts manager mode on the next boot instead
-of enabled apps. The `companions`, `repeater`, `bot` and `bbs` apps include
-this from their sidebar, account menu and power/settings views.
+of enabled apps. The `companions`, `repeater`, `bot`, `bbs`, `observer` and `stats` apps include
+this in their interface.
 
 Apps without a browser UI have no in-app surface. Document how users get back
 to manager:

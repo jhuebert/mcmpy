@@ -165,13 +165,6 @@
     }, isError ? 4800 : 3200);
   }
   function byteLen(text) { return encoder ? encoder.encode(String(text || "")).length : String(text || "").length; }
-  function fmtUp(seconds) {
-    var s = Number(seconds || 0);
-    var d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-    if (d) return d + "d " + h + "h";
-    if (h) return h + "h " + m + "m";
-    return m + "m";
-  }
   var dateFormatterCache = {};
   var relativeFormatter = null;
   function localeFormat(ms, options) {
@@ -278,13 +271,6 @@
       } catch (e) { toast(String(text || "")); }
     }
   }
-  function ipOf(wifi) {
-    if (!wifi) return "unavailable";
-    if (wifi.sta && wifi.sta.ip) return wifi.sta.ip;
-    if (wifi.ap && wifi.ap.ip) return wifi.ap.ip;
-    return wifi.mode || "off";
-  }
-
   // -- local browser mirror ---------------------------------------------------
 
   function storageKey() { return "mcmpy-repeater:v1:" + (storageId || location.host); }
@@ -744,7 +730,7 @@
     var authOn = !!dev.webui_auth;
     $("logoutMenu").hidden = !(authRequired && authenticated && authOn);
     var node = selectedNode();
-    $("sideStationLabel").textContent = node ? (node.name || node.id) : (dev.board || "Station console");
+    $("sideStationLabel").textContent = node ? (node.name || node.id) : "Station console";
     $("topbarCrumb").textContent = crumbLabel();
     document.title = unread ? "(" + unread + ") mcmpy Repeater" : "mcmpy Repeater";
   }
@@ -859,30 +845,16 @@
     return "Saved app changes apply after a restart.";
   }
   function renderHome() {
-    var dev = S.device || {};
-    var rad = S.radio || {};
     var rep = nodeById("repeater") || {};
     var nodes = allNodes();
     var hist = S.history || [];
     var last = hist[hist.length - 1] || {};
     var prev = hist.length > 1 ? hist[hist.length - 2] : last;
     var rx = Number(last.rx_total || 0), tx = Number(last.tx_total || 0), fwd = Number(last.rx_forwarded || 0);
-    var used = Number(dev.storage_used_kb || 0), total = Number(dev.storage_total_kb || 0);
-    var pct = total ? Math.min(100, Math.round((used * 100) / total)) : 0;
     var items = attentionItems();
     var attentionHtml = items.length ? '<div class="attention-list">' + items.map(function (item) {
       return '<div class="attention-item ' + item.tone + '"><span class="attention-icon">' + icon(item.icon) + '</span><div class="attention-copy"><strong>' + esc(item.title) + "</strong> <span>" + esc(item.text) + "</span></div>" + item.action + "</div>";
     }).join("") + "</div>" : "";
-    var specCells = [
-      ["Spreading factor", "SF" + (rad.sf != null ? rad.sf : "-")],
-      ["Bandwidth", rad.bw_hz ? (Number(rad.bw_hz) / 1000) + " kHz" : "-"],
-      ["Coding rate", rad.cr ? "4/" + rad.cr : "-"],
-      ["TX power", rad.tx_power != null ? rad.tx_power + " dBm" : "-"],
-      ["Preamble", (rad.preamble != null ? rad.preamble : "-") + (rad.preamble_auto ? " auto" : "")],
-      ["TX duty", rad.tx_duty_cycle != null ? rad.tx_duty_cycle + "%" : "-"]
-    ].map(function (cell) {
-      return '<div class="spec-cell"><span class="k">' + esc(cell[0]) + '</span><span class="v">' + esc(cell[1]) + "</span></div>";
-    }).join("");
     var ns = rep.stats || {};
     var nodeRows = nodes.length ? nodes.map(function (n) {
       var badges = [badge(n.live ? "Repeater" : "Unavailable", n.live ? "signal" : "pending")];
@@ -901,31 +873,21 @@
       '<button type="button" class="btn sm" data-action="sync-clock">' + icon("clock") + "Sync clock</button>"
     ].join("");
     var view = pageHead("Repeater overview", rep.name && rep.name !== "repeater" ? rep.name : "Repeater",
-      "Live radio, forwarding and policy activity from this station. " + (dev.board ? dev.board + " / " : "") + "mcmpy " + (dev.version || ""),
+      "Live radio, forwarding and policy activity from this station.",
       '<button type="button" class="btn" data-action="send-advert" data-mode="flood">' + icon("radio") + "Send advert</button>" +
       '<a class="btn primary" href="#/configure/filters">' + icon("shield") + "Filters</a>") +
       attentionHtml +
       '<div class="home-grid"><div class="stack">' +
       '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Radio activity</h2><p class="panel-sub">RX and TX counters sampled on the device</p></div><a class="panel-link" href="#/traffic">Traffic ' + icon("arrow-up-right") + "</a></div>" +
-      '<div class="activity-stats"><div class="stat-inline"><span class="label">RX total</span><span class="value">' + rx + '</span></div><div class="stat-inline"><span class="label">TX total</span><span class="value">' + tx + '</span></div><div class="stat-inline"><span class="label">Forwarded</span><span class="value signal">' + fwd + '</span></div><div class="stat-inline"><span class="label">Uptime</span><span class="value">' + esc(fmtUp(dev.uptime_s)) + "</span></div></div>" +
+      '<div class="activity-stats"><div class="stat-inline"><span class="label">RX total</span><span class="value">' + rx + '</span></div><div class="stat-inline"><span class="label">TX total</span><span class="value">' + tx + '</span></div><div class="stat-inline"><span class="label">Forwarded</span><span class="value signal">' + fwd + "</span></div></div>" +
       '<div class="activity-chart">' + (hist.length ? historyChartSvg(hist) : emptyState("activity", "Waiting for samples", "Activity appears after the first history sample.", true)) + "</div>" +
       '<div class="chart-legend"><span><i class="legend-dot rx"></i>RX packets</span><span><i class="legend-dot tx"></i>TX packets</span></div>' +
-      '<div class="activity-foot"><span>' + hist.length + " samples / " + (Number(last.rx_total || 0) - Number(prev.rx_total || 0) >= 0 ? "+" : "") + (Number(last.rx_total || 0) - Number(prev.rx_total || 0)) + ' RX since last sample</span><span>' + esc(formatIsoDateTime(S.device.now_iso || "")) + "</span></div></section>" +
-      '<section class="panel"><div class="panel-head"><div><span class="eyebrow">Device radio</span><h2 class="panel-title">' + esc(rad.board || dev.board || "Radio") + '</h2></div><a class="panel-link" href="#/configure/radio">Configure radio ' + icon("chevron-right") + "</a></div>" +
-      '<div class="frequency-readout"><strong>' + esc(Number(rad.freq_mhz || 0).toFixed(3)) + '</strong><span>MHz</span></div>' +
-      '<p class="radio-sub">' + esc("SF" + (rad.sf != null ? rad.sf : "-") + " / BW " + (Number(rad.bw_hz || 0) / 1000) + " kHz / CR 4/" + (rad.cr != null ? rad.cr : "-") + " / " + (rad.tx_power != null ? rad.tx_power : "-") + " dBm") + "</p>" +
-      '<div class="spec-grid">' + specCells + "</div>" +
-      '<div class="radio-foot"><span class="note">Battery ' + esc(dev.battery_mv != null ? dev.battery_mv + " mV" : "n/a") + " / Noise floor " + esc(rad.noise_floor_dbm != null ? rad.noise_floor_dbm + " dBm" : "n/a") + " / CAD busy " + esc(rad.cad_busy_count != null ? rad.cad_busy_count : 0) + '</span><span class="badge ' + (rad.initialized ? "ok" : "danger") + '">' + esc(rad.initialized ? "Radio ready" : "Not initialized") + "</span></div></section>" +
+      '<div class="activity-foot"><span>' + hist.length + " samples / " + (Number(last.rx_total || 0) - Number(prev.rx_total || 0) >= 0 ? "+" : "") + (Number(last.rx_total || 0) - Number(prev.rx_total || 0)) + ' RX since last sample</span><span>' + esc(last.time ? formatIsoDateTime(last.time) : "") + "</span></div></section>" +
       '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Repeater node</h2><p class="panel-sub">' + nodes.length + ' configured</p></div><a class="panel-link" href="#/configure/repeater">Repeater settings ' + icon("chevron-right") + "</a></div>" +
       '<div class="node-list">' + nodeRows + "</div></section></div>" +
       '<div class="home-side stack">' +
       '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Forwarding stats</h2><p class="panel-sub">Repeater core counters</p></div></div>' +
       '<div class="storage-panel"><div class="storage-copy"><span>RX valid</span><b>' + Number(ns.rx_valid || 0) + '</b></div><div class="storage-copy"><span>Forwarded</span><b>' + Number(ns.rx_forwarded || 0) + '</b></div><div class="storage-copy"><span>Deduplicated</span><b>' + Number(ns.rx_dup || 0) + '</b></div><div class="storage-copy"><span>TX packets</span><b>' + Number(ns.tx_total || 0) + '</b></div></div></section>' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Storage</h2><p class="panel-sub">Device flash and app rings</p></div></div>' +
-      '<div class="storage-panel"><div class="storage-copy"><span>Device storage</span><b>' + used + " / " + total + ' KB</b></div><div class="meter' + (pct >= 88 ? " danger" : pct >= 70 ? "" : " ok") + '"><i style="width:' + pct + '%"></i></div>' +
-      '<div class="storage-copy"><span>Free heap</span><b>' + esc(dev.mem_free == null ? "n/a" : dev.mem_free + " bytes") + '</b></div>' +
-      '<div class="storage-copy"><span>Device packets</span><b>' + Number((S.counts && S.counts.packets) || 0) + '</b></div>' +
-      '<div class="storage-copy"><span>Adverts captured</span><b>' + Number((S.counts && S.counts.adverts) || 0) + '</b></div></div></section>' +
       '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Quick actions</h2><p class="panel-sub">Repeater tools</p></div></div><div class="quick-actions">' + quick + "</div></section>" +
       "</div></div>";
     $("view").innerHTML = view;
@@ -1586,12 +1548,7 @@
       '<div class="metric"><div class="metric-label">Routes</div><div class="metric-value">' + esc(stats.routes.slice(0, 2).map(function (x) { return x[0] + " " + x[1]; }).join(" / ") || "-") + '</div><div class="metric-sub">' + (stats.routes.length ? "flood and direct mix" : "no packets yet") + "</div></div>" +
       '<div class="metric"><div class="metric-label">Signal</div><div class="metric-value">' + (stats.snrs.length ? esc(avg.toFixed(1)) + " dB" : "-") + '</div><div class="metric-sub">' + (stats.rssis != null ? "best RSSI " + esc(stats.rssis) + " dBm" : "no SNR samples") + "</div></div>" +
       "</div>" +
-      '<section class="panel pulse-panel"><div class="pulse-head"><div><span class="eyebrow">RF context</span><h2 class="panel-title">' + esc(Number(rad.freq_mhz || 0).toFixed(3)) + " MHz / SF" + esc(rad.sf != null ? rad.sf : "-") + '</h2><p class="panel-sub">RX and TX counter movement between history samples<span id="pulseLastSample">' + (lastTime ? " / last sample " + esc(formatIsoDateTime(lastTime)) : "") + '</span></p></div><div class="tag-row">' +
-      badge("Noise " + (rad.noise_floor_dbm != null ? rad.noise_floor_dbm + " dBm" : "n/a")) +
-      badge("CAD busy " + (rad.cad_busy_count != null ? rad.cad_busy_count : 0)) +
-      badge("Duty " + (rad.tx_duty_cycle != null ? rad.tx_duty_cycle + "%" : "n/a")) +
-      badge(rad.initialized ? "Radio ready" : "Not initialized", rad.initialized ? "ok" : "danger") +
-      '</div></div><div class="pulse-chart-wrap"><div class="pulse-chart" id="pulseChart">' + pulseBarsHtml(history) + '</div></div><div class="pulse-axis"><span>RX history</span><span>' + history.length + ' samples</span><span>Now</span></div></section>' +
+      '<section class="panel pulse-panel"><div class="pulse-head"><div><span class="eyebrow">RF context</span><h2 class="panel-title">' + esc(Number(rad.freq_mhz || 0).toFixed(3)) + " MHz / SF" + esc(rad.sf != null ? rad.sf : "-") + '</h2><p class="panel-sub">RX and TX counter movement between history samples<span id="pulseLastSample">' + (lastTime ? " / last sample " + esc(formatIsoDateTime(lastTime)) : "") + '</span></p></div></div><div class="pulse-chart-wrap"><div class="pulse-chart" id="pulseChart">' + pulseBarsHtml(history) + '</div></div><div class="pulse-axis"><span>RX history</span><span>' + history.length + ' samples</span><span>Now</span></div></section>' +
       '<div class="traffic-layout"><div class="stream-panel"><div class="stream-head"><div><h2>Packet stream</h2><p class="panel-sub">Device RAM ring mirrored in this browser. Select a packet for payload and raw hex.</p></div><span class="badge" id="streamCount">' + PACKETS.length + ' captured</span></div>' +
       '<div class="filter-bar"><div class="search-box">' + icon("search") + '<input type="search" id="pktSearch" placeholder="Search hash, type, path" value="' + esc(ui.pktSearch) + '"></div>' +
       '<select id="pktTypeSel" aria-label="Filter packet type"><option value="">All types</option>' + packetTypeOptions() + "</select>" +
@@ -1739,7 +1696,6 @@
     ["repeater", "Repeater", "cpu"],
     ["filters", "Filters", "shield"],
     ["console", "Advanced console", "terminal"],
-    ["wifi", "WiFi status", "wifi"],
     ["security", "Security", "shield"],
     ["backup", "Backup", "database"],
     ["power", "Power and manager", "power"]
@@ -1802,7 +1758,6 @@
     var vals = radioValuesFromState();
     ui.radioBaseline = vals;
     var rad = (S && S.radio) || {};
-    var dev = (S && S.device) || {};
     var body = '<div class="settings-title"><h2>Radio</h2><p>Device-wide LoRa settings shared by every node on this station. Saved values apply to the hardware immediately.</p></div>' +
       '<div class="settings-columns"><section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">LoRa parameters</h3><p class="panel-sub">Defaults follow MeshCore. Set values valid in your region.</p></div>' + badge(rad.initialized ? "Radio ready" : "Not initialized", rad.initialized ? "ok" : "danger") + "</div>" +
       '<form id="radioForm" data-form="radio" novalidate><div class="form-grid">' +
@@ -1814,14 +1769,7 @@
       '<div class="field"><label for="rad_pre">Preamble symbols</label><input id="rad_pre" name="preamble" type="number" min="0" max="65535" step="1" value="' + esc(fmtInputNum(vals.preamble)) + '"><span class="hint" id="radPreHint"></span></div>' +
       '<div class="field span-2"><label for="rad_duty">TX duty cycle (%)</label><input id="rad_duty" name="tx_duty_cycle" type="number" min="1" max="100" step="1" value="' + esc(fmtInputNum(vals.tx_duty_cycle)) + '"><span class="hint">Default 50%. Lower it for EU 868 MHz limits, for example 10% or 1%.</span></div>' +
       '</div>' + changeBarHtml() + "</form></section>" +
-      '<div class="stack"><div class="info-panel"><h3>RF health</h3><dl class="data-list compact">' +
-      "<div><dt>Board</dt><dd>" + esc(dev.board || "n/a") + "</dd></div>" +
-      "<div><dt>Noise floor</dt><dd>" + esc(rad.noise_floor_dbm != null ? rad.noise_floor_dbm + " dBm" : "n/a") + "</dd></div>" +
-      "<div><dt>CAD busy count</dt><dd>" + esc(rad.cad_busy_count != null ? rad.cad_busy_count : "n/a") + "</dd></div>" +
-      "<div><dt>Effective preamble</dt><dd>" + esc((rad.preamble != null ? rad.preamble : "n/a") + (rad.preamble_auto ? " symbols (auto)" : " symbols (explicit)")) + "</dd></div>" +
-      "<div><dt>TX duty cycle</dt><dd>" + esc(rad.tx_duty_cycle != null ? rad.tx_duty_cycle + "%" : "n/a") + "</dd></div>" +
-      "</dl></div>" +
-      '<div class="info-panel"><h3>Radio ownership</h3><p>One radio is shared by the repeater and every companion node. Changing parameters applies immediately to the live driver and is persisted in the device config.</p></div></div></div>';
+      '<div class="stack"><div class="info-panel"><h3>Radio ownership</h3><p>One radio is shared by the repeater and every companion node. Changing parameters applies immediately to the live driver and is persisted in the device config.</p></div></div></div>';
     return body;
   }
   function repeaterValuesFromState() {
@@ -1999,25 +1947,6 @@
       '<form data-form="terminal"><div class="field-row"><div class="field"><label for="termInput">Command</label><input id="termInput" maxlength="512" placeholder="help" autocomplete="off" spellcheck="false"></div><button type="submit" class="btn primary">' + icon("send") + "Run command</button></div></form>" +
       '<pre class="console-output" id="termOut">' + esc(ui.termOutputs[nodeId] || "Output appears here.") + "</pre></div></details>";
   }
-  function renderWifiSection() {
-    var wifi = (S && S.wifi) || {};
-    var sta = wifi.sta || {};
-    var ap = wifi.ap || {};
-    var connected = !!(sta.connected || sta.active);
-    return '<div class="settings-title"><h2>WiFi status</h2><p>Shared WiFi is provisioned in manager mode under Device WiFi. This app uses the saved settings and never changes credentials.</p></div>' +
-      '<div class="settings-stack"><section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Network interfaces</h3><p class="panel-sub">Current station connection and fallback setup access point</p></div>' +
-      badge(connected ? "Connected" : (sta.active ? "STA active" : "Not connected"), connected ? "ok" : "warn") + "</div>" +
-      '<dl class="data-list">' +
-      "<div><dt>Configured SSID</dt><dd>" + esc((S && S.wifi_configured_ssid) || "not configured") + "</dd></div>" +
-      "<div><dt>Mode</dt><dd>" + esc(wifi.mode || "unavailable") + "</dd></div>" +
-      "<div><dt>Station (STA)</dt><dd>" + esc((sta.present === false ? "not present" : (sta.active ? "active" : "inactive")) + (sta.connected ? " / connected" : "")) + "</dd></div>" +
-      "<div><dt>Station IP</dt><dd class=\"mono\">" + esc(sta.ip || "-") + "</dd></div>" +
-      "<div><dt>Access point</dt><dd>" + esc(ap.active ? "active" : (ap.present === false ? "not present" : "inactive")) + "</dd></div>" +
-      "<div><dt>AP IP</dt><dd class=\"mono\">" + esc(ap.ip || "-") + "</dd></div>" +
-      "<div><dt>App port</dt><dd class=\"mono\">" + esc((S && S.device && S.device.port) || 8000) + "</dd></div>" +
-      "</dl></section>" +
-      '<div class="info-panel"><h3>WiFi provisioning lives in manager mode</h3><p>To join a different network or change the setup AP, return to manager mode. Node configs and identities stay on the device.</p><div class="form-actions" style="margin-top:12px"><button type="button" class="btn" data-action="manager">' + icon("exit") + "Return to manager</button></div></div></div>";
-  }
   function renderSecuritySection() {
     var auth = !!(S && S.device && S.device.webui_auth);
     var status = auth
@@ -2043,8 +1972,6 @@
   function renderPowerSection() {
     var dev = (S && S.device) || {};
     var pending = dev.reboot_required;
-    var wifi = (S && S.wifi) || {};
-    var live = sseConnected ? "Live stream (SSE)" : "Polling";
     return '<div class="settings-title"><h2>Power and manager mode</h2><p>Restart the station to apply saved topology changes, or return to manager mode to switch apps, change WiFi, install updates or back up files.</p></div>' +
       '<div class="settings-stack">' +
       (pending ? '<div class="inline-note warn">' + icon("power") + "<span><strong>Restart needed.</strong> " + esc(rebootSummaryText()) + '</span><button type="button" class="btn sm" data-action="reboot" style="margin-left:auto">Review restart</button></div>' : "") +
@@ -2052,20 +1979,7 @@
       '<div class="action-list">' +
       '<div class="action-row"><div class="action-copy"><strong>Restart station</strong><span>Applies repeater, radio and backup changes. The app reconnects after a sign-in.</span></div><button type="button" class="btn" data-action="reboot">' + icon("refresh") + "Restart station</button></div>" +
       '<div class="action-row"><div class="action-copy"><strong>Return to manager</strong><span>Restarts into the built-in manager to change WiFi, switch apps or update firmware. This app stops serving.</span></div><button type="button" class="btn danger" data-action="manager">' + icon("exit") + "Return to manager</button></div>" +
-      "</div></section>" +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Station details</h3><p class="panel-sub">Boot and hardware summary</p></div></div><dl class="data-list">' +
-      "<div><dt>Board</dt><dd>" + esc(dev.board || "-") + "</dd></div>" +
-      "<div><dt>Hardware</dt><dd>" + esc(dev.machine || "-") + "</dd></div>" +
-      "<div><dt>Firmware</dt><dd>" + esc(dev.version || "-") + "</dd></div>" +
-      "<div><dt>Boot id</dt><dd class=\"mono\">" + esc(dev.boot_id || "-") + "</dd></div>" +
-      "<div><dt>Uptime</dt><dd>" + esc(fmtUp(dev.uptime_s)) + "</dd></div>" +
-      "<div><dt>Device clock</dt><dd>" + esc(formatIsoDateTime(dev.now_iso) || "-") + "</dd></div>" +
-      "<div><dt>Battery</dt><dd>" + esc(dev.battery_mv != null ? dev.battery_mv + " mV" : "n/a") + "</dd></div>" +
-      "<div><dt>Free heap</dt><dd>" + esc(dev.mem_free == null ? "n/a" : dev.mem_free + " bytes") + "</dd></div>" +
-      "<div><dt>WiFi IP</dt><dd class=\"mono\">" + esc(ipOf(wifi)) + "</dd></div>" +
-      "<div><dt>Configured SSID</dt><dd>" + esc((S && S.wifi_configured_ssid) || "not configured") + "</dd></div>" +
-      "<div><dt>Live updates</dt><dd>" + esc(live) + "</dd></div>" +
-      "<div><dt>App port</dt><dd class=\"mono\">" + esc(dev.port || 8000) + "</dd></div></dl></section></div>";
+      "</div></section></div>";
   }
   function loadFilters(force) {
     if (FILTER_LOADING) return;
@@ -2124,7 +2038,6 @@
     if (section === "companions") return renderCompanionsSection();
     if (section === "filters") return renderFiltersSection();
     if (section === "console") return renderConsoleSection();
-    if (section === "wifi") return renderWifiSection();
     if (section === "security") return renderSecuritySection();
     if (section === "backup") return renderBackupSection();
     return renderPowerSection();

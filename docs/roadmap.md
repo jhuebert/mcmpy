@@ -103,7 +103,8 @@ Done:
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
   primitives, premier installable apps in `apps/` (`repeater` port `8000`,
   `companions` port `8100` with TCP endpoints `8101-8199`, `bot` port `8200`,
-  `bbs` port `8300`, `observer` port `8400` with six MQTT/WebSocket uplinks),
+  `bbs` port `8300`, `observer` port `8400` with six MQTT/WebSocket uplinks,
+  `stats` port `8500` with read-only aggregate device and kernel diagnostics),
   focused starter example app packages in
   `examples/` (`repeater`, `companion_ble`, `companion_tcp`, `python_cli`),
   explicit manifest `files` lists with optional gzip static assets,
@@ -145,6 +146,9 @@ Remaining validation and follow-ups:
   tracking while sharing the radio, concurrent MQTT/WebSocket TLS sessions
   with up to six brokers, heap limits per board, clock/network recovery and
   unverified TLS behaviour on ESP32.
+- Stats app hardware validation: live heap, flash, radio loop queue, kernel
+  resource and observed traffic readings while sharing the radio with other
+  apps, plus manual refresh and Return to manager on ESP32.
 - Low-power deep-sleep wake-on-radio (RX duty cycle is done).
 - Hardware validation of ESP32 A/B OTA on Heltec boards and true power-loss
   safety during partition writes, boot selection, and state updates.

@@ -27,6 +27,7 @@ extern "C" {
 #define MCMPY_PUBKEY_SIZE 32
 #define MCMPY_NAME_SIZE 32
 /* Practical ceiling set by the one-byte snapshot count and channel index. */
+#define MCMPY_MAX_CONTACTS 255
 #define MCMPY_MAX_CHANNELS 255
 #define MCMPY_MAX_PSK 32
 #define MCMPY_MAX_KV 48
@@ -154,6 +155,35 @@ typedef struct {
     uint32_t tx_queue_len;
 } mcmpy_stats_t;
 
+/* Read-only capacity and usage snapshot for one kernel. */
+typedef struct {
+    uint32_t kernel_bytes;
+    uint32_t table_bytes;
+    uint32_t contact_count;
+    uint32_t contact_cap;
+    uint32_t contact_limit;
+    uint32_t channel_count;
+    uint32_t channel_cap;
+    uint32_t channel_limit;
+    uint32_t kv_count;
+    uint32_t kv_cap;
+    uint32_t kv_limit;
+    uint32_t timer_active;
+    uint32_t timer_slots;
+    uint32_t timer_cap;
+    uint32_t timer_limit;
+    uint32_t event_count;
+    uint32_t event_cap;
+    uint32_t event_limit;
+    uint32_t outbound_count;
+    uint32_t outbound_cap;
+    uint32_t outbound_limit;
+    uint32_t dedup_count;
+    uint32_t dedup_cap;
+    uint32_t dedup_cursor;
+    uint32_t dedup_limit;
+} mcmpy_diag_t;
+
 typedef struct mcmpy_kernel mcmpy_kernel_t;
 
 typedef void (*mcmpy_tx_fn)(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms,
@@ -259,6 +289,7 @@ int mcmpy_kernel_kv_key_at(mcmpy_kernel_t *k, int idx, char *out, size_t cap);
 
 void mcmpy_kernel_stats(mcmpy_kernel_t *k, mcmpy_stats_t *out);
 void mcmpy_kernel_reset_stats(mcmpy_kernel_t *k);
+void mcmpy_kernel_diag(const mcmpy_kernel_t *k, mcmpy_diag_t *out);
 
 /* State snapshots (identity, radio config, contacts, channels, KV).
  * save(NULL, 0) returns the required buffer size. load() validates the whole

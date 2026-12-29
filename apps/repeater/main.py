@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
 import mcmpy as mesh
-from mcmpy import auth, battery, clock, filtering as flt, http, net, radio, storage
+from mcmpy import auth, clock, filtering as flt, http, net, radio, storage
 
 APP_ID = "repeater"
 APP_NAME = "Repeater"
@@ -217,13 +217,6 @@ class RepeaterManager:
 
     def save(self):
         _save_state(self.state_path, self.state)
-
-    def effective_wifi(self):
-        try:
-            cfg = net.config()
-            return cfg.sta_ssid.get() or "", cfg.sta_password.get() or ""
-        except Exception:
-            return "", ""
 
     def build_nodes(self):
         """Create the live repeater node (call once at boot)."""
@@ -610,16 +603,12 @@ class RepeaterManager:
                 stats = node.stats() or {}
                 for key in totals:
                     totals[key] += int(stats.get(key, 0) or 0)
-            st = radio.status() or {}
             item = {
                 "time": clock.iso(),
                 "uptime_s": int(clock.uptime_seconds()),
                 "rx_total": totals["rx_total"],
                 "tx_total": totals["tx_total"],
                 "rx_forwarded": totals["rx_forwarded"],
-                "battery_mv": battery.voltage_mv(),
-                "noise_floor_dbm": int(st.get("noise_floor_dbm", 0) or 0),
-                "cad_busy_count": int(st.get("cad_busy_count", 0) or 0),
             }
             _ring_append(self.history, item, MAX_HISTORY)
             return item
@@ -777,23 +766,6 @@ class RepeaterManager:
         if not self.history:
             self.sample_history()
         st = radio.status()
-        try:
-            wifi = net.wifi_status()
-        except Exception:
-            wifi = {"mode": "unavailable", "sta": {"ip": ""}, "ap": {"ip": ""}}
-        used_kb, total_kb = storage.statvfs_kb("/")
-        machine_name = ""
-        try:
-            machine_name = os.uname().machine  # noqa: B018 - MicroPython uname
-        except Exception:
-            pass
-        mem_free = None
-        try:
-            import gc
-
-            mem_free = int(gc.mem_free())
-        except Exception:
-            mem_free = None
         rpt_entry = self.state.get("repeater") or {}
         repeater_snap = self._node_snapshot(
             "repeater", self.repeater, "repeater", rpt_entry, compact
@@ -812,16 +784,8 @@ class RepeaterManager:
         return {
             "app": {"id": APP_ID, "name": APP_NAME, "version": APP_VERSION, "port": self.port},
             "device": {
-                "board": st.get("board") or "",
-                "machine": machine_name,
-                "version": mesh.VERSION,
-                "battery_mv": battery.voltage_mv(),
                 "uptime_s": clock.uptime_seconds(),
-                "now_iso": clock.iso(),
                 "epoch": int(clock.now_seconds()),
-                "storage_used_kb": used_kb,
-                "storage_total_kb": total_kb,
-                "mem_free": mem_free,
                 "boot_id": self.boot_id,
                 "port": self.port,
                 "webui_port": self.port,
@@ -831,8 +795,6 @@ class RepeaterManager:
                 "needs_setup": bool(needs_setup),
                 "event_seq": self._event_seq,
             },
-            "wifi": wifi,
-            "wifi_configured_ssid": self.effective_wifi()[0],
             "radio": {
                 "freq_khz": st["freq_khz"],
                 "freq_mhz": st["freq_khz"] / 1000.0,
@@ -843,8 +805,6 @@ class RepeaterManager:
                 "preamble": st["preamble"],
                 "preamble_auto": bool(st["preamble_auto"]),
                 "initialized": bool(st["initialized"]),
-                "noise_floor_dbm": int(st.get("noise_floor_dbm", 0) or 0),
-                "cad_busy_count": int(st.get("cad_busy_count", 0) or 0),
                 "tx_duty_cycle": self._tx_duty_cycle_percent(),
             },
             "compact": bool(compact),
