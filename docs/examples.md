@@ -913,6 +913,40 @@ The Home Assistant repository at [mcmpy/homeassistant](https://github.com/mcmpy/
 consumes the same API; pairing, events, entities, actions and hardware
 validation are tracked in `docs/roadmap.md`.
 
+## 19. Weather app and channel forecasts
+
+`apps/weather/` (app id `weather`, port `8700`) is a standalone channel
+weather service around one headless `Companion`. It uses Open-Meteo for
+geocoding and forecasts and the NWS API for optional US emergency alerts, with
+no API key. See [apps/weather/README.md](../apps/weather/README.md) for the
+full guide.
+
+Add one or more channels, configure a location such as `Portland, OR` or
+`97035`, units and sender name, then enable commands, a scheduled forecast
+post and optional alerts. Channel messages like `wx 97035` or `wx Portland, OR`
+reply with a compact forecast. `wx` without a query uses the configured
+location. Per-sender cooldowns, a bounded job queue and RAM caches (forecast
+TTL 10 minutes) limit airtime and API use.
+
+Scheduled posts run on an interval with optional quiet hours in the location's
+local time. First posts happen one interval after boot, missed intervals are
+skipped and nothing is posted on fetch failure. NWS alerts are baseline
+silent on the first successful check after boot or configuration change, then
+new matching alert IDs are posted once within a 128-entry RAM dedupe list.
+Alerts ignore quiet hours and NWS coverage is US-only.
+
+All network access uses the shared `mcmpy.net.http_request()`/`http_get_json()`
+client with TLS verification, timeouts and response caps. Fetches require a
+valid UTC clock and never block the radio loop. Failures are visible in the
+web UI and activity feed; `wx` failure replies are configurable. Forecasts,
+geocodes, alert dedupe state, activity and timers are RAM-only. Settings and
+node identity/channels persist under `/config/apps/weather/`.
+
+The app is covered by `tests/test_weather.py` and
+`tests/mpy_weather_smoke.py`. Live Open-Meteo and NWS endpoints were checked
+from the host, but hardware WiFi/TLS and on-air validation remain open in
+`docs/roadmap.md`.
+
 ## MicroPython networking notes
 
 - **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use

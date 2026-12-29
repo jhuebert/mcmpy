@@ -1,0 +1,22 @@
+{
+  "id": "weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "description": "Open-Meteo weather forecasts on a channel, wx city/zip commands and optional NWS emergency alerts.",
+  "api_version": 1,
+  "entry": "main",
+  "files": [
+    {"path": "__init__.py"},
+    {"path": "main.py"},
+    {"path": "weather_format.py"},
+    {"path": "index.html", "compress": true},
+    {"path": "style.css", "compress": true},
+    {"path": "app.js", "compress": true},
+    {"path": "favicon.svg"},
+    {"path": "fonts/instrument-sans.woff2"},
+    {"path": "fonts/plex-mono-400.woff2"},
+    {"path": "fonts/plex-mono-500.woff2"},
+    {"path": "fonts/LICENSE-instrument-sans.txt"},
+    {"path": "fonts/LICENSE-ibm-plex-mono.txt"}
+  ]
+}

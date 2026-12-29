@@ -107,7 +107,8 @@ Done:
   `stats` port `8500` with read-only aggregate device and kernel diagnostics,
   `bridge` port `8600` with bearer-token REST/SSE, pairing, OpenAPI and
   signed outbound webhooks for external services and the Home Assistant
-  integration),
+  integration, `weather` port `8700` with Open-Meteo `wx` commands, scheduled
+  forecasts and optional NWS alerts),
   focused starter example app packages in
   `examples/` (`repeater`, `companion_ble`, `companion_tcp`, `python_cli`),
   explicit manifest `files` lists with optional gzip static assets,
@@ -159,6 +160,9 @@ Remaining validation and follow-ups:
 - Home Assistant integration validation against a live HA 2026.11+ instance:
   Marketplace install, pairing flow, options, events, actions, offline and
   reauth behavior.
+- Weather app hardware validation: live WiFi and TLS fetches from ESP32,
+  clock synchronisation, scheduled posts, NWS alert baseline and dedupe,
+  quiet hours and channel send/receive while sharing the radio.
 - Low-power deep-sleep wake-on-radio (RX duty cycle is done).
 - Hardware validation of ESP32 A/B OTA on Heltec boards and true power-loss
   safety during partition writes, boot selection, and state updates.

@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3f1eb">
+  <title>mcmpy Weather</title>
+  <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body>
+  <div id="boot" class="boot-screen" role="status" aria-live="polite">
+    <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+    <p>Connecting to weather</p>
+  </div>
+
+  <section id="login" class="login-screen" hidden aria-labelledby="loginTitle">
+    <div class="login-frame">
+      <div class="brand-row">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="brand-word">mcmpy <b>Weather</b></span>
+      </div>
+      <span class="eyebrow">Protected weather console</span>
+      <h1 id="loginTitle">Sign in to continue</h1>
+      <p class="muted">Enter the shared web password configured in manager mode.</p>
+      <form id="loginForm" class="stack" novalidate>
+        <label class="field">
+          <span>Device password</span>
+          <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <p id="loginError" class="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn primary wide" id="loginSubmit">Sign in</button>
+      </form>
+      <p class="fine-print">One sign-in covers manager and every app on this device.</p>
+    </div>
+    <div class="login-note" aria-hidden="true">
+      <span class="mono">CHANNEL FORECASTS</span>
+      <span>Open-Meteo forecasts, wx city and zip lookups, scheduled digests and optional NWS alerts.</span>
+    </div>
+  </section>
+
+  <div id="app" class="app-shell" hidden>
+    <aside class="sidebar" aria-label="Primary navigation">
+      <a class="brand" href="#overview">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="brand-text">
+          <span class="brand-word">mcmpy <b>Weather</b></span>
+          <span class="brand-sub">Forecasts and alerts</span>
+        </span>
+      </a>
+      <nav class="nav" aria-label="Weather sections">
+        <a href="#overview" class="nav-item">Overview</a>
+        <a href="#channels" class="nav-item">Channels</a>
+        <a href="#activity" class="nav-item">Activity</a>
+        <a href="#settings" class="nav-item">Settings</a>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="side-status">
+          <span class="dot" id="sideDot"></span>
+          <div>
+            <strong id="sideState">Loading</strong>
+            <span id="sideSummary">Waiting for state</span>
+          </div>
+        </div>
+        <button type="button" class="link-btn" id="managerBtn">Return to manager</button>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="brand-row mobile-brand">
+          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+          <span class="brand-word">mcmpy <b>Weather</b></span>
+        </div>
+        <div class="chips">
+          <span class="chip" id="statusChip">State -</span>
+          <span class="chip" id="clockChip">Clock -</span>
+          <span class="chip" id="nextChip">Next -</span>
+          <button type="button" class="chip action" id="refreshBtn">Refresh</button>
+        </div>
+      </header>
+
+      <p id="notice" class="notice" role="alert" hidden></p>
+
+      <section id="overview" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Weather</span>
+            <h1>Channel forecasts at a glance</h1>
+            <p>One headless companion posts forecasts and replies to wx city or zip commands. Internet failures are recorded and never post stale data.</p>
+          </div>
+        </div>
+        <div class="stat-grid">
+          <article class="card stat">
+            <span class="stat-label">Weather identity</span>
+            <strong id="identityName">-</strong>
+            <code id="identityKey">-</code>
+            <span class="muted" id="identityRole">companion, repeat off</span>
+          </article>
+          <article class="card stat">
+            <span class="stat-label">Last forecast</span>
+            <strong id="lastWeather">-</strong>
+            <span class="muted" id="lastMessage">No message yet</span>
+            <span class="muted" id="lastError" hidden></span>
+          </article>
+          <article class="card stat">
+            <span class="stat-label">Schedule</span>
+            <strong id="scheduleSummary">Disabled</strong>
+            <span class="muted" id="scheduleNext">No scheduled post</span>
+            <span class="muted" id="scheduleChannel">Channel not set</span>
+          </article>
+          <article class="card stat">
+            <span class="stat-label">Alerts</span>
+            <strong id="alertsSummary">Disabled</strong>
+            <span class="muted" id="alertsNext">No checks</span>
+            <span class="muted" id="alertsError" hidden></span>
+          </article>
+        </div>
+        <div class="card setup-card" style="margin-bottom:12px">
+          <div class="card-head">
+            <div>
+              <h2>Manual actions</h2>
+              <p>Post the configured forecast now or check alerts immediately. Manual posts ignore quiet hours.</p>
+            </div>
+          </div>
+          <div class="form-actions" style="margin-top:12px">
+            <button type="button" class="btn primary" id="postNowBtn">Post forecast now</button>
+            <button type="button" class="btn" id="checkAlertsBtn">Check alerts now</button>
+            <span id="workerState" class="muted small"></span>
+          </div>
+        </div>
+        <div class="card setup-card">
+          <div class="card-head">
+            <div>
+              <h2>Status</h2>
+              <p>Runtime fetch, cache and queue state. Counters reset when the app restarts.</p>
+            </div>
+          </div>
+          <div id="statusDetails" class="status-line" style="margin-top:12px"></div>
+        </div>
+      </section>
+
+      <section id="channels" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Mesh</span>
+            <h1>Channels</h1>
+            <p>Hashtag channels derive their key from the name. Private channels need a 16 or 32 byte hex key, which is never returned.</p>
+          </div>
+        </div>
+        <form id="channelForm" class="card form-grid" style="margin-bottom:12px">
+          <label class="field"><span>Channel name</span><input id="channelName" placeholder="#weather" maxlength="31" required></label>
+          <label class="field"><span>Private key (hex, private channels only)</span><input id="channelPsk" type="password" autocomplete="off" maxlength="64" placeholder="32 or 64 hex characters"></label>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Add channel</button>
+          </div>
+        </form>
+        <div class="card">
+          <div id="channelList" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <section id="activity" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Diagnostics</span>
+            <h1>Activity</h1>
+            <p>Newest first. Bounded and memory-only; feed clears when the app restarts.</p>
+          </div>
+        </div>
+        <div class="card">
+          <div id="activityList" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <section id="settings" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Weather</span>
+            <h1>Settings</h1>
+            <p>Choose where forecasts are posted, what commands do and which emergency alerts are delivered.</p>
+          </div>
+        </div>
+        <form id="settingsForm" class="card form-grid" style="margin-bottom:12px">
+          <label class="field"><span>Node name</span><input id="settingName" maxlength="31" required></label>
+          <label class="field"><span>Channel sender name</span><input id="settingSender" maxlength="31" required></label>
+          <label class="field"><span>Location (city, zip or place)</span><input id="settingLocation" maxlength="80" placeholder="Portland, OR or 97035"></label>
+          <label class="field"><span>Units</span>
+            <select id="settingUnits">
+              <option value="metric">Metric (C, km/h)</option>
+              <option value="imperial">Imperial (F, mph)</option>
+            </select>
+          </label>
+          <label class="field"><span>Schedule channel</span><select id="settingChannel"></select></label>
+          <label class="field"><span>Alerts channel (blank = schedule channel)</span><select id="settingAlertsChannel"></select></label>
+          <label class="check-field"><input type="checkbox" id="settingCommands"> Allow wx city or zip commands</label>
+          <label class="check-field"><input type="checkbox" id="settingErrorReplies"> Reply when a wx lookup fails</label>
+          <div class="wide-field"><hr style="border:0;border-top:1px solid var(--line);margin:4px 0"></div>
+          <label class="check-field"><input type="checkbox" id="settingScheduleEnabled"> Scheduled forecast</label>
+          <label class="field"><span>Schedule interval (seconds)</span><input id="settingScheduleInterval" type="number" min="300" max="86400" required></label>
+          <label class="field"><span>Quiet start hour (0-23)</span><input id="settingQuietStart" type="number" min="0" max="23" required></label>
+          <label class="field"><span>Quiet end hour (0-23)</span><input id="settingQuietEnd" type="number" min="0" max="23" required></label>
+          <label class="check-field"><input type="checkbox" id="settingQuietEnabled"> Respect quiet hours for scheduled forecasts</label>
+          <div class="wide-field"><hr style="border:0;border-top:1px solid var(--line);margin:4px 0"></div>
+          <label class="check-field"><input type="checkbox" id="settingAlertsEnabled"> Emergency alerts (NWS, US locations)</label>
+          <label class="field"><span>Alert check interval (seconds)</span><input id="settingAlertInterval" type="number" min="120" max="3600" required></label>
+          <div class="field wide-field">
+            <span>Alert severities</span>
+            <div class="check-list">
+              <label><input type="checkbox" class="alert-severity" value="Extreme"> Extreme</label>
+              <label><input type="checkbox" class="alert-severity" value="Severe"> Severe</label>
+              <label><input type="checkbox" class="alert-severity" value="Moderate"> Moderate</label>
+              <label><input type="checkbox" class="alert-severity" value="Minor"> Minor</label>
+              <label><input type="checkbox" class="alert-severity" value="Unknown"> Unknown</label>
+            </div>
+          </div>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Save settings</button>
+            <span class="muted small">NWS alerts cover US locations only. Alerts are posted only on change; the first check establishes a silent baseline.</span>
+          </div>
+        </form>
+        <form id="radioForm" class="card form-grid">
+          <div class="wide-field">
+            <h2>Shared radio settings</h2>
+            <p class="muted small">Device-wide radio configuration used by the weather companion. Applying settings retunes the radio.</p>
+          </div>
+          <label class="field"><span>Frequency (MHz)</span><input id="radioFreq" type="number" step="0.001" min="150" max="2500" required></label>
+          <label class="field"><span>Bandwidth (kHz)</span><input id="radioBw" type="number" step="0.1" min="7" max="500" required></label>
+          <label class="field"><span>Spreading factor</span><input id="radioSf" type="number" min="5" max="12" required></label>
+          <label class="field"><span>Coding rate</span><input id="radioCr" type="number" min="5" max="8" required></label>
+          <label class="field"><span>TX power (dBm)</span><input id="radioTx" type="number" min="-9" max="22" required></label>
+          <label class="field"><span>Preamble (0 = auto)</span><input id="radioPreamble" type="number" min="0" max="65535" required></label>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Apply radio</button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <div id="rebootOverlay" class="reboot-overlay" hidden>
+    <div class="reboot-card">
+      <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+      <h2>Returning to manager mode</h2>
+      <p class="muted">Weather stops while the device restarts into the built-in manager.</p>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

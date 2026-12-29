@@ -140,7 +140,7 @@ overriding the saved hostname. Manager mode owns the shared web password and
 SSO cookie through `mesh.auth`; web apps read it without coupling to each
 other. App UI port blocks are 100 apart: Repeater `8000`, Companions `8100`
 (TCP endpoints `8101-8199`), Bots `8200`, BBS `8300`, Observer `8400`,
-Stats `8500` and Bridge `8600`.
+Stats `8500`, Bridge `8600` and Weather `8700`.
 Every app under `apps/` ships an offline web UI with local fonts and
 **Return to manager**. There is no legacy `/main.py` boot path; install an app
 package or use the REPL for development.
