@@ -120,12 +120,17 @@ filters, handles and (for a repeater) forwards independently.
     connects (and re-syncs hourly with retry backoff while offline), so
     companion/repeater clocks track UTC; opt out with
     `net.configure(..., ntp=False)` or `start_sta(..., sync_ntp=False)`.
-- **`mqtt`** — optional async MQTT 3.1.1 client (`mqtt.Client(url,
-  client_id=..., username=..., password=..., keepalive=60, ssl=None)`):
-  `await connect()`, `await subscribe(topic)`, `await next_message(timeout_ms)`
-  -> `Message(topic, payload)`, `publish(topic, payload, retain=False)` (QoS 0
+- **`mqtt`**: optional async MQTT 3.1.1 client (`mqtt.Client(url,
+  client_id=..., username=..., password=..., keepalive=60, ssl=None,
+  verify_tls=True)`): `await connect(timeout_ms=...)`,
+  `await subscribe(topic)`, `await next_message(timeout_ms)` ->
+  `Message(topic, payload)`, `publish(topic, payload, retain=False)` (QoS 0
   queue; `await client.publish_async(...)` or `await client.drain()`),
-  `await disconnect()`. Avoids blocking the radio/companion loop.
+  `await ping(timeout_ms=...)` for a keepalive round trip that detects a
+  stalled transport, and `await disconnect()`. URLs support `mqtt://`,
+  `mqtts://`, `ws://` and `wss://`; WebSocket URLs may include a path.
+  `verify_tls=False` explicitly disables certificate and hostname validation.
+  Avoids blocking the radio/companion loop.
 - **`http`**: small HTTP server and request helpers for app web UIs and APIs:
   - `await http.start_server(dispatch, host="0.0.0.0", port=80,
     max_body=131072, stream=None, auth_realm=None, on_close=None, ssl=None)`

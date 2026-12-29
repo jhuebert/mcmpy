@@ -1,7 +1,15 @@
 import asyncio
+import base64
+import hashlib
 import json
+import os
+import shutil
 import socket
+import ssl
+import struct
+import subprocess
 import sys
+import tempfile
 import threading
 import types
 import unittest
@@ -881,6 +889,139 @@ class FakeBroker:
         await writer.drain()
 
 
+class FakeWebSocketBroker:
+    """MQTT broker that speaks the binary WebSocket transport used by wss
+    analyzers. It records handshake headers, masking and WS ping/pong."""
+
+    def __init__(self):
+        self.server = None
+        self.port = 0
+        self.request = b""
+        self.published = []
+        self.received = asyncio.Event()
+        self.pong = asyncio.Event()
+        self.client_frames = []
+        self.connected = asyncio.Event()
+        self.ignore_ping = False
+
+    @staticmethod
+    def frame(opcode, payload=b""):
+        n = len(payload)
+        head = bytearray((0x80 | opcode,))
+        if n < 126:
+            head.append(n)
+        else:
+            head.append(126)
+            head.extend(struct.pack(">H", n))
+        return bytes(head) + payload
+
+    @staticmethod
+    async def read_frame(reader):
+        head = await reader.readexactly(2)
+        first, second = head[0], head[1]
+        opcode = first & 0x0F
+        masked = bool(second & 0x80)
+        length = second & 0x7F
+        if length == 126:
+            length = struct.unpack(">H", await reader.readexactly(2))[0]
+        elif length == 127:
+            length = struct.unpack(">Q", await reader.readexactly(8))[0]
+        mask = await reader.readexactly(4) if masked else b""
+        payload = bytearray(await reader.readexactly(length)) if length else bytearray()
+        if masked:
+            for i in range(len(payload)):
+                payload[i] ^= mask[i & 3]
+        return opcode, masked, bytes(payload)
+
+    async def handle(self, reader, writer):
+        try:
+            raw = bytearray()
+            while b"\r\n\r\n" not in raw:
+                raw.extend(await reader.readexactly(1))
+            self.request = bytes(raw)
+            lines = self.request.decode().split("\r\n")
+            path = lines[0].split(" ")[1]
+            headers = {}
+            for line in lines[1:]:
+                if ":" in line:
+                    key, value = line.split(":", 1)
+                    headers[key.strip().lower()] = value.strip()
+            key = headers["sec-websocket-key"]
+            accept = base64.b64encode(
+                hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+            ).decode()
+            reply = (
+                "HTTP/1.1 101 Switching Protocols\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                "Sec-WebSocket-Accept: %s\r\n"
+                "Sec-WebSocket-Protocol: mqtt\r\n\r\n" % accept
+            )
+            writer.write(reply.encode())
+            await writer.drain()
+            self.path = path
+            while True:
+                opcode, masked, payload = await self.read_frame(reader)
+                self.client_frames.append((opcode, masked, payload))
+                if opcode == 9:
+                    writer.write(self.frame(0xA, payload))
+                    await writer.drain()
+                    continue
+                if opcode == 0xA:
+                    self.pong.set()
+                    continue
+                if opcode == 8:
+                    writer.write(self.frame(8, payload[:2]))
+                    await writer.drain()
+                    return
+                if opcode != 2:
+                    continue
+                if payload[0] >> 4 == 1:  # CONNECT
+                    writer.write(self.frame(2, b"\x20\x02\x00\x00"))
+                    await writer.drain()
+                    self.connected.set()
+                elif payload[0] >> 4 == 3:  # PUBLISH QoS 0
+                    n = len(payload)
+                    pos = 1
+                    mult = 1
+                    while True:
+                        b = payload[pos]
+                        pos += 1
+                        if not (b & 0x80):
+                            break
+                        mult <<= 7
+                    tlen = struct.unpack(">H", payload[pos:pos + 2])[0]
+                    topic = payload[pos + 2:pos + 2 + tlen].decode()
+                    body = payload[pos + 2 + tlen:]
+                    self.published.append((topic, body))
+                    self.received.set()
+                elif payload[0] >> 4 == 12:  # PINGREQ
+                    if self.ignore_ping:
+                        continue
+                    # Exercise both directions of WebSocket control traffic.
+                    writer.write(self.frame(9, b"ws-probe"))
+                    writer.write(self.frame(2, b"\xd0\x00"))
+                    await writer.drain()
+        except Exception:
+            pass
+        finally:
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def start(self, ssl=None):
+        self.server = await asyncio.start_server(
+            self.handle, "127.0.0.1", 0, ssl=ssl
+        )
+        self.port = self.server.sockets[0].getsockname()[1]
+
+    async def stop(self):
+        if self.server is not None:
+            self.server.close()
+            await self.server.wait_closed()
+
+
 class MqttTests(unittest.IsolatedAsyncioTestCase):
     def test_parse_url_and_remaining_length(self):
         self.assertEqual(mqtt.parse_url("mqtt://host"), ("host", 1883, False))
@@ -892,6 +1033,107 @@ class MqttTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mqtt._remaining_length(0), b"\x00")
         self.assertEqual(mqtt._remaining_length(127), b"\x7f")
         self.assertEqual(mqtt._remaining_length(128), b"\x80\x01")
+
+    def test_websocket_endpoints_and_tls_verification(self):
+        endpoint = mqtt.parse_endpoint("wss://broker.example/mqtt?x=1")
+        self.assertEqual(endpoint["port"], 443)
+        self.assertTrue(endpoint["tls"])
+        self.assertTrue(endpoint["websocket"])
+        self.assertEqual(endpoint["path"], "/mqtt?x=1")
+        self.assertEqual(mqtt.parse_endpoint("ws://host:9002/")["port"], 9002)
+        with self.assertRaises(ValueError):
+            mqtt.parse_endpoint("mqtts://host:8883/mqtt")
+        with self.assertRaises(ValueError):
+            mqtt.parse_endpoint("https://host")
+        verified = mqtt._ssl_argument(None, True)
+        unverified = mqtt._ssl_argument(None, False)
+        self.assertEqual(verified.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(verified.check_hostname)
+        self.assertEqual(unverified.verify_mode, ssl.CERT_NONE)
+        self.assertFalse(unverified.check_hostname)
+
+    async def test_websocket_publish_and_ping(self):
+        broker = FakeWebSocketBroker()
+        await broker.start()
+        client = mqtt.Client(
+            "ws://127.0.0.1:%d/mqtt?space=1" % broker.port,
+            client_id="ws-unit",
+            username="v1_pubkey",
+            password="token",
+        )
+        try:
+            await client.connect(timeout_ms=2000)
+            self.assertTrue(client.connected)
+            await asyncio.wait_for(broker.connected.wait(), 2)
+            text = broker.request.decode()
+            self.assertTrue(text.startswith("GET /mqtt?space=1 HTTP/1.1\r\n"))
+            self.assertIn("Sec-WebSocket-Protocol: mqtt", text)
+            await client.publish_async("meshcore/SEA/DEV/packets", b'{"type":"PACKET"}')
+            await asyncio.wait_for(broker.received.wait(), 2)
+            self.assertEqual(
+                broker.published,
+                [("meshcore/SEA/DEV/packets", b'{"type":"PACKET"}')],
+            )
+            data_frames = [f for f in broker.client_frames if f[0] == 2]
+            self.assertTrue(data_frames)
+            self.assertTrue(all(masked for _op, masked, _payload in data_frames))
+            await client.ping(timeout_ms=2000)
+            await asyncio.wait_for(broker.pong.wait(), 2)
+            self.assertTrue(any(op == 0xA and payload == b"ws-probe" for op, _m, payload in broker.client_frames))
+        finally:
+            await client.disconnect()
+            await broker.stop()
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl CLI not available")
+    async def test_wss_unverified_tls_round_trip(self):
+        tmp = tempfile.TemporaryDirectory(prefix="mcmpy-wss-")
+        cert = os.path.join(tmp.name, "cert.pem")
+        key = os.path.join(tmp.name, "key.pem")
+        try:
+            subprocess.run(
+                [
+                    "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                    "-keyout", key, "-out", cert, "-days", "1",
+                    "-subj", "/CN=localhost",
+                ],
+                check=True,
+                capture_output=True,
+            )
+            server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            server_ctx.load_cert_chain(cert, key)
+            broker = FakeWebSocketBroker()
+            await broker.start(ssl=server_ctx)
+            client = mqtt.Client(
+                "wss://127.0.0.1:%d/mqtt" % broker.port,
+                client_id="wss-unit",
+                verify_tls=False,
+            )
+            try:
+                await client.connect(timeout_ms=3000)
+                await client.publish_async("mesh/state", b"secure?")
+                await asyncio.wait_for(broker.received.wait(), 2)
+                await client.ping(timeout_ms=2000)
+                self.assertEqual(broker.published, [("mesh/state", b"secure?")])
+                self.assertEqual(broker.path, "/mqtt")
+            finally:
+                await client.disconnect()
+                await broker.stop()
+        finally:
+            tmp.cleanup()
+
+    async def test_websocket_ping_timeout_closes_client(self):
+        broker = FakeWebSocketBroker()
+        broker.ignore_ping = True
+        await broker.start()
+        client = mqtt.Client("ws://127.0.0.1:%d/mqtt" % broker.port, client_id="ws-stall")
+        try:
+            await client.connect(timeout_ms=2000)
+            with self.assertRaises(OSError):
+                await client.ping(timeout_ms=100)
+            self.assertFalse(client.connected)
+        finally:
+            await client.disconnect()
+            await broker.stop()
 
     async def test_publish_subscribe_and_receive(self):
         broker = FakeBroker()
