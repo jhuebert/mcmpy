@@ -958,6 +958,32 @@ The app is covered by `tests/test_weather.py` and
 from the host, but hardware WiFi/TLS and on-air validation remain open in
 `docs/roadmap.md`.
 
+## 20. Trail game app
+
+`apps/trail/` (app id `trail`, port `8800`) is a shared party wagon game for a
+channel. See [apps/trail/README.md](../apps/trail/README.md) for the full guide.
+
+The channel is the public story and spectator feed. Players `join` into a
+bounded roster; active seats (1 to 12) submit one action per round using `go`,
+`rest`, `hunt` or `forage`, while watchers see the digest and can queue for a
+seat. When joined players exceed active seats, the roster rotates by one seat
+at each round boundary. `status` and `help` have short cooldowns; the bot's
+own sender name is ignored to avoid loops.
+
+Rounds run every 30 to 86400 seconds (default 300) and consume food per active
+player. Deterministic game RNG resolves actions, travel, hazards, supplies and
+health. Reaching the destination or losing all health ends the game; the web
+UI can start a new journey while keeping the party. Missed rounds are skipped
+rather than caught up. Progress and roster persist under
+`/config/apps/trail/state.json`; timers, pending actions and activity are
+RAM-only.
+
+The offline web UI shows journey state, active and waiting players, pending
+actions, last digest, channels, activity, settings (channel, sender, seats,
+round interval, radio) and **Return to manager**. The app is covered by
+`tests/test_trail.py` and `tests/mpy_trail_smoke.py`; hardware validation
+remains open in `docs/roadmap.md`.
+
 ## MicroPython networking notes
 
 - **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use

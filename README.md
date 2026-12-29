@@ -29,7 +29,7 @@ MeshCore clients and other nodes can join the same mesh.
   nodes, and apps are enabled or disabled on reboot. Install, update, back up,
   restore, roll back and uninstall apps from the manager.
 - **Use apps that are ready to run.** Repeater, Companions, Bots, the BBS,
-  Observer, Stats, Bridge and Weather are installable bundles with
+  Observer, Stats, Bridge, Weather and Trail are installable bundles with
   first-party web consoles, plus focused starter examples under `examples/`.
 - **Configure WiFi once.** Manager mode owns shared WiFi settings and mode
   (AP only, STA only with fallback AP, or AP + STA), and apps reuse them.
@@ -57,7 +57,8 @@ version:
 5. **Open Apps**, choose **Install app**, pick a zip, enable it, and reboot.
    Apps use 100-port blocks: Repeater at `http://<device-ip>:8000/`,
    Companions at `:8100/`, Bots at `:8200/`, BBS at `:8300/`, Observer at
-   `:8400/`, Stats at `:8500/`, Bridge at `:8600/` and Weather at `:8700/`.
+   `:8400/`, Stats at `:8500/`, Bridge at `:8600/`, Weather at `:8700/` and
+   Trail at `:8800/`.
    One shared manager-owned password and SSO cookie cover manager and all apps.
 
 ## Manager mode
@@ -100,6 +101,7 @@ app format, `AppContext`, packaging tool and authoring guidance.
 | [`apps/stats/`](apps/stats/README.md) | Read-only device and kernel diagnostics dashboard on `8500` for system, memory, flash, radio, network, traffic and resource usage |
 | [`apps/bridge/`](apps/bridge/README.md) | Local REST, SSE, webhook and pairing bridge on `8600` for external services and the Home Assistant integration |
 | [`apps/weather/`](apps/weather/README.md) | Open-Meteo channel forecasts, `wx` city/zip commands, schedules and optional NWS alerts on `8700` |
+| [`apps/trail/`](apps/trail/README.md) | Shared party wagon game on `8800` with channel commands, rotating active seats and spectator feed |
 
 Focused starter example app packages live under [`examples/`](examples/):
 `repeater`, `companion_ble`, `companion_tcp` and `python_cli`.
@@ -222,6 +224,7 @@ deployments and client connection steps.
 | Learn about the Stats app | [apps/stats/README.md](apps/stats/README.md) |
 | Learn about the Bridge app and Home Assistant API | [apps/bridge/README.md](apps/bridge/README.md) |
 | Learn about the Weather app | [apps/weather/README.md](apps/weather/README.md) |
+| Learn about the Trail game app | [apps/trail/README.md](apps/trail/README.md) |
 | Author an app or package a starter | [apps/README.md](apps/README.md) |
 | Use the SDK API and decorators | [docs/api.md](docs/api.md) |
 | Copy focused recipes for bots, filters, MQTT, telemetry and more | [docs/examples.md](docs/examples.md) |

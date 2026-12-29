@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3f1eb">
+  <title>mcmpy Trail</title>
+  <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body>
+  <div id="boot" class="boot-screen" role="status" aria-live="polite">
+    <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+    <p>Connecting to trail</p>
+  </div>
+
+  <section id="login" class="login-screen" hidden aria-labelledby="loginTitle">
+    <div class="login-frame">
+      <div class="brand-row">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="brand-word">mcmpy <b>Trail</b></span>
+      </div>
+      <span class="eyebrow">Protected trail console</span>
+      <h1 id="loginTitle">Sign in to continue</h1>
+      <p class="muted">Enter the shared web password configured in manager mode.</p>
+      <form id="loginForm" class="stack" novalidate>
+        <label class="field">
+          <span>Device password</span>
+          <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <p id="loginError" class="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn primary wide" id="loginSubmit">Sign in</button>
+      </form>
+      <p class="fine-print">One sign-in covers manager and every app on this device.</p>
+    </div>
+    <div class="login-note" aria-hidden="true">
+      <span class="mono">SHARED WAGON PARTY</span>
+      <span>A cooperative survival game on a channel. Active seats play each round; watchers follow the story and can queue for the next round.</span>
+    </div>
+  </section>
+
+  <div id="app" class="app-shell" hidden>
+    <aside class="sidebar" aria-label="Primary navigation">
+      <a class="brand" href="#overview">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="brand-text">
+          <span class="brand-word">mcmpy <b>Trail</b></span>
+          <span class="brand-sub">Shared wagon party</span>
+        </span>
+      </a>
+      <nav class="nav" aria-label="Trail sections">
+        <a href="#overview" class="nav-item">Overview</a>
+        <a href="#channels" class="nav-item">Channels</a>
+        <a href="#activity" class="nav-item">Activity</a>
+        <a href="#settings" class="nav-item">Settings</a>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="side-status">
+          <span class="dot" id="sideDot"></span>
+          <div>
+            <strong id="sideState">Loading</strong>
+            <span id="sideSummary">Waiting for state</span>
+          </div>
+        </div>
+        <button type="button" class="link-btn" id="managerBtn">Return to manager</button>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="brand-row mobile-brand">
+          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+          <span class="brand-word">mcmpy <b>Trail</b></span>
+        </div>
+        <div class="chips">
+          <span class="chip" id="phaseChip">Phase -</span>
+          <span class="chip" id="dayChip">Day -</span>
+          <span class="chip" id="nextChip">Next -</span>
+          <button type="button" class="chip action" id="refreshBtn">Refresh</button>
+        </div>
+      </header>
+
+      <p id="notice" class="notice" role="alert" hidden></p>
+
+      <section id="overview" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Trail</span>
+            <h1>Wagon party at a glance</h1>
+            <p>The channel is the story and spectator feed. Only active players can submit go, rest, hunt or forage; watchers see every round and can join the queue.</p>
+          </div>
+        </div>
+        <div class="stat-grid">
+          <article class="card stat">
+            <span class="stat-label">Journey</span>
+            <strong id="journeyLine">0 / 0 mi</strong>
+            <span class="muted" id="dayLine">Day -</span>
+            <span class="muted" id="phaseLine">idle</span>
+          </article>
+          <article class="card stat">
+            <span class="stat-label">Supplies</span>
+            <strong id="foodLine">food -</strong>
+            <span class="muted" id="ammoLine">ammo -</span>
+            <span class="muted" id="medLine">medicine -</span>
+          </article>
+          <article class="card stat">
+            <span class="stat-label">Health</span>
+            <strong id="healthLine">-</strong>
+            <span class="muted" id="roundLine">Rounds 0</span>
+            <span class="muted" id="nextRoundLine">No round scheduled</span>
+          </article>
+          <article class="card stat">
+            <span class="stat-label">Players</span>
+            <strong id="activeCount">0 active</strong>
+            <span class="muted" id="waitingCount">0 waiting</span>
+            <span class="muted" id="channelLine">Channel not set</span>
+          </article>
+        </div>
+        <div class="card setup-card" style="margin-bottom:12px">
+          <div class="card-head">
+            <div>
+              <h2>Active seats and queue</h2>
+              <p>Active seats can act once per round. Seats rotate at the round boundary when the queue has more players.</p>
+            </div>
+          </div>
+          <div id="partyDetails" class="status-line" style="margin-top:12px"></div>
+        </div>
+        <div class="card setup-card" style="margin-bottom:12px">
+          <div class="card-head">
+            <div>
+              <h2>Last round</h2>
+              <p>The latest digest posted to the channel.</p>
+            </div>
+          </div>
+          <p id="lastRoundText" class="muted" style="margin-top:10px">No rounds yet.</p>
+          <div class="form-actions" style="margin-top:12px">
+            <button type="button" class="btn" id="newGameBtn">Start new journey</button>
+            <span class="muted small">Keeps the joined party and resets supplies, distance, day and phase.</span>
+          </div>
+        </div>
+        <div class="card setup-card">
+          <div class="card-head">
+            <div>
+              <h2>Commands</h2>
+              <p>Channel senders join and act with single-word messages.</p>
+            </div>
+          </div>
+          <p class="muted" style="margin-top:10px">join, leave, go, rest, hunt, forage, status, help</p>
+        </div>
+      </section>
+
+      <section id="channels" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Mesh</span>
+            <h1>Channels</h1>
+            <p>Add the channel the game runs on. Private keys are write-only and never returned.</p>
+          </div>
+        </div>
+        <form id="channelForm" class="card form-grid" style="margin-bottom:12px">
+          <label class="field"><span>Channel name</span><input id="channelName" placeholder="#trail" maxlength="31" required></label>
+          <label class="field"><span>Private key (hex, private channels only)</span><input id="channelPsk" type="password" autocomplete="off" maxlength="64"></label>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Add channel</button>
+          </div>
+        </form>
+        <div class="card"><div id="channelList" class="table-wrap"></div></div>
+      </section>
+
+      <section id="activity" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Diagnostics</span>
+            <h1>Activity</h1>
+            <p>Newest first. Bounded and memory-only; clears when the app restarts.</p>
+          </div>
+        </div>
+        <div class="card"><div id="activityList" class="table-wrap"></div></div>
+      </section>
+
+      <section id="settings" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Trail</span>
+            <h1>Settings</h1>
+            <p>Choose the game channel, sender name, active seats and round interval.</p>
+          </div>
+        </div>
+        <form id="settingsForm" class="card form-grid" style="margin-bottom:12px">
+          <label class="field"><span>Node name</span><input id="settingName" maxlength="31" required></label>
+          <label class="field"><span>Sender name</span><input id="settingSender" maxlength="31" required></label>
+          <label class="field"><span>Game channel</span><select id="settingChannel"></select></label>
+          <label class="field"><span>Active seats</span><input id="settingSeats" type="number" min="1" max="12" required></label>
+          <label class="field"><span>Round interval (seconds)</span><input id="settingInterval" type="number" min="30" max="86400" required></label>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Save settings</button>
+          </div>
+        </form>
+        <form id="radioForm" class="card form-grid">
+          <div class="wide-field">
+            <h2>Shared radio settings</h2>
+            <p class="muted small">Device-wide radio configuration used by the trail companion.</p>
+          </div>
+          <label class="field"><span>Frequency (MHz)</span><input id="radioFreq" type="number" step="0.001" min="150" max="2500" required></label>
+          <label class="field"><span>Bandwidth (kHz)</span><input id="radioBw" type="number" step="0.1" min="7" max="500" required></label>
+          <label class="field"><span>Spreading factor</span><input id="radioSf" type="number" min="5" max="12" required></label>
+          <label class="field"><span>Coding rate</span><input id="radioCr" type="number" min="5" max="8" required></label>
+          <label class="field"><span>TX power (dBm)</span><input id="radioTx" type="number" min="-9" max="22" required></label>
+          <label class="field"><span>Preamble (0 = auto)</span><input id="radioPreamble" type="number" min="0" max="65535" required></label>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Apply radio</button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <div id="rebootOverlay" class="reboot-overlay" hidden>
+    <div class="reboot-card">
+      <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+      <h2>Returning to manager mode</h2>
+      <p class="muted">Trail stops while the device restarts into the built-in manager.</p>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

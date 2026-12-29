@@ -155,8 +155,8 @@ running. A failed enabled app is also skipped and shown as faulted after
 repeated failed starts; enable, reinstall or roll back it to clear the fault.
 Manager mode starts only when no runnable app remains.
 
-The Repeater, Companions, Bots, BBS, Observer, Stats, Bridge and Weather apps
-include **Return to manager** in their interface. If another app has no in-app manager action,
+The Repeater, Companions, Bots, BBS, Observer, Stats, Bridge, Weather and
+Trail apps include **Return to manager** in their interface. If another app has no in-app manager action,
 restart the board and hold the boot button during startup to select manager
 mode. Manager mode also takes over automatically when no enabled app can start.
 
@@ -172,6 +172,7 @@ Each web app gets its own 100-port block:
 | Stats | `http://<device-ip>:8500/` |
 | Bridge | `http://<device-ip>:8600/` |
 | Weather | `http://<device-ip>:8700/` |
+| Trail | `http://<device-ip>:8800/` |
 
 Apps use the shared manager-owned password and single sign-on cookie. Sign in
 once on the same hostname or IP and manager plus all enabled apps accept the
@@ -328,7 +329,7 @@ and open the Device page. Use the new `http://<device-ip>/` address for the
 manager, `http://<device-ip>:8000/` for the Repeater app, `:8100/` for the
 Companions app, `:8200/` for the Bots app, `:8300/` for the BBS app, `:8400/`
 for the Observer app, `:8500/` for the Stats app, `:8600/` for the Bridge
-app and `:8700/` for the Weather app. Sign in again because
+app, `:8700/` for the Weather app and `:8800/` for the Trail app. Sign in again because
 cookies are scoped to the host.
 
 ## Security notes
