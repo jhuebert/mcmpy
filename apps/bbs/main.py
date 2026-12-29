@@ -1,177 +1,3279 @@
-# Direct-message BBS bot app built as a headless Companion.
+# Direct-message BBS app built as a headless Companion node.
 # Install as the "bbs" app from manager mode (app.json + this main.py).
 #
-# Users send direct messages (DMs) to the BBS companion:
-#   post <text>     add a post
-#   read [id]       read a post (or the latest 3)
-#   latest          read the newest post
-#   del <id>        delete your own post
-#   help            show commands
-#
-# DMs require the sender to be in the BBS contact table so their encrypted
-# messages can be decrypted. Contacts are added automatically from signed named
-# adverts, or provision them explicitly with node.add_contact(name, pubkey)
-# (and users add the BBS pubkey as a contact on their side). Replies use
-# msg.reply() (a DM back to the sender) and outgoing messages get normal
-# MeshCore DM ACKs.
-#
-# Posts persist in a small JSON file under the app-scoped config directory
-# (default /config/apps/bbs/bbs/posts.json when installed as the bbs app). The
-# bot never auto-advertises; call node.send_advert() or add a timer when it
-# should be discoverable. Admin CLI commands bbs.post <text> and bbs.clear are
-# also available (companion admin RUN_CLI_COMMAND or node.run_command()).
+# The command surface follows Supply Drop BBS over MeshCore direct messages:
+# accounts and validation, rooms, paged reading and writing, private Mail,
+# profiles, blocking, moderation and sysop administration. State and message
+# logs are bounded JSON files under the app config directory.
+import hashlib
+import os
+
 import mcmpy as mesh
-from mcmpy import filtering as flt
-from mcmpy import clock, storage
+from mcmpy import clock, filtering as flt, storage
 
-MAX_POSTS = 32
-MAX_POST_TEXT = 120
-REPLY_MAX = 130
+# Bounded storage and protocol limits.
+MAX_USERS = 32
+MAX_ROOMS = 12
+MAX_ROOM_MESSAGES = 24
+MAX_MAIL_MESSAGES = 64
+MAX_BODY_BYTES = 512
+MAX_BLOCKS = 8
+MAX_SESSIONS = 16
+MIN_PASSWORD = 8
+MAX_PASSWORD = 128
+MAX_DISPLAY_NAME = 32
+MAX_ROOM_NAME = 24
+MAX_ROOM_DESC = 80
+MAX_CHUNK_BYTES = 156
+REPLY_PACE_MS = 5000
+DEDUP_MS = 10000
+SESSION_IDLE_MS = 24 * 3600 * 1000
+CRED_TTL_S = 14 * 86400
+MAX_CONTACTS = 255
+
+LEVEL_UNVALIDATED = 0
+LEVEL_USER = 10
+LEVEL_AIDE = 50
+LEVEL_SYSOP = 100
+
+ROOM_LOBBY = 1
+ROOM_MAIL = 2
+ROOM_AIDES = 3
+ROOM_SYSOP = 4
+ROOM_SYSTEM = 5
+SYSTEM_USER = "bbs"
+PAGE_SIZE = 5
+MAX_SCAN = 10
+
+WELCOME_MESSAGE = (
+    "Welcome to BBS!\n"
+    "Type 'register <username>' to create an account\n"
+    "or 'login <username>' if you already have one.\n"
+    "Type 'H' for a list of commands."
+)
+PENDING_MESSAGE = (
+    "Your account is pending validation by an aide.\n"
+    "Type H for help, WHOAMI to see your status, or Q to log out."
+)
+CANCELLED_DRAFT = "Cancelled. Nothing was sent."
+LOGGED_OUT_TAIL = "You have been logged out."
+
+HELP_ANON = (
+    "REGISTER <user> <password>  create an account\n"
+    "LOGIN <user> <password>     log in\n"
+    "(omit password to be prompted)\n"
+    "H  help   Q  quit"
+)
+HELP_LOGGED_IN = (
+    "K  list rooms\n"
+    "C  change room\n"
+    "N  new messages\n"
+    "E  enter message\n"
+    "G  next unread\n"
+    "M  go to Mail\n"
+    "W  who's online\n"
+    "Q  log out\n"
+    "H all - help topics"
+)
+HELP_OVERVIEW = (
+    "Help topics:\n"
+    "H MAIL  H READ  H POST  H USERS\n"
+    "H NAV  H ACCT\n"
+    "H <command> for one command"
+)
+HELP_TOPICS = {
+    "mail": (
+        "Mail (private messages):\n"
+        "M    go to Mail\n"
+        "E    write (prompts)\n"
+        "E @user msg  send inline\n"
+        "N    read new\n"
+        "F/R  older/newer\n"
+        "S    scan\n"
+        "D <#> delete"
+    ),
+    "read": (
+        "Reading:\n"
+        "N    read new messages\n"
+        "F    forward (oldest first)\n"
+        "R    reverse (newest first)\n"
+        "F/R <#>  start at message #\n"
+        "S    scan headers\n"
+        ".FF  skip past unread"
+    ),
+    "post": (
+        "Posting:\n"
+        "D <#>  delete\n"
+        "E      enter message (prompts)\n"
+        "E msg  draft a post (. sends, C cancels)\n"
+        "E @user msg  draft a DM inline"
+    ),
+    "users": (
+        "Users:\n"
+        "U         list active\n"
+        "U banned  list banned\n"
+        "U all     list all\n"
+        "WHOIS <u> details"
+    ),
+    "users_aide": (
+        "Users:\n"
+        "U         list active\n"
+        "U banned  list banned\n"
+        "U all     list all\n"
+        "SEARCH <q> find\n"
+        "WHOIS <u> details"
+    ),
+    "nav": (
+        "Navigation:\n"
+        "C    change room\n"
+        "G    unread here, else next room\n"
+        "K    list known rooms\n"
+        "M    go to Mail"
+    ),
+    "acct": (
+        "Account:\n"
+        "B      block / unblock a user\n"
+        "PASSWD change your password\n"
+        "PROFILE edit your display name\n"
+        "Q      log out\n"
+        "W      who's online\n"
+        "H USERS - Users"
+    ),
+    "aide": (
+        "Aide:\n"
+        "PENDING  pending users\n"
+        "V <u>   validate user\n"
+        "BAN <u>  ban a user\n"
+        "TIMEOUT <u> <d> suspend\n"
+        ".ER     edit current room\n"
+        ".EU <u> edit user\n"
+        "H USERS - Users"
+    ),
+    "sysop": (
+        "Sysop:\n"
+        ".AIDE/.SYSOP/.USER <u>\n"
+        ".C .DR .DU .PW rooms/users\n"
+        "UNBAN <u> lift a ban\n"
+        "OPENACCESS skip verify\n"
+        "CLOSEACCESS require verify\n"
+        "GUESTROOM <name>|OFF"
+    ),
+}
+HELP_READING_MODE = (
+    "Reading mode:\n"
+    "F  next message\n"
+    "R  previous message\n"
+    "F/R <#>  jump to message\n"
+    "E  reply (E <text> drafts)\n"
+    "D  delete message\n"
+    "H  this help  X  exit"
+)
+HELP_COMMANDS = {
+    "h": "H [topic]  help; H all lists topics",
+    "help": "H [topic]  help; H all lists topics",
+    "?": "H [topic]  help; H all lists topics",
+    "register": "REGISTER <user> [password]  create an account",
+    "login": "LOGIN <user> [password]  log in",
+    "k": "K  list rooms",
+    "c": "C <room name or number>  change room",
+    "g": "G  read unread here, else next room with unread",
+    "m": "M  go to Mail",
+    "n": "N  read new messages (5 at a time)",
+    "f": "F [id]  read forward from oldest or message #id",
+    "r": "R [id]  read reverse from newest or message #id",
+    "s": "S  scan message headers",
+    ".ff": ".FF  fast-forward past unread (mark read)",
+    "e": "E [text]  write a message; . sends, C cancels",
+    "d": "D <id>  delete message #id",
+    "q": "Q  log out",
+    "logout": "Q  log out",
+    "w": "W  who's online",
+    "whoami": "WHOAMI  show your account and current room",
+    "whois": "WHOIS <user>  show account details",
+    "profile": "PROFILE  edit your display name",
+    "passwd": "PASSWD  change your password",
+    "b": "B [+-]<user>  block or unblock a user",
+    "u": "U [active|banned|all]  list accounts",
+    "search": "SEARCH <query>  find accounts (Aide+)",
+    "pending": "PENDING  list pending registrations",
+    "v": "V <user>  validate a pending user",
+    "ban": "BAN <user>  ban a user (Aide+)",
+    "timeout": "TIMEOUT <user> <days>  suspend for 1-5 days",
+    "unban": "UNBAN <user>  lift a ban (Sysop)",
+    ".c": ".C <name>  create a room (Sysop)",
+    ".dr": ".DR <name>  delete a custom room (Sysop)",
+    ".er": ".ER  edit current room",
+    ".eu": ".EU <user>  edit user",
+    ".du": ".DU <user>  delete user (Sysop)",
+    ".pw": ".PW <user>  reset to temporary password (Sysop)",
+    ".aide": ".AIDE <user>  make a user an Aide (Sysop)",
+    ".sysop": ".SYSOP <user>  make a user a Sysop (Sysop)",
+    ".user": ".USER <user>  demote to User (Sysop)",
+    "openaccess": "OPENACCESS  drop verification for new users (Sysop)",
+    "closeaccess": "CLOSEACCESS  require verification (Sysop)",
+    "guestroom": "GUESTROOM <name>|OFF  set guest room (Sysop)",
+    "cancel": "CANCEL  abort the current workflow",
+    "stop": "CANCEL  abort the current workflow",
+    "x": "X  exit reading mode",
+}
+
+_LEVEL_NAMES = {
+    LEVEL_UNVALIDATED: "unvalidated",
+    LEVEL_USER: "user",
+    LEVEL_AIDE: "aide",
+    LEVEL_SYSOP: "sysop",
+}
+_LEVEL_SHORT = {
+    LEVEL_UNVALIDATED: "unval",
+    LEVEL_USER: "user",
+    LEVEL_AIDE: "aide",
+    LEVEL_SYSOP: "sysop",
+}
+_LEVEL_INPUT = {
+    "unvalidated": LEVEL_UNVALIDATED,
+    "unval": LEVEL_UNVALIDATED,
+    "user": LEVEL_USER,
+    "aide": LEVEL_AIDE,
+    "sysop": LEVEL_SYSOP,
+}
 
 
-def _save_posts(path, posts):
-    if path:
-        storage.save_json(path, posts)
+def _trim_line(text):
+    if not text:
+        return ""
+    return text.strip(" \t\r\n\0")
 
 
-def _load_posts(path):
-    if not path:
-        return []
-    data = storage.load_json(path, None)
-    if not isinstance(data, list):
-        return []
-    out = []
-    for item in data[-MAX_POSTS:]:
-        try:
-            out.append(
-                {
-                    "id": int(item["id"]),
-                    "author": str(item["author"]),
-                    "key": str(item.get("key", "")),
-                    "text": str(item["text"]),
-                    "time": int(item.get("time", 0)),
-                }
-            )
-        except Exception:
-            continue
-    return out
+def _strip_leading_noise(text):
+    if not text:
+        return ""
+    return text.lstrip(" \t\r\n\0")
 
 
-def make_bbs(posts_path=None, app=None):
-    if posts_path is None:
-        if app is not None:
-            posts_path = app.config_dir("bbs") + "posts.json"
-        else:
-            posts_path = "/config/apps/bbs/bbs/posts.json"
-    node = app.Companion("bbs") if app is not None else mesh.Companion("bbs")
+def _split_keyword(text):
+    for i in range(len(text)):
+        ch = text[i]
+        if ch in " \t\r\n":
+            return text[:i], text[i:].lstrip(" \t\r\n")
+    return text, ""
 
-    posts = _load_posts(posts_path)
-    state = {"next_id": max([p["id"] for p in posts] + [0]) + 1}
 
-    def save():
-        _save_posts(posts_path, posts)
+def _is_cancel_line(text):
+    return text.lower() in ("cancel", "stop")
 
-    def _find(post_id):
-        for post in posts:
-            if post["id"] == post_id:
-                return post
+
+def _parse_int(text):
+    text = (text or "").strip()
+    if not text:
+        return None
+    try:
+        return int(text, 10)
+    except Exception:
         return None
 
-    def _format(post):
-        return "#%d %s: %s" % (post["id"], post["author"], post["text"])
 
-    def _add(author, key, text):
-        text = (text or "").replace("\r", " ").replace("\n", " ").strip()
-        if not text:
-            return None
-        text = text[:MAX_POST_TEXT]
-        post = {
-            "id": state["next_id"],
-            "author": author,
-            "key": key,
-            "text": text,
-            "time": int(clock.now_seconds()) & 0xFFFFFFFF,
-        }
-        state["next_id"] += 1
-        posts.append(post)
-        if len(posts) > MAX_POSTS:
-            del posts[0 : len(posts) - MAX_POSTS]
-        save()
-        return post
+def _byte_len(text):
+    return len(text.encode("utf-8"))
 
-    def _delete(post_id, key):
-        post = _find(post_id)
-        if post is None:
-            return "not found"
-        if post["key"] != key:
-            return "not yours"
-        posts.remove(post)
-        save()
-        return "deleted #%d" % post_id
 
-    def _handle(msg, author, key):
-        raw = (msg.text or "").strip()
-        if not raw:
-            return None
-        parts = raw.split(None, 1)
-        cmd = parts[0].lower()
-        arg = parts[1].strip() if len(parts) > 1 else ""
-        if cmd in ("help", "?"):
-            return "bbs: post <text> | read [id] | latest | del <id>"
-        if cmd == "post":
-            post = _add(author, key, arg)
-            if post is None:
-                return "usage: post <text>"
-            return "posted #%d" % post["id"]
-        if cmd == "read":
-            if arg:
-                try:
-                    post_id = int(arg, 10)
-                except ValueError:
-                    return "usage: read [id]"
-                post = _find(post_id)
-                return _format(post) if post is not None else "not found"
-            if not posts:
-                return "no posts"
-            return "\n".join(_format(p) for p in posts[-3:])[:REPLY_MAX]
-        if cmd in ("latest", "last"):
-            return _format(posts[-1]) if posts else "no posts"
-        if cmd in ("del", "delete"):
-            if not arg:
-                return "usage: del <id>"
-            try:
-                post_id = int(arg, 10)
-            except ValueError:
-                return "usage: del <id>"
-            return _delete(post_id, key)
-        return "bbs: help"
+def _take_bytes(text, max_bytes):
+    used = 0
+    out = []
+    for ch in text:
+        n = len(ch.encode("utf-8")) if ord(ch) > 127 else 1
+        if used + n > max_bytes:
+            break
+        out.append(ch)
+        used += n
+    return "".join(out)
 
-    @node.listen(
-        flt.Events.MESSAGE,
-        when=flt.ValueMatch(flt.Field.MESSAGE_KIND, flt.Operator.IS, "contact"),
+
+def _clip_bytes(text, max_bytes):
+    if _byte_len(text) <= max_bytes:
+        return text
+    if max_bytes <= 3:
+        return _take_bytes(text, max_bytes)
+    return _take_bytes(text, max_bytes - 3) + "..."
+
+
+def _chunk_text(text, limit=MAX_CHUNK_BYTES):
+    if not text:
+        return []
+    chunks = []
+    rest = text
+    while rest:
+        if _byte_len(rest) <= limit:
+            chunks.append(rest)
+            break
+        used = 0
+        cut = 0
+        for ch in rest:
+            n = len(ch.encode("utf-8")) if ord(ch) > 127 else 1
+            if used + n > limit:
+                break
+            used += n
+            cut += 1
+        if cut <= 0:
+            cut = 1
+        piece = rest[:cut]
+        nl = piece.rfind("\n")
+        sp = piece.rfind(" ")
+        if nl > 0 and nl >= cut - 40:
+            piece = rest[:nl]
+            rest = rest[nl + 1:]
+        elif sp > 0 and sp >= cut - 30:
+            piece = rest[:sp]
+            rest = rest[sp + 1:]
+        else:
+            rest = rest[cut:]
+        if piece:
+            chunks.append(piece)
+    return chunks
+
+
+def _level_name(level):
+    return _LEVEL_NAMES.get(int(level), "user")
+
+
+def _level_short(level):
+    return _LEVEL_SHORT.get(int(level), "user")
+
+
+def _date_text(epoch):
+    try:
+        return clock.iso(int(epoch))[:10]
+    except Exception:
+        return "unknown"
+
+
+def _normalize_username(raw):
+    text = (raw or "").strip()
+    if text.startswith("@"):
+        text = text[1:]
+    if not text:
+        return ""
+    return text.lower()
+
+
+def _valid_username_syntax(name):
+    if not name or len(name) > 32:
+        return False
+    for ch in name:
+        if not (("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "-" or ch == "_"):
+            return False
+    return True
+
+
+def _validate_new_username(raw):
+    text = (raw or "").strip()
+    if text.startswith("@"):
+        text = text[1:]
+    name = text.lower()
+    if not name:
+        return None, "Username can't be empty."
+    if len(name) < 3:
+        return None, "Username must be at least 3 characters."
+    if len(name) > 32:
+        return None, "Username must be at most 32 characters."
+    for ch in name:
+        if not (("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "-" or ch == "_"):
+            return None, "Username may only contain letters, digits, - and _."
+    if name[0] in "-_" or name[-1] in "-_":
+        return None, "Username can't start or end with - or _."
+    if name in (SYSTEM_USER, "system"):
+        return None, "Username '%s' is reserved." % name
+    return name, None
+
+
+def _visible_text(text):
+    return " ".join(str(text).replace("\r", "").split("\n"))
+
+
+def _password_hash(password, salt):
+    h = hashlib.sha256((salt + ":" + password).encode("utf-8")).digest()
+    key = salt.encode("utf-8")
+    for _ in range(32):
+        h = hashlib.sha256(h + key).digest()
+    return h.hex()
+
+
+def _rand_hex(nbytes):
+    try:
+        raw = os.urandom(nbytes)
+    except Exception:
+        raw = hashlib.sha256(
+            ("%d:%d" % (clock.now_ms(), clock.now_seconds())).encode("utf-8")
+        ).digest()[:nbytes]
+    return raw.hex()
+
+
+def _format_message(msg, is_mail):
+    content = _visible_text(msg["body"])
+    if is_mail:
+        return "#%d [DM->%s] %s: %s" % (
+            int(msg["id"]), msg["to"], msg["sender"], content
+        )
+    return "#%d %s: %s" % (int(msg["id"]), msg["sender"], content)
+
+
+def _draft_preview(recipient, body):
+    suffix = "\nType . to send, C to cancel"
+    prefix = ("To %s: " % recipient) if recipient else ""
+    room = 150 - _byte_len(prefix) - _byte_len(suffix)
+    if room < 8:
+        room = 8
+    clipped = _clip_bytes(body, room)
+    preview = prefix + clipped + suffix
+    if _byte_len(preview) <= MAX_CHUNK_BYTES:
+        return preview
+    # Extremely long recipient names still must leave the instructions intact.
+    return _clip_bytes(prefix + clipped, MAX_CHUNK_BYTES - _byte_len(suffix)) + suffix
+
+
+def _builtin_rooms():
+    return [
+        {
+            "id": ROOM_LOBBY,
+            "name": "Lobby",
+            "description": "Public gathering place",
+            "read_only": False,
+            "min_level": LEVEL_UNVALIDATED,
+            "read_order": "oldest",
+        },
+        {
+            "id": ROOM_MAIL,
+            "name": "Mail",
+            "description": "Private messages",
+            "read_only": False,
+            "min_level": LEVEL_USER,
+            "read_order": "oldest",
+        },
+        {
+            "id": ROOM_AIDES,
+            "name": "Aides",
+            "description": "Aide coordination room",
+            "read_only": False,
+            "min_level": LEVEL_AIDE,
+            "read_order": "oldest",
+        },
+        {
+            "id": ROOM_SYSOP,
+            "name": "Sysop",
+            "description": "Sysop coordination and system management",
+            "read_only": False,
+            "min_level": LEVEL_SYSOP,
+            "read_order": "oldest",
+        },
+        {
+            "id": ROOM_SYSTEM,
+            "name": "System",
+            "description": "System announcements",
+            "read_only": True,
+            "min_level": LEVEL_SYSOP,
+            "read_order": "oldest",
+        },
+    ]
+
+
+def _default_state():
+    return {
+        "v": 1,
+        "next_user": 1,
+        "next_room": 6,
+        "next_msg": 1,
+        "policy": {"require_verify": True, "guest_room": ""},
+        "rooms": _builtin_rooms(),
+        "users": [],
+        "creds": {},
+    }
+
+
+class _Session:
+    __slots__ = (
+        "pubkey", "hex", "user_id", "workflow", "wdata", "room_id", "cursor",
+        "last_raw", "last_raw_ms", "last_confirm", "rooms_next", "rooms_active",
+        "parts", "part_i", "part_retry", "pending_ack", "due_ms",
+        "last_seen_ms", "greeted", "notified_mail", "ended",
     )
-    def on_dm(ctx):
+
+    def __init__(self, pubkey):
+        self.pubkey = pubkey
+        self.hex = pubkey.hex()
+        self.user_id = None
+        self.workflow = None
+        self.wdata = None
+        self.room_id = ROOM_LOBBY
+        self.cursor = None
+        self.last_raw = None
+        self.last_raw_ms = 0
+        self.last_confirm = None
+        self.rooms_next = None
+        self.rooms_active = False
+        self.parts = None
+        self.part_i = 0
+        self.part_retry = 0
+        self.pending_ack = 0
+        self.due_ms = 0
+        self.last_seen_ms = 0
+        self.greeted = False
+        self.notified_mail = 0
+        self.ended = False
+
+
+class _Bbs:
+    def __init__(self, node, app, data_dir):
+        self.node = node
+        self.app = app
+        if not data_dir.endswith("/"):
+            data_dir += "/"
+        self.data_dir = data_dir
+        self.state_path = data_dir + "state.json"
+        self.msg_dir = data_dir + "msgs"
+        self.state = self._load_state()
+        self.sessions = {}
+        self._setup_contacts()
+        node.listen(
+            flt.Events.MESSAGE,
+            self._on_dm,
+            when=flt.ValueMatch(flt.Field.MESSAGE_KIND, flt.Operator.IS, "contact"),
+        )
+        node.listen(flt.Events.ADVERT, self._on_advert)
+        node.listen(flt.Events.ACK, self._on_ack)
+        every = app.every if app is not None else mesh.every
+        every(1, self._drain)
+
+    # -- time and storage -------------------------------------------------
+
+    def _now(self):
+        return int(clock.now_seconds())
+
+    def _now_ms(self):
+        return int(clock.now_ms())
+
+    def _load_state(self):
+        doc = storage.load_json(self.state_path, None)
+        if not isinstance(doc, dict) or doc.get("v") != 1:
+            return _default_state()
+        state = doc
+        policy = state.get("policy")
+        if not isinstance(policy, dict):
+            policy = {}
+            state["policy"] = policy
+        policy["require_verify"] = bool(policy.get("require_verify", True))
+        policy["guest_room"] = str(policy.get("guest_room", "") or "")
+
+        rooms = []
+        raw_rooms = state.get("rooms")
+        if not isinstance(raw_rooms, list):
+            raw_rooms = []
+        seen_rooms = {}
+        for item in raw_rooms:
+            if not isinstance(item, dict):
+                continue
+            try:
+                rid = int(item.get("id", 0))
+                name = str(item.get("name", "")).strip()
+            except Exception:
+                continue
+            if rid <= 0 or not name or rid in seen_rooms:
+                continue
+            try:
+                min_level = int(item.get("min_level", LEVEL_USER))
+            except Exception:
+                min_level = LEVEL_USER
+            room = {
+                "id": rid,
+                "name": name,
+                "description": str(item.get("description", "")),
+                "read_only": bool(item.get("read_only", False)),
+                "min_level": min_level,
+                "read_order": "newest" if item.get("read_order") == "newest" else "oldest",
+            }
+            seen_rooms[rid] = room
+            rooms.append(room)
+        for room in _builtin_rooms():
+            if room["id"] not in seen_rooms:
+                rooms.append(room)
+                seen_rooms[room["id"]] = room
+        rooms.sort(key=lambda r: r["id"])
+        if len(rooms) > MAX_ROOMS:
+            rooms = rooms[:MAX_ROOMS]
+        state["rooms"] = rooms
+
+        users = []
+        raw_users = state.get("users")
+        if not isinstance(raw_users, list):
+            raw_users = []
+        for item in raw_users:
+            if not isinstance(item, dict):
+                continue
+            try:
+                uid = int(item.get("id", 0))
+                name = str(item.get("name", "")).lower()
+            except Exception:
+                continue
+            if uid <= 0 or not name:
+                continue
+            try:
+                level = int(item.get("level", LEVEL_UNVALIDATED))
+            except Exception:
+                level = LEVEL_UNVALIDATED
+            if level not in _LEVEL_NAMES:
+                level = LEVEL_UNVALIDATED
+            status = str(item.get("status", "active"))
+            if status not in ("active", "banned", "timeout"):
+                status = "active"
+            blocks = item.get("blocks")
+            if not isinstance(blocks, dict):
+                blocks = {}
+            reads = item.get("reads")
+            if not isinstance(reads, dict):
+                reads = {}
+            users.append(
+                {
+                    "id": uid,
+                    "name": name,
+                    "pw": str(item.get("pw", "")),
+                    "salt": str(item.get("salt", "")),
+                    "level": level,
+                    "status": status,
+                    "until": int(item.get("until", 0) or 0),
+                    "display": str(item.get("display", "")),
+                    "joined": int(item.get("joined", 0) or 0),
+                    "last_login": int(item.get("last_login", 0) or 0),
+                    "must_change": bool(item.get("must_change", False)),
+                    "blocks": blocks,
+                    "reads": reads,
+                }
+            )
+        if len(users) > MAX_USERS:
+            users = users[:MAX_USERS]
+        state["users"] = users
+
+        creds = state.get("creds")
+        if not isinstance(creds, dict):
+            creds = {}
+            state["creds"] = creds
+
+        max_uid = 0
+        for user in users:
+            if user["id"] > max_uid:
+                max_uid = user["id"]
+        max_rid = 0
+        for room in rooms:
+            if room["id"] > max_rid:
+                max_rid = room["id"]
+        try:
+            next_user = int(state.get("next_user", 1))
+        except Exception:
+            next_user = 1
+        try:
+            next_room = int(state.get("next_room", 6))
+        except Exception:
+            next_room = 6
+        try:
+            next_msg = int(state.get("next_msg", 1))
+        except Exception:
+            next_msg = 1
+        if next_user <= max_uid:
+            next_user = max_uid + 1
+        if next_room <= max_rid:
+            next_room = max_rid + 1
+        if next_msg < 1:
+            next_msg = 1
+        state["next_user"] = next_user
+        state["next_room"] = next_room
+        state["next_msg"] = next_msg
+        state["v"] = 1
+        return state
+
+    def _save_state(self):
+        storage.save_json(self.state_path, self.state)
+
+    def _msg_path(self, room_id):
+        return self.msg_dir + "/%d.json" % int(room_id)
+
+    def _load_msgs(self, room_id):
+        data = storage.load_json(self._msg_path(room_id), None)
+        if not isinstance(data, list):
+            return []
+        out = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            try:
+                mid = int(item.get("id", 0))
+                sender = str(item.get("sender", ""))
+                to = str(item.get("to", ""))
+                body = str(item.get("body", ""))
+                ts = int(item.get("time", 0) or 0)
+            except Exception:
+                continue
+            if mid <= 0 or not sender:
+                continue
+            out.append({"id": mid, "sender": sender, "to": to, "body": body, "time": ts})
+        return out
+
+    def _save_msgs(self, room_id, msgs):
+        storage.save_json(self._msg_path(room_id), msgs)
+
+    def _drop_msg_file(self, room_id):
+        try:
+            os.remove(self._msg_path(room_id))
+        except Exception:
+            pass
+
+    # -- contact onboarding -----------------------------------------------
+
+    def _setup_contacts(self):
+        try:
+            cfg = self.node.config()
+        except Exception:
+            return
+        try:
+            manual = int(cfg.manual_add_contacts.get())
+            wanted_manual = manual | 1
+            current = int(cfg.autoadd_config.get())
+            # Enable chat advert auto-add only; leave non-type bits alone.
+            wanted_cfg = (current & ~0x1E) | 0x02
+            if wanted_manual != manual:
+                cfg.manual_add_contacts.set(wanted_manual)
+                self.node.runtime.manual_add_contacts = wanted_manual
+            if wanted_cfg != current:
+                cfg.autoadd_config.set(wanted_cfg)
+                self.node.runtime.autoadd_config = wanted_cfg
+        except Exception:
+            pass
+
+    def _on_advert(self, ctx):
+        adv = ctx.source
+        if not isinstance(adv, dict):
+            return
+        if not adv.get("verified") or int(adv.get("adv_type", 0) or 0) != 1:
+            return
+        pubkey = bytes(adv.get("pubkey") or b"")
+        name = adv.get("name") or ""
+        if len(pubkey) != 32 or not name:
+            return
+        if self.node.contact_find(pubkey) is not None:
+            return
+        protected = self.state.get("creds", {})
+        contacts = self.node.contacts()
+        while len(contacts) >= MAX_CONTACTS:
+            victim = None
+            for contact in contacts:
+                if contact.pubkey.hex() in protected:
+                    continue
+                if victim is None or contact.last_seen < victim.last_seen:
+                    victim = contact
+            if victim is None:
+                return
+            self.node.remove_contact(victim.pubkey)
+            contacts = self.node.contacts()
+        try:
+            lat = int(adv.get("lat", 0) or 0) if adv.get("has_location") else 0
+            lon = int(adv.get("lon", 0) or 0) if adv.get("has_location") else 0
+            self.node.add_contact(
+                str(name),
+                pubkey,
+                type=1,
+                flags=0,
+                last_seen=self._now(),
+                latitude=lat,
+                longitude=lon,
+                last_advert=int(adv.get("timestamp", 0) or 0),
+            )
+        except Exception:
+            pass
+
+    # -- state lookups ----------------------------------------------------
+
+    def _expire_timeouts(self):
+        now = self._now()
+        changed = False
+        for user in self.state["users"]:
+            if user["status"] == "timeout" and int(user.get("until", 0)) <= now:
+                user["status"] = "active"
+                user["until"] = 0
+                changed = True
+        if changed:
+            self._save_state()
+
+    def _user_by_id(self, uid):
+        for user in self.state["users"]:
+            if user["id"] == uid:
+                return user
+        return None
+
+    def _user_by_name(self, raw):
+        name = _normalize_username(raw)
+        if not name:
+            return None
+        for user in self.state["users"]:
+            if user["name"] == name:
+                return user
+        return None
+
+    def _effective_level(self, user):
+        level = int(user.get("level", LEVEL_UNVALIDATED))
+        if level < LEVEL_USER and not self.state["policy"].get("require_verify", True):
+            return LEVEL_USER
+        return level
+
+    def _room(self, room_id):
+        for room in self.state["rooms"]:
+            if room["id"] == room_id:
+                return room
+        return None
+
+    def _room_by_name(self, name):
+        query = (name or "").strip().lower()
+        if not query:
+            return None
+        for room in self.state["rooms"]:
+            if room["name"].lower() == query:
+                return room
+        return None
+
+    def _rooms_sorted(self):
+        return sorted(self.state["rooms"], key=lambda r: r["id"])
+
+    def _guest_room(self):
+        name = self.state["policy"].get("guest_room", "")
+        if not name:
+            return None
+        return self._room_by_name(name)
+
+    def _guest_room_id(self):
+        room = self._guest_room()
+        return room["id"] if room is not None else None
+
+    def _accessible_rooms(self, level):
+        rooms = self._rooms_sorted()
+        if level < LEVEL_USER:
+            gid = self._guest_room_id()
+            if gid is None:
+                return []
+            return [r for r in rooms if r["id"] == gid]
+        return [r for r in rooms if int(r["min_level"]) <= level]
+
+    def _initial_room_for(self, user):
+        if self._effective_level(user) < LEVEL_USER:
+            gid = self._guest_room_id()
+            if gid is not None:
+                return gid
+            return ROOM_LOBBY
+        return ROOM_LOBBY
+
+    def _current_room(self, session):
+        room = self._room(session.room_id)
+        if room is None:
+            room = self._room(ROOM_LOBBY)
+            if room is None:
+                room = self._builtin_room_dict(ROOM_LOBBY)
+            session.room_id = room["id"]
+        return room
+
+    def _builtin_room_dict(self, room_id):
+        for room in _builtin_rooms():
+            if room["id"] == room_id:
+                return room
+        return None
+
+    def _pointer(self, user, room_id):
+        try:
+            return int(user["reads"].get(str(room_id), 0))
+        except Exception:
+            return 0
+
+    def _mark_read(self, user, room_id, msg_id):
+        key = str(room_id)
+        old = self._pointer(user, room_id)
+        if msg_id > old:
+            user["reads"][key] = int(msg_id)
+            self._save_state()
+
+    def _blocked_map(self, user):
+        blocks = user.get("blocks")
+        if not isinstance(blocks, dict):
+            blocks = {}
+            user["blocks"] = blocks
+        return blocks
+
+    def _mail_visible(self, user, msg):
+        name = user["name"]
+        return msg["sender"] == name or msg["to"] == name
+
+    def _unread_count(self, user, room_id):
+        msgs = self._load_msgs(room_id)
+        pointer = self._pointer(user, room_id)
+        if room_id == ROOM_MAIL:
+            name = user["name"]
+            count = 0
+            for msg in msgs:
+                if msg["id"] > pointer and msg["to"] == name:
+                    count += 1
+            return count
+        count = 0
+        for msg in msgs:
+            if msg["id"] > pointer:
+                count += 1
+        return count
+
+    def _mail_note(self, count):
+        if count <= 0:
+            return None
+        if count == 1:
+            return "You have 1 unread message. Reply 'M' to read."
+        return "You have %d unread messages. Reply 'M' to read." % count
+
+    def _post_message(self, room_id, sender, body, to=""):
+        msgs = self._load_msgs(room_id)
+        mid = int(self.state["next_msg"])
+        self.state["next_msg"] = mid + 1
+        msg = {
+            "id": mid,
+            "sender": sender,
+            "to": to,
+            "body": body,
+            "time": self._now() & 0xFFFFFFFF,
+        }
+        msgs.append(msg)
+        cap = MAX_MAIL_MESSAGES if room_id == ROOM_MAIL else MAX_ROOM_MESSAGES
+        if len(msgs) > cap:
+            msgs = msgs[-cap:]
+        self._save_state()
+        self._save_msgs(room_id, msgs)
+        return mid
+
+    def _system_mail(self, to_name, body):
+        self._post_message(ROOM_MAIL, SYSTEM_USER, body, to=to_name)
+
+    # -- sessions and outbox ----------------------------------------------
+
+    def _get_session(self, pubkey):
+        key = pubkey.hex()
+        session = self.sessions.get(key)
+        if session is not None:
+            session.last_seen_ms = self._now_ms()
+            return session
+        if len(self.sessions) >= MAX_SESSIONS:
+            victim_key = None
+            victim_ms = None
+            for skey, item in self.sessions.items():
+                if victim_key is None or item.last_seen_ms < victim_ms:
+                    victim_key = skey
+                    victim_ms = item.last_seen_ms
+            if victim_key is not None:
+                try:
+                    del self.sessions[victim_key]
+                except KeyError:
+                    pass
+        session = _Session(pubkey)
+        session.last_seen_ms = self._now_ms()
+        self.sessions[key] = session
+        return session
+
+    def _reset_session(self, session, fresh=False):
+        session.user_id = None
+        session.workflow = None
+        session.wdata = None
+        session.room_id = ROOM_LOBBY
+        session.cursor = None
+        session.last_confirm = None
+        session.rooms_next = None
+        session.rooms_active = False
+        session.notified_mail = 0
+        session.ended = bool(fresh)
+        if fresh:
+            session.greeted = False
+
+    def _try_autologin(self, session):
+        creds = self.state["creds"]
+        entry = creds.get(session.hex)
+        if not isinstance(entry, dict):
+            return None
+        now = self._now()
+        try:
+            uid = int(entry.get("user", 0))
+            last = int(entry.get("last", 0))
+        except Exception:
+            try:
+                del creds[session.hex]
+            except KeyError:
+                pass
+            self._save_state()
+            return None
+        if now > last and now - last > CRED_TTL_S:
+            try:
+                del creds[session.hex]
+            except KeyError:
+                pass
+            self._save_state()
+            return None
+        user = self._user_by_id(uid)
+        if user is None or user["status"] != "active":
+            try:
+                del creds[session.hex]
+            except KeyError:
+                pass
+            self._save_state()
+            return None
+        session.user_id = user["id"]
+        session.room_id = self._initial_room_for(user)
+        session.workflow = None
+        session.wdata = None
+        session.cursor = None
+        user["last_login"] = now
+        entry["last"] = now
+        self._save_state()
+        return user["name"]
+
+    def _session_user(self, session):
+        if session.user_id is None:
+            return None, None
+        user = self._user_by_id(session.user_id)
+        if user is None:
+            self._drop_cred(session.hex)
+            self._reset_session(session, fresh=True)
+            return None, "Error: Your account no longer exists. " + LOGGED_OUT_TAIL
+        if user["status"] == "banned":
+            self._drop_cred(session.hex)
+            self._reset_session(session, fresh=True)
+            return None, "Error: Your account has been banned. " + LOGGED_OUT_TAIL
+        if user["status"] == "timeout":
+            now = self._now()
+            days = max(1, (int(user["until"]) - now + 86399) // 86400)
+            self._drop_cred(session.hex)
+            self._reset_session(session, fresh=True)
+            return None, (
+                "Error: Your account has been suspended for %d more day(s). %s"
+                % (days, LOGGED_OUT_TAIL)
+            )
+        entry = self.state["creds"].get(session.hex)
+        if isinstance(entry, dict):
+            now = self._now()
+            try:
+                last = int(entry.get("last", 0))
+            except Exception:
+                last = 0
+            if now - last >= 3600 or now < last:
+                entry["last"] = now
+                self._save_state()
+        return user, None
+
+    def _drop_cred(self, pubkey_hex):
+        creds = self.state["creds"]
+        if pubkey_hex in creds:
+            try:
+                del creds[pubkey_hex]
+            except KeyError:
+                pass
+            self._save_state()
+
+    def _auth(self, session):
+        user, err = self._session_user(session)
+        if err:
+            return None, 0, err
+        if user is None:
+            return None, 0, "Error: Not logged in. Use 'login <username>' or 'register <username>'."
+        return user, self._effective_level(user), None
+
+    def _require_user(self, session):
+        user, level, err = self._auth(session)
+        if err:
+            return None, 0, err
+        if level < LEVEL_USER:
+            return None, 0, PENDING_MESSAGE
+        return user, level, None
+
+    def _auth_or_guest(self, session):
+        user, level, err = self._auth(session)
+        if err:
+            return None, 0, err
+        if level < LEVEL_USER and self._guest_room() is None:
+            return None, 0, PENDING_MESSAGE
+        return user, level, None
+
+    def _deliver(self, session, parts):
+        chunks = []
+        for part in parts:
+            for chunk in _chunk_text(part):
+                chunks.append(chunk)
+        if not chunks:
+            return
+        session.parts = chunks
+        session.part_i = 0
+        session.part_retry = 0
+        session.pending_ack = 0
+        session.due_ms = 0
+        self._pump(session)
+
+    def _pump(self, session):
+        if not session.parts or session.part_i >= len(session.parts):
+            session.parts = None
+            session.part_i = 0
+            session.pending_ack = 0
+            return
+        if self.node.contact_find(session.pubkey) is None:
+            session.parts = None
+            session.part_i = 0
+            session.pending_ack = 0
+            return
+        text = session.parts[session.part_i]
+        try:
+            result = self.node.send_message(session.pubkey, text, track_ack=False)
+        except Exception:
+            result = None
+        if result is not None and result.success:
+            session.part_i += 1
+            session.part_retry = 0
+            session.pending_ack = result.ack or 0
+            session.due_ms = self._now_ms() + REPLY_PACE_MS
+            if session.part_i >= len(session.parts):
+                session.parts = None
+                session.part_i = 0
+                session.pending_ack = 0
+        else:
+            session.part_retry += 1
+            if session.part_retry > 30:
+                session.part_i += 1
+                session.part_retry = 0
+            session.due_ms = self._now_ms() + 1000
+            if session.part_i >= len(session.parts):
+                session.parts = None
+                session.part_i = 0
+                session.pending_ack = 0
+
+    def _on_ack(self, ctx):
+        info = ctx.source
+        if not isinstance(info, dict):
+            return
+        ack = int(info.get("ack", 0) or 0)
+        if not ack:
+            return
+        peer = bytes(info.get("peer") or b"")
+        for session in list(self.sessions.values()):
+            if session.pending_ack != ack:
+                continue
+            if peer and peer != session.pubkey:
+                continue
+            session.pending_ack = 0
+            session.due_ms = self._now_ms()
+            self._pump(session)
+            return
+
+    def _drain(self):
+        now_ms = self._now_ms()
+        for key in list(self.sessions.keys()):
+            session = self.sessions.get(key)
+            if session is None:
+                continue
+            if session.parts and session.due_ms <= now_ms:
+                self._pump(session)
+            if (
+                not session.parts
+                and now_ms - session.last_seen_ms > SESSION_IDLE_MS
+            ):
+                try:
+                    del self.sessions[key]
+                except KeyError:
+                    pass
+
+    def _clear_rooms(self, session):
+        session.rooms_next = None
+        session.rooms_active = False
+
+    # -- inbound message path ---------------------------------------------
+
+    def _on_dm(self, ctx):
         msg = ctx.source
-        key = msg.pubkey.hex() if msg.pubkey else ""
-        author = msg.sender or (msg.contact_name or key or "unknown")
-        reply = _handle(msg, author, key)
-        if reply is not None:
-            msg.reply(reply[:REPLY_MAX])
+        pubkey = bytes(msg.pubkey or b"")
+        if len(pubkey) != 32:
+            return
+        self._expire_timeouts()
+        session = self._get_session(pubkey)
+        session.ended = False
+        raw = _trim_line(msg.text or "")
+        now_ms = self._now_ms()
 
-    @node.command("bbs.post", role="admin")
-    def bbs_post(ctx):
-        key = node.pubkey.hex()
-        post = _add(node.name(), key, ctx.args)
-        ctx.reply(("posted #%d" % post["id"]) if post is not None else "usage: bbs.post <text>")
+        if session.user_id is not None:
+            _, err = self._session_user(session)
+            if err:
+                self._deliver(session, [err])
+                session.last_raw = raw
+                session.last_raw_ms = now_ms
+                return
 
-    @node.command("bbs.clear", role="admin")
-    def bbs_clear(ctx):
-        del posts[:]
-        save()
-        ctx.reply("cleared")
+        greeting = ""
+        if not session.greeted:
+            auto_name = self._try_autologin(session)
+            if auto_name:
+                greeting = (
+                    WELCOME_MESSAGE
+                    + "\nWelcome back, %s! Type 'H' for commands." % auto_name
+                )
+            else:
+                greeting = WELCOME_MESSAGE
+            session.greeted = True
 
+        if (
+            session.last_raw is not None
+            and raw == session.last_raw
+            and now_ms - session.last_raw_ms < DEDUP_MS
+            and raw.lower() not in (".", "c")
+            and session.workflow is None
+            and not session.rooms_active
+        ):
+            return
+
+        reply = self._process(session, raw)
+        parts = self._to_parts(reply)
+
+        mail_count = 0
+        if session.user_id is not None:
+            user = self._user_by_id(session.user_id)
+            if user is not None:
+                mail_count = self._unread_count(user, ROOM_MAIL)
+        if mail_count > 0:
+            if session.notified_mail != mail_count:
+                note = self._mail_note(mail_count)
+                if note:
+                    if greeting:
+                        greeting = greeting + "\n" + note
+                    elif parts:
+                        parts[0] = note + "\n" + parts[0]
+                    else:
+                        parts = [note]
+                session.notified_mail = mail_count
+        else:
+            session.notified_mail = 0
+
+        if greeting:
+            if parts:
+                parts[0] = greeting + "\n" + parts[0]
+            else:
+                parts = [greeting]
+        if parts:
+            self._deliver(session, parts)
+
+        if session.workflow is not None or session.rooms_active:
+            session.last_raw = None
+        else:
+            session.last_raw = raw
+            session.last_raw_ms = now_ms
+
+    def _to_parts(self, reply):
+        if reply is None:
+            return []
+        if isinstance(reply, list):
+            return list(reply)
+        return [str(reply)]
+
+    def _process(self, session, raw):
+        if _is_cancel_line(raw):
+            return self._cmd_cancel(session)
+        if session.workflow == "reading":
+            return self._handle_reading_input(session, raw)
+        if session.workflow is not None:
+            return self._handle_workflow(session, raw)
+        if session.rooms_active:
+            low = raw.lower()
+            if low == "x":
+                self._clear_rooms(session)
+                return "Cancelled."
+            if _parse_int(raw) is not None:
+                self._clear_rooms(session)
+                return self._cmd_change_room(session, raw)
+        word, _rest = _split_keyword(_strip_leading_noise(raw))
+        if word.lower() == "k":
+            return self._cmd_list_rooms(session)
+        self._clear_rooms(session)
+        return self._dispatch_command(session, raw)
+
+    def _unknown(self, session):
+        if session.user_id is None:
+            return HELP_ANON
+        return "Unknown command. Type H for help."
+
+    def _dispatch_command(self, session, raw, word=None, rest=None):
+        text = _strip_leading_noise(raw)
+        if not text:
+            return self._unknown(session)
+        if word is None:
+            word, rest = _split_keyword(text)
+        keyword = word.lower()
+        bare_c = keyword == "c" and not rest
+        if text != "." and not bare_c:
+            session.last_confirm = None
+
+        if text == ".":
+            if session.last_confirm is not None:
+                return session.last_confirm
+            return "Error: Nothing to confirm. Type 'H'."
+
+        if keyword in ("h", "help", "?"):
+            return self._cmd_help(session, rest if rest else None)
+        if keyword == "register":
+            if not rest:
+                return self._cmd_help(session, "register")
+            rword, rpass = _split_keyword(rest)
+            if not rword:
+                return self._cmd_help(session, "register")
+            return self._cmd_register(session, rword, rpass if rpass else None)
+        if keyword == "login":
+            if not rest:
+                return self._cmd_help(session, "login")
+            lword, lpass = _split_keyword(rest)
+            if not lword or not _valid_username_syntax(_normalize_username(lword)):
+                return self._cmd_help(session, "login")
+            return self._cmd_login(session, lword, lpass if lpass else None)
+        if keyword in ("q", "logout", "quit", "exit", "bye"):
+            return self._cmd_logout(session)
+        if keyword == "whoami":
+            return self._cmd_whoami(session)
+        if keyword == "whois":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_whois(session, rest)
+        if keyword == "w":
+            return self._cmd_who_online(session)
+        if keyword == "profile":
+            return self._cmd_profile(session)
+        if keyword == "passwd":
+            return self._cmd_passwd(session)
+        if keyword == "k":
+            return self._cmd_list_rooms(session)
+        if keyword == "c":
+            return self._cmd_change_room(session, rest)
+        if keyword == "m":
+            return self._cmd_mail(session)
+        if keyword == "g":
+            return self._cmd_go_next_unread(session)
+        if keyword == "n":
+            return self._cmd_read_new(session)
+        if keyword == "f":
+            if not rest:
+                return self._cmd_forward(session, None)
+            mid = _parse_int(rest)
+            if mid is None:
+                return self._unknown(session)
+            return self._cmd_forward(session, mid)
+        if keyword == "r":
+            if not rest:
+                return self._cmd_reverse(session, None)
+            mid = _parse_int(rest)
+            if mid is None:
+                return self._unknown(session)
+            return self._cmd_reverse(session, mid)
+        if keyword == "s":
+            if rest:
+                return self._unknown(session)
+            return self._cmd_scan(session)
+        if keyword == ".ff":
+            return self._cmd_fast_forward(session)
+        if keyword == "e":
+            return self._cmd_enter_message(session, rest if rest else None)
+        if keyword == "d":
+            mid = _parse_int(rest)
+            if mid is None:
+                return self._unknown(session)
+            return self._cmd_delete(session, mid)
+        if keyword == "b":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_block(session, rest)
+        if keyword in ("u", "users"):
+            return self._cmd_users(session, rest)
+        if keyword == "search":
+            return self._cmd_search(session, rest)
+        if keyword in ("pending",):
+            return self._cmd_pending(session)
+        if keyword == "v":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_validate(session, rest)
+        if keyword == "ban":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_ban(session, rest)
+        if keyword == "unban":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_unban(session, rest)
+        if keyword == "timeout":
+            return self._cmd_timeout(session, rest)
+        if keyword == ".c":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_create_room(session, rest)
+        if keyword == ".dr":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_delete_room(session, rest)
+        if keyword == ".er":
+            return self._cmd_edit_room(session)
+        if keyword == ".eu":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_edit_user(session, rest)
+        if keyword == ".du":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_delete_user(session, rest)
+        if keyword == ".pw":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_pw_reset(session, rest)
+        if keyword == ".aide":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_set_level(session, rest, LEVEL_AIDE)
+        if keyword == ".sysop":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_set_level(session, rest, LEVEL_SYSOP)
+        if keyword == ".user":
+            if not rest:
+                return self._unknown(session)
+            return self._cmd_set_level(session, rest, LEVEL_USER)
+        if keyword == "openaccess":
+            return self._cmd_open_access(session)
+        if keyword == "closeaccess":
+            return self._cmd_close_access(session)
+        if keyword == "guestroom":
+            return self._cmd_guest_room(session, rest)
+        return self._unknown(session)
+
+    # -- help -------------------------------------------------------------
+
+    def _cmd_help(self, session, topic):
+        user = None
+        level = 0
+        logged_in = False
+        if session.user_id is not None:
+            user, err = self._session_user(session)
+            if user is not None:
+                logged_in = True
+                level = self._effective_level(user)
+        if not topic:
+            return HELP_LOGGED_IN if logged_in else HELP_ANON
+        raw_topic = topic.strip()
+        key = raw_topic.lower()
+        if key == "all":
+            if not logged_in:
+                return HELP_ANON
+            out = HELP_OVERVIEW
+            if level >= LEVEL_AIDE:
+                out += "\nH AIDE - Moderation"
+            if level >= LEVEL_SYSOP:
+                out += "\nH SYSOP - Admin"
+            return out
+        if key in ("aide",):
+            if not logged_in or level < LEVEL_AIDE:
+                return "Aide access required."
+            return HELP_TOPICS["aide"]
+        if key in ("sysop",):
+            if not logged_in or level < LEVEL_SYSOP:
+                return "Sysop access required."
+            return HELP_TOPICS["sysop"]
+        if key in ("read", "reading"):
+            key = "read"
+        elif key in ("p", "post", "posting"):
+            key = "post"
+        elif key in ("nav", "navigation"):
+            key = "nav"
+        elif key in ("a", "acct", "account"):
+            key = "acct"
+        if key in ("mail", "read", "post", "nav", "acct", "users"):
+            if not logged_in:
+                return HELP_ANON
+            if key == "users" and level >= LEVEL_AIDE:
+                return HELP_TOPICS["users_aide"]
+            return HELP_TOPICS[key]
+        if key in HELP_COMMANDS:
+            if key in (".c", ".dr", ".er", ".eu", ".du", ".pw", ".aide", ".sysop", ".user",
+                       "openaccess", "closeaccess", "guestroom", "unban", "pending",
+                       "v", "ban", "timeout", "search"):
+                if not logged_in:
+                    return HELP_ANON
+            return HELP_COMMANDS[key]
+        if logged_in:
+            return "Unknown help topic. Type H all."
+        return HELP_ANON
+
+    # -- account creation and login --------------------------------------
+
+    def _create_user(self, username, password):
+        if len(self.state["users"]) >= MAX_USERS:
+            return None, "Error: This BBS is full (max %d accounts)." % MAX_USERS
+        is_first = len(self.state["users"]) == 0
+        level = LEVEL_SYSOP if is_first else LEVEL_UNVALIDATED
+        now = self._now()
+        salt = _rand_hex(8)
+        uid = int(self.state["next_user"])
+        self.state["next_user"] = uid + 1
+        user = {
+            "id": uid,
+            "name": username,
+            "pw": _password_hash(password, salt),
+            "salt": salt,
+            "level": level,
+            "status": "active",
+            "until": 0,
+            "display": "",
+            "joined": now,
+            "last_login": 0,
+            "must_change": False,
+            "blocks": {},
+            "reads": {},
+        }
+        self.state["users"].append(user)
+        self._save_state()
+        return user, None
+
+    def _finalize_login(self, session, user):
+        now = self._now()
+        session.user_id = user["id"]
+        session.room_id = self._initial_room_for(user)
+        session.workflow = None
+        session.wdata = None
+        session.cursor = None
+        session.last_confirm = None
+        session.rooms_next = None
+        session.rooms_active = False
+        user["last_login"] = now
+        self.state["creds"][session.hex] = {"user": user["id"], "last": now}
+        self._save_state()
+        reply = "Welcome, %s. Type 'H' for commands." % user["name"]
+        unread = self._unread_count(user, ROOM_MAIL)
+        if unread > 0:
+            note = self._mail_note(unread)
+            if note:
+                reply += "\n" + note
+            session.notified_mail = unread
+        else:
+            session.notified_mail = 0
+        return reply
+
+    def _cmd_register(self, session, raw_username, password):
+        if session.user_id is not None:
+            return "Error: Already logged in. Use 'logout' first."
+        if session.workflow is not None:
+            return "Error: A workflow is already in progress. Type 'cancel' first."
+        username, err = _validate_new_username(raw_username)
+        if err:
+            return "Error: " + err
+        if self._user_by_name(username) is not None:
+            return (
+                "Error: '%s' is taken. Try: login %s <password>" % (username, username)
+            )
+        if len(self.state["users"]) >= MAX_USERS:
+            return "Error: This BBS is full (max %d accounts)." % MAX_USERS
+        if password is not None:
+            if len(password) < MIN_PASSWORD:
+                return "Error: Password must be at least %d characters." % MIN_PASSWORD
+            if len(password) > MAX_PASSWORD:
+                return "Error: Password is too long (max %d characters)." % MAX_PASSWORD
+            return self._create_user_and_login(session, username, password)
+        session.workflow = "reg_pass"
+        session.wdata = {"username": username}
+        return "Registering '%s'. Choose a password (min %d characters):" % (
+            username, MIN_PASSWORD
+        )
+
+    def _create_user_and_login(self, session, username, password):
+        if self._user_by_name(username) is not None:
+            session.workflow = None
+            session.wdata = None
+            return "Error: '%s' was just taken. Try: register <different_username>" % username
+        user, err = self._create_user(username, password)
+        if err:
+            session.workflow = None
+            session.wdata = None
+            return err
+        session.workflow = None
+        session.wdata = None
+        is_first = user["level"] == LEVEL_SYSOP
+        if not is_first:
+            sysops = []
+            for item in self.state["users"]:
+                if item["level"] == LEVEL_SYSOP and item["status"] == "active":
+                    sysops.append(item)
+            for admin in sysops:
+                self._system_mail(
+                    admin["name"],
+                    "New user registered: %s\nV %s to verify, B %s to ban."
+                    % (user["name"], user["name"], user["name"]),
+                )
+        return self._finalize_login(session, user)
+
+    def _verify_password(self, user, password):
+        try:
+            return _password_hash(password, user["salt"]) == user["pw"]
+        except Exception:
+            return False
+
+    def _set_password(self, user, password):
+        salt = _rand_hex(8)
+        user["salt"] = salt
+        user["pw"] = _password_hash(password, salt)
+
+    def _after_password(self, session, user, from_prompt):
+        if user["status"] == "banned":
+            if from_prompt:
+                session.workflow = None
+                session.wdata = None
+            return "Error: Login failed."
+        if user["status"] == "timeout":
+            now = self._now()
+            if int(user["until"]) <= now:
+                user["status"] = "active"
+                user["until"] = 0
+                self._save_state()
+            else:
+                days = max(1, (int(user["until"]) - now + 86399) // 86400)
+                if from_prompt:
+                    session.workflow = None
+                    session.wdata = None
+                return "Error: You have been suspended for %d more day(s)." % days
+        if user.get("must_change"):
+            session.workflow = "force_pw_new"
+            session.wdata = {"username": user["name"]}
+            return (
+                "Your password was reset by an operator. "
+                "Choose a new password (min %d characters):" % MIN_PASSWORD
+            )
+        return self._finalize_login(session, user)
+
+    def _cmd_login(self, session, raw_username, password):
+        if session.user_id is not None:
+            return "Error: Already logged in. Use 'logout' first."
+        if session.workflow is not None:
+            return "Error: A workflow is already in progress. Type 'cancel' first."
+        name = _normalize_username(raw_username)
+        if not _valid_username_syntax(name):
+            return self._cmd_help(session, "login")
+        user = self._user_by_name(name)
+        if user is None:
+            return "Error: Login failed."
+        if password is not None:
+            if not self._verify_password(user, password):
+                return "Error: Login failed."
+            return self._after_password(session, user, False)
+        session.workflow = "login_pass"
+        session.wdata = {"username": user["name"], "attempts": 0}
+        return "Enter the password for '%s':" % user["name"]
+
+    def _cmd_logout(self, session):
+        self._drop_cred(session.hex)
+        self._reset_session(session, fresh=True)
+        return "Goodbye. Your session has ended."
+
+    def _cmd_cancel(self, session):
+        had = (
+            session.workflow is not None
+            or session.rooms_active
+            or session.last_confirm is not None
+        )
+        session.workflow = None
+        session.wdata = None
+        session.cursor = None
+        self._clear_rooms(session)
+        session.last_confirm = None
+        if not had:
+            return "No active workflow."
+        return "Cancelled."
+
+    def _cmd_whoami(self, session):
+        user, err = self._session_user(session)
+        if err:
+            return err
+        if user is None:
+            return "Not logged in."
+        room = self._current_room(session)
+        return "Logged in as %s (%s). Current room: %s" % (
+            user["name"], _level_name(self._effective_level(user)), room["name"]
+        )
+
+    def _cmd_profile(self, session):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if session.workflow is not None:
+            return "Error: A workflow is already in progress. Type 'cancel' first."
+        session.workflow = "profile"
+        session.wdata = None
+        return "Enter your new display name (- to clear, CANCEL to abort):"
+
+    def _cmd_passwd(self, session):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if session.workflow is not None:
+            return "Error: A workflow is already in progress. Type 'cancel' first."
+        session.workflow = "pw_old"
+        session.wdata = {"attempts": 0}
+        return "Current password:"
+
+    # -- workflow continuations -------------------------------------------
+
+    def _handle_workflow(self, session, raw):
+        wf = session.workflow
+        data = session.wdata or {}
+
+        if wf in ("reg_pass", "reg_confirm", "login_pass"):
+            word, rest = _split_keyword(_strip_leading_noise(raw))
+            key = word.lower()
+            if key in ("register", "login"):
+                session.workflow = None
+                session.wdata = None
+                return self._dispatch_command(session, raw, word, rest)
+
+        if wf == "reg_pass":
+            username = data.get("username", "")
+            password = raw
+            if len(password) < MIN_PASSWORD:
+                return (
+                    "Password for '%s' must be at least %d characters. Try again:"
+                    % (username, MIN_PASSWORD)
+                )
+            if len(password) > MAX_PASSWORD:
+                return "Password is too long (max %d characters). Try again:" % MAX_PASSWORD
+            session.workflow = "reg_confirm"
+            session.wdata = {"username": username, "password": password}
+            return "Confirm the password for '%s':" % username
+
+        if wf == "reg_confirm":
+            username = data.get("username", "")
+            password = data.get("password", "")
+            if raw != password:
+                session.workflow = "reg_pass"
+                session.wdata = {"username": username}
+                return "Passwords didn't match. Choose a password for '%s':" % username
+            return self._create_user_and_login(session, username, password)
+
+        if wf == "login_pass":
+            username = data.get("username", "")
+            attempts = int(data.get("attempts", 0))
+            user = self._user_by_name(username)
+            if user is None:
+                session.workflow = None
+                session.wdata = None
+                return "Error: Account no longer exists."
+            if self._verify_password(user, raw):
+                return self._after_password(session, user, True)
+            attempts += 1
+            if attempts >= 3:
+                session.workflow = None
+                session.wdata = None
+                return (
+                    "Error: Too many failed attempts. "
+                    "Type 'login <username>' to try again."
+                )
+            session.wdata = {"username": username, "attempts": attempts}
+            return "Incorrect password (%d attempt(s) remaining). Try again:" % (3 - attempts)
+
+        if wf == "force_pw_new":
+            if len(raw) < MIN_PASSWORD:
+                return "Too short (min %d characters). Choose a new password:" % MIN_PASSWORD
+            if len(raw) > MAX_PASSWORD:
+                return (
+                    "Password is too long (max %d characters). Choose a new password:"
+                    % MAX_PASSWORD
+                )
+            session.workflow = "force_pw_confirm"
+            session.wdata = {"username": data.get("username", ""), "password": raw}
+            return "Confirm new password:"
+
+        if wf == "force_pw_confirm":
+            password = data.get("password", "")
+            if raw != password:
+                session.workflow = "force_pw_new"
+                session.wdata = {"username": data.get("username", "")}
+                return "Passwords don't match. Choose a new password:"
+            user = self._user_by_name(data.get("username", ""))
+            if user is None:
+                session.workflow = None
+                session.wdata = None
+                return "Error: Account no longer exists."
+            self._set_password(user, password)
+            user["must_change"] = False
+            self._save_state()
+            return self._finalize_login(session, user)
+
+        if wf == "compose_to":
+            trimmed = raw.strip()
+            name = _normalize_username(trimmed)
+            if not _valid_username_syntax(name):
+                return "Invalid username. Enter recipient username:"
+            target = self._user_by_name(name)
+            if target is None:
+                return "User '%s' not found. Enter recipient username:" % trimmed
+            session.workflow = "compose_body"
+            session.wdata = {"room_id": ROOM_MAIL, "recipient": target["name"]}
+            return "Enter your message:"
+
+        if wf == "compose_body":
+            room_id = int(data.get("room_id", ROOM_LOBBY))
+            recipient = data.get("recipient")
+            return self._stage_draft(session, room_id, recipient, raw)
+
+        if wf == "compose_confirm":
+            trimmed = raw.strip()
+            if trimmed.lower() == "c":
+                session.workflow = None
+                session.wdata = None
+                session.last_confirm = CANCELLED_DRAFT
+                return CANCELLED_DRAFT
+            room_id = int(data.get("room_id", ROOM_LOBBY))
+            recipient = data.get("recipient")
+            body = data.get("body", "")
+            if trimmed != ".":
+                return _draft_preview(recipient, body)
+            return self._confirm_draft(session, room_id, recipient, body)
+
+        if wf == "profile":
+            user, err = self._session_user(session)
+            if err:
+                session.workflow = None
+                session.wdata = None
+                return err
+            if user is None:
+                session.workflow = None
+                session.wdata = None
+                return "Error: Not logged in."
+            trimmed = raw.strip()
+            if trimmed == "-":
+                user["display"] = ""
+                self._save_state()
+                session.workflow = None
+                return "Display name updated."
+            if trimmed == "":
+                session.workflow = None
+                return "No change made."
+            reason = self._display_name_error(trimmed)
+            if reason:
+                return "Invalid display name: %s. Try again (- to clear):" % reason
+            user["display"] = trimmed
+            self._save_state()
+            session.workflow = None
+            return "Display name updated."
+
+        if wf == "pw_old":
+            user, err = self._session_user(session)
+            if err:
+                session.workflow = None
+                return err
+            if user is None:
+                session.workflow = None
+                return "Error: Not logged in."
+            attempts = int(data.get("attempts", 0))
+            if self._verify_password(user, raw):
+                session.workflow = "pw_new"
+                session.wdata = None
+                return "New password (min %d characters):" % MIN_PASSWORD
+            attempts += 1
+            if attempts >= 3:
+                session.workflow = None
+                session.wdata = None
+                return "Error: Too many failed attempts. Password not changed."
+            session.wdata = {"attempts": attempts}
+            return "Incorrect password. Current password:"
+
+        if wf == "pw_new":
+            if len(raw) < MIN_PASSWORD:
+                return "Too short (min %d characters). New password:" % MIN_PASSWORD
+            if len(raw) > MAX_PASSWORD:
+                return "Password is too long (max %d characters). New password:" % MAX_PASSWORD
+            session.workflow = "pw_confirm"
+            session.wdata = {"password": raw}
+            return "Confirm new password:"
+
+        if wf == "pw_confirm":
+            password = data.get("password", "")
+            if raw != password:
+                session.workflow = "pw_new"
+                session.wdata = None
+                return "Passwords don't match. New password:"
+            user, err = self._session_user(session)
+            if err:
+                session.workflow = None
+                return err
+            if user is None:
+                session.workflow = None
+                return "Error: Not logged in."
+            self._set_password(user, raw)
+            user["must_change"] = False
+            self._save_state()
+            session.workflow = None
+            session.wdata = None
+            return "Password changed successfully."
+
+        if wf == "edit_room":
+            return self._workflow_edit_room(session, raw)
+
+        if wf == "edit_user":
+            return self._workflow_edit_user(session, raw)
+
+        session.workflow = None
+        session.wdata = None
+        return "Error: No active workflow. Type 'H'."
+
+    def _display_name_error(self, name):
+        if len(name) > MAX_DISPLAY_NAME or _byte_len(name) > MAX_DISPLAY_NAME * 4:
+            return "too long (max %d characters)" % MAX_DISPLAY_NAME
+        for ch in name:
+            code = ord(ch)
+            if code < 32 or code == 127 or ch in "\r\n":
+                return "control characters are not allowed"
+        return None
+
+    # -- reading, navigation and posting ----------------------------------
+
+    def _cmd_list_rooms(self, session):
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        session.last_confirm = None
+        rooms = self._accessible_rooms(level)
+        if not rooms:
+            return "No accessible rooms."
+        current = session.room_id
+        lines = []
+        for room in rooms:
+            unread = self._unread_count(user, room["id"])
+            marker = "*" if unread > 0 else " "
+            here = " [here]" if room["id"] == current else ""
+            count = (" (%d new)" % unread) if unread > 0 else ""
+            lines.append("%d. %s %s%s%s" % (room["id"], marker, room["name"], count, here))
+        start = 0
+        if session.rooms_active and session.rooms_next is not None:
+            start = int(session.rooms_next)
+        if start < 0 or start >= len(lines):
+            start = 0
+        page = []
+        used = 0
+        idx = start
+        next_start = None
+        while idx < len(lines):
+            line = lines[idx]
+            cost = _byte_len(line) + 1
+            if page and used + cost > 70:
+                next_start = idx
+                break
+            page.append(line)
+            used += cost
+            idx += 1
+        session.rooms_next = next_start
+        session.rooms_active = True
+        trailer = "\n(more - press K again for next page)" if next_start is not None else ""
+        return (
+            "Rooms:\n" + "\n".join(page) + trailer
+            + "\nEnter # to join, X to cancel"
+        )
+
+    def _enter_room(self, session, user, level, room):
+        if level < int(room["min_level"]):
+            return "Error: You don't have permission to enter '%s'." % room["name"]
+        if level < LEVEL_USER and room["id"] != self._guest_room_id():
+            return "You must be verified to access that room."
+        session.room_id = room["id"]
+        session.cursor = None
+        session.workflow = None
+        session.wdata = None
+        session.last_confirm = None
+        unread = self._unread_count(user, room["id"])
+        if unread > 0:
+            return "Now in: %s (%d new). Type N to read." % (room["name"], unread)
+        return "Now in: %s (no new messages)." % room["name"]
+
+    def _cmd_change_room(self, session, target):
+        target = (target or "").strip()
+        if not target:
+            if session.last_confirm is not None:
+                return session.last_confirm
+            return "Usage: C <room name or number>"
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        room = None
+        rid = _parse_int(target)
+        if rid is not None:
+            room = self._room(rid)
+        else:
+            room = self._room_by_name(target)
+        if room is None:
+            return "Error: Room '%s' not found." % target
+        return self._enter_room(session, user, level, room)
+
+    def _cmd_mail(self, session):
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        room = self._room(ROOM_MAIL)
+        if room is None:
+            return "Error: Room 'Mail' not found."
+        return self._enter_room(session, user, level, room)
+
+    def _guest_read_error(self, session, level, room):
+        if level < LEVEL_USER and room["id"] != self._guest_room_id():
+            return "You can only read messages in the guest room."
+        return None
+
+    def _read_new_result(self, session, user, room):
+        room_id = room["id"]
+        name = room["name"]
+        msgs = self._load_msgs(room_id)
+        pointer = self._pointer(user, room_id)
+        blocked = self._blocked_map(user)
+        is_mail = room_id == ROOM_MAIL
+        uname = user["name"]
+
+        if is_mail:
+            raw = []
+            for msg in msgs:
+                if msg["id"] > pointer and self._mail_visible(user, msg):
+                    raw.append(msg)
+            if not raw:
+                return None
+            page = raw[:PAGE_SIZE]
+            visible = [m for m in page if m["sender"] not in blocked]
+            self._mark_read(user, room_id, page[-1]["id"])
+            if not visible:
+                return None
+            header = "[%s - new messages]" % name
+            parts = [header + "\n" + _format_message(visible[0], True)]
+            for msg in visible[1:]:
+                parts.append(_format_message(msg, True))
+            if len(raw) > PAGE_SIZE:
+                parts.append(
+                    "(more - type N again or F %d to continue)" % raw[PAGE_SIZE]["id"]
+                )
+            return parts
+
+        unread = []
+        for msg in msgs:
+            if msg["id"] > pointer:
+                unread.append(msg)
+        if not unread:
+            return None
+
+        if room.get("read_order") == "newest":
+            newest_raw = unread[-1]
+            visible = [m for m in unread if m["sender"] not in blocked]
+            newest = list(reversed(visible))
+            page = newest[:PAGE_SIZE]
+            self._mark_read(user, room_id, newest_raw["id"])
+            if not page:
+                return None
+            header = "[%s - new messages]" % name
+            parts = [header + "\n" + _format_message(page[0], False)]
+            for msg in page[1:]:
+                parts.append(_format_message(msg, False))
+            if len(newest) > PAGE_SIZE:
+                parts.append(
+                    "(older: R %d to continue)" % newest[PAGE_SIZE]["id"]
+                )
+            return parts
+
+        page = unread[:PAGE_SIZE]
+        visible = [m for m in page if m["sender"] not in blocked]
+        self._mark_read(user, room_id, page[-1]["id"])
+        if not visible:
+            return None
+        header = "[%s - new messages]" % name
+        parts = [header + "\n" + _format_message(visible[0], False)]
+        for msg in visible[1:]:
+            parts.append(_format_message(msg, False))
+        if len(unread) > PAGE_SIZE:
+            parts.append(
+                "(more - type N again or F %d to continue)" % unread[PAGE_SIZE]["id"]
+            )
+        return parts
+
+    def _cmd_read_new(self, session):
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        room = self._current_room(session)
+        bad = self._guest_read_error(session, level, room)
+        if bad:
+            return bad
+        result = self._read_new_result(session, user, room)
+        if result is None:
+            return "No new messages in %s." % room["name"]
+        return result
+
+    def _cmd_go_next_unread(self, session):
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        rooms = self._accessible_rooms(level)
+        if not rooms:
+            return "No unread messages in any room."
+        current = session.room_id
+        current_room = None
+        for room in rooms:
+            if room["id"] == current:
+                current_room = room
+                break
+        if current_room is not None and self._unread_count(user, current) > 0:
+            result = self._read_new_result(session, user, current_room)
+            if result is not None:
+                return result
+        start = 0
+        for idx in range(len(rooms)):
+            if rooms[idx]["id"] == current:
+                start = idx + 1
+                break
+        moved = False
+        for idx in range(len(rooms)):
+            room = rooms[(start + idx) % len(rooms)]
+            if room["id"] == current:
+                continue
+            if self._unread_count(user, room["id"]) <= 0:
+                continue
+            session.room_id = room["id"]
+            moved = True
+            result = self._read_new_result(session, user, room)
+            if result is not None:
+                return result
+        if moved and current_room is not None:
+            session.room_id = current
+        return "No unread messages in any room."
+
+    def _visible_msgs(self, user, room_id, msgs):
+        blocked = self._blocked_map(user)
+        out = []
+        for msg in msgs:
+            if room_id == ROOM_MAIL and not self._mail_visible(user, msg):
+                continue
+            if msg["sender"] in blocked:
+                continue
+            out.append(msg)
+        return out
+
+    def _next_visible(self, room_id, user, msgs, after_id):
+        visible = self._visible_msgs(user, room_id, msgs)
+        for msg in visible:
+            if msg["id"] > after_id:
+                return msg
+        return None
+
+    def _prev_visible(self, room_id, user, msgs, before_id):
+        visible = self._visible_msgs(user, room_id, msgs)
+        found = None
+        for msg in visible:
+            if before_id is None or msg["id"] < before_id:
+                found = msg
+            else:
+                break
+        return found
+
+    def _reading_message_text(self, room_id, user, msgs, msg):
+        visible = self._visible_msgs(user, room_id, msgs)
+        prev_exists = False
+        next_exists = False
+        for item in visible:
+            if item["id"] < msg["id"]:
+                prev_exists = True
+            elif item["id"] > msg["id"]:
+                next_exists = True
+                break
+        nav = []
+        if prev_exists:
+            nav.append("R - Previous")
+        if next_exists:
+            nav.append("F - Next")
+        nav.append("E - Reply")
+        return _format_message(msg, room_id == ROOM_MAIL) + "\n" + "  ".join(nav)
+
+    def _reading_intro(self, session, user, room):
+        msgs = self._visible_msgs(user, room["id"], self._load_msgs(room["id"]))
+        session.workflow = "reading"
+        session.cursor = None
+        return "[%s - Reading]\n%d message(s)\nF - Forward  R - Backward  H - Help  X - Exit" % (
+            room["name"], len(msgs)
+        )
+
+    def _cmd_forward(self, session, start_id):
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        room = self._current_room(session)
+        bad = self._guest_read_error(session, level, room)
+        if bad:
+            return bad
+        msgs = self._load_msgs(room["id"])
+        if start_id is None and session.workflow != "reading":
+            return self._reading_intro(session, user, room)
+        if start_id is not None:
+            after_id = start_id - 1
+        else:
+            after_id = session.cursor if session.cursor is not None else 0
+        msg = self._next_visible(room["id"], user, msgs, after_id)
+        if msg is None:
+            session.workflow = "reading"
+            return "No more messages in %s.\nR - Backward  H - Help  X - Exit" % room["name"]
+        self._mark_read(user, room["id"], msg["id"])
+        session.cursor = msg["id"]
+        session.workflow = "reading"
+        session.wdata = None
+        return self._reading_message_text(room["id"], user, msgs, msg)
+
+    def _cmd_reverse(self, session, start_id):
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        room = self._current_room(session)
+        bad = self._guest_read_error(session, level, room)
+        if bad:
+            return bad
+        msgs = self._load_msgs(room["id"])
+        if start_id is None and session.workflow != "reading" and session.cursor is None:
+            return self._reading_intro(session, user, room)
+        notice = None
+        if start_id is None:
+            msg = self._prev_visible(room["id"], user, msgs, session.cursor)
+        else:
+            visible = self._visible_msgs(user, room["id"], msgs)
+            msg = None
+            for item in visible:
+                if item["id"] == start_id:
+                    msg = item
+                    break
+            if msg is None:
+                msg = self._prev_visible(room["id"], user, msgs, start_id)
+                if msg is not None:
+                    notice = "#%d is not available; showing #%d." % (start_id, msg["id"])
+        if msg is None:
+            session.workflow = "reading"
+            missing = ("#%d is not available.\n" % start_id) if start_id is not None else ""
+            return (
+                missing + "No previous messages in %s.\nF - Forward  H - Help  X - Exit"
+                % room["name"]
+            )
+        if start_id is None:
+            self._mark_read(user, room["id"], msg["id"])
+        session.cursor = msg["id"]
+        session.workflow = "reading"
+        session.wdata = None
+        text = self._reading_message_text(room["id"], user, msgs, msg)
+        if notice:
+            return notice + "\n" + text
+        return text
+
+    def _handle_reading_input(self, session, raw):
+        raw = raw.strip()
+        word, rest = _split_keyword(raw)
+        key = word.upper()
+        if key == "F" and not rest:
+            return self._cmd_forward(session, None)
+        if key == "R" and not rest:
+            return self._cmd_reverse(session, None)
+        if key == "F" and rest:
+            mid = _parse_int(rest)
+            if mid is not None:
+                return self._cmd_forward(session, mid)
+        if key == "R" and rest:
+            mid = _parse_int(rest)
+            if mid is not None:
+                return self._cmd_reverse(session, mid)
+        if key == "E":
+            return self._reply_from_reading(session, rest if rest else None)
+        if key == "H" or key == "?":
+            if not rest:
+                return HELP_READING_MODE
+        if key == "D":
+            delete_id = None
+            if rest:
+                delete_id = _parse_int(rest)
+            else:
+                delete_id = session.cursor
+            if delete_id is not None:
+                current = session.cursor
+                resp = self._cmd_delete(session, delete_id)
+                if current == delete_id:
+                    session.workflow = None
+                    session.cursor = None
+                return resp
+        session.workflow = None
+        session.wdata = None
+        session.cursor = None
+        return "Exited reading mode. Type H for help."
+
+    def _cmd_scan(self, session):
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        room = self._current_room(session)
+        bad = self._guest_read_error(session, level, room)
+        if bad:
+            return bad
+        msgs = self._visible_msgs(user, room["id"], self._load_msgs(room["id"]))
+        if not msgs:
+            return "No messages in %s." % room["name"]
+        lines = ["[%s - scan]" % room["name"]]
+        for msg in msgs[:MAX_SCAN]:
+            flat = _visible_text(msg["body"])
+            snippet = flat[:40]
+            more = "..." if len(flat) > 40 else ""
+            lines.append("#%d %s: %s%s" % (msg["id"], msg["sender"], snippet, more))
+        if len(msgs) > MAX_SCAN:
+            lines.append("(more - type F <id> to read from a message)")
+        return "\n".join(lines)
+
+    def _cmd_fast_forward(self, session):
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        room = self._current_room(session)
+        bad = self._guest_read_error(session, level, room)
+        if bad:
+            return bad
+        unread = self._unread_count(user, room["id"])
+        msgs = self._load_msgs(room["id"])
+        latest = None
+        if room["id"] == ROOM_MAIL:
+            name = user["name"]
+            for msg in msgs:
+                if msg["to"] == name:
+                    latest = msg["id"]
+        else:
+            if msgs:
+                latest = msgs[-1]["id"]
+        if latest is None:
+            return "No messages in this room."
+        self._mark_read(user, room["id"], latest)
+        return "Skipped to latest message (%d unread skipped)." % unread
+
+    def _cmd_enter_message(self, session, inline_body):
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        room = self._current_room(session)
+        if level < LEVEL_USER and room["id"] != self._guest_room_id():
+            return "You can only post messages in the guest room."
+        if level < LEVEL_USER and room["id"] == ROOM_MAIL:
+            return "You must be verified to send mail."
+        if session.workflow is not None:
+            return "Error: A workflow is already in progress. Type 'cancel' first."
+        if room.get("read_only") and level < LEVEL_AIDE:
+            return "Error: '%s' is read-only." % room["name"]
+
+        if inline_body:
+            raw = inline_body.strip()
+            if raw:
+                if room["id"] == ROOM_MAIL:
+                    first, rest = _split_keyword(raw)
+                    rcpt_raw = first[1:] if first.startswith("@") else first
+                    rcpt_name = _normalize_username(rcpt_raw)
+                    if _valid_username_syntax(rcpt_name):
+                        target = self._user_by_name(rcpt_name)
+                        if target is None:
+                            return "Error: User '%s' not found." % rcpt_name
+                        body = rest.strip()
+                        if not body:
+                            session.workflow = "compose_body"
+                            session.wdata = {
+                                "room_id": ROOM_MAIL,
+                                "recipient": target["name"],
+                            }
+                            return "Enter message for %s:" % target["name"]
+                        return self._stage_draft(
+                            session, ROOM_MAIL, target["name"], body
+                        )
+                    session.workflow = "compose_to"
+                    session.wdata = {"room_id": ROOM_MAIL}
+                    return "Enter recipient username:"
+                return self._stage_draft(session, room["id"], None, raw)
+
+        if room["id"] == ROOM_MAIL:
+            session.workflow = "compose_to"
+            session.wdata = {"room_id": ROOM_MAIL}
+            return "Enter recipient username:"
+        session.workflow = "compose_body"
+        session.wdata = {"room_id": room["id"], "recipient": None}
+        return "Enter your message for %s:" % room["name"]
+
+    def _stage_draft(self, session, room_id, recipient, body):
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        body = (body or "").strip()
+        if not body:
+            session.workflow = "compose_body"
+            session.wdata = {"room_id": room_id, "recipient": recipient}
+            return "Message cannot be empty. Enter your message:"
+        if _byte_len(body) > MAX_BODY_BYTES:
+            return "Message not sent: body is too long (max %d bytes)." % MAX_BODY_BYTES
+        if room_id == ROOM_MAIL and not recipient:
+            return "Error: No recipient for this message. Use E @user text."
+        room = self._room(room_id)
+        if room is None:
+            return "Error: Room not found."
+        if room.get("read_only") and level < LEVEL_AIDE:
+            return "Error: '%s' is read-only." % room["name"]
+        if room_id == ROOM_MAIL:
+            if level < LEVEL_USER:
+                return "You must be verified to send mail."
+            target = self._user_by_name(recipient)
+            if target is None:
+                return "Error: User '%s' not found." % recipient
+            recipient = target["name"]
+        session.workflow = "compose_confirm"
+        session.wdata = {"room_id": room_id, "recipient": recipient, "body": body}
+        return _draft_preview(recipient, body)
+
+    def _confirm_draft(self, session, room_id, recipient, body):
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        if room_id == ROOM_MAIL and not recipient:
+            session.workflow = None
+            session.wdata = None
+            return "Error: No recipient for this message. Use E @user text."
+        room = self._room(room_id)
+        if room is None:
+            session.workflow = None
+            session.wdata = None
+            return "Error: Room not found."
+        if room.get("read_only") and level < LEVEL_AIDE:
+            session.workflow = None
+            session.wdata = None
+            return "Error: '%s' is read-only." % room["name"]
+        if room_id == ROOM_MAIL:
+            if level < LEVEL_USER:
+                session.workflow = None
+                session.wdata = None
+                return "You must be verified to send mail."
+            target = self._user_by_name(recipient)
+            if target is None:
+                session.workflow = None
+                session.wdata = None
+                return "Error: User '%s' not found." % recipient
+            recipient = target["name"]
+        session.workflow = None
+        session.wdata = None
+        self._post_message(room_id, user["name"], body, to=recipient or "")
+        if room_id == ROOM_MAIL:
+            confirmation = "Mail sent to %s." % recipient
+        else:
+            confirmation = "Message posted."
+        session.last_confirm = confirmation
+        return confirmation
+
+    def _reply_from_reading(self, session, body):
+        user, level, err = self._auth_or_guest(session)
+        if err:
+            return err
+        room = self._current_room(session)
+        bad = self._guest_read_error(session, level, room)
+        if bad:
+            return bad
+        recipient = None
+        if room["id"] == ROOM_MAIL:
+            if level < LEVEL_USER:
+                return "You must be verified to send mail."
+            current = session.cursor
+            msg = None
+            for item in self._load_msgs(ROOM_MAIL):
+                if item["id"] == current and self._mail_visible(user, item):
+                    msg = item
+                    break
+            if msg is None:
+                return "Error: No message to reply to. Use E @user text."
+            if msg["sender"] == user["name"]:
+                recipient = msg["to"]
+            else:
+                recipient = msg["sender"]
+        session.cursor = None
+        if body:
+            return self._stage_draft(session, room["id"], recipient, body)
+        session.workflow = "compose_body"
+        session.wdata = {"room_id": room["id"], "recipient": recipient}
+        if recipient:
+            return "Reply to %s:" % recipient
+        return "Post to %s:" % room["name"]
+
+    def _cmd_delete(self, session, msg_id):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        room = self._current_room(session)
+        msgs = self._load_msgs(room["id"])
+        found = None
+        for msg in msgs:
+            if msg["id"] == msg_id:
+                found = msg
+                break
+        if found is None:
+            return "Error: Message #%d not found." % msg_id
+        can_delete = (
+            level >= LEVEL_AIDE
+            or found["sender"] == user["name"]
+            or (room["id"] == ROOM_MAIL and found["to"] == user["name"])
+        )
+        if not can_delete:
+            return "Error: You can only delete your own messages."
+        msgs.remove(found)
+        self._save_msgs(room["id"], msgs)
+        return "Message #%d deleted." % msg_id
+
+    # -- users, moderation and profile ------------------------------------
+
+    def _cmd_block(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        text = raw.strip()
+        force = None
+        if text.startswith("+"):
+            force = True
+            text = text[1:].strip()
+        elif text.startswith("-"):
+            force = False
+            text = text[1:].strip()
+        name = _normalize_username(text)
+        if not _valid_username_syntax(name):
+            return self._unknown(session)
+        target = self._user_by_name(name)
+        blocks = self._blocked_map(user)
+        currently = name in blocks
+        if target is None and not currently:
+            return "Error: User not found."
+        if target is not None and target["id"] == user["id"]:
+            return "Error: You cannot block yourself."
+        if force is True:
+            if currently:
+                return "'%s' is already blocked." % name
+            return self._block_user(user, name)
+        if force is False:
+            if not currently:
+                return "'%s' is not currently blocked." % name
+            return self._unblock_and_report(user, name)
+        if currently:
+            return self._unblock_and_report(user, name)
+        return self._block_user(user, name)
+
+    def _block_user(self, user, name):
+        blocks = self._blocked_map(user)
+        if len(blocks) >= MAX_BLOCKS:
+            return "Error: Block list is full (max %d)." % MAX_BLOCKS
+        blocks[name] = int(self.state["next_msg"]) - 1
+        self._save_state()
+        return "'%s' is now blocked." % name
+
+    def _unblock_and_report(self, user, name):
+        blocks = self._blocked_map(user)
+        start = int(blocks.get(name, 0) or 0)
+        count = 0
+        oldest = None
+        for room in self.state["rooms"]:
+            rid = room["id"]
+            pointer = self._pointer(user, rid)
+            if pointer <= 0:
+                continue
+            msgs = self._load_msgs(rid)
+            for msg in msgs:
+                if msg["sender"] != name:
+                    continue
+                if msg["id"] <= start or msg["id"] > pointer:
+                    continue
+                if rid == ROOM_MAIL and not self._mail_visible(user, msg):
+                    continue
+                count += 1
+                if oldest is None or msg["id"] < oldest:
+                    oldest = msg["id"]
+        try:
+            del blocks[name]
+        except KeyError:
+            pass
+        self._save_state()
+        msg = "'%s' is no longer blocked." % name
+        if count > 0 and oldest is not None:
+            msg += " %d earlier %s of theirs stayed hidden - F %d to read from the oldest." % (
+                count, "message" if count == 1 else "messages", oldest
+            )
+        return msg
+
+    def _cmd_whois(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        target = self._user_by_name(raw)
+        if target is None:
+            return "Error: User not found."
+        status = target["status"]
+        if status == "timeout":
+            status = "suspended"
+        lines = [
+            "User: %s" % target["name"],
+            "Level: %s  Status: %s" % (_level_name(target["level"]), status),
+        ]
+        if target.get("display"):
+            lines.append("Name: %s" % target["display"])
+        if target.get("joined"):
+            lines.append("Joined: %s" % _date_text(target["joined"]))
+        if target.get("last_login"):
+            lines.append("Last login: %s" % _date_text(target["last_login"]))
+        sessions = 0
+        for item in self.sessions.values():
+            if item.user_id == target["id"]:
+                sessions += 1
+        if sessions > 0:
+            lines.append(
+                "Online (%d session%s)" % (sessions, "" if sessions == 1 else "s")
+            )
+        return "\n".join(lines)
+
+    def _cmd_who_online(self, session):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        names = []
+        anon = 0
+        for item in self.sessions.values():
+            if item.ended:
+                continue
+            if item.user_id is None:
+                anon += 1
+                continue
+            u = self._user_by_id(item.user_id)
+            if u is None or u["status"] != "active":
+                continue
+            names.append("%s [%s]" % (u["name"], _level_name(self._effective_level(u))))
+        names.sort()
+        lines = ["Online (%d user%s):" % (len(names), "" if len(names) == 1 else "s")]
+        lines.extend(names)
+        if anon:
+            lines.append("(+%d unauthenticated)" % anon)
+        return "\n".join(lines)
+
+    def _cmd_users(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        self._expire_timeouts()
+        filt = (raw or "").strip().lower()
+        if not filt:
+            filt = "active"
+        if filt == "active":
+            label = "active"
+            users = [u for u in self.state["users"] if u["status"] == "active"]
+        elif filt == "banned":
+            label = "banned"
+            users = [u for u in self.state["users"] if u["status"] in ("banned", "timeout")]
+        elif filt == "deleted":
+            if level < LEVEL_SYSOP:
+                return "Error: Sysop access required for that filter."
+            return "No deleted users found."
+        elif filt == "all":
+            if level < LEVEL_SYSOP:
+                return "Error: Sysop access required for that filter."
+            label = "all"
+            users = list(self.state["users"])
+        else:
+            return "Error: Unknown filter '%s'. Use: active, banned, all (sysop)." % filt
+        users.sort(key=lambda u: u["name"])
+        if not users:
+            if label == "all":
+                return "No users found."
+            return "No %s users found." % label
+        lines = ["Users (%s, %d):" % (label, len(users))]
+        for item in users:
+            lines.append(" %s [%s]" % (item["name"], _level_short(item["level"])))
+        return "\n".join(lines)
+
+    def _cmd_search(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_AIDE:
+            return "Error: Aide access required."
+        query = (raw or "").strip().lower()
+        if not query:
+            return "Error: Usage: SEARCH <username>"
+        matches = []
+        for item in self.state["users"]:
+            if query in item["name"]:
+                matches.append(item)
+        matches.sort(key=lambda u: u["name"])
+        if not matches:
+            return "No users matching '%s'." % query
+        lines = ["Search '%s' (%d):" % (query, len(matches))]
+        for item in matches:
+            status = "suspended" if item["status"] == "timeout" else item["status"]
+            lines.append(" %s [%s] %s" % (item["name"], _level_short(item["level"]), status))
+        return "\n".join(lines)
+
+    def _cmd_pending(self, session):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_AIDE:
+            return "Error: Aide access required."
+        self._expire_timeouts()
+        pending = []
+        for item in self.state["users"]:
+            if item["status"] == "active" and item["level"] == LEVEL_UNVALIDATED:
+                pending.append(item)
+        pending.sort(key=lambda u: u["name"])
+        if not pending:
+            return "No accounts pending validation."
+        lines = ["Pending validation (%d):" % len(pending)]
+        for item in pending:
+            lines.append("  %s (joined %s)" % (item["name"], _date_text(item["joined"])))
+        lines.append("Use V <username> to validate, B <username> to ban.")
+        return "\n".join(lines)
+
+    def _cmd_validate(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_AIDE:
+            return "Error: Aide access required."
+        target = self._user_by_name(raw)
+        if target is None:
+            return "Error: User not found."
+        if target["level"] != LEVEL_UNVALIDATED:
+            return "Error: '%s' is already %s - not pending validation." % (
+                target["name"], _level_name(target["level"])
+            )
+        target["level"] = LEVEL_USER
+        self._save_state()
+        self._system_mail(
+            target["name"],
+            "Your account has been validated. You now have full access. Type 'H'.",
+        )
+        return "'%s' validated. Account is now active." % target["name"]
+
+    def _evict_user_sessions(self, user_id):
+        for item in self.sessions.values():
+            if item.user_id == user_id:
+                self._reset_session(item, fresh=True)
+
+    def _drop_user_creds(self, user_id):
+        creds = self.state["creds"]
+        for key in list(creds.keys()):
+            entry = creds.get(key)
+            if isinstance(entry, dict) and int(entry.get("user", 0)) == user_id:
+                try:
+                    del creds[key]
+                except KeyError:
+                    pass
+
+    def _cmd_ban(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_AIDE:
+            return "Error: Aide access required."
+        target = self._user_by_name(raw)
+        if target is None:
+            return "Error: User not found."
+        if target["status"] == "banned":
+            return "Error: '%s' is already banned." % target["name"]
+        if target["status"] == "timeout":
+            return "Error: '%s' is already suspended." % target["name"]
+        if target["level"] >= level:
+            return "Error: Cannot ban '%s' - equal or higher permission tier." % target["name"]
+        target["status"] = "banned"
+        target["until"] = 0
+        self._drop_user_creds(target["id"])
+        self._save_state()
+        self._evict_user_sessions(target["id"])
+        return "'%s' has been banned." % target["name"]
+
+    def _cmd_timeout(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_AIDE:
+            return "Error: Aide access required."
+        name_raw, days_raw = _split_keyword(raw or "")
+        days = _parse_int(days_raw)
+        if not name_raw or days is None or days < 1 or days > 5:
+            return "Error: Usage: TIMEOUT <user> <days> (1-5)."
+        target = self._user_by_name(name_raw)
+        if target is None:
+            return "Error: User not found."
+        if target["status"] == "banned":
+            return "Error: '%s' is already banned - UNBAN first." % target["name"]
+        if target["status"] == "timeout":
+            return "Error: '%s' is already suspended." % target["name"]
+        if target["level"] >= level:
+            return "Error: Cannot suspend '%s' - equal or higher permission tier." % target["name"]
+        target["status"] = "timeout"
+        target["until"] = self._now() + days * 86400
+        self._drop_user_creds(target["id"])
+        self._save_state()
+        self._evict_user_sessions(target["id"])
+        return "'%s' has been suspended for %d day(s)." % (target["name"], days)
+
+    def _cmd_unban(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_SYSOP:
+            return "Error: Sysop access required."
+        target = self._user_by_name(raw)
+        if target is None:
+            return "Error: User not found."
+        if target["status"] == "active":
+            return "Error: '%s' is not currently banned." % target["name"]
+        target["status"] = "active"
+        target["until"] = 0
+        self._save_state()
+        return "'%s' has been unbanned." % target["name"]
+
+    def _cmd_set_level(self, session, raw, new_level):
+        actor, actor_level, err = self._require_user(session)
+        if err:
+            return err
+        if actor_level < LEVEL_SYSOP:
+            return "Error: Sysop access required."
+        target = self._user_by_name(raw)
+        if target is None:
+            return "Error: User not found."
+        if target["id"] == actor["id"]:
+            return "Error: You can't change your own level."
+        if target["status"] != "active":
+            status = "suspended" if target["status"] == "timeout" else target["status"]
+            return "Error: '%s' is %s - re-activate the account before changing its level." % (
+                target["name"], status
+            )
+        if target["level"] == LEVEL_UNVALIDATED:
+            return "Error: '%s' isn't validated yet - use V %s first." % (
+                target["name"], target["name"]
+            )
+        if target["level"] == new_level:
+            return "Error: '%s' is already %s." % (target["name"], _level_name(new_level))
+        if target["level"] == LEVEL_SYSOP and new_level < LEVEL_SYSOP:
+            sysops = 0
+            for item in self.state["users"]:
+                if item["status"] == "active" and item["level"] == LEVEL_SYSOP:
+                    sysops += 1
+            if sysops <= 1:
+                return "Error: Can't demote the last Sysop - promote another Sysop first."
+        target["level"] = new_level
+        self._save_state()
+        return "'%s' is now %s." % (target["name"], _level_name(new_level))
+
+    def _cmd_pw_reset(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_SYSOP:
+            return "Error: Sysop access required."
+        target = self._user_by_name(raw)
+        if target is None:
+            return "Error: User '%s' not found." % (raw or "").strip()
+        temp = _rand_hex(5).upper()
+        self._set_password(target, temp)
+        target["must_change"] = True
+        self._save_state()
+        return (
+            "Temporary password for '%s': %s\n"
+            "They must change it at next login. Share it securely, it is visible on-air."
+            % (target["name"], temp)
+        )
+
+    def _cmd_delete_user(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_SYSOP:
+            return "Error: Sysop access required."
+        target = self._user_by_name(raw)
+        if target is None:
+            return "Error: User not found."
+        if target["id"] == user["id"] or target["level"] >= level:
+            return "Error: Cannot delete '%s' - equal or higher permission tier." % target["name"]
+        target_id = target["id"]
+        target_name = target["name"]
+        new_users = []
+        for item in self.state["users"]:
+            if item["id"] != target_id:
+                new_users.append(item)
+        self.state["users"] = new_users
+        self._drop_user_creds(target_id)
+        self._save_state()
+        self._evict_user_sessions(target_id)
+        return "'%s' has been deleted." % target_name
+
+    # -- rooms and access policy ------------------------------------------
+
+    def _room_name_error(self, name, ignore_id=None):
+        if not name:
+            return "Room name can't be empty."
+        if len(name) > MAX_ROOM_NAME or _byte_len(name) > MAX_ROOM_NAME * 4:
+            return "Room name is too long (max %d characters)." % MAX_ROOM_NAME
+        for ch in name:
+            code = ord(ch)
+            if code < 32 or code == 127:
+                return "Room name can't contain control characters."
+        existing = self._room_by_name(name)
+        if existing is not None and existing["id"] != ignore_id:
+            return "Room '%s' already exists." % name
+        return None
+
+    def _create_room_record(self, name, description="", read_only=False,
+                            min_level=LEVEL_USER, read_order="oldest"):
+        rid = int(self.state["next_room"])
+        self.state["next_room"] = rid + 1
+        room = {
+            "id": rid,
+            "name": name,
+            "description": description,
+            "read_only": read_only,
+            "min_level": min_level,
+            "read_order": read_order,
+        }
+        self.state["rooms"].append(room)
+        return room
+
+    def _cmd_create_room(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_SYSOP:
+            return "Error: Sysop access required."
+        name = (raw or "").strip()
+        reason = self._room_name_error(name)
+        if reason:
+            return "Error: " + reason
+        if len(self.state["rooms"]) >= MAX_ROOMS:
+            return "Error: Room limit reached (max %d)." % MAX_ROOMS
+        room = self._create_room_record(name)
+        self._save_state()
+        return "Room '%s' created (id=%d)." % (room["name"], room["id"])
+
+    def _cmd_delete_room(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_SYSOP:
+            return "Error: Sysop access required."
+        room = self._room_by_name(raw)
+        if room is None:
+            return "Error: Room '%s' not found." % (raw or "").strip()
+        if room["id"] <= ROOM_SYSTEM:
+            return "Error: Cannot delete system room '%s'." % room["name"]
+        rid = room["id"]
+        rname = room["name"]
+        rooms = []
+        for item in self.state["rooms"]:
+            if item["id"] != rid:
+                rooms.append(item)
+        self.state["rooms"] = rooms
+        for u in self.state["users"]:
+            try:
+                del u["reads"][str(rid)]
+            except KeyError:
+                pass
+        if self.state["policy"].get("guest_room", "").lower() == rname.lower():
+            self.state["policy"]["guest_room"] = ""
+        for item in self.sessions.values():
+            if item.room_id == rid:
+                item.room_id = ROOM_LOBBY
+                item.workflow = None
+                item.wdata = None
+                item.cursor = None
+        self._save_state()
+        self._drop_msg_file(rid)
+        return "Room '%s' deleted." % rname
+
+    def _cmd_edit_room(self, session):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_AIDE:
+            return "Error: Aide access required."
+        if session.workflow is not None:
+            return "Error: A workflow is already in progress. Type 'cancel' first."
+        room = self._current_room(session)
+        steps = []
+        if room["id"] > ROOM_SYSTEM:
+            steps.append("name")
+        steps.append("desc")
+        steps.append("readonly")
+        if room["id"] > ROOM_SYSTEM:
+            steps.append("min")
+        if room["id"] != ROOM_MAIL:
+            steps.append("order")
+        session.workflow = "edit_room"
+        session.wdata = {
+            "room_id": room["id"],
+            "steps": steps,
+            "index": 0,
+            "changes": {},
+        }
+        return self._edit_room_prompt(room, steps[0])
+
+    def _edit_room_prompt(self, room, step, prefix=None):
+        if step == "name":
+            text = "Room name ('-' to keep):"
+        elif step == "desc":
+            text = "Room description ('-' to keep, 'clear' to clear):"
+        elif step == "readonly":
+            text = "Read-only room? yes/no ('-' to keep):"
+        elif step == "min":
+            text = "Minimum level? unvalidated/user/aide/sysop ('-' to keep):"
+        else:
+            text = "Read order? oldest/newest ('-' to keep):"
+        if prefix:
+            return prefix + " " + text
+        return text
+
+    def _workflow_edit_room(self, session, raw):
+        data = session.wdata or {}
+        room = self._room(int(data.get("room_id", 0)))
+        if room is None:
+            session.workflow = None
+            session.wdata = None
+            return "Error: Room not found."
+        steps = data.get("steps") or []
+        idx = int(data.get("index", 0))
+        if idx >= len(steps):
+            session.workflow = None
+            session.wdata = None
+            return "Error: No active workflow."
+        step = steps[idx]
+        trimmed = raw.strip()
+        low = trimmed.lower()
+        keep = trimmed == "-"
+        changes = data.get("changes") or {}
+        error = None
+        if step == "name":
+            if not keep:
+                reason = self._room_name_error(trimmed, ignore_id=room["id"])
+                if reason:
+                    error = "Invalid room name: %s" % reason
+                else:
+                    changes["name"] = trimmed
+        elif step == "desc":
+            if not keep:
+                if low == "clear":
+                    changes["description"] = ""
+                elif len(trimmed) > MAX_ROOM_DESC or _byte_len(trimmed) > MAX_ROOM_DESC * 4:
+                    error = "Description is too long (max %d characters)." % MAX_ROOM_DESC
+                else:
+                    changes["description"] = trimmed
+        elif step == "readonly":
+            if not keep:
+                if low in ("yes", "y", "true", "on", "1"):
+                    changes["read_only"] = True
+                elif low in ("no", "n", "false", "off", "0"):
+                    changes["read_only"] = False
+                else:
+                    error = "Enter yes or no."
+        elif step == "min":
+            if not keep:
+                if low in _LEVEL_INPUT:
+                    changes["min_level"] = _LEVEL_INPUT[low]
+                else:
+                    error = "Enter unvalidated, user, aide or sysop."
+        elif step == "order":
+            if not keep:
+                if low in ("oldest", "old"):
+                    changes["read_order"] = "oldest"
+                elif low in ("newest", "new"):
+                    changes["read_order"] = "newest"
+                else:
+                    error = "Enter oldest or newest."
+        if error:
+            return self._edit_room_prompt(room, step, error)
+        idx += 1
+        data["changes"] = changes
+        data["index"] = idx
+        session.wdata = data
+        if idx < len(steps):
+            return self._edit_room_prompt(room, steps[idx])
+        old_name = room["name"]
+        for key, value in changes.items():
+            room[key] = value
+        if "name" in changes:
+            guest = self.state["policy"].get("guest_room", "")
+            if guest and guest.lower() == old_name.lower():
+                self.state["policy"]["guest_room"] = room["name"]
+        self._save_state()
+        session.workflow = None
+        session.wdata = None
+        return "Room '%s' updated." % room["name"]
+
+    def _cmd_edit_user(self, session, raw):
+        actor, actor_level, err = self._require_user(session)
+        if err:
+            return err
+        if actor_level < LEVEL_AIDE:
+            return "Error: Aide access required."
+        if session.workflow is not None:
+            return "Error: A workflow is already in progress. Type 'cancel' first."
+        target = self._user_by_name(raw)
+        if target is None:
+            return "Error: User not found."
+        if target["id"] == actor["id"]:
+            return "Error: Use PROFILE to change your own account."
+        if target["level"] >= actor_level:
+            return "Error: Cannot edit '%s' - equal or higher permission tier." % target["name"]
+        session.workflow = "edit_user"
+        session.wdata = {
+            "user_id": target["id"],
+            "steps": ["display", "level"],
+            "index": 0,
+            "changes": {},
+        }
+        return (
+            "Editing user '%s'. New display name ('-' to keep, 'clear' to clear):"
+            % target["name"]
+        )
+
+    def _workflow_edit_user(self, session, raw):
+        actor, actor_level, err = self._require_user(session)
+        if err:
+            session.workflow = None
+            session.wdata = None
+            return err
+        data = session.wdata or {}
+        target = self._user_by_id(int(data.get("user_id", 0)))
+        if target is None:
+            session.workflow = None
+            session.wdata = None
+            return "Error: User not found."
+        steps = data.get("steps") or []
+        idx = int(data.get("index", 0))
+        if idx >= len(steps):
+            session.workflow = None
+            session.wdata = None
+            return "Error: No active workflow."
+        step = steps[idx]
+        trimmed = raw.strip()
+        low = trimmed.lower()
+        keep = trimmed == "-"
+        changes = data.get("changes") or {}
+        error = None
+        if step == "display":
+            if not keep:
+                if low == "clear":
+                    changes["display"] = ""
+                else:
+                    reason = self._display_name_error(trimmed)
+                    if reason:
+                        error = "Invalid display name: %s" % reason
+                    else:
+                        changes["display"] = trimmed
+        elif step == "level":
+            if not keep:
+                if low not in _LEVEL_INPUT:
+                    error = "Enter unvalidated, user, aide or sysop."
+                else:
+                    new_level = _LEVEL_INPUT[low]
+                    if new_level == LEVEL_SYSOP and actor_level < LEVEL_SYSOP:
+                        error = "Only a Sysop can promote to Sysop."
+                    elif target["status"] != "active":
+                        status = "suspended" if target["status"] == "timeout" else target["status"]
+                        error = "Account is %s; re-activate it before changing its level." % status
+                    elif target["level"] == LEVEL_UNVALIDATED and new_level != LEVEL_UNVALIDATED:
+                        error = "'%s' isn't validated yet - use V %s first." % (
+                            target["name"], target["name"]
+                        )
+                    elif target["level"] >= actor_level:
+                        error = "Cannot edit equal or higher permission tier."
+                    else:
+                        changes["level"] = new_level
+        if error:
+            if step == "display":
+                return "Invalid display name. New display name ('-' to keep, 'clear' to clear):"
+            return (
+                "Invalid level (%s). Permission level? "
+                "unvalidated/user/aide/sysop ('-' to keep):" % error
+            )
+        idx += 1
+        data["changes"] = changes
+        data["index"] = idx
+        session.wdata = data
+        if idx < len(steps):
+            return "Permission level? unvalidated/user/aide/sysop ('-' to keep):"
+        for key, value in changes.items():
+            target[key] = value
+        self._save_state()
+        session.workflow = None
+        session.wdata = None
+        return "User '%s' updated." % target["name"]
+
+    def _cmd_open_access(self, session):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_SYSOP:
+            return "Error: Sysop access required."
+        self.state["policy"]["require_verify"] = False
+        self._save_state()
+        return "Open access enabled. New registrations no longer require verification."
+
+    def _cmd_close_access(self, session):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_SYSOP:
+            return "Error: Sysop access required."
+        self.state["policy"]["require_verify"] = True
+        self._save_state()
+        return "Verification requirement restored. New accounts must be validated."
+
+    def _cmd_guest_room(self, session, raw):
+        user, level, err = self._require_user(session)
+        if err:
+            return err
+        if level < LEVEL_SYSOP:
+            return "Error: Sysop access required."
+        name = (raw or "").strip()
+        if not name:
+            return "Error: Usage: GUESTROOM <name>|OFF."
+        if name.lower() == "off":
+            self.state["policy"]["guest_room"] = ""
+            self._save_state()
+            return "Guest room disabled."
+        reason = self._room_name_error(name)
+        if reason:
+            room = self._room_by_name(name)
+            if room is None:
+                return "Error: " + reason
+        else:
+            if len(self.state["rooms"]) >= MAX_ROOMS:
+                return "Error: Room limit reached (max %d)." % MAX_ROOMS
+            room = self._create_room_record(
+                name, description="Guest room", read_only=False,
+                min_level=LEVEL_UNVALIDATED, read_order="oldest",
+            )
+        self.state["policy"]["guest_room"] = room["name"]
+        unvalidated = self._unvalidated_ids()
+        for item in self.sessions.values():
+            if item.user_id is not None and item.user_id in unvalidated:
+                item.room_id = room["id"]
+        self._save_state()
+        return "Guest room set to '%s'." % room["name"]
+
+    def _unvalidated_ids(self):
+        ids = []
+        for item in self.state["users"]:
+            if item["level"] == LEVEL_UNVALIDATED:
+                ids.append(item["id"])
+        return ids
+
+
+def make_bbs(data_dir=None, app=None):
+    node = app.Companion("bbs") if app is not None else mesh.Companion("bbs")
+    if data_dir is None:
+        if app is not None:
+            data_dir = app.config_dir()
+        else:
+            data_dir = "/config/apps/bbs/"
+    manager = _Bbs(node, app, data_dir)
+    node._bbs = manager
     return node
-
 
 
 def setup(app):

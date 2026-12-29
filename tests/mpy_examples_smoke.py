@@ -24,25 +24,18 @@ python_cli = load_app("examples/python_cli/main.py", "example_python_cli")
 mesh.run = _orig_run
 mesh.reset()
 
-ROOT = "/tmp/mcmpy-mpy-examples"
+try:
+    _suffix = bytes(os.urandom(4)).hex()
+except Exception:
+    import time
+
+    _suffix = "%d" % int(time.time())
+ROOT = "/tmp/mcmpy-mpy-examples-" + _suffix
 config_mod._CONFIG_ROOT = ROOT
 try:
-    for name in os.listdir(ROOT):
-        target = ROOT + "/" + name
-        try:
-            for child in os.listdir(target):
-                os.remove(target + "/" + child)
-            os.rmdir(target)
-        except OSError:
-            try:
-                os.remove(target)
-            except OSError:
-                pass
+    os.mkdir(ROOT)
 except OSError:
-    try:
-        os.mkdir(ROOT)
-    except OSError:
-        pass
+    pass
 
 # python_cli: persistent eval/exec, print capture, errors, role gate.
 mesh.reset()
@@ -55,11 +48,36 @@ assert node.run_command("py 1/0").startswith("error: ZeroDivisionError:")
 assert node.runtime.run_command("py 1 + 1", role="client") == "error: admin required"
 assert node.runtime.run_command("py 1 + 1", role="admin") == "2"
 
-# bbs: persistent post storage + admin CLI commands.
+# bbs: DM registration, room post and reading with persistent storage.
 mesh.reset()
-bot = bbs["make_bbs"](posts_path=ROOT + "/bbs_posts.json")
-assert bot.run_command("bbs.post hello", role="admin") == "posted #1"
-assert bot.run_command("bbs.clear", role="admin") == "cleared"
+mesh.clock.set_unix(1700000000)
+mesh.clock._set_now_ms(0)
+bbs_node = bbs["make_bbs"](data_dir=ROOT + "/bbs_data")
+dev = mesh.get_device()
+dev.simulate_air = True
+alice = mesh.Companion("alice", port=None, ble=False)
+bbs_node.add_contact("alice", alice.pubkey)
+alice.add_contact("bbs", bbs_node.pubkey)
+dev.start(0)
+
+
+def bbs_ask(text):
+    alice.runtime.messaging.clear_inbox()
+    alice.send_dm("bbs", text)
+    dev.run_for(3000, step_ms=20)
+    out = []
+    while True:
+        msg = alice.runtime.next_message()
+        if msg is None:
+            break
+        out.append(msg.text)
+    return "\n".join(out)
+
+
+assert "Welcome, alice." in bbs_ask("REGISTER alice pass1234")
+assert "Type . to send, C to cancel" in bbs_ask("E hello from mpy")
+assert "Message posted." in bbs_ask(".")
+assert "#1 alice: hello from mpy" in bbs_ask("N")
 
 mesh.reset()
 

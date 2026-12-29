@@ -136,9 +136,9 @@ Remaining validation and follow-ups:
   companions are practical and unused nodes consume less RAM. The Companions
   app already allows more than 8 configured nodes and reports current pool
   exhaustion per companion.
-- BBS follow-up: persistent posts, web UI on reserved port `8300`, room
-  protocol behavior (room advert, login/permissions/sync, signed pushes) and
-  any remaining `room_server` features.
+- BBS follow-up: web UI on reserved port `8300`, room protocol behavior
+  (room advert, login/permissions/sync, signed pushes) and any remaining
+  `room_server` features.
 - Companion extensions still open: optional USB serial transport and hardware
   validation of BLE pairing/PIN.
 - Low-power deep-sleep wake-on-radio (RX duty cycle is done).

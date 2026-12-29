@@ -1,0 +1,225 @@
+# BBS app
+
+The BBS app turns a headless mcmpy `Companion` node into a direct-message
+bulletin board. Its command surface follows the MeshCore user experience of
+Supply Drop BBS: accounts and validation, public and private rooms, paged
+reading and writing, Mail, profiles, blocking, moderation and sysop
+administration. It has no web UI and does not open a network port; port
+`8300` remains reserved.
+
+## Getting started
+
+Install `bbs` from manager mode, enable it and reboot. On the device the app
+creates a `Companion` node named `bbs`. Users add that node's public key as a
+contact in their MeshCore client and send direct messages to it. The first
+account registered on a fresh BBS becomes the Sysop automatically.
+
+Unknown senders receive a short welcome message with the registration and
+login commands. The app never sends automatic adverts; make the BBS node
+discoverable by sharing its public key, adding a contact manually, or calling
+`send_advert()` from your own app or script if you want a periodic advert.
+
+## Commands
+
+### Accounts
+
+| Command | Action |
+|---|---|
+| `REGISTER <user> [password]` | Create an account and log in |
+| `LOGIN <user> [password]` | Log in |
+| `Q`, `LOGOUT`, `QUIT`, `EXIT`, `BYE` | Log out |
+| `CANCEL`, `STOP` | Abort the current prompt or workflow |
+| `WHOAMI` | Show your account level and current room |
+| `PROFILE` | Change or clear your display name |
+| `PASSWD` | Change your password |
+
+Usernames are 3 to 32 lowercase-normalized characters from letters, digits,
+`-` and `_`, and cannot start or end with `-` or `_`. `bbs` and `system` are
+reserved. Passwords must be at least 8 characters.
+
+`REGISTER <user> <password>` and `LOGIN <user> <password>` are one-shot forms
+for lossy radio links. `REGISTER <user>` and `LOGIN <user>` start prompt
+flows. Sending `REGISTER` or `LOGIN` again while at a registration or login
+prompt restarts the flow, and `CANCEL` or `STOP` always aborts it.
+
+The first account is a Sysop. Later accounts start as Unvalidated and can log
+in, check `WHOAMI`, read help and log out until an Aide or Sysop runs
+`V <username>`. With `OPENACCESS`, Unvalidated accounts are treated as Users
+until `CLOSEACCESS` restores the requirement.
+
+### Rooms, reading and posting
+
+| Command | Action |
+|---|---|
+| `K` | List accessible rooms with unread markers and `[here]` |
+| `C <name or id>` | Change room by name or real room ID |
+| `M` | Go to the Mail room |
+| `G` | Read unread here, or move to the next room with unread |
+| `N` | Read new messages, 5 at a time |
+| `F`, `F <id>` | Read forward from the oldest or a message ID |
+| `R`, `R <id>` | Read newest-first or backward from a message ID |
+| `S` | Scan message headers |
+| `.FF` | Mark the room read and skip to the latest message |
+| `E`, `E <text>` | Write in the current room, then confirm with `.` |
+| `D <id>` | Delete a message |
+
+Writing stages a draft and shows `Type . to send, C to cancel`. Sending `.`
+posts it and sending `C` discards it. A repeated `.` or `C` replays the last
+confirmation instead of posting twice. Inline `E text` is favored on radio
+because it needs no extra prompt round trip; `E` alone walks through the body
+prompt.
+
+While reading one message at a time (`F`, `R`, `N` and jumps), single-key
+shortcuts are active: `F` next, `R` previous, `F <id>` or `R <id>` jump,
+`E` reply, `D` delete, `H` reading help and `X` exit reading mode. Any other
+input exits reading mode. `R <id>` on a missing, blocked or unreadable ID
+shows the nearest earlier message and a notice.
+
+`K` uses each room's real ID and pages by byte budget with
+`press K again for next page`. While the room list is active, enter a room
+number to join it or `X` to cancel. Built-in rooms are Lobby (everyone),
+Mail (Users and up), Aides (Aides and Sysops), Sysop (Sysops) and System
+(Sysops; read-only for lower levels). A Sysop can create and delete custom
+rooms.
+
+### Mail
+
+Mail is private: a message is visible only to its sender and recipient.
+Messages from `bbs` are system notifications, such as new-user notices to
+Sysops and validation notices to Users.
+
+| Command | Action |
+|---|---|
+| `M` | Go to Mail |
+| `E @user <text>` | Stage private mail to `<user>` |
+| `E` | Prompt for recipient and body |
+| `N`, `F`, `R`, `S` | Read new, forward, reverse or scan your mail |
+| `D <id>` | Delete a mail message you sent or received |
+
+Mail notifications appear as `You have N unread message(s). Reply 'M' to read.`
+when you log in, auto-login or send your next command. The app does not push
+unsolicited DMs.
+
+### Users and blocking
+
+| Command | Action |
+|---|---|
+| `W` | Show logged-in sessions and unauthenticated count |
+| `U`, `U active`, `U banned` | List accounts |
+| `U all` | List every account (Sysop only) |
+| `SEARCH <query>` | Find accounts by substring (Aide and above) |
+| `WHOIS <user>` | Show level, status, display name, join date and last login |
+| `B <user>` | Toggle a block |
+| `B +<user>` | Force block |
+| `B -<user>` | Force unblock |
+
+Blocked senders' messages are hidden from `N`, `F`, `R`, `S` and Mail while
+the block is active. Reading advances over blocked messages so they are not
+redelivered. Unblocking reports how many messages were already skipped past
+and the oldest ID to read from if you want to catch up. Blocks persist in the
+account record.
+
+### Moderation and administration
+
+| Command | Access | Action |
+|---|---|---|
+| `PENDING` | Aide | List active unvalidated accounts |
+| `V <user>` | Aide | Validate a pending account |
+| `BAN <user>` | Aide | Permanently ban an account |
+| `TIMEOUT <user> <days>` | Aide | Suspend an account for 1 to 5 days |
+| `UNBAN <user>` | Sysop | Lift a ban or suspension |
+| `.AIDE <user>`, `.SYSOP <user>`, `.USER <user>` | Sysop | Change a validated account's level |
+| `.C <name>` | Sysop | Create a room |
+| `.DR <name>` | Sysop | Delete a custom room |
+| `.DU <user>` | Sysop | Delete an account and free its username |
+| `.PW <user>` | Sysop | Reset an account to a single-use temporary password |
+| `.ER` | Aide | Edit the current room |
+| `.EU <user>` | Aide | Edit a user's display name and level |
+| `OPENACCESS`, `CLOSEACCESS` | Sysop | Toggle verification for Unvalidated accounts |
+| `GUESTROOM <name>`, `GUESTROOM OFF` | Sysop | Confine Unvalidated accounts to one room |
+
+Aides cannot ban, edit or delete equal or higher tiers and cannot promote to
+Sysop. A Sysop cannot change or delete their own level, delete an equal or
+higher tier, or demote the last Sysop. Account deletion purges the record so
+the username and account slot can be reused; the user's messages remain until
+deleted or evicted.
+
+`BAN` and `TIMEOUT` end the user's sessions immediately. Login with a
+temporary password from `.PW` forces a new password before completing.
+Suspended accounts reactivate automatically when the timeout expires.
+
+### Editing rooms and users
+
+`.ER` prompts for the current room's fields, one per message:
+
+1. Room name (custom rooms only; `-` keeps it)
+2. Description (`-` keeps it, `clear` clears it)
+3. Read-only (`yes` or `no`, `-` keeps it)
+4. Minimum level (`unvalidated`, `user`, `aide` or `sysop`; custom rooms only)
+5. Read order (`oldest` or `newest`; every room except Mail)
+
+Built-in room names and minimum levels are fixed; their description, read-only
+flag and read order (except Mail, which has no read order setting) can still be
+edited. Aides may edit rooms.
+
+`.EU <user>` prompts for the target's display name (`-` keeps it, `clear`
+clears it) and permission level (`unvalidated`, `user`, `aide` or `sysop`; `-`
+keeps it). Use `PROFILE` for your own display name.
+
+### Help
+
+`H` or `?` shows the quick command list for the current login state. `H all`
+lists help topics. Topics are `H MAIL`, `H READ`, `H POST`, `H USERS`,
+`H NAV`, `H ACCT`, `H AIDE` and `H SYSOP`. `H <command>` explains a command,
+for example `H N`, `H BAN` or `H .PW`.
+
+## Behavior notes
+
+- Replies longer than one MeshCore DM are split into chunks of at most 156
+  UTF-8 bytes on line or word boundaries. Chunks are sent one at a time,
+  waiting for an ACK or a 5 second timeout, so `K`, `U`, `H`, scans and long
+  messages arrive without overflowing the radio queue.
+- Identical commands from the same sender within 10 seconds are ignored, so
+  retransmitted `N`, `K` or other commands do not run twice. A bare `.` and a
+  bare `C` are exempt so confirmation retries are idempotent.
+- Authenticated sessions remember the sender's public key for 14 days as a
+  node credential. The credential is refreshed while in active use and removed
+  by `Q` or `LOGOUT`. Sessions, prompts, drafts and reading positions live in
+  RAM only and are bounded; an idle session expires after 24 hours and drafts
+  are lost on reboot. Logging in again is all that is needed after a logout,
+  credential expiry or restart.
+- Passwords are stored as salted SHA-256 hashes. A temporary password from
+  `.PW` is shown in the Sysop's session and must be changed at the next login.
+- The BBS node is configured to auto-add chat adverts so senders enter its
+  contact table. If the kernel contact table reaches its 255-contact limit, the
+  app removes the oldest contact not bound to a registered account before
+  adding a new chat node. Send `send_advert()` on the BBS node only if you
+  want it advertised.
+
+## Limits and storage
+
+State is bounded to fit on-device flash and RAM:
+
+| Limit | Value |
+|---|---:|
+| Accounts | 32 |
+| Rooms (including 5 built-in) | 12 |
+| Messages per public room | 24 |
+| Mail messages (all accounts) | 64 |
+| Message body | 512 bytes |
+| Blocks per account | 8 |
+| Concurrent RAM sessions | 16 |
+
+When a room or Mail reaches its message cap, the oldest message is evicted
+first. Mail is capped as one shared mailbox, so eviction is oldest across all
+Mail, not per recipient.
+
+Persistent files use `mcmpy.storage` atomic JSON writes:
+
+- `/config/apps/bbs/state.json`: accounts, password hashes, rooms, access
+  policy, blocks and read pointers, node credential bindings and counters.
+- `/config/apps/bbs/msgs/<room_id>.json`: one message list per room, with
+  room ID `2` holding Mail. Only the room being changed is rewritten.
+
+Old toy `posts.json` data from earlier versions is ignored; this version
+starts with a fresh state layout.
