@@ -1,0 +1,49 @@
+{
+  "id": "bridge",
+  "name": "Bridge",
+  "version": "1.0.0",
+  "description": "Local REST, SSE, webhook and pairing bridge for external services and the mcmpy Home Assistant integration.",
+  "api_version": 1,
+  "entry": "main",
+  "files": [
+    {
+      "path": "__init__.py"
+    },
+    {
+      "path": "main.py"
+    },
+    {
+      "path": "openapi.py"
+    },
+    {
+      "path": "index.html",
+      "compress": true
+    },
+    {
+      "path": "style.css",
+      "compress": true
+    },
+    {
+      "path": "app.js",
+      "compress": true
+    },
+    {
+      "path": "favicon.svg"
+    },
+    {
+      "path": "fonts/instrument-sans.woff2"
+    },
+    {
+      "path": "fonts/plex-mono-400.woff2"
+    },
+    {
+      "path": "fonts/plex-mono-500.woff2"
+    },
+    {
+      "path": "fonts/LICENSE-instrument-sans.txt"
+    },
+    {
+      "path": "fonts/LICENSE-ibm-plex-mono.txt"
+    }
+  ]
+}

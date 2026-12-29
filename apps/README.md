@@ -59,6 +59,7 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 | [`bbs/`](bbs/README.md) | `8300` | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console |
 | [`observer/`](observer/README.md) | `8400` | Receive-only MeshCore observer with six MQTT/WebSocket uplinks, a web UI and passive neighbour publication |
 | [`stats/`](stats/README.md) | `8500` | Read-only device and kernel diagnostics dashboard for system, memory, flash, radio, network, traffic and resource usage |
+| [`bridge/`](bridge/README.md) | `8600` | REST, SSE, webhook and pairing bridge for the Home Assistant integration and other external services |
 
 Every app under `apps/` ships an offline web UI with local fonts, static
 assets listed in its manifest and a **Return to manager** action. Starter
@@ -159,6 +160,7 @@ App web ports are 100 apart, one block per app:
 | BBS app | `8300-8399` (`8300` operator console) |
 | Observer app | `8400-8499` (`8400` UI) |
 | Stats app | `8500-8599` (`8500` UI) |
+| Bridge app | `8600-8699` (`8600` UI and API) |
 
 Companion TCP endpoints in the Companions app default to the next free port in
 `8101-8199`, and validation keeps endpoints inside that block. Standalone
@@ -198,8 +200,8 @@ Apps with a browser UI or other user-facing control surface should include an
 obvious **Return to manager** action that confirms and then calls
 `mesh.reboot_to_manager()`. That sets `/config/manager/manager.flag` and resets
 the board; the frozen boot hook starts manager mode on the next boot instead
-of enabled apps. The `companions`, `repeater`, `bot`, `bbs`, `observer` and `stats` apps include
-this in their interface.
+of enabled apps. The `companions`, `repeater`, `bot`, `bbs`, `observer`,
+`stats` and `bridge` apps include this in their interface.
 
 Apps without a browser UI have no in-app surface. Document how users get back
 to manager:

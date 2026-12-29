@@ -824,3 +824,240 @@ def _start_ntp_sync():
     if _ntp_task is None:
         _ntp_task = _spawn(_ntp_sync_loop())
     return _ntp_task
+
+
+# -- small async HTTP client -------------------------------------------------
+
+
+def parse_http_url(url):
+    """Parse an ``http://`` or ``https://`` URL into (tls, host, port, path)."""
+    text = str(url or "").strip()
+    if text.startswith("https://"):
+        tls = True
+        rest = text[8:]
+    elif text.startswith("http://"):
+        tls = False
+        rest = text[7:]
+    else:
+        raise ValueError("url must start with http:// or https://")
+    if not rest:
+        raise ValueError("url host is required")
+    slash = rest.find("/")
+    if slash >= 0:
+        hostport = rest[:slash]
+        path = rest[slash:]
+    else:
+        hostport = rest
+        path = "/"
+    if not path:
+        path = "/"
+    host = hostport
+    port = 443 if tls else 80
+    if ":" in hostport:
+        host, port_text = hostport.rsplit(":", 1)
+        try:
+            port = int(port_text)
+        except Exception:
+            raise ValueError("invalid url port")
+    if not host or any(ch in host for ch in " \r\n\t"):
+        raise ValueError("invalid url host")
+    if port < 1 or port > 65535:
+        raise ValueError("invalid url port")
+    return tls, host, port, path
+
+
+def _client_ssl_context(verify_tls):
+    try:
+        import ssl as _ssl
+    except Exception:
+        return None
+    if verify_tls:
+        if hasattr(_ssl, "create_default_context"):
+            try:
+                return _ssl.create_default_context()
+            except Exception:
+                pass
+    else:
+        if hasattr(_ssl, "_create_unverified_context"):
+            try:
+                return _ssl._create_unverified_context()
+            except Exception:
+                pass
+    if hasattr(_ssl, "SSLContext"):
+        protocol = getattr(_ssl, "PROTOCOL_TLS_CLIENT", None)
+        if protocol is None:
+            protocol = getattr(_ssl, "PROTOCOL_TLS", None)
+        try:
+            ctx = _ssl.SSLContext(protocol)
+            if not verify_tls:
+                ctx.verify_mode = getattr(_ssl, "CERT_NONE", 0)
+            return ctx
+        except Exception:
+            pass
+    return None
+
+
+async def _read_some(reader, count):
+    readexactly = getattr(reader, "readexactly", None)
+    if readexactly is not None:
+        return await readexactly(count)
+    chunks = []
+    left = count
+    while left > 0:
+        chunk = await reader.read(left)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        left -= len(chunk)
+    return b"".join(chunks)
+
+
+async def _read_body(reader, status, headers, max_bytes):
+    if status in (204, 304):
+        return b""
+    if headers.get("transfer-encoding", "").lower().find("chunked") >= 0:
+        out = bytearray()
+        while True:
+            line = await reader.readline()
+            if not line:
+                break
+            size_text = line.decode().strip().split(";", 1)[0]
+            try:
+                size = int(size_text, 16)
+            except Exception:
+                raise OSError("invalid chunked response")
+            if size == 0:
+                await reader.readline()
+                break
+            if len(out) + size > max_bytes:
+                raise OSError("response too large")
+            chunk = await _read_some(reader, size)
+            if len(chunk) != size:
+                raise OSError("truncated chunked response")
+            out.extend(chunk)
+            await reader.readline()
+        return bytes(out)
+    length = headers.get("content-length")
+    if length is not None:
+        try:
+            count = int(length)
+        except Exception:
+            raise OSError("invalid content length")
+        if count < 0 or count > max_bytes:
+            raise OSError("response too large")
+        data = await _read_some(reader, count)
+        if len(data) != count:
+            raise OSError("truncated response")
+        return data
+    out = bytearray()
+    while True:
+        chunk = await reader.read(512)
+        if not chunk:
+            break
+        if len(out) + len(chunk) > max_bytes:
+            raise OSError("response too large")
+        out.extend(chunk)
+    return bytes(out)
+
+
+async def http_request(
+    method,
+    url,
+    headers=None,
+    body=None,
+    timeout_ms=15000,
+    verify_tls=True,
+    max_bytes=65536,
+):
+    """Perform one async HTTP(S) request and return ``(status, body_bytes)``.
+
+    Uses asyncio streams and never blocks the radio loop. ``max_bytes`` caps
+    the response body. Callers should treat non-2xx responses themselves.
+    """
+    try:
+        import asyncio as _asyncio
+    except ImportError:
+        raise RuntimeError("asyncio is unavailable on this port")
+
+    tls, host, port, path = parse_http_url(url)
+    body_bytes = bytes(body or b"")
+    kwargs = {}
+    if tls:
+        ctx = _client_ssl_context(verify_tls)
+        if ctx is not None:
+            kwargs["ssl"] = ctx
+    header_lines = []
+    lower_keys = set()
+    for key, value in (headers or {}).items():
+        name = str(key)
+        header_lines.append((name, str(value)))
+        lower_keys.add(name.lower())
+    if "host" not in lower_keys:
+        header_lines.append(("Host", host if port in (80, 443) else "%s:%d" % (host, port)))
+    if "user-agent" not in lower_keys:
+        header_lines.append(("User-Agent", "mcmpy/1.0"))
+    if "accept-encoding" not in lower_keys:
+        header_lines.append(("Accept-Encoding", "identity"))
+    header_lines.append(("Connection", "close"))
+    if body_bytes and "content-length" not in lower_keys:
+        header_lines.append(("Content-Length", str(len(body_bytes))))
+    method = str(method or "GET").upper()
+
+    async def _run():
+        reader, writer = await _asyncio.open_connection(host, port, **kwargs)
+        try:
+            lines = ["%s %s HTTP/1.1\r\n" % (method, path)]
+            for name, value in header_lines:
+                lines.append("%s: %s\r\n" % (name, value))
+            lines.append("\r\n")
+            writer.write("".join(lines).encode())
+            if body_bytes:
+                writer.write(body_bytes)
+            await writer.drain()
+            status_line = await reader.readline()
+            parts = status_line.decode().strip().split(" ", 2)
+            if len(parts) < 2 or not parts[1].isdigit():
+                raise OSError("invalid HTTP response")
+            status = int(parts[1])
+            response_headers = {}
+            while True:
+                line = await reader.readline()
+                if line in (b"\r\n", b"\n", b""):
+                    break
+                text = line.decode().strip()
+                if ":" in text:
+                    key, value = text.split(":", 1)
+                    response_headers[key.strip().lower()] = value.strip()
+            data = await _read_body(reader, status, response_headers, max_bytes)
+            return status, data
+        finally:
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    if timeout_ms and hasattr(_asyncio, "wait_for"):
+        return await _asyncio.wait_for(_run(), timeout_ms / 1000.0)
+    return await _run()
+
+
+async def http_get_json(url, headers=None, timeout_ms=15000, verify_tls=True, max_bytes=65536):
+    """GET a JSON document and raise OSError on a non-2xx or invalid body."""
+    status, data = await http_request(
+        "GET",
+        url,
+        headers=headers,
+        timeout_ms=timeout_ms,
+        verify_tls=verify_tls,
+        max_bytes=max_bytes,
+    )
+    if status < 200 or status >= 300:
+        raise OSError("HTTP status %d" % status)
+    try:
+        import json
+    except ImportError:  # pragma: no cover
+        import ujson as json
+    try:
+        return json.loads(data.decode("utf-8"))
+    except Exception:
+        raise OSError("invalid JSON response")

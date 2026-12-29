@@ -878,6 +878,41 @@ config under `/config/apps/bot/station/`. The app has CPython tests in
 `tests/test_bot.py` and a MicroPython unix-port smoke test in
 `tests/mpy_bot_smoke.py`; it requires no C kernel or board image changes.
 
+## 18. Bridge app, REST API and Home Assistant
+
+`apps/bridge/` (app id `bridge`, port `8600`) is a standalone local API and
+webhook app around one headless `Companion`. It is the device half of the
+mcmpy Home Assistant integration and also connects scripts and other external
+services without MQTT. See [apps/bridge/README.md](../apps/bridge/README.md)
+for the full guide and API.
+
+The app removes the default `Public` channel and starts with no channels. Add
+hashtag or private channels, then choose exposed channels and whether direct
+messages are exposed under Settings. Exposure is off by default: only
+allowlisted channel messages and, if enabled, direct messages enter the API
+event ring and match webhooks.
+
+External clients authenticate with bearer tokens. The web UI creates
+short-lived, single-use pairing codes or direct API tokens with `read`,
+`send` and `manage` scopes. Tokens are shown once and stored as SHA-256
+hashes. The API under `/api/v1` includes status, preferences, channels,
+contacts, message sending with idempotency keys, cursor-based events and SSE,
+plus an OpenAPI 3.1 document at `/api/v1/openapi.json`. Events are RAM-only in
+a bounded 256-entry ring with a random generation per boot; clients detect a
+device reboot and reset their cursor.
+
+Outbound webhooks POST event JSON to configured URLs with an HMAC-SHA256
+signature over the timestamp and raw body. A bounded RAM queue retries failed
+deliveries with backoff and tracks delivered, failed, dropped and last error
+counters. Webhook secrets and API tokens are write-only in the snapshot and
+state API.
+
+The app is covered by `tests/test_bridge.py` and
+`tests/mpy_bridge_smoke.py`. It requires no C kernel or board image changes.
+The Home Assistant repository at [mcmpy/homeassistant](https://github.com/mcmpy/homeassistant)
+consumes the same API; pairing, events, entities, actions and hardware
+validation are tracked in `docs/roadmap.md`.
+
 ## MicroPython networking notes
 
 - **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use
@@ -893,6 +928,10 @@ config under `/config/apps/bot/station/`. The app has CPython tests in
   from micropython-lib.
 - **NTP**: `mcmpy.net.sync_time()` performs SNTP over UDP and steps the shared
   device clock; `ntptime` is also frozen into firmware images.
+- **Outbound HTTP**: `mcmpy.net.http_request()` and `mcmpy.net.http_get_json()`
+  perform non-blocking HTTP(S) requests over asyncio streams, with timeouts,
+  TLS verification control, chunked response decoding and a response size cap.
+  They are intended for small JSON APIs such as weather and alert feeds.
 - **mDNS**: ESP32 MicroPython ports have the ESP-IDF mDNS responder/`.local`
   query support built in; `network.hostname("name")` before WLAN connect
   advertises `name.local`, and `socket.getaddrinfo("peer.local", ...)` performs

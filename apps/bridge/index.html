@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3f1eb">
+  <title>mcmpy Bridge</title>
+  <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body>
+  <div id="boot" class="boot-screen" role="status" aria-live="polite">
+    <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+    <p>Connecting to bridge</p>
+  </div>
+
+  <section id="login" class="login-screen" hidden aria-labelledby="loginTitle">
+    <div class="login-frame">
+      <div class="brand-row">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="brand-word">mcmpy <b>Bridge</b></span>
+      </div>
+      <span class="eyebrow">Protected bridge console</span>
+      <h1 id="loginTitle">Sign in to continue</h1>
+      <p class="muted">Enter the shared web password configured in manager mode.</p>
+      <form id="loginForm" class="stack" novalidate>
+        <label class="field">
+          <span>Device password</span>
+          <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <p id="loginError" class="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn primary wide" id="loginSubmit">Sign in</button>
+      </form>
+      <p class="fine-print">One sign-in covers manager and every app on this device.</p>
+    </div>
+    <div class="login-note" aria-hidden="true">
+      <span class="mono">LOCAL API AND WEBHOOKS</span>
+      <span>Pair Home Assistant and other services with scoped bearer tokens. Messages remain on the LAN.</span>
+    </div>
+  </section>
+
+  <div id="app" class="app-shell" hidden>
+    <aside class="sidebar" aria-label="Primary navigation">
+      <a class="brand" href="#overview">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="brand-text">
+          <span class="brand-word">mcmpy <b>Bridge</b></span>
+          <span class="brand-sub">Local API and webhooks</span>
+        </span>
+      </a>
+      <nav class="nav" aria-label="Bridge sections">
+        <a href="#overview" class="nav-item">Overview</a>
+        <a href="#access" class="nav-item">Access and tokens</a>
+        <a href="#channels" class="nav-item">Channels</a>
+        <a href="#contacts" class="nav-item">Contacts</a>
+        <a href="#webhooks" class="nav-item">Webhooks</a>
+        <a href="#settings" class="nav-item">Settings</a>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="side-status">
+          <span class="dot" id="sideDot"></span>
+          <div>
+            <strong id="sideState">Loading</strong>
+            <span id="sideSummary">Waiting for state</span>
+          </div>
+        </div>
+        <button type="button" class="link-btn" id="managerBtn">Return to manager</button>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="brand-row mobile-brand">
+          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+          <span class="brand-word">mcmpy <b>Bridge</b></span>
+        </div>
+        <div class="chips">
+          <span class="chip" id="stateChip">Node -</span>
+          <span class="chip" id="eventChip">Events 0</span>
+          <span class="chip" id="tokenChip">Tokens 0</span>
+          <button type="button" class="chip action" id="refreshBtn">Refresh</button>
+        </div>
+      </header>
+
+      <p id="notice" class="notice" role="alert" hidden></p>
+
+      <section id="overview" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Bridge</span>
+            <h1>Local mesh API at a glance</h1>
+            <p>One headless companion exposes REST, SSE events, pairing and outbound webhooks. API tokens are required on every <code>/api/v1</code> request except pairing and the OpenAPI document.</p>
+          </div>
+        </div>
+        <div class="stat-grid">
+          <article class="card stat">
+            <span class="stat-label">Bridge identity</span>
+            <strong id="identityName">-</strong>
+            <code id="identityKey">-</code>
+            <span class="muted" id="identityRole">companion, repeat off</span>
+          </article>
+          <article class="card stat">
+            <span class="stat-label">API address</span>
+            <strong class="mono" id="apiUrl">-</strong>
+            <span class="muted">LAN HTTP with bearer tokens</span>
+            <span class="muted">Pairing code TTL 5 minutes</span>
+          </article>
+          <article class="card stat">
+            <span class="stat-label">Event stream</span>
+            <strong id="eventCount">0</strong>
+            <span class="muted" id="eventSummary">0 retained, 0 dropped</span>
+            <span class="muted" id="eventCursor">Cursor -</span>
+          </article>
+          <article class="card stat">
+            <span class="stat-label">Exposure</span>
+            <strong id="exposeCount">0 channels</strong>
+            <span class="muted" id="dmsSummary">DMs hidden</span>
+            <span class="muted" id="contactCount">0 contacts</span>
+          </article>
+        </div>
+        <div class="card setup-card" style="margin-bottom:12px">
+          <div class="card-head">
+            <div>
+              <h2>Quick start</h2>
+              <p>Create a pairing code under Access and tokens, install the mcmpy Home Assistant integration, then enter this device's address and the code.</p>
+            </div>
+          </div>
+          <div class="copy-row" style="margin-top:12px">
+            <code id="apiBaseCopy" class="token-output" style="flex:1">-</code>
+            <a class="btn" href="/api/v1/openapi.json" target="_blank" rel="noopener">OpenAPI document</a>
+          </div>
+        </div>
+        <div class="card setup-card" style="margin-bottom:12px">
+          <div class="card-head">
+            <div>
+              <h2>Device diagnostics</h2>
+              <p>Read-only summary of the shared device and radio services.</p>
+            </div>
+          </div>
+          <div id="diagnostics" class="broker-meta" style="margin-top:12px"></div>
+        </div>
+        <div class="card setup-card">
+          <div class="card-head">
+            <div>
+              <h2>Recent events</h2>
+              <p>Newest first. Message events are only recorded when their channel or direct messages are exposed.</p>
+            </div>
+          </div>
+          <div id="activityList" style="margin-top:12px"></div>
+        </div>
+      </section>
+
+      <section id="access" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Access</span>
+            <h1>Pairing codes and API tokens</h1>
+            <p>Pairing codes are short-lived and single use. API tokens are shown once and stored as SHA-256 hashes on the device.</p>
+          </div>
+        </div>
+        <div class="broker-grid" style="margin-bottom:12px">
+          <form id="pairingForm" class="card form-grid">
+            <div class="wide-field">
+              <h2>Create pairing code</h2>
+              <p class="muted small">Enter the code in Home Assistant or another client within five minutes.</p>
+            </div>
+            <label class="field wide-field"><span>Client name</span><input id="pairingName" value="Home Assistant" maxlength="64" required></label>
+            <div class="field wide-field">
+              <span>Scopes</span>
+              <div class="check-list">
+                <label><input type="checkbox" id="pairScopeRead" checked> read</label>
+                <label><input type="checkbox" id="pairScopeSend" checked> send</label>
+                <label><input type="checkbox" id="pairScopeManage" checked> manage</label>
+              </div>
+            </div>
+            <div class="form-actions wide-field">
+              <button type="submit" class="btn primary">Create pairing code</button>
+            </div>
+          </form>
+          <form id="tokenForm" class="card form-grid">
+            <div class="wide-field">
+              <h2>Create API token</h2>
+              <p class="muted small">For a webhook receiver, script or custom integration. Copy the token when it appears.</p>
+            </div>
+            <label class="field wide-field"><span>Token name</span><input id="tokenName" value="External service" maxlength="64" required></label>
+            <div class="field wide-field">
+              <span>Scopes</span>
+              <div class="check-list">
+                <label><input type="checkbox" id="tokenRead" checked> read</label>
+                <label><input type="checkbox" id="tokenSend" checked> send</label>
+                <label><input type="checkbox" id="tokenManage"> manage</label>
+              </div>
+            </div>
+            <div class="form-actions wide-field">
+              <button type="submit" class="btn primary">Create API token</button>
+            </div>
+          </form>
+        </div>
+        <div id="pairingResult" class="card setup-card" hidden style="margin-bottom:12px"></div>
+        <div id="tokenResult" class="card setup-card" hidden style="margin-bottom:12px"></div>
+        <div class="card">
+          <div class="card-head" style="padding:16px 18px 0">
+            <div><h2>API tokens</h2><p>Revoking a token stops clients using it immediately.</p></div>
+          </div>
+          <div id="tokenList" class="table-wrap" style="margin-top:8px"></div>
+        </div>
+      </section>
+
+      <section id="channels" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Mesh</span>
+            <h1>Channels</h1>
+            <p>Hashtag channels derive their key from the name. Private channels need a 16 or 32 byte hex key, which is never returned.</p>
+          </div>
+        </div>
+        <form id="channelForm" class="card form-grid" style="margin-bottom:12px">
+          <label class="field"><span>Channel name</span><input id="channelName" placeholder="#local" maxlength="31" required></label>
+          <label class="field"><span>Private key (hex, private channels only)</span><input id="channelPsk" type="password" autocomplete="off" maxlength="64" placeholder="32 or 64 hex characters"></label>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Add channel</button>
+          </div>
+        </form>
+        <div class="card">
+          <div id="channelList" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <section id="contacts" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Mesh</span>
+            <h1>Contacts</h1>
+            <p>Contacts receive direct messages and can be addressed from HA actions by their public key.</p>
+          </div>
+        </div>
+        <form id="contactForm" class="card form-grid" style="margin-bottom:12px">
+          <label class="field"><span>Name</span><input id="contactName" maxlength="31" required></label>
+          <label class="field"><span>Public key (64 hex characters)</span><input id="contactPubkey" maxlength="64" required></label>
+          <label class="field"><span>Type</span><input id="contactType" type="number" min="0" max="255" value="1"></label>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Add contact</button>
+          </div>
+        </form>
+        <div class="card">
+          <div id="contactList" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <section id="webhooks" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Outbound</span>
+            <h1>Webhooks</h1>
+            <p>Each matching event is queued in RAM and POSTed as JSON with an HMAC-SHA256 signature. Failed deliveries retry with backoff.</p>
+          </div>
+        </div>
+        <form id="webhookForm" class="card form-grid" style="margin-bottom:12px">
+          <label class="field"><span>Name</span><input id="webhookName" value="Webhook" maxlength="64" required></label>
+          <label class="field"><span>URL</span><input id="webhookUrl" placeholder="URL starting with http(s)://" maxlength="512" required></label>
+          <label class="field"><span>Signing secret (blank to generate)</span><input id="webhookSecret" type="password" autocomplete="off" maxlength="128"></label>
+          <div class="field">
+            <span>Events</span>
+            <div class="check-list">
+              <label><input type="checkbox" class="webhook-event" value="message" checked> message</label>
+              <label><input type="checkbox" class="webhook-event" value="message_sent"> message_sent</label>
+              <label><input type="checkbox" class="webhook-event" value="advert"> advert</label>
+              <label><input type="checkbox" class="webhook-event" value="contact"> contact</label>
+              <label><input type="checkbox" class="webhook-event" value="channel"> channel</label>
+            </div>
+          </div>
+          <label class="check-field"><input type="checkbox" id="webhookVerifyTls" checked> Verify TLS certificates</label>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Add webhook</button>
+          </div>
+        </form>
+        <div id="webhookResult" class="card setup-card" hidden style="margin-bottom:12px"></div>
+        <div id="webhookList" class="broker-grid"></div>
+      </section>
+
+      <section id="settings" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Bridge</span>
+            <h1>Settings</h1>
+            <p>Choose which messages are exposed to API consumers and webhooks. Other channels, direct messages and all offline apps remain unaffected.</p>
+          </div>
+        </div>
+        <form id="settingsForm" class="card form-grid" style="margin-bottom:12px">
+          <label class="field wide-field"><span>Bridge node name</span><input id="nodeName" maxlength="31" required></label>
+          <div class="field wide-field">
+            <span>Expose channel messages</span>
+            <div id="exposeChannels" class="check-list"></div>
+          </div>
+          <label class="check-field wide-field"><input type="checkbox" id="allowDms"> Expose direct messages</label>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Save settings</button>
+          </div>
+        </form>
+        <form id="radioForm" class="card form-grid">
+          <div class="wide-field">
+            <h2>Shared radio settings</h2>
+            <p class="muted small">Device-wide radio configuration used by the bridge companion. Applying settings retunes the radio.</p>
+          </div>
+          <label class="field"><span>Frequency (MHz)</span><input id="radioFreq" type="number" step="0.001" min="150" max="2500" required></label>
+          <label class="field"><span>Bandwidth (kHz)</span><input id="radioBw" type="number" step="0.1" min="7" max="500" required></label>
+          <label class="field"><span>Spreading factor</span><input id="radioSf" type="number" min="5" max="12" required></label>
+          <label class="field"><span>Coding rate</span><input id="radioCr" type="number" min="5" max="8" required></label>
+          <label class="field"><span>TX power (dBm)</span><input id="radioTx" type="number" min="-9" max="22" required></label>
+          <label class="field"><span>Preamble (0 = auto)</span><input id="radioPreamble" type="number" min="0" max="65535" required></label>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Apply radio</button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <div id="rebootOverlay" class="reboot-overlay" hidden>
+    <div class="reboot-card">
+      <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+      <h2>Returning to manager mode</h2>
+      <p class="muted">The bridge API stops while the device restarts into the built-in manager.</p>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
