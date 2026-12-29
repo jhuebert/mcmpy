@@ -1,15 +1,49 @@
-# Direct-message BBS app built as a headless Companion node.
+# Direct-message BBS app built as a Companion node with an operator web console.
 # Install as the "bbs" app from manager mode (app.json + this main.py).
 #
 # The command surface follows Supply Drop BBS over MeshCore direct messages:
 # accounts and validation, rooms, paged reading and writing, private Mail,
 # profiles, blocking, moderation and sysop administration. State and message
-# logs are bounded JSON files under the app config directory.
+# logs are bounded JSON files under the app config directory. The web console
+# on BBS_PORT uses the shared manager password and SSO cookie; Mail contents
+# stay hidden from the browser and API.
 import hashlib
 import os
 
+try:
+    import asyncio
+except ImportError:  # pragma: no cover - minimal ports without asyncio
+    asyncio = None
+
+try:
+    import json
+except ImportError:  # pragma: no cover - older MicroPython builds
+    import ujson as json
+
 import mcmpy as mesh
-from mcmpy import clock, filtering as flt, storage
+from mcmpy import auth, clock, filtering as flt, http, net, storage
+
+APP_ID = "bbs"
+APP_NAME = "BBS"
+APP_VERSION = "2.1.0"
+BBS_PORT = 8300
+MAX_BODY = 65536
+MAX_ACTIVITY = 64
+MAX_EVENTS = 96
+SESSION_HEADER = "x-mcmpy-session"
+UNAUTHORIZED_BODY = b'{"error":"Sign in required","auth":"required"}'
+ASSET_DIR = "/apps/bbs"
+STATIC_FILES = {
+    "/": ("index.html", "text/html"),
+    "/index.html": ("index.html", "text/html"),
+    "/style.css": ("style.css", "text/css"),
+    "/app.js": ("app.js", "application/javascript"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/favicon.ico": ("favicon.svg", "image/svg+xml"),
+    "/fonts/instrument-sans.woff2": ("fonts/instrument-sans.woff2", "font/woff2"),
+    "/fonts/plex-mono-400.woff2": ("fonts/plex-mono-400.woff2", "font/woff2"),
+    "/fonts/plex-mono-500.woff2": ("fonts/plex-mono-500.woff2", "font/woff2"),
+}
 
 # Bounded storage and protocol limits.
 MAX_USERS = 32
@@ -35,6 +69,7 @@ LEVEL_UNVALIDATED = 0
 LEVEL_USER = 10
 LEVEL_AIDE = 50
 LEVEL_SYSOP = 100
+_LEVEL_ORDER = (LEVEL_UNVALIDATED, LEVEL_USER, LEVEL_AIDE, LEVEL_SYSOP)
 
 ROOM_LOBBY = 1
 ROOM_MAIL = 2
@@ -407,6 +442,67 @@ def _rand_hex(nbytes):
     return raw.hex()
 
 
+class _AuthError(Exception):
+    """Sign-in or session failure that maps to HTTP 401."""
+
+
+class _Forbidden(Exception):
+    """Permission or invariant failure that maps to HTTP 403."""
+
+
+def _default_reset():
+    try:
+        import machine
+
+        machine.reset()
+    except Exception:
+        pass
+
+
+def _default_asset_dir():
+    here = ""
+    try:
+        here = os.path.dirname(__file__)
+    except Exception:
+        here = ""
+    for cand in (ASSET_DIR, here, "/apps/bbs", "apps/bbs"):
+        if not cand:
+            continue
+        base = cand.rstrip("/")
+        if storage.exists(base + "/index.html") or storage.exists(base + "/index.html.gz"):
+            return base
+    return ASSET_DIR
+
+
+def _ring_append(items, item, limit):
+    items.append(item)
+    while len(items) > limit:
+        items.pop(0)
+
+
+def _session_state_label(session):
+    wf = session.workflow
+    if wf is None:
+        return "Ready"
+    if wf == "reading":
+        return "Reading"
+    if wf in ("compose_to", "compose_body", "compose_confirm"):
+        return "Writing"
+    if wf in (
+        "reg_pass", "reg_confirm", "login_pass",
+        "force_pw_new", "force_pw_confirm",
+        "pw_old", "pw_new", "pw_confirm",
+    ):
+        return "Sign-in"
+    if wf == "profile":
+        return "Profile"
+    if wf == "edit_room":
+        return "Room editor"
+    if wf == "edit_user":
+        return "User editor"
+    return "Prompt"
+
+
 def _format_message(msg, is_mail):
     content = _visible_text(msg["body"])
     if is_mail:
@@ -521,9 +617,25 @@ class _Session:
 
 
 class _Bbs:
-    def __init__(self, node, app, data_dir):
+    def __init__(
+        self,
+        node,
+        app,
+        data_dir,
+        port=BBS_PORT,
+        asset_dir=None,
+        reset_fn=None,
+        version=APP_VERSION,
+    ):
         self.node = node
         self.app = app
+        self.port = int(port)
+        self.version = version
+        self.reset_fn = reset_fn or _default_reset
+        if asset_dir is None and app is not None:
+            asset_dir = getattr(app, "app_dir", None)
+        self.asset_dir = asset_dir or _default_asset_dir()
+        self._static = http.StaticFiles(self.asset_dir, STATIC_FILES)
         if not data_dir.endswith("/"):
             data_dir += "/"
         self.data_dir = data_dir
@@ -531,6 +643,14 @@ class _Bbs:
         self.msg_dir = data_dir + "msgs"
         self.state = self._load_state()
         self.sessions = {}
+        self.activity = []
+        self._activity_seq = 0
+        self._event_seq = 0
+        self.events = []
+        self._auth_failures = 0
+        self._auth_blocked_until = 0
+        self.pending_reboot = False
+        self.pending_manager = False
         self._setup_contacts()
         node.listen(
             flt.Events.MESSAGE,
@@ -689,6 +809,7 @@ class _Bbs:
 
     def _save_state(self):
         storage.save_json(self.state_path, self.state)
+        self._emit_event("state", {"scope": "state"})
 
     def _msg_path(self, room_id):
         return self.msg_dir + "/%d.json" % int(room_id)
@@ -716,6 +837,7 @@ class _Bbs:
 
     def _save_msgs(self, room_id, msgs):
         storage.save_json(self._msg_path(room_id), msgs)
+        self._emit_event("state", {"scope": "messages"})
 
     def _drop_msg_file(self, room_id):
         try:
@@ -1027,6 +1149,7 @@ class _Bbs:
         user["last_login"] = now
         entry["last"] = now
         self._save_state()
+        self._record_activity("auth", "User '%s' logged in" % user["name"])
         return user["name"]
 
     def _session_user(self, session):
@@ -1530,6 +1653,7 @@ class _Bbs:
         }
         self.state["users"].append(user)
         self._save_state()
+        self._record_activity("account", "Account registered: %s" % username)
         return user, None
 
     def _finalize_login(self, session, user):
@@ -1545,6 +1669,7 @@ class _Bbs:
         user["last_login"] = now
         self.state["creds"][session.hex] = {"user": user["id"], "last": now}
         self._save_state()
+        self._record_activity("auth", "User '%s' logged in" % user["name"])
         reply = "Welcome, %s. Type 'H' for commands." % user["name"]
         unread = self._unread_count(user, ROOM_MAIL)
         if unread > 0:
@@ -1666,8 +1791,15 @@ class _Bbs:
         return "Enter the password for '%s':" % user["name"]
 
     def _cmd_logout(self, session):
+        name = None
+        if session.user_id is not None:
+            user = self._user_by_id(session.user_id)
+            if user is not None:
+                name = user["name"]
         self._drop_cred(session.hex)
         self._reset_session(session, fresh=True)
+        if name:
+            self._record_activity("auth", "User '%s' logged out" % name)
         return "Goodbye. Your session has ended."
 
     def _cmd_cancel(self, session):
@@ -2459,8 +2591,12 @@ class _Bbs:
         self._post_message(room_id, user["name"], body, to=recipient or "")
         if room_id == ROOM_MAIL:
             confirmation = "Mail sent to %s." % recipient
+            self._record_activity("mail", "Private Mail sent")
         else:
             confirmation = "Message posted."
+            self._record_activity(
+                "message", "%s posted in %s" % (user["name"], room["name"])
+            )
         session.last_confirm = confirmation
         return confirmation
 
@@ -2502,23 +2638,12 @@ class _Bbs:
         if err:
             return err
         room = self._current_room(session)
-        msgs = self._load_msgs(room["id"])
-        found = None
-        for msg in msgs:
-            if msg["id"] == msg_id:
-                found = msg
-                break
-        if found is None:
-            return "Error: Message #%d not found." % msg_id
-        can_delete = (
-            level >= LEVEL_AIDE
-            or found["sender"] == user["name"]
-            or (room["id"] == ROOM_MAIL and found["to"] == user["name"])
-        )
-        if not can_delete:
-            return "Error: You can only delete your own messages."
-        msgs.remove(found)
-        self._save_msgs(room["id"], msgs)
+        try:
+            self.remove_message(
+                room["id"], msg_id, actor_name=user["name"], actor_level=level
+            )
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
         return "Message #%d deleted." % msg_id
 
     # -- users, moderation and profile ------------------------------------
@@ -2732,22 +2857,11 @@ class _Bbs:
         user, level, err = self._require_user(session)
         if err:
             return err
-        if level < LEVEL_AIDE:
-            return "Error: Aide access required."
         target = self._user_by_name(raw)
-        if target is None:
-            return "Error: User not found."
-        if target["level"] != LEVEL_UNVALIDATED:
-            return "Error: '%s' is already %s - not pending validation." % (
-                target["name"], _level_name(target["level"])
-            )
-        target["level"] = LEVEL_USER
-        self._save_state()
-        self._system_mail(
-            target["name"],
-            "Your account has been validated. You now have full access. Type 'H'.",
-        )
-        return "'%s' validated. Account is now active." % target["name"]
+        try:
+            return self._op_validate_user(level, target)
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
 
     def _evict_user_sessions(self, user_id):
         for item in self.sessions.values():
@@ -2768,23 +2882,11 @@ class _Bbs:
         user, level, err = self._require_user(session)
         if err:
             return err
-        if level < LEVEL_AIDE:
-            return "Error: Aide access required."
         target = self._user_by_name(raw)
-        if target is None:
-            return "Error: User not found."
-        if target["status"] == "banned":
-            return "Error: '%s' is already banned." % target["name"]
-        if target["status"] == "timeout":
-            return "Error: '%s' is already suspended." % target["name"]
-        if target["level"] >= level:
-            return "Error: Cannot ban '%s' - equal or higher permission tier." % target["name"]
-        target["status"] = "banned"
-        target["until"] = 0
-        self._drop_user_creds(target["id"])
-        self._save_state()
-        self._evict_user_sessions(target["id"])
-        return "'%s' has been banned." % target["name"]
+        try:
+            return self._op_ban_user(user, level, target)
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
 
     def _cmd_timeout(self, session, raw):
         user, level, err = self._require_user(session)
@@ -2797,69 +2899,30 @@ class _Bbs:
         if not name_raw or days is None or days < 1 or days > 5:
             return "Error: Usage: TIMEOUT <user> <days> (1-5)."
         target = self._user_by_name(name_raw)
-        if target is None:
-            return "Error: User not found."
-        if target["status"] == "banned":
-            return "Error: '%s' is already banned - UNBAN first." % target["name"]
-        if target["status"] == "timeout":
-            return "Error: '%s' is already suspended." % target["name"]
-        if target["level"] >= level:
-            return "Error: Cannot suspend '%s' - equal or higher permission tier." % target["name"]
-        target["status"] = "timeout"
-        target["until"] = self._now() + days * 86400
-        self._drop_user_creds(target["id"])
-        self._save_state()
-        self._evict_user_sessions(target["id"])
-        return "'%s' has been suspended for %d day(s)." % (target["name"], days)
+        try:
+            return self._op_timeout_user(user, level, target, days)
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
 
     def _cmd_unban(self, session, raw):
         user, level, err = self._require_user(session)
         if err:
             return err
-        if level < LEVEL_SYSOP:
-            return "Error: Sysop access required."
         target = self._user_by_name(raw)
-        if target is None:
-            return "Error: User not found."
-        if target["status"] == "active":
-            return "Error: '%s' is not currently banned." % target["name"]
-        target["status"] = "active"
-        target["until"] = 0
-        self._save_state()
-        return "'%s' has been unbanned." % target["name"]
+        try:
+            return self._op_unban_user(level, target)
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
 
     def _cmd_set_level(self, session, raw, new_level):
         actor, actor_level, err = self._require_user(session)
         if err:
             return err
-        if actor_level < LEVEL_SYSOP:
-            return "Error: Sysop access required."
         target = self._user_by_name(raw)
-        if target is None:
-            return "Error: User not found."
-        if target["id"] == actor["id"]:
-            return "Error: You can't change your own level."
-        if target["status"] != "active":
-            status = "suspended" if target["status"] == "timeout" else target["status"]
-            return "Error: '%s' is %s - re-activate the account before changing its level." % (
-                target["name"], status
-            )
-        if target["level"] == LEVEL_UNVALIDATED:
-            return "Error: '%s' isn't validated yet - use V %s first." % (
-                target["name"], target["name"]
-            )
-        if target["level"] == new_level:
-            return "Error: '%s' is already %s." % (target["name"], _level_name(new_level))
-        if target["level"] == LEVEL_SYSOP and new_level < LEVEL_SYSOP:
-            sysops = 0
-            for item in self.state["users"]:
-                if item["status"] == "active" and item["level"] == LEVEL_SYSOP:
-                    sysops += 1
-            if sysops <= 1:
-                return "Error: Can't demote the last Sysop - promote another Sysop first."
-        target["level"] = new_level
-        self._save_state()
-        return "'%s' is now %s." % (target["name"], _level_name(new_level))
+        try:
+            return self._op_set_level(actor, actor_level, target, new_level)
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
 
     def _cmd_pw_reset(self, session, raw):
         user, level, err = self._require_user(session)
@@ -2870,10 +2933,10 @@ class _Bbs:
         target = self._user_by_name(raw)
         if target is None:
             return "Error: User '%s' not found." % (raw or "").strip()
-        temp = _rand_hex(5).upper()
-        self._set_password(target, temp)
-        target["must_change"] = True
-        self._save_state()
+        try:
+            temp = self._op_reset_password(level, target)
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
         return (
             "Temporary password for '%s': %s\n"
             "They must change it at next login. Share it securely, it is visible on-air."
@@ -2884,24 +2947,11 @@ class _Bbs:
         user, level, err = self._require_user(session)
         if err:
             return err
-        if level < LEVEL_SYSOP:
-            return "Error: Sysop access required."
         target = self._user_by_name(raw)
-        if target is None:
-            return "Error: User not found."
-        if target["id"] == user["id"] or target["level"] >= level:
-            return "Error: Cannot delete '%s' - equal or higher permission tier." % target["name"]
-        target_id = target["id"]
-        target_name = target["name"]
-        new_users = []
-        for item in self.state["users"]:
-            if item["id"] != target_id:
-                new_users.append(item)
-        self.state["users"] = new_users
-        self._drop_user_creds(target_id)
-        self._save_state()
-        self._evict_user_sessions(target_id)
-        return "'%s' has been deleted." % target_name
+        try:
+            return self._op_delete_user(user, level, target)
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
 
     # -- rooms and access policy ------------------------------------------
 
@@ -2938,51 +2988,23 @@ class _Bbs:
         user, level, err = self._require_user(session)
         if err:
             return err
-        if level < LEVEL_SYSOP:
-            return "Error: Sysop access required."
-        name = (raw or "").strip()
-        reason = self._room_name_error(name)
-        if reason:
-            return "Error: " + reason
-        if len(self.state["rooms"]) >= MAX_ROOMS:
-            return "Error: Room limit reached (max %d)." % MAX_ROOMS
-        room = self._create_room_record(name)
-        self._save_state()
+        try:
+            room = self._op_create_room(level, (raw or "").strip())
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
         return "Room '%s' created (id=%d)." % (room["name"], room["id"])
 
     def _cmd_delete_room(self, session, raw):
         user, level, err = self._require_user(session)
         if err:
             return err
-        if level < LEVEL_SYSOP:
-            return "Error: Sysop access required."
         room = self._room_by_name(raw)
         if room is None:
             return "Error: Room '%s' not found." % (raw or "").strip()
-        if room["id"] <= ROOM_SYSTEM:
-            return "Error: Cannot delete system room '%s'." % room["name"]
-        rid = room["id"]
-        rname = room["name"]
-        rooms = []
-        for item in self.state["rooms"]:
-            if item["id"] != rid:
-                rooms.append(item)
-        self.state["rooms"] = rooms
-        for u in self.state["users"]:
-            try:
-                del u["reads"][str(rid)]
-            except KeyError:
-                pass
-        if self.state["policy"].get("guest_room", "").lower() == rname.lower():
-            self.state["policy"]["guest_room"] = ""
-        for item in self.sessions.values():
-            if item.room_id == rid:
-                item.room_id = ROOM_LOBBY
-                item.workflow = None
-                item.wdata = None
-                item.cursor = None
-        self._save_state()
-        self._drop_msg_file(rid)
+        try:
+            rname = self._op_delete_room(level, room)
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
         return "Room '%s' deleted." % rname
 
     def _cmd_edit_room(self, session):
@@ -3091,14 +3113,7 @@ class _Bbs:
         session.wdata = data
         if idx < len(steps):
             return self._edit_room_prompt(room, steps[idx])
-        old_name = room["name"]
-        for key, value in changes.items():
-            room[key] = value
-        if "name" in changes:
-            guest = self.state["policy"].get("guest_room", "")
-            if guest and guest.lower() == old_name.lower():
-                self.state["policy"]["guest_room"] = room["name"]
-        self._save_state()
+        self._apply_room_changes(room, changes)
         session.workflow = None
         session.wdata = None
         return "Room '%s' updated." % room["name"]
@@ -3196,9 +3211,7 @@ class _Bbs:
         session.wdata = data
         if idx < len(steps):
             return "Permission level? unvalidated/user/aide/sysop ('-' to keep):"
-        for key, value in changes.items():
-            target[key] = value
-        self._save_state()
+        self._apply_user_changes(target, changes)
         session.workflow = None
         session.wdata = None
         return "User '%s' updated." % target["name"]
@@ -3207,20 +3220,20 @@ class _Bbs:
         user, level, err = self._require_user(session)
         if err:
             return err
-        if level < LEVEL_SYSOP:
-            return "Error: Sysop access required."
-        self.state["policy"]["require_verify"] = False
-        self._save_state()
+        try:
+            self._op_update_policy(level, require_verify=False)
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
         return "Open access enabled. New registrations no longer require verification."
 
     def _cmd_close_access(self, session):
         user, level, err = self._require_user(session)
         if err:
             return err
-        if level < LEVEL_SYSOP:
-            return "Error: Sysop access required."
-        self.state["policy"]["require_verify"] = True
-        self._save_state()
+        try:
+            self._op_update_policy(level, require_verify=True)
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
         return "Verification requirement restored. New accounts must be validated."
 
     def _cmd_guest_room(self, session, raw):
@@ -3232,29 +3245,508 @@ class _Bbs:
         name = (raw or "").strip()
         if not name:
             return "Error: Usage: GUESTROOM <name>|OFF."
-        if name.lower() == "off":
-            self.state["policy"]["guest_room"] = ""
-            self._save_state()
+        try:
+            result = self._op_update_policy(level, guest_room=name)
+        except (ValueError, _Forbidden) as exc:
+            return "Error: " + str(exc)
+        room = result.get("guest_room")
+        if room is None:
             return "Guest room disabled."
+        return "Guest room set to '%s'." % room["name"]
+
+    # -- shared state operations -------------------------------------------
+
+    def _emit_event(self, kind, data):
+        self._event_seq += 1
+        event = {"seq": self._event_seq, "type": kind, "data": data}
+        _ring_append(self.events, event, MAX_EVENTS)
+        return event
+
+    def events_after(self, since, limit=64):
+        since = int(since or 0)
+        out = []
+        for event in self.events:
+            if int(event.get("seq", 0)) <= since:
+                continue
+            out.append(event)
+            if limit and len(out) >= limit:
+                break
+        return out
+
+    def _record_activity(self, kind, text):
+        self._activity_seq += 1
+        entry = {
+            "seq": self._activity_seq,
+            "time": self._now(),
+            "kind": kind,
+            "text": text,
+        }
+        _ring_append(self.activity, entry, MAX_ACTIVITY)
+        self._emit_event("activity", {"entry": entry})
+        return entry
+
+    def _require_actor_level(self, actor_level, minimum, message):
+        if int(actor_level) < minimum:
+            raise _Forbidden(message)
+
+    def _active_sysop_count(self):
+        count = 0
+        for item in self.state["users"]:
+            if item["status"] == "active" and item["level"] == LEVEL_SYSOP:
+                count += 1
+        return count
+
+    def _guard_last_sysop(self, target, action):
+        if (
+            target["level"] != LEVEL_SYSOP
+            or target["status"] != "active"
+            or self._active_sysop_count() > 1
+        ):
+            return
+        if action == "demote":
+            raise ValueError("Can't demote the last Sysop - promote another Sysop first.")
+        if action == "ban":
+            raise ValueError("Can't ban the last active Sysop - promote another Sysop first.")
+        if action == "suspend":
+            raise ValueError("Can't suspend the last active Sysop - promote another Sysop first.")
+        raise ValueError("Can't delete the last active Sysop - promote another Sysop first.")
+
+    def _op_validate_user(self, actor_level, target):
+        self._require_actor_level(actor_level, LEVEL_AIDE, "Aide access required.")
+        if target is None:
+            raise ValueError("User not found.")
+        if target["level"] != LEVEL_UNVALIDATED:
+            raise ValueError(
+                "'%s' is already %s - not pending validation."
+                % (target["name"], _level_name(target["level"]))
+            )
+        target["level"] = LEVEL_USER
+        self._save_state()
+        self._system_mail(
+            target["name"],
+            "Your account has been validated. You now have full access. Type 'H'.",
+        )
+        self._record_activity("account", "User '%s' validated" % target["name"])
+        return "'%s' validated. Account is now active." % target["name"]
+
+    def _op_ban_user(self, actor, actor_level, target):
+        self._require_actor_level(actor_level, LEVEL_AIDE, "Aide access required.")
+        if target is None:
+            raise ValueError("User not found.")
+        if target["status"] == "banned":
+            raise ValueError("'%s' is already banned." % target["name"])
+        if target["status"] == "timeout":
+            raise ValueError("'%s' is already suspended." % target["name"])
+        if actor is not None and target["level"] >= actor_level:
+            raise _Forbidden(
+                "Cannot ban '%s' - equal or higher permission tier." % target["name"]
+            )
+        self._guard_last_sysop(target, "ban")
+        target["status"] = "banned"
+        target["until"] = 0
+        self._drop_user_creds(target["id"])
+        self._save_state()
+        self._evict_user_sessions(target["id"])
+        self._record_activity("moderation", "User '%s' banned" % target["name"])
+        return "'%s' has been banned." % target["name"]
+
+    def _op_timeout_user(self, actor, actor_level, target, days, label=None):
+        self._require_actor_level(actor_level, LEVEL_AIDE, "Aide access required.")
+        if days < 1 or days > 5:
+            raise ValueError("Usage: TIMEOUT <user> <days> (1-5).")
+        if target is None:
+            raise ValueError("User not found.")
+        if target["status"] == "banned":
+            raise ValueError("'%s' is already banned - UNBAN first." % target["name"])
+        if target["status"] == "timeout":
+            raise ValueError("'%s' is already suspended." % target["name"])
+        if actor is not None and target["level"] >= actor_level:
+            raise _Forbidden(
+                "Cannot suspend '%s' - equal or higher permission tier." % target["name"]
+            )
+        self._guard_last_sysop(target, "suspend")
+        target["status"] = "timeout"
+        target["until"] = self._now() + days * 86400
+        self._drop_user_creds(target["id"])
+        self._save_state()
+        self._evict_user_sessions(target["id"])
+        self._record_activity(
+            "moderation", "User '%s' suspended for %d day(s)" % (target["name"], days)
+        )
+        return "'%s' has been suspended for %d day(s)." % (target["name"], days)
+
+    def _op_unban_user(self, actor_level, target):
+        self._require_actor_level(actor_level, LEVEL_SYSOP, "Sysop access required.")
+        if target is None:
+            raise ValueError("User not found.")
+        if target["status"] == "active":
+            raise ValueError("'%s' is not currently banned." % target["name"])
+        target["status"] = "active"
+        target["until"] = 0
+        self._save_state()
+        self._record_activity("moderation", "User '%s' reactivated" % target["name"])
+        return "'%s' has been unbanned." % target["name"]
+
+    def _check_level_change(self, actor, actor_level, target, new_level):
+        self._require_actor_level(actor_level, LEVEL_SYSOP, "Sysop access required.")
+        if target is None:
+            raise ValueError("User not found.")
+        if actor is not None and target["id"] == actor["id"]:
+            raise ValueError("You can't change your own level.")
+        if target["status"] != "active":
+            status = "suspended" if target["status"] == "timeout" else target["status"]
+            raise ValueError(
+                "'%s' is %s - re-activate the account before changing its level."
+                % (target["name"], status)
+            )
+        if target["level"] == LEVEL_UNVALIDATED and new_level != LEVEL_UNVALIDATED:
+            raise ValueError(
+                "'%s' isn't validated yet - use V %s first."
+                % (target["name"], target["name"])
+            )
+        if new_level not in _LEVEL_ORDER:
+            raise ValueError("Invalid permission level.")
+        if target["level"] == new_level:
+            raise ValueError(
+                "'%s' is already %s." % (target["name"], _level_name(new_level))
+            )
+        if target["level"] == LEVEL_SYSOP and new_level < LEVEL_SYSOP:
+            self._guard_last_sysop(target, "demote")
+
+    def _apply_level_change(self, target, new_level):
+        target["level"] = new_level
+        self._save_state()
+        self._record_activity(
+            "account", "User '%s' is now %s" % (target["name"], _level_name(new_level))
+        )
+
+    def _op_set_level(self, actor, actor_level, target, new_level):
+        self._check_level_change(actor, actor_level, target, new_level)
+        self._apply_level_change(target, new_level)
+        return "'%s' is now %s." % (target["name"], _level_name(new_level))
+
+    def _op_reset_password(self, actor_level, target):
+        self._require_actor_level(actor_level, LEVEL_SYSOP, "Sysop access required.")
+        if target is None:
+            raise ValueError("User not found.")
+        temp = _rand_hex(5).upper()
+        self._set_password(target, temp)
+        target["must_change"] = True
+        self._save_state()
+        self._record_activity(
+            "account", "Temporary password reset for '%s'" % target["name"]
+        )
+        return temp
+
+    def _op_delete_user(self, actor, actor_level, target):
+        self._require_actor_level(actor_level, LEVEL_SYSOP, "Sysop access required.")
+        if target is None:
+            raise ValueError("User not found.")
+        if actor is not None and (
+            target["id"] == actor["id"] or target["level"] >= actor_level
+        ):
+            raise _Forbidden(
+                "Cannot delete '%s' - equal or higher permission tier." % target["name"]
+            )
+        self._guard_last_sysop(target, "delete")
+        target_id = target["id"]
+        target_name = target["name"]
+        new_users = []
+        for item in self.state["users"]:
+            if item["id"] != target_id:
+                new_users.append(item)
+        self.state["users"] = new_users
+        self._drop_user_creds(target_id)
+        self._save_state()
+        self._evict_user_sessions(target_id)
+        self._record_activity("account", "User '%s' deleted" % target_name)
+        return "'%s' has been deleted." % target_name
+
+    def _op_update_user(self, actor, actor_level, target, data):
+        self._require_actor_level(actor_level, LEVEL_SYSOP, "Sysop access required.")
+        if target is None:
+            raise ValueError("User not found.")
+        has_display = "display_name" in data
+        has_level = "level" in data
+        if not has_display and not has_level:
+            raise ValueError("No account changes supplied.")
+        display = None
+        new_level = None
+        if has_display:
+            raw = data.get("display_name")
+            if not isinstance(raw, str):
+                raise ValueError("display_name must be a string")
+            text = raw.strip()
+            if text.lower() == "clear":
+                text = ""
+            if text:
+                reason = self._display_name_error(text)
+                if reason:
+                    raise ValueError("Invalid display name: %s." % reason)
+            display = text
+        if has_level:
+            new_level = data.get("level")
+            if isinstance(new_level, bool) or not isinstance(new_level, int):
+                raise ValueError("level must be an integer")
+            self._check_level_change(actor, actor_level, target, new_level)
+        if has_display:
+            target["display"] = display
+        if has_level:
+            target["level"] = new_level
+        self._save_state()
+        self._record_activity("account", "User '%s' updated" % target["name"])
+        return "'%s' updated." % target["name"]
+
+    def _apply_user_changes(self, target, changes):
+        for key, value in changes.items():
+            target[key] = value
+        self._save_state()
+        self._record_activity("account", "User '%s' updated" % target["name"])
+
+    def _room_desc_error(self, text):
+        if len(text) > MAX_ROOM_DESC or _byte_len(text) > MAX_ROOM_DESC * 4:
+            return "Description is too long (max %d characters)." % MAX_ROOM_DESC
+        for ch in text:
+            code = ord(ch)
+            if code < 32 or code == 127:
+                return "Description can't contain control characters."
+        return None
+
+    def _apply_room_changes(self, room, changes):
+        old_name = room["name"]
+        for key, value in changes.items():
+            room[key] = value
+        if "name" in changes:
+            guest = self.state["policy"].get("guest_room", "")
+            if guest and guest.lower() == old_name.lower():
+                self.state["policy"]["guest_room"] = room["name"]
+        self._save_state()
+        self._record_activity("room", "Room '%s' updated" % room["name"])
+        return room
+
+    def _op_create_room(
+        self,
+        actor_level,
+        name,
+        description="",
+        read_only=False,
+        min_level=LEVEL_USER,
+        read_order="oldest",
+    ):
+        self._require_actor_level(actor_level, LEVEL_SYSOP, "Sysop access required.")
+        if not isinstance(name, str):
+            raise ValueError("Room name must be a string.")
+        name = name.strip()
         reason = self._room_name_error(name)
         if reason:
-            room = self._room_by_name(name)
-            if room is None:
-                return "Error: " + reason
-        else:
-            if len(self.state["rooms"]) >= MAX_ROOMS:
-                return "Error: Room limit reached (max %d)." % MAX_ROOMS
-            room = self._create_room_record(
-                name, description="Guest room", read_only=False,
-                min_level=LEVEL_UNVALIDATED, read_order="oldest",
-            )
-        self.state["policy"]["guest_room"] = room["name"]
-        unvalidated = self._unvalidated_ids()
-        for item in self.sessions.values():
-            if item.user_id is not None and item.user_id in unvalidated:
-                item.room_id = room["id"]
+            raise ValueError(reason)
+        if len(self.state["rooms"]) >= MAX_ROOMS:
+            raise ValueError("Room limit reached (max %d)." % MAX_ROOMS)
+        if not isinstance(description, str):
+            raise ValueError("Description must be a string.")
+        description = description.strip()
+        reason = self._room_desc_error(description)
+        if reason:
+            raise ValueError(reason)
+        if not isinstance(read_only, bool):
+            raise ValueError("read_only must be a boolean")
+        if min_level not in _LEVEL_ORDER:
+            raise ValueError("Invalid permission level.")
+        if read_order not in ("oldest", "newest"):
+            raise ValueError("Read order must be oldest or newest.")
+        room = self._create_room_record(
+            name,
+            description=description,
+            read_only=read_only,
+            min_level=min_level,
+            read_order=read_order,
+        )
         self._save_state()
-        return "Guest room set to '%s'." % room["name"]
+        self._record_activity("room", "Room '%s' created" % room["name"])
+        return room
+
+    def _op_update_room(self, actor_level, room, data):
+        self._require_actor_level(actor_level, LEVEL_AIDE, "Aide access required.")
+        if room is None:
+            raise ValueError("Room not found.")
+        changes = {}
+        if "name" in data:
+            if room["id"] <= ROOM_SYSTEM:
+                raise ValueError("Built-in room names cannot be changed.")
+            raw = data.get("name")
+            if not isinstance(raw, str):
+                raise ValueError("Room name must be a string.")
+            name = raw.strip()
+            reason = self._room_name_error(name, ignore_id=room["id"])
+            if reason:
+                raise ValueError("Invalid room name: %s" % reason)
+            if name != room["name"]:
+                changes["name"] = name
+        if "description" in data:
+            raw = data.get("description")
+            if not isinstance(raw, str):
+                raise ValueError("Description must be a string.")
+            description = raw.strip()
+            reason = self._room_desc_error(description)
+            if reason:
+                raise ValueError(reason)
+            if description != room["description"]:
+                changes["description"] = description
+        if "read_only" in data:
+            value = data.get("read_only")
+            if not isinstance(value, bool):
+                raise ValueError("read_only must be a boolean")
+            if value != room["read_only"]:
+                changes["read_only"] = value
+        if "min_level" in data:
+            if room["id"] <= ROOM_SYSTEM:
+                raise ValueError("Built-in room permission levels cannot be changed.")
+            value = data.get("min_level")
+            if isinstance(value, bool) or not isinstance(value, int) or value not in _LEVEL_ORDER:
+                raise ValueError("Invalid permission level.")
+            if value != room["min_level"]:
+                changes["min_level"] = value
+        if "read_order" in data:
+            if room["id"] == ROOM_MAIL:
+                raise ValueError("Mail has no read order setting.")
+            value = data.get("read_order")
+            if value not in ("oldest", "newest"):
+                raise ValueError("Read order must be oldest or newest.")
+            if value != room["read_order"]:
+                changes["read_order"] = value
+        if not changes:
+            raise ValueError("No room changes supplied.")
+        return self._apply_room_changes(room, changes)
+
+    def _op_delete_room(self, actor_level, room):
+        self._require_actor_level(actor_level, LEVEL_SYSOP, "Sysop access required.")
+        if room is None:
+            raise ValueError("Room not found.")
+        if room["id"] <= ROOM_SYSTEM:
+            raise ValueError("Cannot delete system room '%s'." % room["name"])
+        rid = room["id"]
+        rname = room["name"]
+        rooms = []
+        for item in self.state["rooms"]:
+            if item["id"] != rid:
+                rooms.append(item)
+        self.state["rooms"] = rooms
+        for user in self.state["users"]:
+            try:
+                del user["reads"][str(rid)]
+            except KeyError:
+                pass
+        if self.state["policy"].get("guest_room", "").lower() == rname.lower():
+            self.state["policy"]["guest_room"] = ""
+        for item in self.sessions.values():
+            if item.room_id == rid:
+                item.room_id = ROOM_LOBBY
+                item.workflow = None
+                item.wdata = None
+                item.cursor = None
+        self._save_state()
+        self._drop_msg_file(rid)
+        self._record_activity("room", "Room '%s' deleted" % rname)
+        return rname
+
+    def _op_update_policy(self, actor_level, require_verify=None, guest_room=None):
+        self._require_actor_level(actor_level, LEVEL_SYSOP, "Sysop access required.")
+        if require_verify is not None and not isinstance(require_verify, bool):
+            raise ValueError("require_verify must be a boolean")
+        if guest_room is not None and not isinstance(guest_room, str):
+            raise ValueError("guest_room must be a string")
+        guest_action = None
+        guest_room_obj = None
+        guest_name = ""
+        if guest_room is not None:
+            guest_name = guest_room.strip()
+            if not guest_name or guest_name.lower() == "off":
+                guest_action = "off"
+            else:
+                existing = self._room_by_name(guest_name)
+                if existing is not None:
+                    guest_action = "existing"
+                    guest_room_obj = existing
+                else:
+                    reason = self._room_name_error(guest_name)
+                    if reason:
+                        raise ValueError(reason)
+                    if len(self.state["rooms"]) >= MAX_ROOMS:
+                        raise ValueError("Room limit reached (max %d)." % MAX_ROOMS)
+                    guest_action = "create"
+        if require_verify is not None:
+            self.state["policy"]["require_verify"] = require_verify
+        if guest_action == "off":
+            self.state["policy"]["guest_room"] = ""
+            guest_room_obj = None
+        elif guest_action == "existing":
+            self.state["policy"]["guest_room"] = guest_room_obj["name"]
+        elif guest_action == "create":
+            guest_room_obj = self._create_room_record(
+                guest_name,
+                description="Guest room",
+                read_only=False,
+                min_level=LEVEL_UNVALIDATED,
+                read_order="oldest",
+            )
+            self.state["policy"]["guest_room"] = guest_room_obj["name"]
+        if guest_action is not None:
+            unvalidated = self._unvalidated_ids()
+            for item in self.sessions.values():
+                if item.user_id is not None and item.user_id in unvalidated:
+                    if guest_action == "off":
+                        item.room_id = ROOM_LOBBY
+                    else:
+                        item.room_id = guest_room_obj["id"]
+        self._save_state()
+        if require_verify is not None:
+            if require_verify:
+                self._record_activity("policy", "Verification requirement enabled")
+            else:
+                self._record_activity("policy", "Open access enabled")
+        if guest_action == "off":
+            self._record_activity("policy", "Guest room disabled")
+        elif guest_action in ("existing", "create"):
+            self._record_activity(
+                "policy", "Guest room set to '%s'" % guest_room_obj["name"]
+            )
+        return {
+            "require_verify": bool(self.state["policy"].get("require_verify", True)),
+            "guest_room": guest_room_obj,
+        }
+
+    def remove_message(self, room_id, msg_id, actor_name=None, actor_level=LEVEL_SYSOP, allow_any=False):
+        room = self._room(room_id)
+        if room is None:
+            raise ValueError("Room not found.")
+        if allow_any and room_id == ROOM_MAIL:
+            raise _Forbidden("Mail contents are hidden from the web console.")
+        msgs = self._load_msgs(room_id)
+        found = None
+        for msg in msgs:
+            if msg["id"] == msg_id:
+                found = msg
+                break
+        if found is None:
+            raise ValueError("Message #%d not found." % msg_id)
+        can_delete = (
+            allow_any
+            or actor_level >= LEVEL_AIDE
+            or found["sender"] == actor_name
+            or (room_id == ROOM_MAIL and found["to"] == actor_name)
+        )
+        if not can_delete:
+            raise _Forbidden("You can only delete your own messages.")
+        msgs.remove(found)
+        self._save_msgs(room_id, msgs)
+        if room_id == ROOM_MAIL:
+            self._record_activity("mail", "Private Mail deleted")
+        else:
+            self._record_activity(
+                "message",
+                "Message #%d deleted from %s" % (int(msg_id), room["name"]),
+            )
+        return found
 
     def _unvalidated_ids(self):
         ids = []
@@ -3263,18 +3755,711 @@ class _Bbs:
                 ids.append(item["id"])
         return ids
 
+    # -- shared web authentication -----------------------------------------
 
-def make_bbs(data_dir=None, app=None):
+    def _header(self, headers, name):
+        return str(http._header(headers, name) or "")
+
+    def _token_from(self, headers):
+        return http.cookie(headers or {}, auth.cookie_name) or self._header(
+            headers, SESSION_HEADER
+        )
+
+    def password_set(self):
+        return auth.required()
+
+    def _authorized(self, headers):
+        if not self.password_set():
+            return True
+        token = self._token_from(headers)
+        return bool(token and auth.verify_session(token))
+
+    def session_status(self, headers=None):
+        required = self.password_set()
+        status = auth.status()
+        status.update(
+            {
+                "ok": True,
+                "authenticated": (not required) or self._authorized(headers),
+            }
+        )
+        return status
+
+    def session_login(self, data):
+        if not self.password_set():
+            return {"ok": True, "token": None, "expires_in_s": 0}
+        now = int(clock.now_seconds())
+        if now < self._auth_blocked_until:
+            seconds = max(1, self._auth_blocked_until - now)
+            raise _AuthError("Too many attempts. Try again in %d seconds." % seconds)
+        supplied = data.get("password") if isinstance(data, dict) else None
+        if not auth.verify_password(supplied):
+            self._auth_failures += 1
+            if self._auth_failures >= 5:
+                self._auth_failures = 0
+                self._auth_blocked_until = now + 30
+                raise _AuthError("Too many attempts. Try again in 30 seconds.")
+            raise _AuthError("Incorrect password")
+        self._auth_failures = 0
+        self._auth_blocked_until = 0
+        return {
+            "ok": True,
+            "token": auth.issue_session(now),
+            "expires_in_s": auth.session_ttl_s,
+        }
+
+    def session_logout(self, headers=None):
+        return {"ok": True}
+
+    def _session_headers(self, token):
+        if not token:
+            return {}
+        return {
+            "Set-Cookie": http.set_cookie_header(
+                auth.cookie_name, token, max_age=auth.session_ttl_s
+            )
+        }
+
+    # -- snapshots and console views --------------------------------------
+
+    def _network_snapshot(self):
+        try:
+            status = net.wifi_status()
+        except Exception:
+            return {
+                "mode": "unavailable",
+                "sta": {},
+                "ap": {},
+                "configured_mode": "sta_ap",
+                "fallback": False,
+            }
+        sta = status.get("sta") or {}
+        ap = status.get("ap") or {}
+        return {
+            "mode": status.get("mode", "off"),
+            "configured_mode": status.get("configured_mode", "sta_ap"),
+            "fallback": bool(status.get("fallback")),
+            "sta": {
+                "present": bool(sta.get("present")),
+                "active": bool(sta.get("active")),
+                "connected": bool(sta.get("connected")),
+                "ip": sta.get("ip") or "",
+            },
+            "ap": {
+                "present": bool(ap.get("present")),
+                "active": bool(ap.get("active")),
+                "ip": ap.get("ip") or "",
+            },
+        }
+
+    def _room_summary(self, room):
+        rid = int(room["id"])
+        return {
+            "id": rid,
+            "name": room["name"],
+            "description": room.get("description", ""),
+            "read_only": bool(room.get("read_only")),
+            "min_level": int(room.get("min_level", LEVEL_USER)),
+            "level_name": _level_name(room.get("min_level", LEVEL_USER)),
+            "read_order": room.get("read_order", "oldest"),
+            "builtin": rid <= ROOM_SYSTEM,
+            "is_mail": rid == ROOM_MAIL,
+            "message_count": len(self._load_msgs(rid)),
+            "message_limit": (
+                MAX_MAIL_MESSAGES if rid == ROOM_MAIL else MAX_ROOM_MESSAGES
+            ),
+        }
+
+    def _session_summaries(self):
+        now_ms = self._now_ms()
+        out = []
+        for session in self.sessions.values():
+            if session.ended:
+                continue
+            user = None
+            if session.user_id is not None:
+                user = self._user_by_id(session.user_id)
+            room = self._room(session.room_id)
+            if room is None:
+                room = self._builtin_room_dict(ROOM_LOBBY)
+            queued = 0
+            if session.parts:
+                queued = max(0, len(session.parts) - session.part_i)
+            entry = {
+                "user": user["name"] if user is not None else None,
+                "display": user.get("display", "") if user is not None else "",
+                "level": (
+                    self._effective_level(user)
+                    if user is not None
+                    else LEVEL_UNVALIDATED
+                ),
+                "level_name": (
+                    _level_name(self._effective_level(user))
+                    if user is not None
+                    else "anonymous"
+                ),
+                "anonymous": user is None,
+                "status": user["status"] if user is not None else "guest",
+                "room_id": room["id"],
+                "room": room["name"],
+                "state": _session_state_label(session),
+                "idle_ms": max(0, now_ms - int(session.last_seen_ms)),
+                "queued": queued,
+            }
+            out.append(entry)
+        out.sort(key=lambda item: (1 if item["anonymous"] else 0, item["user"] or "", item["room"]))
+        return out
+
+    def _safe_user(self, user, online_by_user, now):
+        status = user["status"]
+        until = int(user.get("until", 0) or 0)
+        remaining_days = 0
+        if status == "timeout" and until:
+            remaining_days = max(1, (until - now + 86399) // 86400)
+        return {
+            "id": int(user["id"]),
+            "name": user["name"],
+            "display": user.get("display", ""),
+            "level": int(user["level"]),
+            "level_name": _level_name(user["level"]),
+            "status": status,
+            "until": until if status == "timeout" else 0,
+            "remaining_days": remaining_days,
+            "joined": int(user.get("joined", 0) or 0),
+            "last_login": int(user.get("last_login", 0) or 0),
+            "must_change": bool(user.get("must_change")),
+            "blocks": sorted(self._blocked_map(user).keys()),
+            "online": int(online_by_user.get(int(user["id"]), 0)),
+        }
+
+    def _stats_snapshot(self):
+        users = self.state["users"]
+        rooms = self.state["rooms"]
+        active = 0
+        pending = 0
+        banned = 0
+        suspended = 0
+        for user in users:
+            if user["status"] == "active":
+                active += 1
+                if user["level"] == LEVEL_UNVALIDATED:
+                    pending += 1
+            elif user["status"] == "banned":
+                banned += 1
+            elif user["status"] == "timeout":
+                suspended += 1
+        public_messages = 0
+        mail_messages = 0
+        for room in rooms:
+            count = len(self._load_msgs(room["id"]))
+            if room["id"] == ROOM_MAIL:
+                mail_messages = count
+            else:
+                public_messages += count
+        sessions = self._session_summaries()
+        online_accounts = 0
+        anonymous_sessions = 0
+        for item in sessions:
+            if item["anonymous"]:
+                anonymous_sessions += 1
+            else:
+                online_accounts += 1
+        return {
+            "users": len(users),
+            "active": active,
+            "pending": pending,
+            "banned": banned,
+            "suspended": suspended,
+            "rooms": len(rooms),
+            "public_messages": public_messages,
+            "mail_messages": mail_messages,
+            "sessions": len(sessions),
+            "online_accounts": online_accounts,
+            "anonymous_sessions": anonymous_sessions,
+        }
+
+    def snapshot(self):
+        self._expire_timeouts()
+        now = self._now()
+        sessions = self._session_summaries()
+        for user in self.state["users"]:
+            self._blocked_map(user)
+        online_counts = {}
+        for session in self.sessions.values():
+            if session.ended or session.user_id is None:
+                continue
+            uid = int(session.user_id)
+            online_counts[uid] = online_counts.get(uid, 0) + 1
+        users = [self._safe_user(user, online_counts, now) for user in self.state["users"]]
+        users.sort(key=lambda item: item["name"])
+        rooms = [self._room_summary(room) for room in self._rooms_sorted()]
+        try:
+            contacts = len(self.node.contacts())
+        except Exception:
+            contacts = 0
+        pubkey = bytes(self.node.pubkey).hex().upper()
+        return {
+            "ok": True,
+            "app": {
+                "id": APP_ID,
+                "name": APP_NAME,
+                "version": self.version,
+                "port": self.port,
+            },
+            "node": {
+                "name": self.node.name(),
+                "pubkey": pubkey,
+                "contacts": contacts,
+                "headless": True,
+                "advertises": False,
+                "auto_add_chat": True,
+                "max_contacts": MAX_CONTACTS,
+            },
+            "policy": {
+                "require_verify": bool(
+                    self.state["policy"].get("require_verify", True)
+                ),
+                "guest_room": self.state["policy"].get("guest_room", ""),
+            },
+            "open_access": not self.password_set(),
+            "password_set": self.password_set(),
+            "manager_managed_auth": True,
+            "stats": self._stats_snapshot(),
+            "rooms": rooms,
+            "users": users,
+            "sessions": sessions,
+            "activity": [dict(item) for item in self.activity],
+            "event_seq": self._event_seq,
+            "limits": {
+                "max_users": MAX_USERS,
+                "max_rooms": MAX_ROOMS,
+                "max_room_messages": MAX_ROOM_MESSAGES,
+                "max_mail_messages": MAX_MAIL_MESSAGES,
+                "max_body_bytes": MAX_BODY_BYTES,
+                "max_blocks": MAX_BLOCKS,
+                "max_sessions": MAX_SESSIONS,
+                "max_display_name": MAX_DISPLAY_NAME,
+                "max_room_name": MAX_ROOM_NAME,
+                "max_room_desc": MAX_ROOM_DESC,
+                "min_password": MIN_PASSWORD,
+                "max_password": MAX_PASSWORD,
+                "levels": [
+                    {"value": LEVEL_UNVALIDATED, "name": "unvalidated"},
+                    {"value": LEVEL_USER, "name": "user"},
+                    {"value": LEVEL_AIDE, "name": "aide"},
+                    {"value": LEVEL_SYSOP, "name": "sysop"},
+                ],
+                "credential_ttl_days": CRED_TTL_S // 86400,
+                "session_idle_hours": SESSION_IDLE_MS // (3600 * 1000),
+                "max_activity": MAX_ACTIVITY,
+            },
+            "network": self._network_snapshot(),
+        }
+
+    def room_messages(self, room_id):
+        room = self._room(room_id)
+        if room is None:
+            raise KeyError("Room not found.")
+        if room_id == ROOM_MAIL:
+            raise _Forbidden("Mail contents are hidden from the web console.")
+        messages = []
+        for item in self._load_msgs(room_id):
+            messages.append(
+                {
+                    "id": int(item["id"]),
+                    "sender": item["sender"],
+                    "to": item.get("to", ""),
+                    "body": item.get("body", ""),
+                    "time": int(item.get("time", 0) or 0),
+                }
+            )
+        return {
+            "ok": True,
+            "room": self._room_summary(room),
+            "messages": messages,
+        }
+
+    def activity_list(self):
+        return {
+            "ok": True,
+            "activity": [dict(item) for item in self.activity],
+            "event_seq": self._event_seq,
+            "stats": self._stats_snapshot(),
+        }
+
+    def clear_activity(self):
+        del self.activity[:]
+        self._emit_event("activity_cleared", {})
+        return {"ok": True, "state": self.snapshot()}
+
+    def send_manual_advert(self):
+        result = self.node.send_advert(flood=True)
+        success = bool(getattr(result, "success", True))
+        if success:
+            self._record_activity("advert", "Manual chat advert sent")
+        return {"ok": True, "success": success, "state": self.snapshot()}
+
+    # -- HTTP dispatch -----------------------------------------------------
+
+    def _dispatch(self, method, path, body=b"", headers=None):
+        method = (method or "GET").upper()
+        path_only, query = http.split_path(path)
+        response = self._static.response(method, path_only, headers)
+        if response is not None:
+            return response
+        try:
+            if path_only == "/api/session":
+                if method == "GET":
+                    return http.json_response(200, self.session_status(headers))
+                if method == "POST":
+                    data = http.parse_json_body(body)
+                    result = self.session_login(data)
+                    return http.json_response(
+                        200, result, headers=self._session_headers(result.get("token"))
+                    )
+                if method == "DELETE":
+                    headers_out = {
+                        "Set-Cookie": http.clear_cookie_header(auth.cookie_name)
+                    }
+                    return http.json_response(
+                        200, self.session_logout(headers), headers=headers_out
+                    )
+                return http.json_response(405, {"error": "method not allowed"})
+            if not self._authorized(headers):
+                return 401, "application/json", UNAUTHORIZED_BODY
+            if method == "GET" and path_only == "/api/state":
+                return http.json_response(200, self.snapshot())
+            if method == "GET" and path_only == "/api/activity":
+                return http.json_response(200, self.activity_list())
+            if method == "DELETE" and path_only == "/api/activity":
+                return http.json_response(200, self.clear_activity())
+            if method == "GET" and path_only == "/api/events":
+                since = int(query.get("since", 0) or 0)
+                payload = "".join(
+                    http.sse_event(event) for event in self.events_after(since, 128)
+                )
+                return 200, "text/event-stream", payload.encode()
+            if path_only.startswith("/api/rooms/") and method == "GET" and path_only.endswith("/messages"):
+                rest = path_only[len("/api/rooms/") : -len("/messages")]
+                rid = _parse_int(rest)
+                if rid is None or "/" in rest:
+                    raise KeyError("Room not found.")
+                return http.json_response(200, self.room_messages(rid))
+            if path_only.startswith("/api/"):
+                data = (
+                    http.parse_json_body(body)
+                    if method in ("POST", "PUT", "PATCH")
+                    else {}
+                )
+                return self._dispatch_api(method, path_only, data)
+            return http.json_response(404, {"error": "not found: " + path_only})
+        except KeyError as exc:
+            return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
+        except _AuthError as exc:
+            return http.json_response(401, {"error": str(exc), "auth": "required"})
+        except _Forbidden as exc:
+            return http.json_response(403, {"error": str(exc)})
+        except ValueError as exc:
+            return http.json_response(400, {"error": str(exc)})
+        except Exception as exc:
+            try:
+                print("mcmpy BBS http error: %s" % exc)
+            except Exception:
+                pass
+            return http.json_response(500, {"error": "internal error"})
+
+    def dispatch(self, method, path, body=b"", headers=None):
+        result = self._dispatch(method, path, body, headers)
+        token = self._token_from(headers or {})
+        fresh = auth.refresh_session(token) if token and self.password_set() else None
+        if not fresh:
+            return result
+        if len(result) == 4 and "Set-Cookie" in result[3]:
+            return result
+        extra = self._session_headers(fresh)
+        if len(result) == 4:
+            merged = dict(result[3])
+            merged.update(extra)
+            return result[0], result[1], result[2], merged
+        return result[0], result[1], result[2], extra
+
+    def _find_user_or_404(self, uid):
+        user = self._user_by_id(uid)
+        if user is None:
+            raise KeyError("User not found.")
+        return user
+
+    def _find_room_or_404(self, rid):
+        room = self._room(rid)
+        if room is None:
+            raise KeyError("Room not found.")
+        return room
+
+    def _dispatch_api(self, method, path, data):
+        if path == "/api/rooms":
+            if method != "POST":
+                return http.json_response(405, {"error": "method not allowed"})
+            room = self._op_create_room(
+                LEVEL_SYSOP,
+                http.want_str(data, "name", required=True, max_len=MAX_ROOM_NAME),
+                description=http.want_str(
+                    data, "description", default="", max_len=MAX_ROOM_DESC
+                ),
+                read_only=http.want_bool(data, "read_only", default=False),
+                min_level=http.want_int(
+                    data, "min_level", default=LEVEL_USER, min=0, max=LEVEL_SYSOP
+                ),
+                read_order=http.want_str(data, "read_order", default="oldest"),
+            )
+            return http.json_response(
+                200,
+                {
+                    "ok": True,
+                    "room": self._room_summary(room),
+                    "state": self.snapshot(),
+                },
+            )
+        if path.startswith("/api/rooms/"):
+            rest = path[len("/api/rooms/") :]
+            parts = rest.split("/")
+            rid = _parse_int(parts[0]) if parts else None
+            if rid is None:
+                raise KeyError("Room not found.")
+            room = self._find_room_or_404(rid)
+            if len(parts) == 1:
+                if method == "PUT":
+                    self._op_update_room(LEVEL_SYSOP, room, data)
+                    return http.json_response(
+                        200,
+                        {
+                            "ok": True,
+                            "room": self._room_summary(room),
+                            "state": self.snapshot(),
+                        },
+                    )
+                if method == "DELETE":
+                    name = self._op_delete_room(LEVEL_SYSOP, room)
+                    return http.json_response(
+                        200, {"ok": True, "deleted": name, "state": self.snapshot()}
+                    )
+                return http.json_response(405, {"error": "method not allowed"})
+            if len(parts) == 2 and parts[1] == "messages":
+                if method != "GET":
+                    return http.json_response(405, {"error": "method not allowed"})
+                return http.json_response(200, self.room_messages(rid))
+            if len(parts) == 3 and parts[1] == "messages":
+                mid = _parse_int(parts[2])
+                if mid is None:
+                    raise KeyError("Message not found.")
+                if method != "DELETE":
+                    return http.json_response(405, {"error": "method not allowed"})
+                self.remove_message(rid, mid, allow_any=True)
+                return http.json_response(
+                    200, {"ok": True, "state": self.snapshot()}
+                )
+            return http.json_response(404, {"error": "not found: " + path})
+        if path.startswith("/api/users/"):
+            rest = path[len("/api/users/") :]
+            parts = rest.split("/")
+            uid = _parse_int(parts[0]) if parts else None
+            if uid is None:
+                raise KeyError("User not found.")
+            user = self._find_user_or_404(uid)
+            if len(parts) == 1:
+                if method == "PUT":
+                    self._op_update_user(None, LEVEL_SYSOP, user, data)
+                    return http.json_response(
+                        200, {"ok": True, "state": self.snapshot()}
+                    )
+                if method == "DELETE":
+                    self._op_delete_user(None, LEVEL_SYSOP, user)
+                    return http.json_response(
+                        200, {"ok": True, "state": self.snapshot()}
+                    )
+                return http.json_response(405, {"error": "method not allowed"})
+            if len(parts) == 2 and method == "POST":
+                action = parts[1]
+                if action == "validate":
+                    message = self._op_validate_user(LEVEL_SYSOP, user)
+                elif action == "ban":
+                    message = self._op_ban_user(None, LEVEL_SYSOP, user)
+                elif action == "unban":
+                    message = self._op_unban_user(LEVEL_SYSOP, user)
+                elif action == "timeout":
+                    days = http.want_int(data, "days", required=True, min=1, max=5)
+                    message = self._op_timeout_user(
+                        None, LEVEL_SYSOP, user, days
+                    )
+                elif action == "password-reset":
+                    temp = self._op_reset_password(LEVEL_SYSOP, user)
+                    return http.json_response(
+                        200,
+                        {
+                            "ok": True,
+                            "temp_password": temp,
+                            "state": self.snapshot(),
+                        },
+                    )
+                else:
+                    return http.json_response(404, {"error": "not found: " + path})
+                return http.json_response(
+                    200, {"ok": True, "message": message, "state": self.snapshot()}
+                )
+            return http.json_response(404, {"error": "not found: " + path})
+        if path == "/api/policy" and method == "POST":
+            if "require_verify" not in data and "guest_room" not in data:
+                raise ValueError("No policy changes supplied.")
+            require_verify = (
+                http.want_bool(data, "require_verify")
+                if "require_verify" in data
+                else None
+            )
+            guest_room = (
+                http.want_str(data, "guest_room", max_len=64)
+                if "guest_room" in data
+                else None
+            )
+            self._op_update_policy(
+                LEVEL_SYSOP, require_verify=require_verify, guest_room=guest_room
+            )
+            return http.json_response(200, {"ok": True, "state": self.snapshot()})
+        if path == "/api/advert" and method == "POST":
+            return http.json_response(200, self.send_manual_advert())
+        if path == "/api/security":
+            return http.json_response(
+                400, {"error": "the shared web password is managed in manager mode"}
+            )
+        if path == "/api/manager" and method == "POST":
+            self.pending_reboot = True
+            self.pending_manager = True
+            return http.json_response(200, {"ok": True, "reboot": True, "manager": True})
+        return http.json_response(404, {"error": "not found: " + path})
+
+    # -- reboot ------------------------------------------------------------
+
+    def reboot_now(self):
+        to_manager = self.pending_manager
+        self.pending_reboot = False
+        self.pending_manager = False
+        if to_manager:
+            try:
+                from mcmpy import _apps
+
+                _apps.request_manager_boot(reset=False)
+            except Exception:
+                pass
+        self.reset_fn()
+
+
+
+
+def make_bbs(
+    data_dir=None,
+    app=None,
+    port=BBS_PORT,
+    asset_dir=None,
+    reset_fn=None,
+    version=APP_VERSION,
+):
     node = app.Companion("bbs") if app is not None else mesh.Companion("bbs")
     if data_dir is None:
         if app is not None:
             data_dir = app.config_dir()
         else:
             data_dir = "/config/apps/bbs/"
-    manager = _Bbs(node, app, data_dir)
+    manager = _Bbs(
+        node,
+        app,
+        data_dir,
+        port=port,
+        asset_dir=asset_dir,
+        reset_fn=reset_fn,
+        version=version,
+    )
     node._bbs = manager
     return node
 
 
+# -- HTTP server ---------------------------------------------------------------
+
+
+async def handle_client(manager, reader, writer):
+    async def _stream(method, path, headers, w):
+        path_only, query = http.split_path(path)
+        if method == "GET" and path_only == "/api/events":
+            if not manager._authorized(headers):
+                await http.write_response(
+                    writer, 401, "application/json", UNAUTHORIZED_BODY
+                )
+                return True
+            try:
+                since = int(query.get("since", 0) or 0)
+            except Exception:
+                since = 0
+            await http.stream_events(w, manager.events_after, since)
+            return True
+        return False
+
+    async def _on_close():
+        if manager.pending_reboot:
+            try:
+                await asyncio.sleep(0.6)
+            except Exception:
+                pass
+            manager.reboot_now()
+
+    await http.handle_client(
+        manager.dispatch,
+        reader,
+        writer,
+        max_body=MAX_BODY,
+        stream=_stream,
+        on_close=_on_close,
+    )
+
+
+async def start_web(manager):
+    if asyncio is None:
+        print("mcmpy BBS: asyncio unavailable on this port")
+        return None
+    try:
+        await net.ensure_started(timeout_ms=20000)
+    except Exception as exc:
+        print("mcmpy BBS: WiFi start failed (%s)" % (exc,))
+    handler = lambda r, w: handle_client(manager, r, w)
+    if manager.app is not None:
+        server = await manager.app.start_server("0.0.0.0", manager.port, handler)
+    else:
+        server = await asyncio.start_server(handler, "0.0.0.0", manager.port)
+    try:
+        status = net.wifi_status()
+        sta = status.get("sta") or {}
+        ap = status.get("ap") or {}
+        shown_ip = (
+            (sta.get("ip") if sta.get("connected") else "")
+            or ap.get("ip")
+            or sta.get("ip")
+            or "?"
+        )
+        print(
+            "mcmpy BBS ready: http://%s:%d/ (WiFi %s)"
+            % (shown_ip, manager.port, status.get("mode", "off"))
+        )
+    except Exception:
+        print("mcmpy BBS ready on port %d" % manager.port)
+    return server
+
+
 def setup(app):
-    make_bbs(app=app)
+    node = make_bbs(
+        app=app,
+        asset_dir=app.app_dir,
+        version=getattr(app, "version", APP_VERSION),
+    )
+    manager = node._bbs
+
+    @app.boot
+    async def start_bbs():
+        await start_web(manager)
+
+    return manager

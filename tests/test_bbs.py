@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import re
@@ -31,7 +32,13 @@ class BbsTestBase(unittest.TestCase):
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
         self.data_dir = os.path.join(self.tmp, "bbs")
-        self.node = self.mod.make_bbs(data_dir=self.data_dir)
+        self.asset_dir = os.path.join(ROOT, "apps", "bbs")
+        self.resets = []
+        self.node = self.mod.make_bbs(
+            data_dir=self.data_dir,
+            asset_dir=self.asset_dir,
+            reset_fn=lambda: self.resets.append(True),
+        )
         self.clients = {}
         self.dev.start(0)
 
@@ -108,7 +115,11 @@ class BbsTestBase(unittest.TestCase):
         mesh.clock._set_now_ms(0)
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
-        self.node = self.mod.make_bbs(data_dir=self.data_dir)
+        self.node = self.mod.make_bbs(
+            data_dir=self.data_dir,
+            asset_dir=self.asset_dir,
+            reset_fn=lambda: self.resets.append(True),
+        )
         self.clients = {}
         for name, seed in seeds.items():
             client = mesh.Companion(name, port=None, ble=False)
@@ -873,6 +884,788 @@ class BbsStorageAndOnboardingTests(BbsTestBase):
         self.assertIsNotNone(self.node.contact_find(frank.pubkey))
         self.assertIsNotNone(self.node.contact_find(self.clients["alice"].pubkey))
         self.assertEqual(len(self.node.contacts()), self.mod.MAX_CONTACTS)
+
+
+class BbsWebTests(BbsTestBase):
+    @property
+    def mgr(self):
+        return self.node._bbs
+
+    def dispatch(self, method, path, doc=None, headers=None):
+        if doc is None:
+            body = b""
+        elif isinstance(doc, (bytes, bytearray)):
+            body = bytes(doc)
+        else:
+            body = json.dumps(doc).encode()
+        result = self.mgr.dispatch(method, path, body, headers or {})
+        out_headers = result[3] if len(result) == 4 else {}
+        payload = result[2]
+        if hasattr(payload, "read"):
+            payload = payload.read()
+        return result[0], result[1], payload, out_headers
+
+    def json_call(self, method, path, doc=None, headers=None):
+        status, ctype, payload, out_headers = self.dispatch(
+            method, path, doc, headers
+        )
+        self.assertEqual(ctype, "application/json", payload)
+        return status, json.loads(payload), out_headers
+
+    def login(self, password="secret-pass-1"):
+        mesh.auth.set_password(password)
+        status, doc, headers = self.json_call(
+            "POST", "/api/session", {"password": password}
+        )
+        self.assertEqual(status, 200, doc)
+        token = doc["token"]
+        self.assertIn("Set-Cookie", headers)
+        return {"cookie": "mcmpy_session=" + token}
+
+    def validate_via_dm(self, name):
+        alice = self.clients.get("alice")
+        if alice is None:
+            alice = self.register("alice")
+        self.ask(alice, "V %s" % name)
+
+    def find_user(self, snapshot, name):
+        for item in snapshot["users"]:
+            if item["name"] == name:
+                return item
+        self.fail("user not found: " + name)
+
+    def test_assets_are_offline_served_with_etags_and_packaged(self):
+        status, ctype, body, headers = self.dispatch("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertEqual(ctype, "text/html")
+        self.assertIn(b"mcmpy BBS", body)
+        self.assertIn(b"/style.css", body)
+        self.assertIn(b"/app.js", body)
+        self.assertIn(b"Return to manager", body)
+        self.assertEqual(headers["Cache-Control"], "public, no-cache")
+        self.assertIn("ETag", headers)
+        status, _ctype, body304, headers304 = self.dispatch(
+            "GET", "/", headers={"if-none-match": headers["ETag"]}
+        )
+        self.assertEqual(status, 304)
+        self.assertEqual(body304, b"")
+        self.assertEqual(headers304["ETag"], headers["ETag"])
+
+        status, ctype, body, _ = self.dispatch("GET", "/style.css")
+        self.assertEqual(status, 200)
+        self.assertEqual(ctype, "text/css")
+        self.assertIn(b".room-layout", body)
+        self.assertIn(b".data-table", body)
+        self.assertIn(b".mail-note", body)
+        status, ctype, body, _ = self.dispatch("GET", "/app.js")
+        self.assertEqual(status, 200)
+        self.assertEqual(ctype, "application/javascript")
+        self.assertIn(b'credentials: "same-origin"', body)
+        self.assertIn(b"/api/session", body)
+        self.assertIn(b"/api/rooms/", body)
+        self.assertIn(b"Mail contents are hidden here", body)
+        self.assertNotIn(b"sessionStorage", body)
+        self.assertNotIn(b"http://", body.lower())
+        self.assertNotIn(b"https://", body.lower())
+        status, ctype, body, _ = self.dispatch("GET", "/favicon.svg")
+        self.assertEqual(status, 200)
+        self.assertEqual(ctype, "image/svg+xml")
+        status, ctype, body, _ = self.dispatch("GET", "/fonts/instrument-sans.woff2")
+        self.assertEqual(status, 200)
+        self.assertEqual(ctype, "font/woff2")
+        self.assertEqual(body[:4], b"wOF2")
+        for path in ("/index.html", "/style.css", "/app.js"):
+            _s, _ct, payload, _h = self.dispatch("GET", path)
+            self.assertNotIn(b"http://", payload.lower())
+            self.assertNotIn(b"https://", payload.lower())
+
+        from mcmpy import _apps
+
+        app_dir = os.path.join(ROOT, "apps", "bbs")
+        manifest = _apps.validate_manifest(_apps.load_manifest(app_dir), "bbs")
+        self.assertEqual(manifest["entry"], "main")
+        self.assertEqual(manifest["version"], "2.1.0")
+        paths = {item["path"]: item for item in manifest["files"]}
+        for required in (
+            "__init__.py", "main.py", "index.html", "style.css", "app.js",
+            "favicon.svg", "fonts/instrument-sans.woff2",
+            "fonts/plex-mono-400.woff2", "fonts/plex-mono-500.woff2",
+            "fonts/LICENSE-instrument-sans.txt", "fonts/LICENSE-ibm-plex-mono.txt",
+        ):
+            self.assertIn(required, paths)
+        for compressed in ("index.html", "style.css", "app.js"):
+            self.assertTrue(paths[compressed].get("compress"))
+
+    def test_shared_auth_sessions_lockout_and_open_access(self):
+        status, snap, _ = self.json_call("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertTrue(snap["open_access"])
+        self.assertFalse(snap["password_set"])
+        status, doc, _ = self.json_call(
+            "POST", "/api/security", {"password": "secret-pass-1"}
+        )
+        self.assertEqual(status, 400, doc)
+
+        mesh.auth.set_password("secret-pass-1")
+        self.assertEqual(self.dispatch("GET", "/api/state")[0], 401)
+        self.assertEqual(self.dispatch("GET", "/api/events")[0], 401)
+        self.assertEqual(self.dispatch("GET", "/")[0], 200)
+        self.assertEqual(self.dispatch("GET", "/api/session")[1], "application/json")
+        status, doc, _ = self.json_call("GET", "/api/session")
+        self.assertTrue(doc["auth_required"])
+        self.assertFalse(doc["authenticated"])
+
+        status, doc, headers = self.json_call(
+            "POST", "/api/session", {"password": "wrong-password"}
+        )
+        self.assertEqual(status, 401)
+        for _ in range(4):
+            self.json_call("POST", "/api/session", {"password": "wrong-password"})
+        status, doc, _ = self.json_call(
+            "POST", "/api/session", {"password": "wrong-password"}
+        )
+        self.assertEqual(status, 401)
+        self.assertIn("Too many", doc["error"])
+        mesh.clock.adjust(31)
+        cookie_headers = self.login("secret-pass-1")
+        status, snap, _ = self.json_call("GET", "/api/state", headers=cookie_headers)
+        self.assertEqual(status, 200)
+        self.assertTrue(snap["password_set"])
+        self.assertFalse(snap["open_access"])
+        status, doc, _ = self.json_call("GET", "/api/session", headers=cookie_headers)
+        self.assertTrue(doc["authenticated"])
+        self.assertEqual(doc["expires_in_s"], 43200)
+
+        token = cookie_headers["cookie"].split("=", 1)[1]
+        status, snap, _ = self.json_call(
+            "GET", "/api/state", headers={"x-mcmpy-session": token}
+        )
+        self.assertEqual(status, 200)
+        status, _doc, out_headers = self.json_call(
+            "DELETE", "/api/session", headers=cookie_headers
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("Max-Age=0", out_headers["Set-Cookie"])
+
+        # Changing the shared password invalidates old sessions.
+        old_headers = cookie_headers
+        mesh.auth.set_password("secret-pass-2")
+        self.assertEqual(self.dispatch("GET", "/api/state", headers=old_headers)[0], 401)
+        new_headers = self.login("secret-pass-2")
+        self.assertEqual(self.dispatch("GET", "/api/state", headers=new_headers)[0], 200)
+
+        # Sessions expire after twelve idle hours.
+        current = int(mesh.clock.now_seconds())
+        mesh.clock.set_unix(current + 12 * 3600 + 1)
+        self.assertEqual(self.dispatch("GET", "/api/state", headers=new_headers)[0], 401)
+        mesh.auth.clear_password()
+        self.assertEqual(self.dispatch("GET", "/api/state")[0], 200)
+
+    def test_snapshot_redacts_secrets_and_hides_mail_contents(self):
+        alice = self.register("alice", "alice-secret-123")
+        bob = self.register("bob", "bob-secret-123")
+        self.ask(alice, "V bob")
+        self.ask(bob, "N")
+        self.ask(alice, "E public hello")
+        self.ask(alice, ".")
+        self.ask(alice, "M")
+        self.assertEqual(self.ask(alice, "E @bob top secret mail")[0][:7], "To bob:")
+        self.assertEqual(self.ask(alice, "."), ["Mail sent to bob."])
+        # Leave a draft body in Bob's RAM session. It must never reach the API.
+        self.ask(bob, "E")
+        self.ask(bob, "draft secret body")
+        headers = self.login()
+
+        status, snap, _ = self.json_call("GET", "/api/state", headers=headers)
+        self.assertEqual(status, 200)
+        text = json.dumps(snap)
+        for leaked in (
+            "alice-secret-123", "bob-secret-123", "top secret mail",
+            "draft secret body", alice.pubkey.hex(), bob.pubkey.hex(),
+        ):
+            self.assertNotIn(leaked, text)
+        for key in ("pw", "salt", "creds", "wdata", "workflow"):
+            self.assertNotIn('"' + key + '"', text)
+        for user in snap["users"]:
+            self.assertEqual(
+                set(user.keys()),
+                {
+                    "id", "name", "display", "level", "level_name", "status",
+                    "until", "remaining_days", "joined", "last_login",
+                    "must_change", "blocks", "online",
+                },
+            )
+        for item in snap["sessions"]:
+            self.assertEqual(
+                set(item.keys()),
+                {
+                    "user", "display", "level", "level_name", "anonymous",
+                    "status", "room_id", "room", "state", "idle_ms", "queued",
+                },
+            )
+        self.assertTrue(any(s["user"] == "bob" and s["state"] == "Writing" for s in snap["sessions"]))
+        self.assertIn("Private Mail sent", [a["text"] for a in snap["activity"]])
+
+        mail_room = [r for r in snap["rooms"] if r["is_mail"]][0]
+        mail_count = mail_room["message_count"]
+        self.assertGreaterEqual(mail_count, 1)
+        status, doc, _ = self.json_call(
+            "GET", "/api/rooms/2/messages", headers=headers
+        )
+        self.assertEqual(status, 403)
+        self.assertIn("hidden", doc["error"])
+        status, doc, _ = self.json_call(
+            "DELETE", "/api/rooms/2/messages/1", headers=headers
+        )
+        self.assertEqual(status, 403)
+        # Mail count is unchanged by the rejected deletion.
+        status, snap, _ = self.json_call("GET", "/api/state", headers=headers)
+        self.assertEqual(
+            [r for r in snap["rooms"] if r["is_mail"]][0]["message_count"],
+            mail_count,
+        )
+
+        # Public messages are readable, but Mail bodies never appear in SSE.
+        status, lobby, _ = self.json_call(
+            "GET", "/api/rooms/1/messages", headers=headers
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(lobby["messages"][0]["body"], "public hello")
+        status, ctype, payload, _ = self.dispatch(
+            "GET", "/api/events?since=0", headers=headers
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(ctype, "text/event-stream")
+        self.assertIn(b"event: state", payload)
+        self.assertIn(b"event: activity", payload)
+        for leaked in (b"top secret mail", b"draft secret body", b"alice-secret-123", b"bob-secret-123"):
+            self.assertNotIn(leaked, payload)
+
+    def test_room_api_mutations_and_dm_interoperability(self):
+        alice = self.register("alice")
+        headers = self.login()
+
+        status, doc, _ = self.json_call(
+            "POST",
+            "/api/rooms",
+            {
+                "name": "Tech",
+                "description": "Tech talk",
+                "read_only": False,
+                "min_level": 10,
+                "read_order": "newest",
+            },
+            headers=headers,
+        )
+        self.assertEqual(status, 200, doc)
+        tech = doc["room"]
+        self.assertEqual(tech["name"], "Tech")
+        self.assertEqual(tech["read_order"], "newest")
+        self.assertFalse(tech["builtin"])
+        rid = tech["id"]
+        self.assertIn("Tech", [r["name"] for r in doc["state"]["rooms"]])
+
+        status, doc, _ = self.json_call(
+            "PUT",
+            "/api/rooms/%d" % rid,
+            {
+                "name": "TechTalk",
+                "description": "Updated",
+                "read_only": True,
+                "min_level": 0,
+                "read_order": "oldest",
+            },
+            headers=headers,
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertEqual(doc["room"]["name"], "TechTalk")
+        self.assertTrue(doc["room"]["read_only"])
+        self.assertEqual(doc["room"]["min_level"], 0)
+        self.assertEqual(doc["room"]["read_order"], "oldest")
+
+        # Built-in restrictions and validation.
+        status, doc, _ = self.json_call(
+            "PUT", "/api/rooms/1", {"name": "Lobby2"}, headers=headers
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("Built-in", doc["error"])
+        status, doc, _ = self.json_call(
+            "PUT", "/api/rooms/2", {"read_order": "newest"}, headers=headers
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("Mail", doc["error"])
+        status, doc, _ = self.json_call(
+            "DELETE", "/api/rooms/1", headers=headers
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("Cannot delete", doc["error"])
+        status, doc, _ = self.json_call(
+            "POST", "/api/rooms", {"name": "BadLevel", "min_level": 70}, headers=headers
+        )
+        self.assertEqual(status, 400)
+        status, doc, _ = self.json_call(
+            "POST", "/api/rooms", {"name": "TechTalk"}, headers=headers
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("already exists", doc["error"])
+
+        # Make the room writable again, post over DM, then moderate via HTTP.
+        self.json_call(
+            "PUT", "/api/rooms/%d" % rid, {"read_only": False}, headers=headers
+        )
+        self.assertIn("Now in: TechTalk", self.text(alice, "C TechTalk"))
+        self.assertEqual(
+            self.ask(alice, "E from radio"), ["from radio\nType . to send, C to cancel"]
+        )
+        self.assertEqual(self.ask(alice, "."), ["Message posted."])
+        status, doc, _ = self.json_call(
+            "GET", "/api/rooms/%d/messages" % rid, headers=headers
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(doc["messages"]), 1)
+        self.assertEqual(doc["messages"][0]["sender"], "alice")
+        self.assertEqual(doc["messages"][0]["body"], "from radio")
+        message_id = doc["messages"][0]["id"]
+        status, doc, _ = self.json_call(
+            "DELETE", "/api/rooms/%d/messages/%d" % (rid, message_id), headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        status, doc, _ = self.json_call(
+            "GET", "/api/rooms/%d/messages" % rid, headers=headers
+        )
+        self.assertEqual(doc["messages"], [])
+        self.assertIn("No new messages", self.text(alice, "N"))
+
+        # Room edits and deletions persist and update DM sessions.
+        self.assertEqual(self.ask(alice, "C TechTalk")[0], "Now in: TechTalk (no new messages).")
+        status, doc, _ = self.json_call(
+            "DELETE", "/api/rooms/%d" % rid, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertEqual(doc["deleted"], "TechTalk")
+        self.assertNotIn("TechTalk", [r["name"] for r in doc["state"]["rooms"]])
+        self.assertFalse(os.path.exists(os.path.join(self.data_dir, "msgs", "%d.json" % rid)))
+
+        # Fill the remaining room slots and verify the hard cap.
+        for idx in range(self.mod.MAX_ROOMS - len(doc["state"]["rooms"])):
+            status, doc, _ = self.json_call(
+                "POST", "/api/rooms", {"name": "Extra%d" % idx}, headers=headers
+            )
+            self.assertEqual(status, 200, doc)
+        status, doc, _ = self.json_call(
+            "POST", "/api/rooms", {"name": "TooMany"}, headers=headers
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("Room limit", doc["error"])
+
+    def test_account_api_moderation_passwords_and_last_sysop_guard(self):
+        alice = self.register("alice")
+        bob = self.register("bob", "bob-pass-123")
+        charlie = self.register("charlie")
+        headers = self.login()
+        status, snap, _ = self.json_call("GET", "/api/state", headers=headers)
+        alice_row = self.find_user(snap, "alice")
+        bob_row = self.find_user(snap, "bob")
+        charlie_row = self.find_user(snap, "charlie")
+        self.assertEqual(bob_row["status"], "active")
+        self.assertEqual(bob_row["level"], 0)
+        # Bob is currently logged in; Charlie too. Validation keeps sessions.
+        status, doc, _ = self.json_call(
+            "POST", "/api/users/%d/validate" % bob_row["id"], {}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertIn("validated", doc["message"])
+        self.assertIn("Logged in as bob (user)", self.text(bob, "WHOAMI"))
+
+        status, doc, _ = self.json_call(
+            "PUT",
+            "/api/users/%d" % bob_row["id"],
+            {"display_name": "Bobby", "level": 50},
+            headers=headers,
+        )
+        self.assertEqual(status, 200, doc)
+        bob_row = self.find_user(doc["state"], "bob")
+        self.assertEqual(bob_row["display"], "Bobby")
+        self.assertEqual(bob_row["level"], 50)
+        self.assertEqual(bob_row["level_name"], "aide")
+        self.advance(11000)
+        self.assertIn("Logged in as bob (aide)", self.text(bob, "WHOAMI"))
+
+        # Invalid updates do not partially apply.
+        status, doc, _ = self.json_call(
+            "PUT",
+            "/api/users/%d" % bob_row["id"],
+            {"display_name": "Changed", "level": 999},
+            headers=headers,
+        )
+        self.assertEqual(status, 400, doc)
+        bob_row = self.find_user(self.mgr.snapshot(), "bob")
+        self.assertEqual(bob_row["display"], "Bobby")
+
+        # Password reset returns a one-time secret and is not logged or stored in snapshots/events.
+        status, doc, _ = self.json_call(
+            "POST", "/api/users/%d/password-reset" % bob_row["id"], {}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        temp = doc["temp_password"]
+        self.assertEqual(len(temp), 10)
+        self.assertNotIn(temp, json.dumps(doc["state"]))
+        status, events = self.dispatch("GET", "/api/events?since=0", headers=headers)[0:3:2]
+        self.assertEqual(status, 200)
+        self.assertNotIn(temp.encode(), events)
+        self.assertIn("Temporary password reset for 'bob'", [
+            a["text"] for a in self.mgr.snapshot()["activity"]
+        ])
+        self.assertTrue(self.find_user(self.mgr.snapshot(), "bob")["must_change"])
+        self.ask(bob, "Q")
+        self.assertIn(
+            "Your password was reset by an operator. Choose a new password (min 8 characters):",
+            "\n".join(self.ask(bob, "LOGIN bob " + temp)),
+        )
+        self.assertEqual(self.ask(bob, "new-pass-123"), ["Confirm new password:"])
+        self.assertIn("Welcome, bob. Type 'H' for commands.", self.text(bob, "new-pass-123"))
+        self.assertFalse(self.find_user(self.mgr.snapshot(), "bob")["must_change"])
+
+        # Suspension and ban end live sessions and block login until lifted.
+        bob = self.clients["bob"]
+        status, doc, _ = self.json_call(
+            "POST",
+            "/api/users/%d/timeout" % bob_row["id"],
+            {"days": 2},
+            headers=headers,
+        )
+        self.assertEqual(status, 200, doc)
+        bob_row = self.find_user(doc["state"], "bob")
+        self.assertEqual(bob_row["status"], "timeout")
+        self.assertEqual(bob_row["remaining_days"], 2)
+        self.assertFalse(any(s["user"] == "bob" for s in doc["state"]["sessions"]))
+        self.advance(11000)
+        self.assertIn(
+            "suspended", "\n".join(self.ask(bob, "LOGIN bob new-pass-123"))
+        )
+        status, doc, _ = self.json_call(
+            "POST", "/api/users/%d/unban" % bob_row["id"], {}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertEqual(self.find_user(doc["state"], "bob")["status"], "active")
+        self.advance(11000)
+        self.assertIn("Welcome, bob", self.text(bob, "LOGIN bob new-pass-123"))
+        status, doc, _ = self.json_call(
+            "POST", "/api/users/%d/ban" % bob_row["id"], {}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertEqual(self.find_user(doc["state"], "bob")["status"], "banned")
+        self.advance(11000)
+        self.assertIn("Error: Login failed.", self.text(bob, "LOGIN bob new-pass-123"))
+        status, doc, _ = self.json_call(
+            "POST", "/api/users/%d/unban" % bob_row["id"], {}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        status, doc, _ = self.json_call(
+            "POST",
+            "/api/users/%d/timeout" % bob_row["id"],
+            {"days": 6},
+            headers=headers,
+        )
+        self.assertEqual(status, 400)
+
+        # The last active Sysop cannot be demoted, banned, suspended or deleted.
+        for path, method, payload, expected in (
+            ("/api/users/%d" % alice_row["id"], "PUT", {"level": 10}, "last Sysop"),
+            ("/api/users/%d" % alice_row["id"], "DELETE", None, "last active Sysop"),
+            ("/api/users/%d/ban" % alice_row["id"], "POST", {}, "last active Sysop"),
+            ("/api/users/%d/timeout" % alice_row["id"], "POST", {"days": 1}, "last active Sysop"),
+        ):
+            status, doc, _ = self.json_call(method, path, payload, headers=headers)
+            self.assertEqual(status, 400, doc)
+            self.assertIn(expected, doc["error"])
+        # With a second Sysop, web operators can demote the first one.
+        status, doc, _ = self.json_call(
+            "PUT",
+            "/api/users/%d" % bob_row["id"],
+            {"level": 100},
+            headers=headers,
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertEqual(self.find_user(doc["state"], "bob")["level"], 100)
+        status, doc, _ = self.json_call(
+            "PUT",
+            "/api/users/%d" % alice_row["id"],
+            {"level": 10},
+            headers=headers,
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertEqual(self.find_user(doc["state"], "alice")["level"], 10)
+        status, doc, _ = self.json_call(
+            "DELETE", "/api/users/%d" % bob_row["id"], headers=headers
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("last active Sysop", doc["error"])
+
+        # Deleting an account frees its name and session; a deleted user cannot be patched.
+        charlie_id = charlie_row["id"]
+        status, doc, _ = self.json_call(
+            "DELETE", "/api/users/%d" % charlie_id, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertNotIn("charlie", [u["name"] for u in doc["state"]["users"]])
+        self.assertFalse(any(s["user"] == "charlie" for s in doc["state"]["sessions"]))
+        status, doc, _ = self.json_call(
+            "PUT", "/api/users/%d" % charlie_id, {"display_name": "X"}, headers=headers
+        )
+        self.assertEqual(status, 404)
+
+    def test_policy_guest_room_manual_advert_and_validation(self):
+        alice = self.register("alice")
+        bob = self.register("bob")
+        headers = self.login()
+
+        status, doc, _ = self.json_call(
+            "POST", "/api/policy", {"require_verify": False}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertFalse(doc["state"]["policy"]["require_verify"])
+        self.assertIn("Logged in as bob (user)", self.text(bob, "WHOAMI"))
+        status, doc, _ = self.json_call(
+            "POST", "/api/policy", {"require_verify": True}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertTrue(doc["state"]["policy"]["require_verify"])
+
+        # Verification rules still apply to sessions; creating a guest room moves unvalidated ones.
+        status, doc, _ = self.json_call(
+            "POST", "/api/policy", {"guest_room": "Guest Lounge"}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertEqual(doc["state"]["policy"]["guest_room"], "Guest Lounge")
+        guest = [r for r in doc["state"]["rooms"] if r["name"] == "Guest Lounge"][0]
+        self.assertEqual(guest["min_level"], 0)
+        self.assertEqual(guest["description"], "Guest room")
+        bob_session = [s for s in doc["state"]["sessions"] if s["user"] == "bob"][0]
+        self.assertEqual(bob_session["room"], "Guest Lounge")
+        # Existing guest room name is reused, and clearing it resets guest sessions to Lobby.
+        status, doc, _ = self.json_call(
+            "POST", "/api/policy", {"guest_room": "Guest Lounge"}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertEqual(len([r for r in doc["state"]["rooms"] if r["name"] == "Guest Lounge"]), 1)
+        status, doc, _ = self.json_call(
+            "POST", "/api/policy", {"guest_room": ""}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        self.assertEqual(doc["state"]["policy"]["guest_room"], "")
+        bob_session = [s for s in doc["state"]["sessions"] if s["user"] == "bob"][0]
+        self.assertEqual(bob_session["room"], "Lobby")
+
+        status, doc, _ = self.json_call(
+            "POST", "/api/policy", {"require_verify": "yes"}, headers=headers
+        )
+        self.assertEqual(status, 400)
+        status, doc, _ = self.json_call("POST", "/api/policy", {}, headers=headers)
+        self.assertEqual(status, 400)
+
+        # A failed guest-room creation must not change verification policy.
+        # Create rooms until full, then attempt a combined policy change that fails as a unit.
+        current_rooms = len(self.mgr.state["rooms"])
+        for idx in range(self.mod.MAX_ROOMS - current_rooms):
+            status, doc, _ = self.json_call(
+                "POST", "/api/rooms", {"name": "Full%d" % idx}, headers=headers
+            )
+            self.assertEqual(status, 200, doc)
+        status, doc, _ = self.json_call(
+            "POST",
+            "/api/policy",
+            {"require_verify": False, "guest_room": "NoRoomLeft"},
+            headers=headers,
+        )
+        self.assertEqual(status, 400, doc)
+        self.assertTrue(self.mgr.state["policy"]["require_verify"])
+        self.assertEqual(self.mgr.state["policy"]["guest_room"], "")
+
+        # Manual advert action calls send_advert(flood=True) and is audited.
+        calls = []
+
+        class FakeResult:
+            success = True
+
+        def fake_advert(**kwargs):
+            calls.append(kwargs)
+            return FakeResult()
+
+        self.mgr.node.send_advert = fake_advert
+        status, doc, _ = self.json_call("POST", "/api/advert", {}, headers=headers)
+        self.assertEqual(status, 200, doc)
+        self.assertTrue(doc["success"])
+        self.assertEqual(calls, [{"flood": True}])
+        self.assertIn("Manual chat advert sent", [
+            a["text"] for a in doc["state"]["activity"]
+        ])
+
+    def test_activity_sessions_sse_and_clear(self):
+        alice = self.register("alice")
+        bob = self.register("bob")
+        anon = self.add_client("anon")
+        self.ask(anon, "H")
+        self.ask(alice, "V bob")
+        self.ask(alice, "E hello lobby")
+        self.ask(alice, ".")
+        self.ask(alice, "Q")
+        headers = self.login()
+
+        status, snap, _ = self.json_call("GET", "/api/state", headers=headers)
+        self.assertEqual(status, 200)
+        users = {u["name"]: u for u in snap["users"]}
+        self.assertEqual(users["bob"]["online"], 1)
+        self.assertEqual(users["alice"]["online"], 0)
+        texts = [a["text"] for a in snap["activity"]]
+        for expected in (
+            "Account registered: alice", "User 'alice' logged in",
+            "Account registered: bob", "User 'bob' logged in",
+            "User 'bob' validated", "alice posted in Lobby",
+            "User 'alice' logged out",
+        ):
+            self.assertIn(expected, texts)
+        self.assertFalse(any(s["user"] == "alice" for s in snap["sessions"]))
+        self.assertTrue(any(s["anonymous"] for s in snap["sessions"]))
+        self.assertNotIn(anon.pubkey.hex(), json.dumps(snap))
+        self.assertNotIn(bob.pubkey.hex(), json.dumps(snap))
+
+        status, doc, _ = self.json_call("GET", "/api/activity", headers=headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(doc["activity"]), len(snap["activity"]))
+        before_seq = snap["event_seq"]
+        status, doc, _ = self.json_call(
+            "POST", "/api/rooms", {"name": "Events"}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        status, ctype, payload, _ = self.dispatch(
+            "GET", "/api/events?since=%d" % before_seq, headers=headers
+        )
+        self.assertEqual(status, 200)
+        self.assertIn(b"event: state", payload)
+        self.assertIn(b"event: activity", payload)
+
+        # Activity stays bounded and can be cleared without touching core state.
+        for idx in range(self.mod.MAX_ACTIVITY + 10):
+            self.mgr._record_activity("message", "bounded %d" % idx)
+        self.assertLessEqual(len(self.mgr.activity), self.mod.MAX_ACTIVITY)
+        status, doc, _ = self.json_call("DELETE", "/api/activity", headers=headers)
+        self.assertEqual(status, 200, doc)
+        self.assertEqual(doc["state"]["activity"], [])
+        self.assertEqual(self.mgr.events[-1]["type"], "activity_cleared")
+
+    def test_http_errors_manager_action_and_server_end_to_end(self):
+        headers = self.login()
+        self.assertEqual(self.dispatch("GET", "/api/rooms/nope/messages", headers=headers)[0], 404)
+        self.assertEqual(self.dispatch("GET", "/api/rooms/99/messages", headers=headers)[0], 404)
+        self.assertEqual(self.dispatch("PUT", "/api/rooms/1", b"{bad", headers=headers)[0], 400)
+        self.assertEqual(self.dispatch("GET", "/api/not-a-route", headers=headers)[0], 404)
+        self.assertEqual(self.dispatch("GET", "/api/rooms", headers=headers)[0], 405)
+        status, doc, _ = self.json_call(
+            "PUT", "/api/users/999", {"display_name": "X"}, headers=headers
+        )
+        self.assertEqual(status, 404)
+
+        status, doc, _ = self.json_call("POST", "/api/manager", {}, headers=headers)
+        self.assertEqual(status, 200, doc)
+        self.assertTrue(self.mgr.pending_manager)
+        self.mgr.reboot_now()
+        self.assertEqual(self.resets, [True])
+        self.assertFalse(self.mgr.pending_manager)
+        self.assertFalse(self.mgr.pending_reboot)
+
+        token = headers["cookie"].split("=", 1)[1]
+        mgr = self.mgr
+
+        async def run():
+            server = await asyncio.start_server(
+                lambda r, w: self.mod.handle_client(mgr, r, w), "127.0.0.1", 0
+            )
+            port = server.sockets[0].getsockname()[1]
+
+            async def request(raw, close_after=True):
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                writer.write(raw)
+                await writer.drain()
+                data = await reader.read()
+                writer.close()
+                return data
+
+            try:
+                data = await request(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+                self.assertIn(b"200 OK", data)
+                self.assertIn(b"mcmpy BBS", data)
+                data = await request(b"GET /api/state HTTP/1.1\r\nHost: x\r\n\r\n")
+                self.assertIn(b"401 Unauthorized", data)
+                authed = (
+                    b"GET /api/state HTTP/1.1\r\nHost: x\r\nCookie: mcmpy_session="
+                    + token.encode() + b"\r\n\r\n"
+                )
+                data = await request(authed)
+                self.assertIn(b"200 OK", data)
+                self.assertIn(b'"open_access": false', data)
+
+                mgr._record_activity("auth", "test event")
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                writer.write(
+                    b"GET /api/events?since=0 HTTP/1.1\r\nHost: x\r\nCookie: mcmpy_session="
+                    + token.encode() + b"\r\n\r\n"
+                )
+                await writer.drain()
+                first = await asyncio.wait_for(reader.readline(), 3)
+                self.assertIn(b"200 OK", first)
+                headers_out = b""
+                while True:
+                    hline = await asyncio.wait_for(reader.readline(), 3)
+                    if hline in (b"\r\n", b"\n", b""):
+                        break
+                    headers_out += hline
+                self.assertIn(b"text/event-stream", headers_out)
+                saw_activity = False
+                for _ in range(60):
+                    line = await asyncio.wait_for(reader.readline(), 3)
+                    if line.startswith(b"event: activity"):
+                        saw_activity = True
+                        break
+                self.assertTrue(saw_activity)
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
+            finally:
+                server.close()
+                try:
+                    await asyncio.wait_for(server.wait_closed(), 3)
+                except Exception:
+                    pass
+
+        asyncio.run(run())
+
+    def test_reload_persists_web_mutations_and_policy(self):
+        self.register("alice")
+        headers = self.login()
+        status, doc, _ = self.json_call(
+            "POST", "/api/rooms", {"name": "Persist", "description": "Kept"}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        status, doc, _ = self.json_call(
+            "POST", "/api/policy", {"guest_room": "Persist"}, headers=headers
+        )
+        self.assertEqual(status, 200, doc)
+        rid = [r for r in doc["state"]["rooms"] if r["name"] == "Persist"][0]["id"]
+        self.reload_bbs()
+        headers = self.login()
+        status, snap, _ = self.json_call("GET", "/api/state", headers=headers)
+        self.assertEqual(status, 200)
+        names = [r["name"] for r in snap["rooms"]]
+        self.assertIn("Persist", names)
+        self.assertEqual(snap["policy"]["guest_room"], "Persist")
+        status, msgs, _ = self.json_call(
+            "GET", "/api/rooms/%d/messages" % rid, headers=headers
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(msgs["messages"], [])
 
 
 class BbsMicroPyCompatTests(unittest.TestCase):

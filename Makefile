@@ -62,6 +62,7 @@ test-mpy: mpy
 	$(BUILD_DIR)/micropython tests/mpy_repeater_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_companions_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_bot_smoke.py
+	$(BUILD_DIR)/micropython tests/mpy_bbs_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_manager_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_ota_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_multi_app_smoke.py
