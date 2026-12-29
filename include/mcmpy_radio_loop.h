@@ -66,6 +66,14 @@ struct mcmpy_radio_loop_s {
     uint32_t noise_floor_next_ms;
     uint32_t noise_floor_window_end_ms;
     uint8_t noise_floor_samples;
+    /* Global channel-access and receiver housekeeping preferences:
+     * int_thresh is the RSSI margin above noise_floor_dbm treated as busy
+     * before CAD/TX (0 disables); agc_reset_interval schedules periodic AGC
+     * resets in seconds (0 disables). */
+    uint8_t int_thresh;
+    uint16_t agc_reset_interval;
+    uint32_t agc_reset_next_ms;
+    uint32_t agc_reset_count;
 };
 
 /* Wire the kernel's TX callback to the loop and ensure RX is active.
@@ -90,6 +98,14 @@ int16_t mcmpy_radio_loop_noise_floor(const mcmpy_radio_loop_t *loop);
 /* Number of CAD scans that detected channel activity (upstream
  * getCADBusyCount, surfaced by the `get cad` CLI reply). */
 uint32_t mcmpy_radio_loop_cad_busy_count(const mcmpy_radio_loop_t *loop);
+
+/* Set the global RSSI interference threshold (dB above noise floor; 0
+ * disables). Returns MCMPY_RADIO_OK or MCMPY_RADIO_ERR_ARG. */
+int mcmpy_radio_loop_set_int_thresh(mcmpy_radio_loop_t *loop, int db);
+
+/* Set the periodic SX1262 AGC reset interval in seconds (0 disables).
+ * Returns MCMPY_RADIO_OK or MCMPY_RADIO_ERR_ARG. */
+int mcmpy_radio_loop_set_agc_reset_interval(mcmpy_radio_loop_t *loop, int seconds);
 
 #ifdef __cplusplus
 }

@@ -114,6 +114,9 @@ typedef struct {
     int (*set_preamble)(void *ctx, uint16_t preamble_len);
     int (*set_tx_power)(void *ctx, int8_t dbm);
     int (*set_rx_duty_cycle)(void *ctx, uint32_t rx_us, uint32_t sleep_us);
+    /* Reset SX1262 analog/AGC blocks (warm sleep, calibrate all, image
+     * calibration, reapply DIO2/RX gain); leaves the radio in standby. */
+    int (*reset_agc)(void *ctx);
     int (*start_tx)(void *ctx, const uint8_t *data, size_t len);
     uint16_t (*poll_irq)(void *ctx);
     int (*read_rx)(void *ctx, uint8_t *buf, size_t cap, size_t *out_len, int16_t *snr_q4,
@@ -159,6 +162,9 @@ int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms);
 int mcmpy_sx1262_set_rx_duty_cycle(mcmpy_sx1262_t *dev, uint32_t rx_us, uint32_t sleep_us);
 /* Re-enter the configured RX mode (duty cycle if set, else continuous). */
 int mcmpy_sx1262_resume_rx(mcmpy_sx1262_t *dev);
+/* Warm-sleep, recalibrate all blocks and frequency image, reapply DIO2/RX
+ * gain, and leave the radio in standby for the loop to resume RX. */
+int mcmpy_sx1262_reset_agc(mcmpy_sx1262_t *dev);
 int mcmpy_sx1262_start_tx(mcmpy_sx1262_t *dev, const uint8_t *data, size_t len);
 
 /* Read and clear pending IRQs; returns MCMPY_IRQ_* bits (0 if none). */

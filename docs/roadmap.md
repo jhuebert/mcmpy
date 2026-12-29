@@ -124,13 +124,14 @@ Done:
   directories in `apps/` were removed; BBS room protocol work remains a
   follow-up.
 - Hardware CAD/LBT before TX (default on, OpenHop style): global
-  `RadioConfig.cad_enabled` propagated to every node kernel and the radio loop,
-  with SX1262 scans, passive reception guard, 200 ms busy retry and 4 s
-  force-TX (upstream Dispatcher), plus
+  `RadioConfig.cad_enabled`, `int_thresh` RSSI interference deferral and
+  `agc_reset_interval` periodic AGC reset propagated to the radio loop, with
+  SX1262 scans, passive reception guard, 200 ms busy retry and 4 s force-TX
+  (upstream Dispatcher), plus
   companion cross-transport eviction, 15 s CURR_TIME TCP heartbeat and 8 h idle
   timeout defaults. SX1262 clear-scan TX validated on XIAO S3 WIO hardware;
-  busy-channel deferral validated against simulated SPI (no second transmitter
-  on the bench).
+  busy-channel deferral, interference threshold and AGC reset validated against
+  simulated SPI (no second transmitter on the bench).
 
 Remaining validation and follow-ups:
 
@@ -139,8 +140,9 @@ Remaining validation and follow-ups:
   (connection/advertising/notifications/MTU), and on-air interoperability with
   MeshCore nodes/apps. Manager mode host tests cover file/app/firmware/radio
   APIs and boot decisions; hardware still needs manager HTTP serving on ESP32,
-  live manager SX1262 initialization/apply, guarded RXPS presets and the
-  per-board recovery button gesture validated.
+  live manager SX1262 initialization/apply, guarded RXPS presets, interference
+  threshold/AGC reset enforcement and the per-board recovery button gesture
+  validated.
 - App catalog in the manager UI (one-click install from release bundles) and
   optional device-wide backup; manual app bundles are implemented.
 - Verify all firmware build matrix targets in CI (Heltec V3/V4/V4.2/V4.3/V4-R8

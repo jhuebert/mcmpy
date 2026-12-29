@@ -261,6 +261,16 @@ def _apply_hardware():
             if rc != 0:
                 _last_apply_error = "radio set RX power saving failed (%s)" % rc
                 return False, _last_apply_error
+        if hasattr(mod, "radio_set_int_thresh"):
+            rc = mod.radio_set_int_thresh(st["int_thresh"])
+            if rc != 0:
+                _last_apply_error = "radio set interference threshold failed (%s)" % rc
+                return False, _last_apply_error
+        if hasattr(mod, "radio_set_agc_reset_interval"):
+            rc = mod.radio_set_agc_reset_interval(st["agc_reset_interval"])
+            if rc != 0:
+                _last_apply_error = "radio set AGC reset interval failed (%s)" % rc
+                return False, _last_apply_error
         _last_apply_error = ""
         return True, ""
     except Exception as exc:

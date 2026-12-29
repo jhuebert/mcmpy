@@ -492,6 +492,14 @@ class NodeApiTests(unittest.TestCase):
                 self.calls.append(("rx_duty", rx_us, sleep_us))
                 return self.rx_duty_rc
 
+            def radio_set_int_thresh(self, db):
+                self.calls.append(("int_thresh", db))
+                return 0
+
+            def radio_set_agc_reset_interval(self, seconds):
+                self.calls.append(("agc_reset", seconds))
+                return 0
+
         fake = FakeRadioModule()
         saved = (mesh.radio._mod, mesh.radio._initialized, mesh.radio._profile)
         try:
@@ -507,7 +515,9 @@ class NodeApiTests(unittest.TestCase):
             cfg.preamble.set(16)
             cfg.tx_duty_cycle.set(12.5)
             cfg.cad_enabled.set(False)
-            res = mesh.radio.update_config({"rx_power_saving": "balanced"})
+            res = mesh.radio.update_config(
+                {"rx_power_saving": "balanced", "int_thresh": 9, "agc_reset_interval": 60}
+            )
             self.assertTrue(res["applied"])
             self.assertEqual(res["error"], "")
             rx_us, sleep_us = mesh.radio.rx_power_saving_periods(
@@ -520,6 +530,8 @@ class NodeApiTests(unittest.TestCase):
             self.assertIn(("preamble", 16), fake.calls)
             self.assertIn(("tx_power", 17), fake.calls)
             self.assertIn(("rx_duty", rx_us, sleep_us), fake.calls)
+            self.assertIn(("int_thresh", 9), fake.calls)
+            self.assertIn(("agc_reset", 60), fake.calls)
             self.assertFalse(mesh.radio.status()["cad_enabled"])
             fake.rx_duty_rc = 1
             res = mesh.radio.update_config({"rx_power_saving": "max"})

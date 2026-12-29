@@ -140,10 +140,10 @@ Measured from the current build:
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
   hook:
-  - `xiao_s3_wio`: app 2,124,960 B of a 2.5 MiB OTA slot (496,480 B free);
-    DIRAM 147,515 B used / 194,245 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 2,167,088 B of a 4 MiB OTA slot (2,027,216 B free);
-    DIRAM 144,255 B used / 197,505 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `xiao_s3_wio`: app 2,126,608 B of a 2.5 MiB OTA slot (494,832 B free);
+    DIRAM 147,523 B used / 194,237 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `heltec_v42`: app 2,168,736 B of a 4 MiB OTA slot (2,025,568 B free);
+    DIRAM 144,263 B used / 197,497 B free of 341,760 B; IRAM 16,383 / 1 B.
   See [docs/radio.md](radio.md#measured-image-footprints) for the full board
   table.
 - Frozen modules execute from flash and use little heap; images store the
@@ -255,9 +255,11 @@ The SX1262 driver (`src/mcmpy_sx1262.c`) sits behind a tiny HAL of
 SPI/CS/BUSY/reset/clock/antenna callbacks and a generic `mcmpy_radio_ops_t`
 vtable. `mcmpy_radio_loop` wires the kernel's TX callback to the radio TX
 queue, feeds RX_DONE frames into `mcmpy_kernel_rx_frame()`, and returns to the
-configured RX mode when idle. It supports zero-kernel initialization so manager
-mode can initialize and tune the radio live; kernels attach dynamically when
-apps start. See [radio.md](radio.md).
+configured RX mode when idle. It also samples the idle noise floor, defers TX
+for RSSI interference above the global `int_thresh`, and runs periodic AGC
+resets from `agc_reset_interval`. It supports zero-kernel initialization so
+manager mode can initialize and tune the radio live; kernels attach
+dynamically when apps start. See [radio.md](radio.md).
 
 ## Companion service
 

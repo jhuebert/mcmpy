@@ -167,9 +167,9 @@ network-wide compatibility decision: all nodes on the mesh must use the same
 value. `radio.status()` reports the effective `preamble`, derives
 `preamble_auto` from `config().preamble == 0`, and includes the derived
 `tx_duty_cycle`, `airtime_factor` (`100 / duty - 1`), `cad_enabled`,
-`int_thresh`, `agc_reset_interval` and RX power saving periods. `int_thresh`
-and `agc_reset_interval` are stored global preferences; the radio loop and
-driver do not yet enforce RSSI interference deferral or periodic AGC reset.
+`int_thresh`, `agc_reset_interval` and RX power saving periods. The radio loop
+applies the global `int_thresh` interference deferral and schedules periodic
+SX1262 AGC resets from `agc_reset_interval`.
 
 `mesh.run()` lazily initializes the configured SX1262 radio from a single
 board profile in `/boards/`, or from the profile embedded in the
@@ -229,9 +229,7 @@ Hardware channel activity detection runs before radio TX when the global
 manager's LoRa view, `set cad on|off` CLI and `radio.config().cad_enabled`
 control it, `get cad` replies `> on; channel busy: N` with the detected-scan
 count, also in `radio.status()["cad_busy_count"]`). Every node shares this
-setting. The global `int_thresh` preference is intended for RSSI interference
-deferral above the sampled noise floor and `agc_reset_interval` for periodic
-SX1262 AGC resets, but neither is enforced by the radio loop/driver yet. The check is per queued frame in the non-blocking radio loop,
+setting. The check is per queued frame in the non-blocking radio loop,
 mirroring upstream Dispatcher `checkSend()`:
 
 - A passive reception guard runs first for every TX: while preamble or
@@ -255,6 +253,23 @@ Tested against simulated SPI in `tests/c/test_sx1262.c` (scan sequences,
 latched-flag handling) and `tests/c/test_radio_loop.c` (clear/busy deferral
 and retry, 4 s force, scan timeout, reception guard), plus the MicroPython
 radio smoke test. SX1262 CAD is bench-validated on XIAO S3 WIO hardware.
+
+## Interference threshold and AGC reset
+
+`RadioConfig.int_thresh` (dB above the sampled noise floor, 0 disables)
+defers queued TX before CAD or transmit when instantaneous RSSI exceeds
+`noise_floor_dbm + int_thresh`. Busy uses the same 200 ms retry and 4 s
+force-TX guard as CAD/LBT and does not start a hardware scan. The noise floor
+is sampled from idle RX RSSI in batches of 64 accepted samples.
+`RadioConfig.agc_reset_interval` (seconds, 0 disables) runs a periodic SX1262
+receiver reset from the radio loop while idle: warm sleep, RC standby,
+`Calibrate(0x7F)`, frequency-band image calibration, DIO2 RF switch and RX
+gain reapply, then re-enter the configured RX mode (including RXPS duty
+cycle). Each reset clears the noise-floor estimate so calibration reconverges.
+
+Tested against simulated SPI in `tests/c/test_sx1262.c`,
+`tests/c/test_radio_loop.c` and `tests/mpy_radio_smoke.py`; hardware timing
+remains empirical.
 
 ## Building images
 
@@ -308,12 +323,12 @@ include manager mode, the OTA runtime and the frozen boot hook:
 
 | Board | Flash app used / slot free | Static RAM used / free |
 |---|---|---|
-| `heltec_v3` | 2,161,296 / 460,144 B of a 2.5 MiB OTA slot (full image 2,226,832 B) | DIRAM 141,699 / 200,061 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v4` | 2,167,072 / 2,027,232 B of a 4 MiB OTA slot (full image 2,232,608 B) | DIRAM 144,255 / 197,505 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v42` | 2,167,088 / 2,027,216 B of a 4 MiB OTA slot (full image 2,232,624 B) | DIRAM 144,255 / 197,505 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v43` | 2,167,088 / 2,027,216 B of a 4 MiB OTA slot (full image 2,232,624 B) | DIRAM 144,255 / 197,505 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v4_r8` | 2,170,496 / 2,023,808 B of a 4 MiB OTA slot (full image 2,236,032 B) | DIRAM 147,715 / 194,045 B of 341,760 B; IRAM 16,383 / 1 B |
-| `xiao_s3_wio` | 2,124,960 / 496,480 B of a 2.5 MiB OTA slot (full image 2,190,496 B) | DIRAM 147,515 / 194,245 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v3` | 2,162,944 / 458,496 B of a 2.5 MiB OTA slot (full image 2,228,480 B) | DIRAM 141,707 / 200,053 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4` | 2,168,720 / 2,025,584 B of a 4 MiB OTA slot (full image 2,234,256 B) | DIRAM 144,263 / 197,497 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v42` | 2,168,736 / 2,025,568 B of a 4 MiB OTA slot (full image 2,234,272 B) | DIRAM 144,263 / 197,497 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v43` | 2,168,736 / 2,025,568 B of a 4 MiB OTA slot (full image 2,234,272 B) | DIRAM 144,263 / 197,497 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4_r8` | 2,172,144 / 2,022,160 B of a 4 MiB OTA slot (full image 2,237,680 B) | DIRAM 147,723 / 194,037 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,126,608 / 494,832 B of a 2.5 MiB OTA slot (full image 2,192,144 B) | DIRAM 147,523 / 194,237 B of 341,760 B; IRAM 16,383 / 1 B |
 
 On ESP32-S3, "full image" includes bootloader + partition table and the app
 is `micropython.bin`; remaining physical flash is registered as LittleFS at
@@ -335,7 +350,5 @@ runtime (`~2.9 MiB` on 8 MB boards, `~7.9 MiB` on 16 MB Heltec V4 boards).
 - On-air validation on real ESP32-S3 boards (radio IRQ/TX/RX, TCP companion,
   BLE companion, WiFi STA/AP, TLS)
 - Region enforcement in the kernel (duty-cycle budget is implemented)
-- Radio-loop/driver enforcement of global `int_thresh` interference deferral
-  and periodic `agc_reset_interval` resets
 - Deep-sleep wake-on-radio (guarded RXPS presets are implemented)
 - Direct-register GPIO fast path (SPI is already native C on machine.SPI ports)

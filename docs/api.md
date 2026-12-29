@@ -28,8 +28,9 @@ filters, handles and (for a repeater) forwards independently.
     above the noise floor; 0 disables), `agc_reset_interval` (0..1020 seconds;
     0 disables), and `rx_power_saving` (`off`, `conservative`, `balanced`,
     `max`). Field changes validate, autosave, and propagate to every node;
-    enforced radio fields apply immediately to hardware. Construction and
-    reads do not write flash. All LoRa settings are device-wide and owned only
+    enforced radio fields apply immediately to hardware and the radio loop
+    (`int_thresh` interference deferral and `agc_reset_interval` timer).
+    Construction and reads do not write flash. All LoRa settings are device-wide and owned only
     here; repeaters and companions do not keep radio, duty-cycle, CAD,
     interference or AGC fields in node configs.
   - `radio.update_config(values, save=True, strict_save=False)` validates a
