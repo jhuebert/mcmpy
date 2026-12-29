@@ -34,17 +34,17 @@
       <div class="login-copy">
         <span class="eyebrow">Protected station</span>
         <h1 id="loginTitle">Sign in to continue</h1>
-        <p>Enter the shared Bots password configured on this device.</p>
+        <p>Enter the shared web password configured in manager mode.</p>
       </div>
       <form id="loginForm" class="login-form" novalidate>
         <div class="field">
-          <label for="loginPassword">Bots password</label>
+          <label for="loginPassword">Device password</label>
           <input id="loginPassword" name="password" type="password" autocomplete="current-password" autofocus required>
         </div>
         <p id="loginError" class="form-error" role="alert" hidden></p>
         <button type="submit" class="btn primary wide" id="loginSubmit">Sign in</button>
       </form>
-      <p class="login-foot">Sessions end when you sign out, after 12 hours of inactivity, or when the device restarts.</p>
+      <p class="login-foot">One sign-in covers manager and every app on this device. Signing out clears the shared cookie in this browser.</p>
     </div>
     <div class="login-decoration" aria-hidden="true">
       <div class="horizon-line"></div>
@@ -92,7 +92,7 @@
           <span class="topbar-crumb" id="topbarCrumb">Bots</span>
         </div>
         <div class="topbar-actions">
-          <button type="button" class="open-chip" id="openChip" data-action="open-settings" hidden title="This web UI has no password">
+          <button type="button" class="open-chip" id="openChip" data-action="open-settings" hidden title="No shared web password is set">
             <span class="chip-dot"></span><span>Open access</span>
           </button>
           <button type="button" class="pause-chip" id="pauseChip" data-action="toggle-pause" title="Pause or resume all bot replies">

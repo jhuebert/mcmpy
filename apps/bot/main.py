@@ -7,10 +7,9 @@
 # with their own channel sender name.
 #
 # The web UI and JSON API listen on BOT_PORT using the shared device WiFi
-# settings. Bots, rules, pacing, the global pause and an optional access
-# password persist under the app config directory. Activity, cooldowns and
-# pacing state are RAM-only.
-import hashlib
+# settings. Bots, rules, pacing and the global pause persist under the app
+# config directory. Activity, cooldowns and pacing state are RAM-only. The
+# shared web password and SSO session are owned by manager mode via mesh.auth.
 import os
 import re
 
@@ -25,13 +24,12 @@ except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
 import mcmpy as mesh
-from mcmpy import clock, filtering as flt, http, net, storage
+from mcmpy import auth, clock, filtering as flt, http, net, storage
 
 APP_ID = "bot"
 APP_NAME = "Bots"
 APP_VERSION = "1.0.0"
-HOSTNAME = "mcmpy-bots"
-BOT_PORT = 8090
+BOT_PORT = 8200
 STATION_CONFIG = "station"
 STATION_NAME = "Bots Station"
 MAX_BODY = 65536
@@ -47,12 +45,8 @@ MAX_REPLY_TEMPLATE = 400
 MAX_SAMPLE_TEXT = 160
 MAX_ACTIVITY = 32
 MAX_EVENTS = 96
-MAX_PASSWORD_LEN = 128
-MIN_PASSWORD_LEN = 8
-MAX_SESSIONS = 12
 MIN_INTERVAL_MAX_S = 86400
 WIRE_MESSAGE_BYTES = 160  # MeshCore channel text payload including sender prefix
-SESSION_TTL_MS = 12 * 60 * 60 * 1000
 AUTH_RETRY_MS = 30000
 
 STATE_VERSION = 1
@@ -669,7 +663,6 @@ class BotsManager:
         self._last_reply_at = {}
         self._observed = 0
         self._replies_sent = 0
-        self._sessions = {}
         self._auth_failures = 0
         self._auth_blocked_until = 0
         try:
@@ -690,12 +683,6 @@ class BotsManager:
         state = dict(defaults)
         if isinstance(doc.get("paused"), bool):
             state["paused"] = doc["paused"]
-        pw = doc.get("password")
-        if isinstance(pw, dict):
-            salt = str(pw.get("salt", ""))
-            hashed = str(pw.get("hash", ""))
-            if _is_hex_len(salt, 32) and _is_hex_len(hashed, 64):
-                state["password"] = {"salt": salt, "hash": hashed}
         try:
             next_id = int(doc.get("next_bot_id", 1))
         except Exception:
@@ -745,149 +732,70 @@ class BotsManager:
     def _copy_state(self):
         doc = dict(self.state)
         doc["bots"] = list(self.state.get("bots", []))
-        doc["password"] = dict(self.state.get("password") or {"salt": "", "hash": ""})
         return doc
 
-    # -- passwords and sessions ------------------------------------------------
-
-    def _password_hash(self, password, salt_hex):
-        raw = b"mcmpy-bots:" + bytes.fromhex(salt_hex) + password.encode("utf-8")
-        return hashlib.sha256(raw).digest().hex()
-
-    def password_set(self):
-        pw = self.state.get("password") or {}
-        return bool(pw.get("salt") and pw.get("hash"))
-
-    def _check_password(self, supplied):
-        pw = self.state.get("password") or {}
-        if not pw.get("salt") or not pw.get("hash"):
-            return True
-        computed = self._password_hash(supplied, pw["salt"])
-        return _const_eq(computed, pw["hash"])
+    # -- shared manager-owned auth ---------------------------------------------
 
     def _header(self, headers, name):
         return str(http._header(headers, name) or "")
 
-    def _prune_sessions(self, now):
-        for token in list(self._sessions.keys()):
-            if self._sessions[token] <= now:
-                del self._sessions[token]
+    def _token_from(self, headers):
+        return http.cookie(headers or {}, auth.cookie_name) or self._header(
+            headers, SESSION_HEADER
+        )
 
-    def _new_session(self):
-        now = int(clock.now_ms())
-        self._prune_sessions(now)
-        while len(self._sessions) >= MAX_SESSIONS:
-            oldest = None
-            for token, expiry in self._sessions.items():
-                if oldest is None or expiry < self._sessions[oldest]:
-                    oldest = token
-            if oldest is None:
-                break
-            del self._sessions[oldest]
-        try:
-            token = bytes(os.urandom(18)).hex()
-        except Exception:
-            token = "%s%08x" % (self.boot_id, now)
-        self._sessions[token] = now + SESSION_TTL_MS
-        return token
-
-    def _invalidate_sessions(self):
-        self._sessions = {}
+    def password_set(self):
+        return auth.required()
 
     def _authorized(self, headers):
         if not self.password_set():
             return True
-        token = self._header(headers, SESSION_HEADER)
-        if not token:
-            return False
-        now = int(clock.now_ms())
-        expiry = self._sessions.get(token)
-        if expiry is None or expiry <= now:
-            if expiry is not None:
-                del self._sessions[token]
-            return False
-        self._sessions[token] = now + SESSION_TTL_MS
-        return True
+        token = self._token_from(headers)
+        return bool(token and auth.verify_session(token))
 
     def session_status(self, headers=None):
         required = self.password_set()
-        return {
+        status = auth.status()
+        status.update({
             "ok": True,
-            "auth_required": required,
             "authenticated": (not required) or self._authorized(headers),
-            "open_access": not required,
-            "expires_in_s": SESSION_TTL_MS // 1000 if required else 0,
-        }
+        })
+        return status
 
     def session_login(self, data):
         if not self.password_set():
             return {"ok": True, "token": None, "expires_in_s": 0}
-        now = int(clock.now_ms())
+        now = int(clock.now_seconds())
         if now < self._auth_blocked_until:
             seconds = (self._auth_blocked_until - now + 999) // 1000
             raise _AuthError("Too many attempts. Try again in %d seconds." % seconds)
         supplied = data.get("password") if isinstance(data, dict) else None
-        if not isinstance(supplied, str) or not self._check_password(supplied):
+        if not auth.verify_password(supplied):
             self._auth_failures += 1
             if self._auth_failures >= 5:
                 self._auth_failures = 0
-                self._auth_blocked_until = now + AUTH_RETRY_MS
+                self._auth_blocked_until = int(clock.now_seconds()) + 30
                 raise _AuthError("Too many attempts. Try again in 30 seconds.")
             raise _AuthError("Incorrect password")
         self._auth_failures = 0
         self._auth_blocked_until = 0
         return {
             "ok": True,
-            "token": self._new_session(),
-            "expires_in_s": SESSION_TTL_MS // 1000,
+            "token": auth.issue_session(),
+            "expires_in_s": auth.session_ttl_s,
         }
 
-    def session_logout(self, headers):
-        token = self._header(headers, SESSION_HEADER)
-        if token and token in self._sessions:
-            del self._sessions[token]
+    def session_logout(self, headers=None):
         return {"ok": True}
 
-    def set_password(self, data):
-        if "password" not in data:
-            raise ValueError("password is required (blank clears it)")
-        value = data.get("password")
-        if not isinstance(value, str):
-            raise ValueError("password must be a string")
-        if len(value) > MAX_PASSWORD_LEN:
-            raise ValueError("password is too long (max %d characters)" % MAX_PASSWORD_LEN)
-        if value and len(value) < MIN_PASSWORD_LEN:
-            raise ValueError("password must be at least %d characters, or blank" % MIN_PASSWORD_LEN)
-        new_state = self._copy_state()
-        if value:
-            try:
-                salt = bytes(os.urandom(16)).hex()
-            except Exception:
-                salt = ("%08x%08x%08x%08x" % (
-                    int(clock.now_ms()) & 0xFFFFFFFF,
-                    int(clock.now_seconds()) & 0xFFFFFFFF,
-                    self._activity_seq & 0xFFFFFFFF,
-                    self._event_seq & 0xFFFFFFFF,
-                ))
-            new_state["password"] = {
-                "salt": salt,
-                "hash": self._password_hash(value, salt),
-            }
-        else:
-            new_state["password"] = {"salt": "", "hash": ""}
-        storage.save_json(self.state_path, new_state)
-        self.state = new_state
-        self._invalidate_sessions()
-        self._emit_event("config", {})
-        result = {
-            "ok": True,
-            "password_set": bool(value),
-            "open_access": not value,
-            "state": self.snapshot(),
+    def _session_headers(self, token):
+        if not token:
+            return {}
+        return {
+            "Set-Cookie": http.set_cookie_header(
+                auth.cookie_name, token, max_age=auth.session_ttl_s
+            )
         }
-        if value:
-            result["token"] = self._new_session()
-        return result
 
     # -- events and activity ---------------------------------------------------
 
@@ -1372,6 +1280,7 @@ class BotsManager:
             "paused": bool(self.state.get("paused")),
             "open_access": not self.password_set(),
             "password_set": self.password_set(),
+            "manager_managed_auth": True,
             "event_seq": self._event_seq,
             "activity": list(self.activity),
             "stats": self._stats(),
@@ -1388,7 +1297,7 @@ class BotsManager:
                 "max_sender_names": MAX_SENDER_NAMES,
                 "max_activity": MAX_ACTIVITY,
                 "wire_message_bytes": WIRE_MESSAGE_BYTES,
-                "min_password_len": MIN_PASSWORD_LEN,
+                "min_password_len": auth.min_password_len,
                 "min_interval_max_s": MIN_INTERVAL_MAX_S,
             },
             "reply_tokens": list(REPLY_TOKENS),
@@ -1397,7 +1306,7 @@ class BotsManager:
 
     # -- HTTP dispatch ---------------------------------------------------------
 
-    def dispatch(self, method, path, body=b"", headers=None):
+    def _dispatch(self, method, path, body=b"", headers=None):
         method = (method or "GET").upper()
         path_only, query = http.split_path(path)
         response = self._static.response(method, path_only, headers)
@@ -1409,9 +1318,17 @@ class BotsManager:
                     return http.json_response(200, self.session_status(headers))
                 if method == "POST":
                     data = http.parse_json_body(body)
-                    return http.json_response(200, self.session_login(data))
+                    result = self.session_login(data)
+                    return http.json_response(
+                        200, result, headers=self._session_headers(result.get("token"))
+                    )
                 if method == "DELETE":
-                    return http.json_response(200, self.session_logout(headers))
+                    headers_out = {
+                        "Set-Cookie": http.clear_cookie_header(auth.cookie_name)
+                    }
+                    return http.json_response(
+                        200, self.session_logout(headers), headers=headers_out
+                    )
                 return http.json_response(405, {"error": "method not allowed"})
             if not self._authorized(headers):
                 return 401, "application/json", UNAUTHORIZED_BODY
@@ -1441,6 +1358,21 @@ class BotsManager:
             self._record_error("http", exc)
             return http.json_response(500, {"error": "internal error: %s" % (exc,)})
 
+    def dispatch(self, method, path, body=b"", headers=None):
+        result = self._dispatch(method, path, body, headers)
+        token = self._token_from(headers or {})
+        fresh = auth.refresh_session(token) if token and self.password_set() else None
+        if not fresh:
+            return result
+        if len(result) == 4 and "Set-Cookie" in result[3]:
+            return result
+        extra = self._session_headers(fresh)
+        if len(result) == 4:
+            merged = dict(result[3])
+            merged.update(extra)
+            return result[0], result[1], result[2], merged
+        return result[0], result[1], result[2], extra
+
     def _dispatch_api(self, method, path, data):
         if method == "POST" and path == "/api/bots":
             return http.json_response(200, self.create_bot(data))
@@ -1465,7 +1397,9 @@ class BotsManager:
         if method == "POST" and path == "/api/pause":
             return http.json_response(200, self.set_pause(data))
         if method == "POST" and path == "/api/security":
-            return http.json_response(200, self.set_password(data))
+            return http.json_response(
+                400, {"error": "the shared web password is managed in manager mode"}
+            )
         if method == "POST" and path == "/api/manager":
             self.pending_reboot = True
             self.pending_manager = True
@@ -1478,7 +1412,6 @@ class BotsManager:
         to_manager = self.pending_manager
         self.pending_reboot = False
         self.pending_manager = False
-        self._sessions = {}
         if to_manager:
             try:
                 from mcmpy import _apps
@@ -1493,29 +1426,9 @@ def _default_state():
     return {
         "version": STATE_VERSION,
         "paused": False,
-        "password": {"salt": "", "hash": ""},
         "next_bot_id": 1,
         "bots": [],
     }
-
-
-def _is_hex_len(value, length):
-    if not isinstance(value, str) or len(value) != length:
-        return False
-    try:
-        bytes.fromhex(value)
-    except Exception:
-        return False
-    return True
-
-
-def _const_eq(a, b):
-    if len(a) != len(b):
-        return False
-    diff = 0
-    for i in range(len(a)):
-        diff |= ord(a[i]) ^ ord(b[i])
-    return diff == 0
 
 
 def _state_path(app=None):
@@ -1570,7 +1483,7 @@ async def start_web(manager):
         print("mcmpy Bots: asyncio unavailable on this port")
         return None
     try:
-        await net.ensure_started(hostname=HOSTNAME, timeout_ms=20000)
+        await net.ensure_started(timeout_ms=20000)
     except Exception as exc:
         print("mcmpy Bots: WiFi start failed (%s)" % (exc,))
     handler = lambda r, w: handle_client(manager, r, w)

@@ -1,0 +1,46 @@
+{
+  "id": "companions",
+  "name": "Companions",
+  "version": "1.0.0",
+  "description": "Companion manager for multiple MeshCore companions, messaging, BLE and TCP endpoint ports, routes and radio settings.",
+  "api_version": 1,
+  "entry": "main",
+  "files": [
+    {
+      "path": "__init__.py"
+    },
+    {
+      "path": "main.py"
+    },
+    {
+      "path": "index.html",
+      "compress": true
+    },
+    {
+      "path": "style.css",
+      "compress": true
+    },
+    {
+      "path": "app.js",
+      "compress": true
+    },
+    {
+      "path": "favicon.svg"
+    },
+    {
+      "path": "fonts/instrument-sans.woff2"
+    },
+    {
+      "path": "fonts/plex-mono-400.woff2"
+    },
+    {
+      "path": "fonts/plex-mono-500.woff2"
+    },
+    {
+      "path": "fonts/LICENSE-instrument-sans.txt"
+    },
+    {
+      "path": "fonts/LICENSE-ibm-plex-mono.txt"
+    }
+  ]
+}

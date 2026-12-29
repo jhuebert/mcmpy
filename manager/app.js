@@ -1,6 +1,6 @@
 (function(){
 "use strict";
-const PW_KEY="mcmpy_manager_password";
+
 const MAX_EDIT=400000;
 const TEXT_EXT=[".txt",".json",".py",".js",".css",".html",".htm",".md",".conf",".cfg",".csv",".log",".xml",".ini",".yaml",".yml"];
 const $=function(sel){return document.querySelector(sel);};
@@ -90,7 +90,6 @@ function toast(message,kind){
 }
 function fail(err){
   if(err&&err.status===401){
-    clearPassword();
     renderLogin("Your session is locked. Enter the manager password.");
     return;
   }
@@ -102,13 +101,10 @@ function fail(err){
 class HttpTransport{
   constructor(){
     this.chunkSize=12288;
-    this.password="";
-    try{this.password=localStorage.getItem(PW_KEY)||"";}catch(e){}
   }
   async request(method,path,body){
     const headers={};
-    if(this.password)headers["X-Mcmpy-Password"]=this.password;
-    const opts={method:method,headers:headers};
+    const opts={method:method,headers:headers,credentials:"same-origin"};
     if(body!==undefined&&body!==null){
       headers["Content-Type"]="application/json";
       opts.body=JSON.stringify(body);
@@ -137,15 +133,6 @@ async function api(method,path,body){
   return doc===null?{}:doc;
 }
 
-function storedPassword(){
-  try{return localStorage.getItem(PW_KEY)||"";}catch(e){return "";}
-}
-function savePassword(pw){
-  state.transport.password=pw||"";
-  try{localStorage.setItem(PW_KEY,pw||"");}catch(e){}
-}
-function clearPassword(){state.transport.password="";try{localStorage.removeItem(PW_KEY);}catch(e){}}
-
 /* ---------- auth screens ---------- */
 
 function authBrand(){
@@ -156,8 +143,8 @@ function renderSetup(){
   $("#appShell").classList.add("hidden");
   $("#authScreen").classList.remove("hidden");
   $("#authCard").innerHTML=authBrand()+
-    '<h2>Set your manager password</h2>'+
-    '<p class="lead">This password protects file and app changes in manager mode. Use at least 8 characters and store it somewhere safe.</p>'+
+    '<h2>Set your shared web password</h2>'+
+    '<p class="lead">This manager-owned password protects file and app changes and signs you in to every enabled web app on this host. Use at least 8 characters and store it somewhere safe.</p>'+
     '<form id="setupForm" autocomplete="off">'+
       '<div class="field"><label for="setupPw">Password</label><input id="setupPw" type="password" minlength="8" required autocomplete="new-password"></div>'+
       '<div class="field"><label for="setupPw2">Confirm password</label><input id="setupPw2" type="password" minlength="8" required autocomplete="new-password"></div>'+
@@ -172,7 +159,6 @@ function renderSetup(){
     if(pw!==pw2){msg.innerHTML='<div class="msg err">Passwords do not match.</div>';return;}
     try{
       await api("POST","/api/setup",{password:pw});
-      savePassword(pw);
       await enterShell();
     }catch(err){msg.innerHTML='<div class="msg err">'+esc(err.message)+'</div>';}
   };
@@ -183,7 +169,7 @@ function renderLogin(message){
   $("#authScreen").classList.remove("hidden");
   $("#authCard").innerHTML=authBrand()+
     '<h2>Unlock manager</h2>'+
-    '<p class="lead">Enter the manager password for this device.</p>'+
+    '<p class="lead">Enter the shared web password for this device.</p>'+
     '<form id="loginForm" autocomplete="off">'+
       '<div class="field"><label for="loginPw">Password</label><input id="loginPw" type="password" required autocomplete="current-password" autofocus></div>'+
       '<div id="loginMsg">'+(message?'<div class="msg warn">'+esc(message)+'</div>':'')+'</div>'+
@@ -192,13 +178,11 @@ function renderLogin(message){
   $("#loginForm").onsubmit=async function(ev){
     ev.preventDefault();
     const pw=$("#loginPw").value;
-    state.transport.password=pw;
     try{
+      await api("POST","/api/session",{password:pw});
       await enterShell();
-      savePassword(pw);
     }catch(err){
-      state.transport.password=storedPassword();
-      if(err.status===401)$("#loginMsg").innerHTML='<div class="msg err">Incorrect password.</div>';
+      if(err.status===401)$("#loginMsg").innerHTML='<div class="msg err">'+esc(err.message||"Incorrect password.")+'</div>';
       else $("#loginMsg").innerHTML='<div class="msg err">'+esc(err.message)+'</div>';
     }
   };
@@ -1429,7 +1413,6 @@ $("#passwordForm").addEventListener("submit",async function(ev){
   if(newPw!==confirm){toast("New passwords do not match","err");return;}
   try{
     await api("POST","/api/security",{current:current,new_password:newPw});
-    savePassword(newPw);
     $("#passwordForm").reset();
     toast("Password changed","ok");
   }catch(err){fail(err);}
@@ -1509,9 +1492,9 @@ function setTheme(theme){
   const use=$("#themeBtn use");
   if(use)use.setAttribute("href",theme==="light"?"#i-sun":"#i-sun");
 }
-$("#logoutBtn").onclick=function(){
-  clearPassword();
-  renderLogin("Manager locked. Enter the password to continue.");
+$("#logoutBtn").onclick=async function(){
+  try{await api("DELETE","/api/session");}catch(e){}
+  renderLogin("Signed out. Enter the password to continue.");
 };
 $$(".nav-btn").forEach(function(btn){
   btn.onclick=function(){switchView(btn.getAttribute("data-nav"));};
@@ -1532,10 +1515,11 @@ async function startup(){
   try{
     const info=await api("GET","/api/info");
     if(!info.initialized){renderSetup();return;}
-    if(!state.transport.password){renderLogin();return;}
+    const sess=await api("GET","/api/session");
+    if(!sess.authenticated){renderLogin();return;}
     try{await enterShell();}
     catch(err){
-      if(err.status===401){clearPassword();renderLogin("Enter the manager password.");}
+      if(err.status===401){renderLogin("Enter the manager password.");}
       else renderUnreachable(err.message);
     }
   }catch(err){

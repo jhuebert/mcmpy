@@ -57,7 +57,8 @@
     "manager_port": 80,
     "apps_root": "/apps",
     "enabled_apps": [
-      "webui"
+      "repeater",
+      "companions"
     ]
   },
   "apps": {
@@ -65,15 +66,15 @@
     "api_version": 1,
     "apps": [
       {
-        "id": "webui",
+        "id": "companions",
         "valid": true,
-        "name": "WebUI",
+        "name": "Companions",
         "version": "1.0.0",
-        "description": "Offline MeshCore repeater, radio, mesh and companion configuration with chat, packet monitor and diagnostics.",
+        "description": "Companion manager for multiple MeshCore companions, messaging, BLE and TCP endpoints, routes and radio settings.",
         "entry": "main",
         "api_version": 1,
         "size": 46220,
-        "has_previous": true,
+        "has_previous": false,
         "enabled": true,
         "faulted": false,
         "failures": 0,
@@ -84,27 +85,12 @@
         "valid": true,
         "name": "Repeater",
         "version": "1.0.0",
-        "description": "Starter MeshCore repeater with the core zero-hop and flood advert schedule.",
+        "description": "Repeater station console for identity, forwarding, policies, filters, radio settings and live traffic diagnostics.",
         "entry": "main",
         "api_version": 1,
-        "size": 640,
+        "size": 52480,
         "has_previous": false,
-        "enabled": false,
-        "faulted": false,
-        "failures": 0,
-        "last_error": ""
-      },
-      {
-        "id": "room_server",
-        "valid": true,
-        "name": "Room Server",
-        "version": "1.0.0",
-        "description": "MeshCore-compatible room server companion with login, posts, signed pushes and remote CLI.",
-        "entry": "main",
-        "api_version": 1,
-        "size": 3120,
-        "has_previous": false,
-        "enabled": false,
+        "enabled": true,
         "faulted": false,
         "failures": 0,
         "last_error": ""
@@ -112,9 +98,9 @@
       {
         "id": "bbs",
         "valid": true,
-        "name": "DM BBS",
+        "name": "BBS Bot",
         "version": "1.0.0",
-        "description": "Persistent direct-message bulletin board bot for MeshCore contacts.",
+        "description": "Persistent direct-message bulletin board bot with post, read, latest and delete commands.",
         "entry": "main",
         "api_version": 1,
         "size": 2330,
@@ -125,14 +111,14 @@
         "last_error": ""
       },
       {
-        "id": "companion_tcp",
+        "id": "bot",
         "valid": true,
-        "name": "TCP Companion",
+        "name": "Bots",
         "version": "1.0.0",
-        "description": "Starter MeshCore TCP companion using the shared device WiFi settings.",
+        "description": "Named local channel bots with ordered regex rules, reply substitutions, pacing and a first-party web UI.",
         "entry": "main",
         "api_version": 1,
-        "size": 720,
+        "size": 18040,
         "has_previous": false,
         "enabled": false,
         "faulted": false,
@@ -141,7 +127,8 @@
       }
     ],
     "enabled": [
-      "webui"
+      "repeater",
+      "companions"
     ]
   },
   "files": {
@@ -174,26 +161,20 @@
           "size": 0
         },
         {
-          "name": "companion_tcp",
-          "path": "/apps/companion_tcp",
+          "name": "bot",
+          "path": "/apps/bot",
+          "type": "dir",
+          "size": 0
+        },
+        {
+          "name": "companions",
+          "path": "/apps/companions",
           "type": "dir",
           "size": 0
         },
         {
           "name": "repeater",
           "path": "/apps/repeater",
-          "type": "dir",
-          "size": 0
-        },
-        {
-          "name": "room_server",
-          "path": "/apps/room_server",
-          "type": "dir",
-          "size": 0
-        },
-        {
-          "name": "webui",
-          "path": "/apps/webui",
           "type": "dir",
           "size": 0
         }

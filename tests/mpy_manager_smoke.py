@@ -54,9 +54,10 @@ status, payload = call("GET", "/api/info")
 assert status == 200 and json.loads(payload)["initialized"] is False
 status, _ = call("GET", "/api/files/list?path=/")
 assert status == 401
-status, _ = call("POST", "/api/setup", {"password": "smoke123"})
-assert status == 200
-auth = {"x-mcmpy-password": "smoke123"}
+result = svc.dispatch("POST", "/api/setup", json.dumps({"password": "smoke123"}).encode(), {})
+assert result[0] == 200
+token = json.loads(result[2])["token"]
+auth = {"cookie": "mcmpy_session=" + token}
 status, payload = call("GET", "/api/info", None, auth)
 info = json.loads(payload)
 assert status == 200 and info["authenticated"] is True and "sta_ssid" in info["network"], payload

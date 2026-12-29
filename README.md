@@ -16,7 +16,8 @@ MeshCore clients and other nodes can join the same mesh.
 
 <p align="center">
   <img src="docs/images/manager/apps.png" alt="mcmpy manager showing installed apps" width="360">
-  <img src="docs/images/webui/home.png" alt="mcmpy WebUI home dashboard" width="360">
+  <img src="docs/images/repeater/home.png" alt="mcmpy Repeater home dashboard" width="360">
+  <img src="docs/images/companions/home.png" alt="mcmpy Companions home dashboard" width="360">
 </p>
 
 ## What you can do
@@ -27,8 +28,8 @@ MeshCore clients and other nodes can join the same mesh.
   apps can run together on one shared radio, each with private configs and
   nodes, and apps are enabled or disabled on reboot. Install, update, back up,
   restore, roll back and uninstall apps from the manager.
-- **Use apps that are ready to run.** The full WebUI, room server, DM BBS and
-  starter repeater and companion apps are all installable bundles.
+- **Use apps that are ready to run.** Repeater, Companions, Bots and the DM BBS
+  are installable bundles, with focused starter examples under `examples/`.
 - **Configure WiFi once.** Manager mode owns shared WiFi settings and mode
   (AP only, STA only with fallback AP, or AP + STA), and apps reuse them.
 - **Build your own app.** Write Python with the mcmpy SDK, package it as a zip,
@@ -53,8 +54,9 @@ version:
    WiFi network and choose the WiFi mode. Reboot and reach the manager at its
    new IP address.
 5. **Open Apps**, choose **Install app**, pick a zip, enable it, and reboot.
-   The WebUI app serves at `http://<device-ip>:8080/` and the Bots app at
-   `http://<device-ip>:8090/`.
+   Apps use 100-port blocks: Repeater at `http://<device-ip>:8000/`,
+   Companions at `:8100/`, Bots at `:8200/` and BBS is reserved for `:8300/`.
+   One shared manager-owned password and SSO cookie cover manager and all apps.
 
 ## Manager mode
 
@@ -88,15 +90,13 @@ app format, `AppContext`, packaging tool and authoring guidance.
 
 | App | What it does |
 |---|---|
-| [`apps/webui/`](apps/webui/README.md) | Offline station console on port `8080` with Home, Network, Messages, Traffic and Configure |
-| [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, pacing and a web UI on port `8090` |
-| [`apps/room_server/`](apps/room_server/) | MeshCore-compatible room server with login, posts, signed pushes and CLI |
-| [`apps/bbs/`](apps/bbs/) | Persistent direct-message BBS bot |
-| [`apps/repeater/`](apps/repeater/) | Starter MeshCore repeater |
-| [`apps/companion_ble/`](apps/companion_ble/) | Starter BLE companion |
-| [`apps/companion_tcp/`](apps/companion_tcp/) | Starter TCP companion using shared WiFi settings |
-| [`apps/repeater_companion/`](apps/repeater_companion/) | Starter repeater and companion sharing one radio |
-| [`apps/repeater_remote_admin/`](apps/repeater_remote_admin/) | Starter repeater with password-gated admin commands |
+| [`apps/repeater/`](apps/repeater/README.md) | Repeater console on `8000` with identity, forwarding, filters, radio, traffic and diagnostics |
+| [`apps/companions/`](apps/companions/README.md) | Companion manager on `8100` for multiple companions, messaging, BLE/TCP endpoints, routes and radio |
+| [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, pacing and a web UI on `8200` |
+| [`apps/bbs/`](apps/bbs/) | Persistent direct-message BBS bot (`8300` reserved for its future web UI) |
+
+Focused starter example app packages live under [`examples/`](examples/):
+`repeater`, `companion_ble`, `companion_tcp` and `python_cli`.
 
 App configs are scoped by app id under `/config/apps/<id>/`, so apps do not
 collide. Device-wide radio, network and manager settings stay directly under
@@ -209,7 +209,8 @@ deployments and client connection steps.
 |---|---|
 | Flash my board, use the manager and install apps | [docs/user-guide.md](docs/user-guide.md) |
 | Build, flash from source, package apps or connect a client | [docs/quickstart.md](docs/quickstart.md) |
-| Learn about the WebUI app | [apps/webui/README.md](apps/webui/README.md) |
+| Learn about the Repeater app | [apps/repeater/README.md](apps/repeater/README.md) |
+| Learn about the Companions app | [apps/companions/README.md](apps/companions/README.md) |
 | Learn about the channel Bots app | [apps/bot/README.md](apps/bot/README.md) |
 | Author an app or package a starter | [apps/README.md](apps/README.md) |
 | Use the SDK API and decorators | [docs/api.md](docs/api.md) |

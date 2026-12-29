@@ -24,30 +24,46 @@ class ScreenshotFixtureTests(unittest.TestCase):
         manager = shots.load_fixture("manager")
         self.assertEqual(manager["state"]["device"]["board"], "xiao_s3_wio")
         self.assertNotIn("features", manager["state"])
-        self.assertEqual(manager["apps"]["enabled"], ["webui"])
+        self.assertEqual(manager["state"]["enabled_apps"], ["repeater", "companions"])
+        self.assertEqual(
+            [a["id"] for a in manager["apps"]["apps"]],
+            ["companions", "repeater", "bbs", "bot"],
+        )
         self.assertTrue(manager["firmware"]["supported"])
         self.assertEqual(manager["firmware"]["previous"]["slot"], "ota_1")
         root_paths = [e["path"] for e in manager["files"]["/"]["entries"]]
         self.assertEqual(root_paths, ["/apps", "/config"])
 
-        webui = shots.load_fixture("webui")
+        companions = shots.load_fixture("companions")
+        self.assertEqual(companions["state"]["app"]["port"], 8100)
         self.assertEqual(
-            [n["id"] for n in webui["state"]["nodes"]],
-            ["repeater", "c1", "c2"],
+            [n["id"] for n in companions["state"]["nodes"]],
+            ["c1", "c2"],
         )
-        self.assertEqual(webui["state"]["ble_id"], "c1")
-        self.assertFalse(webui["state"]["device"]["reboot_required"])
-        self.assertGreater(len(webui["messages"]), 0)
-        self.assertGreater(len(webui["packets"]), 0)
+        self.assertEqual(companions["state"]["ble_id"], "c1")
+        self.assertEqual(companions["state"]["port_block"]["min"], 8101)
+        self.assertFalse(companions["state"]["device"]["reboot_required"])
+        self.assertGreater(len(companions["messages"]), 0)
+
+        repeater = shots.load_fixture("repeater")
+        self.assertEqual(repeater["state"]["app"]["port"], 8000)
+        self.assertEqual(
+            [n["id"] for n in repeater["state"]["nodes"]],
+            ["repeater"],
+        )
+        self.assertGreater(len(repeater["packets"]), 0)
+        self.assertGreater(len(repeater["filters"]["nodes"]), 0)
 
         with shots.FixtureServer("manager", manager) as server:
             html = self._get_text(server.url)
             self.assertIn("mcmpy Manager", html)
-            self.assertIn("mcmpy_manager_password", html)
+            self.assertNotIn("mcmpy_manager_password", html)
             state = self._get_json(server.url + "api/state")
-            self.assertEqual(state["enabled_apps"], ["webui"])
+            self.assertEqual(state["enabled_apps"], ["repeater", "companions"])
             apps = self._get_json(server.url + "api/apps")
-            self.assertEqual(apps["apps"][0]["id"], "webui")
+            self.assertEqual(apps["apps"][0]["id"], "companions")
+            session = self._get_json(server.url + "api/session")
+            self.assertTrue(session["authenticated"])
             firmware = self._get_json(server.url + "api/firmware")
             self.assertEqual(firmware["board"], "xiao_s3_wio")
             listing = self._get_json(server.url + "api/files/list?path=%2F")
@@ -57,25 +73,40 @@ class ScreenshotFixtureTests(unittest.TestCase):
             style = self._get_text(server.url + "style.css")
             self.assertIn(".file-shell", style)
 
-        with shots.FixtureServer("webui", webui) as server:
+        with shots.FixtureServer("companions", companions) as server:
             html = self._get_text(server.url)
-            self.assertIn("mcmpy WebUI", html)
+            self.assertIn("mcmpy Companions", html)
             self.assertIn("Sign in to continue", html)
             session = self._get_json(server.url + "api/session")
             self.assertTrue(session["auth_required"])
             self.assertTrue(session["authenticated"])
             state = self._get_json(server.url + "api/state")
             self.assertEqual(state["device"]["board"], "xiao_s3_wio")
+            self.assertEqual(state["app"]["id"], "companions")
             messages = self._get_json(server.url + "api/messages?limit=128")
             self.assertGreater(len(messages["messages"]), 0)
-            packets = self._get_json(server.url + "api/packets?limit=128")
-            self.assertGreater(len(packets["packets"]), 0)
             with urllib.request.urlopen(server.url + "fonts/instrument-sans.woff2", timeout=5) as resp:
                 self.assertEqual(resp.headers.get_content_type(), "font/woff2")
                 self.assertTrue(resp.read().startswith(b"wOF2"))
 
+        with shots.FixtureServer("repeater", repeater) as server:
+            html = self._get_text(server.url)
+            self.assertIn("mcmpy Repeater", html)
+            session = self._get_json(server.url + "api/session")
+            self.assertTrue(session["auth_required"])
+            packets = self._get_json(server.url + "api/packets?limit=128")
+            self.assertGreater(len(packets["packets"]), 0)
+            filters = self._get_json(server.url + "api/filters")
+            self.assertEqual(filters["nodes"][0]["id"], "repeater")
+
     def test_doc_image_references_and_generated_files_exist(self):
-        rel_pages = ("README.md", "docs/user-guide.md", "apps/webui/README.md")
+        rel_pages = (
+            "README.md",
+            "docs/user-guide.md",
+            "apps/repeater/README.md",
+            "apps/companions/README.md",
+            "apps/bot/README.md",
+        )
         src_re = re.compile(r'src="([^"]+)"')
         for rel in rel_pages:
             path = os.path.join(ROOT, rel)

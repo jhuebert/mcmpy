@@ -2,8 +2,8 @@
 """Package an app directory into a manager-installable zip bundle.
 
 Usage:
-    tools/package_app.py apps/webui
-    tools/package_app.py apps/repeater --no-mpy --output dist/my-repeater.zip
+    tools/package_app.py apps/repeater
+    tools/package_app.py examples/repeater --no-mpy --output dist/my-repeater.zip
 
 The directory must contain app.json and its extensionless entry script
 (main.py for entry "main"). The manifest files list is the complete packaging

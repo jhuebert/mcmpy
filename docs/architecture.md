@@ -159,10 +159,14 @@ Measured from the current build:
   telemetry providers and timers. A setup or startup failure rolls back only
   that app and continues with the remaining apps; repeated failures quarantine
   the app until re-enabled, reinstalled or rolled back.
-- Shared platform services stay device-global: `radio`, `clock`, `battery`
-  and a single on-demand network startup (`net.ensure_started`) shared by
-  concurrent callers. One repeater, one BLE companion and the kernel node slot
-  pool remain device-wide limits; a conflicting app fails its own startup.
+- Shared platform services stay device-global: `radio`, `clock`, `battery`,
+  `auth` and a single on-demand network startup (`net.ensure_started`) shared
+  by concurrent callers. `auth` owns the manager-set salted password hash in
+  `/config/manager/config.json` and issues stateless HMAC-signed session tokens;
+  apps read it through the frozen SDK rather than reading manager files, and
+  the shared host-scoped `mcmpy_session` cookie provides SSO across app ports.
+  One repeater, one BLE companion and the kernel node slot pool remain
+  device-wide limits; a conflicting app fails its own startup.
 - Apps cannot import or reach another app's files or nodes. One blocking
   callback or fatal memory exhaustion still affects the shared VM; this is
   packaging/state isolation, not process isolation.

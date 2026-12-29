@@ -2,14 +2,15 @@
 """Regenerate documentation screenshots from local fixtures.
 
 The screenshots are rendered against deterministic fixture API responses, not
-a physical device. The real manager/ and apps/webui/ assets are loaded into a
-local HTTP server, with a small bootstrap script selecting the view to capture.
+a physical device. The real manager/, apps/repeater/ and apps/companions/
+assets are loaded into a local HTTP server, with a small bootstrap script
+selecting the view to capture.
 
 Requires Chrome or Chromium. Set CHROME_BIN to choose a browser binary.
 
 Usage:
     tools/build_docs_screenshots.py
-    tools/build_docs_screenshots.py --only manager/apps webui/home
+    tools/build_docs_screenshots.py --only manager/apps repeater/home
     tools/build_docs_screenshots.py --list
 """
 
@@ -25,7 +26,13 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANAGER_DIR = os.path.join(ROOT, "manager")
-WEBUI_DIR = os.path.join(ROOT, "apps", "webui")
+REPEATER_DIR = os.path.join(ROOT, "apps", "repeater")
+COMPANIONS_DIR = os.path.join(ROOT, "apps", "companions")
+ASSET_DIRS = {
+    "manager": MANAGER_DIR,
+    "repeater": REPEATER_DIR,
+    "companions": COMPANIONS_DIR,
+}
 FIXTURE_DIR = os.path.join(ROOT, "tests", "fixtures", "screenshots")
 DEFAULT_OUTPUT_DIR = os.path.join(ROOT, "docs", "images")
 
@@ -52,65 +59,105 @@ SHOTS = (
         "height": 900,
     },
     {
-        "name": "webui/home",
-        "kind": "webui",
+        "name": "companions/home",
+        "kind": "companions",
         "query": {"view": "home"},
         "width": 1440,
         "height": 960,
         "budget": 16000,
     },
     {
-        "name": "webui/network",
-        "kind": "webui",
+        "name": "companions/network",
+        "kind": "companions",
         "query": {"view": "network", "node": "c1", "click": "contacts-tab"},
         "width": 1440,
         "height": 960,
     },
     {
-        "name": "webui/messages",
-        "kind": "webui",
+        "name": "companions/messages",
+        "kind": "companions",
         "query": {"view": "messages", "node": "c1", "click": "weather-channel"},
         "width": 1440,
         "height": 900,
     },
     {
-        "name": "webui/traffic",
-        "kind": "webui",
+        "name": "companions/configure",
+        "kind": "companions",
+        "query": {"view": "configure-companions"},
+        "width": 1440,
+        "height": 960,
+    },
+    {
+        "name": "repeater/home",
+        "kind": "repeater",
+        "query": {"view": "home"},
+        "width": 1440,
+        "height": 960,
+        "budget": 16000,
+    },
+    {
+        "name": "repeater/traffic",
+        "kind": "repeater",
         "query": {"view": "traffic", "click": "packet-row"},
         "width": 1440,
         "height": 960,
     },
     {
-        "name": "webui/configure",
-        "kind": "webui",
+        "name": "repeater/configure",
+        "kind": "repeater",
         "query": {"view": "configure-repeater"},
+        "width": 1440,
+        "height": 960,
+    },
+    {
+        "name": "repeater/filters",
+        "kind": "repeater",
+        "query": {"view": "configure-filters"},
         "width": 1440,
         "height": 960,
     },
 )
 
 MANAGER_VIEWS = ("apps", "files", "device")
-WEBUI_VIEWS = {
-    "home": "#/home",
-    "network": "#/network/contacts",
-    "network-neighbors": "#/network/neighbors",
-    "network-channels": "#/network/channels",
-    "network-regions": "#/network/regions",
-    "network-acl": "#/network/acl",
-    "network-routes": "#/network/routes",
-    "messages": "#/messages",
-    "traffic": "#/traffic",
-    "configure": "#/configure/radio",
-    "configure-radio": "#/configure/radio",
-    "configure-repeater": "#/configure/repeater",
-    "configure-companions": "#/configure/companions",
-    "configure-console": "#/configure/console",
-    "configure-wifi": "#/configure/wifi",
-    "configure-security": "#/configure/security",
-    "configure-backup": "#/configure/backup",
-    "configure-power": "#/configure/power",
+APP_VIEWS = {
+    "companions": {
+        "home": "#/home",
+        "network": "#/network/contacts",
+        "network-neighbors": "#/network/neighbors",
+        "network-channels": "#/network/channels",
+        "network-regions": "#/network/regions",
+        "network-routes": "#/network/routes",
+        "messages": "#/messages",
+        "configure": "#/configure/radio",
+        "configure-radio": "#/configure/radio",
+        "configure-companions": "#/configure/companions",
+        "configure-console": "#/configure/console",
+        "configure-wifi": "#/configure/wifi",
+        "configure-security": "#/configure/security",
+        "configure-backup": "#/configure/backup",
+        "configure-power": "#/configure/power",
+    },
+    "repeater": {
+        "home": "#/home",
+        "network": "#/network/contacts",
+        "network-contacts": "#/network/contacts",
+        "network-neighbors": "#/network/neighbors",
+        "network-regions": "#/network/regions",
+        "network-acl": "#/network/acl",
+        "network-routes": "#/network/routes",
+        "traffic": "#/traffic",
+        "configure": "#/configure/radio",
+        "configure-radio": "#/configure/radio",
+        "configure-repeater": "#/configure/repeater",
+        "configure-filters": "#/configure/filters",
+        "configure-console": "#/configure/console",
+        "configure-wifi": "#/configure/wifi",
+        "configure-security": "#/configure/security",
+        "configure-backup": "#/configure/backup",
+        "configure-power": "#/configure/power",
+    },
 }
-WEBUI_CLICK_TARGETS = {
+CLICK_TARGETS = {
     "packet-row": ".packet-row[data-packet-seq]",
     "weather-channel": '.conv-row[data-conv="c1|channel:#weather"]',
     "contacts-tab": '.page-tab[href="#/network/contacts"]',
@@ -118,7 +165,7 @@ WEBUI_CLICK_TARGETS = {
 
 
 def load_fixture(kind):
-    name = "manager.json" if kind == "manager" else "webui.json"
+    name = "manager.json" if kind == "manager" else kind + ".json"
     with open(os.path.join(FIXTURE_DIR, name), "r") as f:
         return json.load(f)
 
@@ -135,7 +182,6 @@ def _manager_bootstrap(view, scroll):
     return """
 <script>
 (function(){
-  try { localStorage.setItem("mcmpy_manager_password", "fixture-password"); } catch (e) {}
   var view = %s;
   var scrollSelector = %s;
   var shellSeen = false;
@@ -173,9 +219,9 @@ def manager_page(index_html, query):
     return index_html.replace(marker, bootstrap + marker, 1)
 
 
-def _webui_bootstrap(view, click, node_id):
-    target_hash = WEBUI_VIEWS.get(view, "#/home")
-    click_selector = WEBUI_CLICK_TARGETS.get(click, "")
+def _app_bootstrap(kind, view, click, node_id):
+    target_hash = APP_VIEWS[kind].get(view, "#/home")
+    click_selector = CLICK_TARGETS.get(click, "")
     return """
 <script>
 (function(){
@@ -212,16 +258,15 @@ def _webui_bootstrap(view, click, node_id):
 """ % (json.dumps(target_hash), json.dumps(node_id), json.dumps(click_selector))
 
 
-def webui_page(index_html, query):
+def app_page(kind, index_html, query):
     view = (query.get("view") or ["home"])[0]
     click = (query.get("click") or [""])[0]
     node_id = (query.get("node") or [""])[0]
     marker = '<script src="/app.js"></script>'
     if marker not in index_html:
-        raise RuntimeError("apps/webui/index.html is missing app.js script tag")
-    bootstrap = _webui_bootstrap(view, click, node_id)
+        raise RuntimeError("apps/%s/index.html is missing app.js script tag" % kind)
+    bootstrap = _app_bootstrap(kind, view, click, node_id)
     return index_html.replace(marker, bootstrap + marker, 1)
-
 
 def _http_send(handler, status, ctype, payload, head_only=False):
     handler.send_response(status)
@@ -315,6 +360,17 @@ def make_manager_handler(fixture):
             if path in ("/api/info", "/api/state"):
                 _http_send(self, 200, "application/json", _json_payload(state), head_only)
                 return True
+            if path == "/api/session":
+                doc = {
+                    "ok": True,
+                    "auth_required": True,
+                    "authenticated": True,
+                    "open_access": False,
+                    "manager_managed": True,
+                    "expires_in_s": 43200,
+                }
+                _http_send(self, 200, "application/json", _json_payload(doc), head_only)
+                return True
             if path == "/api/apps":
                 _http_send(self, 200, "application/json", _json_payload(apps), head_only)
                 return True
@@ -338,15 +394,19 @@ def make_manager_handler(fixture):
     return ManagerHandler
 
 
-def make_webui_handler(fixture):
+def make_app_handler(kind, fixture):
     state = fixture["state"]
-    messages = fixture["messages"]
-    packets = fixture["packets"]
+    messages = fixture.get("messages") or []
+    packets = fixture.get("packets") or []
     pending = fixture.get("pending_inbox") or {}
+    filters = fixture.get("filters")
 
-    class WebUIHandler(_FixtureHandler):
-        asset_root = WEBUI_DIR
-        page_builder = staticmethod(webui_page)
+    class AppHandler(_FixtureHandler):
+        asset_root = ASSET_DIRS[kind]
+
+        page_builder = staticmethod(
+            lambda index_html, query, _kind=kind: app_page(_kind, index_html, query)
+        )
 
         def _api_route(self, path, query, head_only):
             if path == "/api/state":
@@ -364,11 +424,16 @@ def make_webui_handler(fixture):
                 doc = {"ok": True, "packets": packets}
                 _http_send(self, 200, "application/json", _json_payload(doc), head_only)
                 return True
+            if path == "/api/filters" and filters is not None:
+                _http_send(self, 200, "application/json", _json_payload(filters), head_only)
+                return True
             if path == "/api/session":
                 doc = {
                     "ok": True,
                     "auth_required": True,
                     "authenticated": True,
+                    "open_access": False,
+                    "manager_managed": True,
                     "expires_in_s": 43200,
                 }
                 _http_send(self, 200, "application/json", _json_payload(doc), head_only)
@@ -396,15 +461,14 @@ def make_webui_handler(fixture):
                 return True
             return False
 
-    return WebUIHandler
-
+    return AppHandler
 
 class FixtureServer:
     def __init__(self, kind, fixture):
         if kind == "manager":
             handler = make_manager_handler(fixture)
         else:
-            handler = make_webui_handler(fixture)
+            handler = make_app_handler(kind, fixture)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 

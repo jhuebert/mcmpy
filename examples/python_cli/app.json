@@ -1,0 +1,16 @@
+{
+  "id": "python_cli",
+  "name": "Python CLI",
+  "version": "1.0.0",
+  "description": "Example companion with an admin-only persistent MicroPython eval and exec CLI command.",
+  "api_version": 1,
+  "entry": "main",
+  "files": [
+    {
+      "path": "__init__.py"
+    },
+    {
+      "path": "main.py"
+    }
+  ]
+}

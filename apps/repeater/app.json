@@ -2,7 +2,7 @@
   "id": "repeater",
   "name": "Repeater",
   "version": "1.0.0",
-  "description": "Basic MeshCore repeater starter.",
+  "description": "Repeater station console for identity, forwarding, policies, filters, radio settings and live traffic diagnostics.",
   "api_version": 1,
   "entry": "main",
   "files": [
@@ -11,6 +11,36 @@
     },
     {
       "path": "main.py"
+    },
+    {
+      "path": "index.html",
+      "compress": true
+    },
+    {
+      "path": "style.css",
+      "compress": true
+    },
+    {
+      "path": "app.js",
+      "compress": true
+    },
+    {
+      "path": "favicon.svg"
+    },
+    {
+      "path": "fonts/instrument-sans.woff2"
+    },
+    {
+      "path": "fonts/plex-mono-400.woff2"
+    },
+    {
+      "path": "fonts/plex-mono-500.woff2"
+    },
+    {
+      "path": "fonts/LICENSE-instrument-sans.txt"
+    },
+    {
+      "path": "fonts/LICENSE-ibm-plex-mono.txt"
     }
   ]
 }

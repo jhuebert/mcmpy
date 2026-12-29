@@ -82,25 +82,33 @@ Done:
   recorded in `docs/radio.md` and summarized in `docs/architecture.md` for
   `xiao_s3_wio` and `heltec_v42`.
 - Shared SDK helpers: `mcmpy.http` (HTTP server/dispatch, strict JSON field
-  validation, auth, static files, SSE, gzip precompressed static responses and
-  ETag validation), saved WiFi helpers
+  validation, cookie/session header helpers, static files, SSE, gzip
+  precompressed static responses and ETag validation), the device-global
+  `mcmpy.auth` shared password and stateless signed SSO cookie service
+  (manager-owned salted SHA-256 credential, read-only app verification and
+  sliding sessions), saved WiFi helpers
   `net.start_saved()`/`net.ensure_started()`/`net.connect_saved()`/
   `net.start_saved_ap()`, JSON helpers `storage.exists()`/`load_json()`/
   `save_json()`, public `mesh.format_path` and the app-scoped
-  `AppContext.config_dir()`; manager mode and the WebUI app use them.
+  `AppContext.config_dir()`; manager mode and the premier web apps use them.
 - SDK filtering toolkit (`mcmpy.filtering`): tri-state composable conditions
   using MicroPython `re` captures, event/stage descriptors, stage policies with
   mandatory guards and adaptive checks, responder policies/templates,
   per-node policy documents, multiple policy JSON files with envelopes,
   advert limiter, dead-pair tracker, spam filter and bounded RAM-only table,
-  Bloom, rate-gate, correlation and scoring helpers. The WebUI app owns
+  Bloom, rate-gate, correlation and scoring helpers. The Repeater app owns
   per-node filter documents and a Configure > Filters editor/API.
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
-  primitives, installable apps in `apps/` (`webui`, `bot`, `room_server`, `bbs`
-  and starter apps usable as starting points), explicit manifest `files` lists
-  with optional gzip static assets, `tools/package_app.py` (compiles app zips
-  to `.mpy` by default with a source option), `tools/build_app_bundles.py`,
-  and `examples/python_cli.py` (admin-only MicroPython eval/exec over CLI).
+  primitives, premier installable apps in `apps/` (`repeater` port `8000`,
+  `companions` port `8100` with TCP endpoints `8101-8199`, `bot` port `8200`,
+  `bbs` with `8300` reserved), focused starter example app packages in
+  `examples/` (`repeater`, `companion_ble`, `companion_tcp`, `python_cli`),
+  explicit manifest `files` lists with optional gzip static assets,
+  `tools/package_app.py` (compiles app zips to `.mpy` by default with a source
+  option) and `tools/build_app_bundles.py`. Manager mode owns the shared web
+  password; manager and all web apps use one `mcmpy_session` SSO cookie across
+  ports. The old monolithic WebUI, room server and starter app directories in
+  `apps/` were removed; BBS room protocol and web UI work remains a follow-up.
 - Hardware CAD/LBT before TX (default on, OpenHop style): per-node
   `cad_enabled` in kernel and radio loop with SX1262 scans, passive reception
   guard, 200 ms busy retry and 4 s force-TX (upstream Dispatcher), plus
@@ -122,8 +130,15 @@ Remaining validation and follow-ups:
 - Verify all firmware build matrix targets in CI (Heltec V3/V4/V4.2/V4.3/V4-R8
   and XIAO S3 WIO) and publish release artifacts.
 - Convert remaining static C kernel pools (event ring, dedup,
-  outbound) to lazily allocated tables; add flash-backed lazy contact storage
-  so unused companions consume less RAM.
+  outbound) to lazily allocated tables; make kernel and radio-loop node
+  capacity dynamic beyond the fixed 8-slot `_mcmpy` handle pool, with lazy
+  per-node pools, and add flash-backed lazy contact storage so 16, 32 or more
+  companions are practical and unused nodes consume less RAM. The Companions
+  app already allows more than 8 configured nodes and reports current pool
+  exhaustion per companion.
+- BBS follow-up: persistent posts, web UI on reserved port `8300`, room
+  protocol behavior (room advert, login/permissions/sync, signed pushes) and
+  any remaining `room_server` features.
 - Companion extensions still open: optional USB serial transport and hardware
   validation of BLE pairing/PIN.
 - Low-power deep-sleep wake-on-radio (RX duty cycle is done).

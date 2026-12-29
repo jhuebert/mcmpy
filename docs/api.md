@@ -5,7 +5,7 @@ virtual mesh). See [docs/examples.md](examples.md) for complete focused apps.
 
 ```python
 import mcmpy as mesh
-from mcmpy import battery, clock, http, radio, util
+from mcmpy import auth, battery, clock, http, radio, util
 ```
 
 ## Simple node API (the fundamental path)
@@ -50,6 +50,28 @@ filters, handles and (for a repeater) forwards independently.
   machine=None)` for an ADC divider; board profiles can declare
   `battery: {adc_pin, multiplier, offset_mv, vref_mv}` and `radio.init()`
   configures it automatically.
+- **`auth`**: device-global shared web authentication service owned by
+  manager mode:
+  - `auth.required()` / `auth.password_set()` return whether the shared password
+    is configured; `auth.verify_password(password)` checks a sign-in.
+  - `auth.set_password(password)` / `auth.clear_password()` update the salted
+    SHA-256 credential stored by manager in `/config/manager/config.json`.
+    Passwords require at least 8 characters and never appear in plaintext.
+    Manager mode is the writer; installed apps use the read-only operations.
+  - `auth.issue_session(now_s=None)` returns a stateless HMAC-SHA256 signed
+    token with a 12-hour expiry, or `""` in open access.
+    `auth.verify_session(token)`, `auth.remaining_s(token)` and
+    `auth.refresh_session(token)` validate and slide a session near half-life.
+    Changing the password rotates the signing key and invalidates every token.
+  - `auth.status()` returns `auth_required`, `password_set`, `open_access`,
+    `manager_managed` and `expires_in_s`.
+  - `http.cookie(headers, name)` reads a cookie;
+    `http.set_cookie_header(name, value, max_age=..., path="/",
+    http_only=True, same_site="Strict")` and `http.clear_cookie_header(name,
+    path="/")` build `Set-Cookie` values. The shared cookie name is
+    `auth.cookie_name` (`mcmpy_session`), Host-only and Path=`/`, so manager
+    and all web apps on the same host share one sign-in; signing out clears the
+    cookie for every app in that browser.
 - **`net`**: optional WiFi/NTP helpers for ESP32 devices:
   - Modes: `ap` (AP only), `sta` (STA only with fallback AP while
     disconnected), or `sta_ap` (AP and STA together, default).
@@ -117,15 +139,19 @@ filters, handles and (for a repeater) forwards independently.
     head=False, auth_realm=None)` writes a response directly.
   - Request/response helpers: `http.split_path(path)` ->
     `(path_only, query_dict)`, `http.parse_json_body(body)` -> dict,
-    `http.json_response(status, doc)` -> response tuple.
+    `http.json_response(status, doc, headers=None)` -> response tuple (adds a
+    fourth headers mapping when given).
   - Strict JSON validation: `http.want_str(data, key, default=None,
     max_len=None, allow_empty=True, required=False)`, `http.want_int(...,
     default=None, min=None, max=None, required=False)`, `http.want_float(...)`
     and `http.want_bool(...)`. Native JSON types are required; numeric strings
     and booleans-as-ints are rejected with `ValueError`.
-  - Auth: `http.check_auth(headers, password, header="x-mcmpy-password")`
-    accepts HTTP Basic credentials or the named password header. Empty
-    passwords return False; callers decide whether auth is optional.
+  - Password/session helpers: `http.cookie(headers, name)`,
+    `http.set_cookie_header(...)`, `http.clear_cookie_header(...)`, and the
+    simpler `http.check_auth(headers, password, header="x-mcmpy-password")`
+    for Basic or header checks. Shared web apps use `mesh.auth` cookies and
+    present a valid session via the `Cookie` header (the old
+    `X-Mcmpy-Session` header remains accepted as a non-browser fallback).
   - Static files: `http.StaticFiles(root, files, cache=False)` takes a
     whitelist mapping request paths to a filename or `(filename, content_type)`
     pair; `.response(method, path, headers=None)` returns a four-item response
@@ -615,7 +641,7 @@ remove methods. Lifecycle callbacks inside apps use `@app.boot`,
 ### Filtering toolkit
 
 `mcmpy.filtering` provides reusable, RAM-bounded rule evaluation, policy files
-and state helpers independent of WebUI or any node. Regex matching uses
+and state helpers independent of any app or node. Regex matching uses
 MicroPython `re`, so byte-oriented matching, ASCII classes, supported syntax
 and lack of Unicode case folding or normalization are the contract. Fixed
 vocabularies are grouped constants (`Operator`, `ActionKind`, `Field`,
@@ -663,7 +689,8 @@ files store stable readable names, never numeric constant values.
   ordered responder policies and adaptive service settings (`advert_limiter`,
   `spam`, `dead_pair`). Static guards are supplied in code when plans are
   compiled and are never copied into stored files.
-- **WebUI integration**: the WebUI app stores one `filters/<node_id>.json`
+- **Repeater app integration**: the Repeater app stores one
+  `filters/<node_id>.json`
   document per node under its app config directory, applies it at boot and
   while active without needing a browser connection, and exposes
   `GET /api/filters`, `GET /api/filters/catalog`,
@@ -795,8 +822,8 @@ later boots until it is re-enabled, reinstalled or rolled back. Manager mode
 starts when no runnable app remains, when the boot flag is set, or when the
 recovery button gesture is seen. Manager mode handles files, app
 enable/disable/install/rollback/uninstall and shared WiFi settings over
-device-served HTTP and requires a setup password stored in
-`/config/manager/config.json`.
+device-served HTTP and requires the shared web password stored as a salted
+hash in `/config/manager/config.json`, managed through `mesh.auth`.
 
 `tools/package_app.py` builds installable zips from the manifest `files` list
 only, with no directory scan or implicit exclusions. It compiles listed `.py`
@@ -807,12 +834,13 @@ logical name to the compressed file and serves it with `Content-Encoding:
 gzip`, a content ETag and conditional requests. Both source and compiled
 packages run on supported MicroPython firmware. Installed manifests from
 before the `files` field are invalid and require reinstalling the app. See
-`docs/user-guide.md` for the user flow and `apps/webui/README.md` for the
-WebUI app.
+`docs/user-guide.md` for the user flow and `apps/repeater/README.md`,
+`apps/companions/README.md` and `apps/bot/README.md` for the premier apps.
 
 Apps with a browser UI, terminal/CLI or other user-facing control surface
 should provide a clear **Return to manager** action that confirms and calls
-`mesh.reboot_to_manager()`; the WebUI does this from its Device card. That call
+`mesh.reboot_to_manager()`; the Repeater, Companions and Bots apps do this
+from their sidebar, account menu and power/settings views. That call
 only sets the boot flag and resets: manager mode is not an app and never starts
 in-process. Headless apps should document the recovery button gesture during
 boot or the boot flag path. Ordinary restarts of healthy apps stay with the
@@ -826,8 +854,9 @@ enabled apps. See `apps/README.md` for app authoring guidance.
   `/config/apps/<app-id>/<name>/`. Radio tuning lives in its own fixed
   `RadioConfig` at `/config/radio/config.json`; node configs no longer carry
   radio `sys.*` KV entries. Device-global network settings live at
-  `/config/network/config.json` and manager settings at
-  `/config/manager/config.json`. Autosave is default; snapshot state includes identity
+  `/config/network/config.json` and manager settings (including the shared web
+  password salt/hash) at `/config/manager/config.json`. Autosave is default;
+  snapshot state includes identity
   seed/pubkey, name, contacts + learned paths/meta, channels/PSKs,
   KV/regions/admin verifier. Own position is stored in config fields and
   re-applied on load. Contact advert blobs for companion export/share are

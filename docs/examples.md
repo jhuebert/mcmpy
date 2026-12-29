@@ -538,9 +538,11 @@ for each whitelisted asset, serves it with `Content-Encoding: gzip`, adds a
 content ETag and `Cache-Control: public, no-cache`, and answers matching
 `If-None-Match` requests with `304 Not Modified`. JSON request fields are
 validated with the strict `http.want_int`/`want_str`/`want_float`/`want_bool`
-helpers, and `http.check_auth` covers Basic auth (plus the manager
-`X-Mcmpy-Password` header). `webrepl` (micropython-lib) is a separate REPL
-service, not a website server.
+helpers, and `http.check_auth` covers Basic/password-header auth. Device web
+apps use the manager-owned `mesh.auth` service plus `http.cookie`,
+`http.set_cookie_header` and `http.clear_cookie_header` for shared `mcmpy_session`
+SSO cookies. `webrepl` (micropython-lib) is a separate REPL service, not a
+website server.
 
 ## 9. Sensor telemetry companion
 
@@ -723,53 +725,7 @@ async def sync_clock():
 # advert with the accurate clock timestamp should be sent out.
 ```
 
-## 14. Remote repeater commands over RF
-
-`apps/repeater_remote_admin/main.py` shows a password-gated direct
-message handler on a repeater: a client connected to another device's companion
-adds the repeater contact and sends `"<password> status"`. Built-in encrypted
-status/telemetry/path-discovery requests work without app code. Repeater core
-auto-adverts are built in (zero-hop off by default, flood every 47 h; no boot
-advert), so the example does not register advert timers. Manual
-`send_advert()` calls and custom `@mesh.every` / `@mesh.after` advert timers
-remain available if you want a different schedule.
-
-## 15. MeshCore room server (fancy companion)
-
-`apps/room_server/` (app id `room_server`) is a runnable, wire-compatible MeshCore room server
-built on a headless `Companion("room", adv_type=mesh.ADV_TYPE_ROOM)`. A room
-server is just a companion that stores posts and uses the room login/sync
-protocol:
-
-- room clients discover it from a `ADV_TYPE_ROOM` advert and log in with an
-  encrypted ANON_REQ carrying timestamp, sync timestamp and password; valid
-  logins get `RESP_SERVER_LOGIN_OK`, permissions, server timestamp and
-  firmware level (admin, guest/read-write and optional read-only modes)
-- logged-in clients send plain contact messages; the room ACKs them, stores
-  the last 32 posts in a ring and pushes unseen posts to other logged-in
-  clients as `TXT_TYPE_SIGNED_PLAIN` messages carrying the original author's
-  4-byte pubkey prefix
-- post pushes are ACKed by clients to advance each client's `sync_since`, and
-  retried on timeout with a failure cap
-- admin clients can send `TXT_TYPE_CLI_COMMAND` over RF; the room replies
-  `TXT_TYPE_CLI_DATA`, and `room.post <text>` publishes a system post from the
-  room identity
-- room login handlers use `@room.listen(flt.Events.REQUEST, ...)` with
-  `ctx.claim()` to claim the request and suppress mcmpy's built-in request
-  responder; client posts use a `MESSAGE` listener whose condition matches
-  `Field.MESSAGE_KIND == "contact"`
-
-Rooms are companions and never auto-advertise: call `room.send_advert()`, or
-use the built-in `advert` CLI command (`room.run_command("advert zero",
-role="admin")`), or add an explicit `@mesh.every` timer if you want periodic
-adverts. The example keeps posts in RAM (matching MeshCore's 32-post ring);
-change `ADMIN_PASSWORD` / `GUEST_PASSWORD` before deploying.
-
-Install it from manager mode (zip `apps/room_server/`, or use the release
-bundle `mcmpy-app-room_server-1.0.0.zip`). Its node config lives under
-`/config/apps/room_server/room/` because the app runs with its own config scope.
-
-## 16. Direct-message BBS bot
+## 14. Direct-message BBS bot
 
 `apps/bbs/` (app id `bbs`) is a lightweight persistent BBS bot for direct
 messages. It is a headless `Companion` using a message listener with a contact
@@ -803,21 +759,22 @@ added automatically from signed named adverts, or provision user contacts with
 their side). The bot also exposes admin CLI commands `bbs.post <text>` and
 `bbs.clear` (admin companion CLI or `node.run_command()`). Posts are stored
 atomically with `mcmpy.storage` and survive restarts; DM replies and requests
-use normal MeshCore ACKs.
+use normal MeshCore ACKs. Port `8300` is reserved for a future BBS web UI and
+room-protocol work.
 
 Install it from manager mode (zip `apps/bbs/`, or release bundle
 `mcmpy-app-bbs-1.0.0.zip`).
 
-## 17. Execute MicroPython from the companion/repeater CLI
+## 15. Execute MicroPython from the companion/repeater CLI
 
 mcmpy's CLI dispatcher is already generic: `@node.command(..., role=...)`
 works for companion `RUN_CLI_COMMAND` frames and for `node.run_command(line)`.
-`examples/python_cli.py` therefore keeps Python execution as an app policy
-rather than baking it into the core:
+`examples/python_cli/` is an installable example app package that keeps Python
+execution as an app policy rather than baking it into the core:
 
 ```python
-# install examples/python_cli.py in your app package or import it from an app
-from python_cli import install_python_command
+# examples/python_cli/main.py exports install_python_command
+from python_cli.main import install_python_command
 
 node = mesh.Companion("shell", port=5000, ble=False, admin=True)
 install_python_command(node, "py", "admin")
@@ -846,171 +803,66 @@ install_python_command(rpt, "py", "admin")
 access. It is registered only for `role="admin"`, so non-admin companion
 sessions cannot call it, but only enable `admin=True` on a trusted network or
 behind TLS/ACL controls. For a MeshCore-style RF remote CLI, combine
-`TXT_TYPE_CLI_COMMAND` handling with `node.run_command(cmd, role="admin")`
-(see `apps/room_server/main.py`).
+`TXT_TYPE_CLI_COMMAND` handling with `node.run_command(cmd, role="admin")`.
 
-## 18. OpenHop-style WebUI (repeater + companions over HTTP)
+## 16. Repeater and Companions apps
 
-`apps/webui/` (app id `webui`) is the full offline WebUI app for ESP32
-boards, such as the XIAO S3 WIO. It is a directory with `app.json`,
-`main.py` (state, JSON API, HTTP and Server-Sent Events server),
-`index.html`, `style.css`, `app.js`, `favicon.svg` and locally bundled
-`fonts/` (Instrument Sans and IBM Plex Mono under the SIL Open Font License),
-installed under `/apps/webui/`. It needs no internet, CDN or third-party
-runtime asset: every byte is served from the device flash. Fresh state starts
-with the repeater disabled and no companions. First-run setup offers enabling
-the repeater (restart, then identity setup) or adding a companion. Repeaters
-never expose messaging, channels or contacts. It is a deliberate stress test
-of the framework.
+The former monolithic WebUI is split into two standalone premier apps that
+share one radio and one manager-owned web password:
 
-Version `2.0.0` is a ground-up UI/UX redesign as a calm field instrument,
-phone-first for daily operation with complete desktop layouts, a light-first
-palette and a full night mode. The frontend is a single shell with five
-destinations and one persistent node scope instead of ten tabs with separate
-node selectors:
+- **`apps/repeater/`** (app id `repeater`, port `8000`) always owns the single
+  Repeater node. It provides Home, Network (contacts, neighbours, regions, ACL,
+  routes and traces), Traffic (live packet stream, inspector, adverts and RF
+  diagnostics), and Configure (identity/position, adverts, forwarding,
+  passwords, per-node filters/policies, radio settings, console, read-only
+  WiFi status, access status, backup and restart/return to manager).
+- **`apps/companions/`** (app id `companions`, port `8100`) manages multiple
+  Companion nodes. It provides Home, Network per companion (contacts, channels,
+  neighbours, regions, routes/traces/path discovery), Messages (channels and
+  direct chats observed without draining inboxes, browser mirror and
+  notifications), and Configure (companion cards with add/edit/remove, endpoint
+  ports in `8101-8199`, BLE picker and live PIN, radio settings, console,
+  read-only WiFi status, access status, backup and restart/return to manager).
+  It has no Traffic view and no filter editor.
 
-- **Home**: station attention items (pending restart, first-run setup,
-  unsynced clock, open access, errors, pending nodes), RX/TX history chart and
-  counters, device radio specs and RF health (battery, noise floor, CAD busy,
-  effective preamble, TX duty), nodes on the radio with per-node stats and
-  companion inbox counts, companion inbox summary, storage/heap/browser
-  mirror/device ring counts, and quick actions for advert, neighbour discovery,
-  clock sync, advanced console and setup.
-- **Network**: app-level node scope bar; companion Contacts (searchable list
-  with detail split view: public key copy, route chain, hash width, last seen,
-  chat, path discovery and remove) and Channels (hashtag and private PSK
-  add/remove), Neighbours (SNR, heard/advert times, path and forget) and
-  Regions/flood scopes for both kinds, Repeater ACL clients, and Routes and
-  traces (companion flood path discovery with forward/return paths, and direct
-  traces with per-hop SNR).
-- **Messages**: browser chat for companions (channels and DMs to chat/client
-  contacts; repeater, room server, sensor and unknown contacts are excluded)
-  with favorites, mute, search, unread badges and mobile list-to-chat
-  navigation; searchable
-  message pane, per-conversation drafts, byte-aware composer limits,
-  click-to-mention sender names, hop/path/SNR and ACK metadata, outgoing ACK
-  tracking, browser notifications, mark read and clear browser history.
-  Repeater scope shows a companion-only notice with a switch action. The WebUI
-  registers `on("message")` observers only for companions: it never drains
-  companion inboxes, so messages remain queued for an eventual TCP/BLE client,
-  and headless companions are still visible in the browser. Browser date and
-  time displays follow the user's locale and timezone while device timestamps
-  remain UTC. Recent history is mirrored in browser `localStorage` (scoped per
-  station), so chat survives page reloads and device reboots without storing
-  messages on the device.
-- **Traffic**: live packet ring (RX/TX, type, route, hops, SNR/RSSI, path,
-  payload and raw hex inspector) with search, type/route filters and stream
-  pause; metric band (packet count, payload types, routes, signal), RF context
-  pulse chart, recent adverts and combined activity/error list.
-- **Configure**: focused settings sections: Radio (frequency, bandwidth, SF,
-  CR, TX power, preamble 0 = auto, TX duty cycle percentage default 50%
-  matching upstream MeshCore, applied through `radio.config()` and the runtime
-  duty-cycle setting, with RF health); Repeater (name, position with browser
-  geolocation fill, owner info, guest/read-only/admin passwords,
-  allow-read-only, repeat, advert location policy, zero-hop and flood advert
-  intervals in hours, path hash mode, multi-ACK, enabled switch, zero-hop or
-  flood advert now, neighbour discovery); Companions (chat companion cards
-  with role, endpoint, BLE state, inbox and pending badges; manual
-  add/edit/remove, advert, live BLE PIN, and the single-companion BLE picker
-  with BLE name `MeshCore-<name>`, defaulting to no companions, with fixed
-  default idle timeout and heartbeat); Advanced console (per-node CLI via
-  `node.run_command` with quick commands and per-node output); WiFi status
-  (read-only shared network view, provisioned in manager mode); Security
-  (shared WebUI password, session state, open-access warning); Backup
-  (topology export/import, secrets redacted by default); and Power and manager
-  (restart with pending-change summary, return to manager, boot and hardware
-  details).
+Both apps use the same manager-owned password and `mcmpy_session` SSO cookie.
+Manager mode sets the salted hash in `/config/manager/config.json`; apps call
+`mesh.auth` read-only and accept the cookie. One sign-in covers manager and all
+apps on the same host, signing out clears it for all apps in that browser, and
+changing the password invalidates every session. Both apps use shared WiFi
+credentials and the saved hostname from `/config/network/config.json`.
 
-Radio and repeater forms stage edits behind a sticky change bar with unsaved
-count, **Discard** and **Apply changes**; leaving with unsaved changes asks
-before discarding. Structural changes set a global `device.reboot_required`
-state and a **Restart needed** chip whose summary lists what changed before
-restarting. A command palette (`Ctrl+K`/`Cmd+K`) jumps between destinations,
-settings sections, nodes and actions.
+Fresh app state lives under `/config/apps/repeater/state.json` and
+`/config/apps/companions/state.json`; node configs live under their app scope.
+Old `/config/apps/webui/` data is not migrated. The Companions app has no
+small hard-coded companion cap: TCP ports stay in `8101-8199`, new companions
+default to the next free port, and current firmware node-pool exhaustion is
+reported per node instead of taking down the app. Radio settings are device
+wide and editable from both apps until per-node radio settings land.
 
-One shared WebUI password protects the console through a designed sign-in
-screen and `X-Mcmpy-Session` token sessions instead of HTTP Basic Auth. Static
-assets remain public; API and SSE routes require a valid token when a password
-is set. Sessions live in `sessionStorage`, slide on use, expire after 12 hours
-of inactivity (up to 12 active), end on sign-out, restart, password change or
-backup import, and five failed sign-ins lock sign-in for 30 seconds. Password
-setup returns a fresh token for the current browser. Passwordless open access
-remains supported and is clearly marked on Home and in Configure -> Security.
-Live updates use authenticated SSE (`GET /api/events`) streamed with `fetch()`
-and the session header, with automatic polling fallback.
+The JSON APIs are pure request dispatch on `RepeaterManager` and
+`CompanionsManager`. Both expose `GET/POST/DELETE /api/session`,
+`GET /api/state[?compact=1]`, `GET /api/events` (SSE), `GET /api/backup`,
+`POST /api/backup/import`, `POST /api/radio`, `/api/clock/sync`,
+`/api/reboot`, `/api/manager`, and per-node actions. The Repeater app adds
+`/api/repeater`, `/api/packets`, `/api/filters`, `/api/filters/nodes/<id>`,
+`/api/setup`, `/api/advert` and node regions/contacts/command/advert/discover/
+trace plus `neighbors/remove` and `acl/remove`. The Companions app adds
+`/api/companions` CRUD, `/api/ble`, `/api/messages`, `/api/messages/send`,
+`/api/setup`, `/api/advert` and node channels/regions/contacts/command/advert/
+path-discovery/trace/ble-pin plus `neighbors/remove`. Covered by
+`tests/test_repeater.py`, `tests/test_companions.py`,
+`tests/mpy_repeater_smoke.py` and `tests/mpy_companions_smoke.py`.
 
-Desired topology is persisted in `/config/apps/webui/state.json` (repeater
-enabled, companion list with config names/ports/roles, `ble_id`, WebUI
-password, setup flag) and nodes are built from it on every boot. Fresh state
-disables the repeater and has no companions; existing saved state and
-companion entries are preserved. Disabling the repeater while keeping
-companions runs a companions-only station. Node configs and learned state live
-under `/config/apps/webui/<name>/` because the app runs with its own config
-scope.
-Device-global WiFi credentials are shared
-with manager mode through `/config/network/config.json`; the WebUI only reads
-them and leaves provisioning to manager mode. The C kernel owns a fixed pool
-of node slots and cannot free them live, so adding/removing companions,
-changing a companion port, picking a different BLE companion, and toggling the
-repeater are saved and apply **on reboot**: the page shows a global restart
-state after such a change and polls the device back online. Removing a
-companion clears `ble_id` if it pointed at it and keeps its saved
-`/config/apps/webui/<name>/` identity on flash. WiFi passwords are never
-returned by the API.
+Install from manager mode with `tools/package_app.py apps/repeater` or
+`apps/companions`, upload the zip, enable it, restart and open
+`http://<device-ip>:8000/` or `:8100/`. Both include **Return to manager**.
 
-The app starts WiFi through `net.ensure_started()` using the shared network mode:
-STA modes join with hostname `mcmpy-webui` (`sta` keeps the fallback setup AP
-active while the home network is unavailable and turns it off after joining),
-AP modes run the setup AP, and the selected combination is honored. This keeps
-the UI reachable at `http://192.168.4.1:8080/` when the setup AP is active.
-Install the app from manager mode:
-
-```bash
-tools/package_app.py apps/webui
-# compiles main.py to main.mpy by default; add --no-mpy for a source zip
-# index.html, style.css and app.js are packaged as .gz static assets
-# upload dist/mcmpy-app-webui-2.0.0.zip in manager mode: Apps -> Install app
-# then open http://<device-IP>:8080/  (or http://mcmpy-webui.local:8080/
-# on mDNS-capable networks)
-```
-
-The package manifest lists every packaged file explicitly. The WebUI marks
-`index.html`, `style.css` and `app.js` with `"compress": true`, so the installed
-app contains `index.html.gz`, `style.css.gz` and `app.js.gz`; fonts and the
-favicon stay plain. `StaticFiles` serves the compressed bytes directly with
-`Content-Encoding: gzip`, an ETag and `Cache-Control: public, no-cache`, and
-browsers revalidate unchanged assets with `If-None-Match` and `304` responses.
-A source checkout still serves the plain files with ETags.
-
-Version `2.0.0` is a breaking frontend and API change; existing device data
-(identities, keys, contacts, channels, node configs and the configured WebUI
-password) stays intact. Browser-local mirror keys moved to `mcmpy-webui:v2:*`
-so old browser history may be cleared. HTTP Basic Auth is removed.
-
-The JSON API (static `/`, `/style.css`, `/app.js`, `/favicon.svg`,
-`/fonts/instrument-sans.woff2`, `/fonts/plex-mono-400.woff2`,
-`/fonts/plex-mono-500.woff2`; `GET/POST/DELETE /api/session`;
-`GET /api/state`, `/api/messages`, `/api/packets`, `/api/events` SSE,
-`/api/backup`; `POST /api/repeater`, `/api/radio`, `/api/companions`,
-`/api/companions/<id>[/delete]`, `/api/ble`, `/api/security`, `/api/setup`,
-`/api/clock/sync`, `/api/advert`, `/api/messages/send`, `/api/backup/import`,
-`/api/reboot`, `/api/manager`, and per-node
-`/api/nodes/<id>/channels|regions|contacts|command|advert|discover|ble-pin|path-discovery|trace`
-plus `neighbors/remove` and `acl/remove`) is pure request dispatch on
-`WebUIManager`, covered by `tests/test_webui.py` and
-`tests/mpy_webui_smoke.py`. Channels, contacts and message sending reject the
-repeater with HTTP 400, and repeater snapshots omit those collections.
-`GET /api/state` returns the repeater and companions once under `nodes`;
-`GET /api/state?compact=1` omits the large per-node collections (`contacts`,
-`channels`, `regions`, `neighbors`, `acl_clients`) for periodic UI polling.
-Packet and message history on the device is bounded RAM only; the browser
-mirror is the durable copy, per browser.
-
-## 19. Channel Bots app
+## 17. Channel Bots app
 
 `apps/bot/` (app id `bot`) is a standalone channel automation app with a web
-UI on port `8090`, using the shared WiFi settings and hostname `mcmpy-bots`.
-See [apps/bot/README.md](../apps/bot/README.md) for the full guide and API.
+UI on port `8200`, using the shared WiFi settings. See
+[apps/bot/README.md](../apps/bot/README.md) for the full guide and API.
 
 The app owns one shared headless `Companion` with an autogenerated key. It
 never advertises, exposes no BLE or TCP companion endpoint, ignores direct
@@ -1031,9 +883,9 @@ and pacing state are memory-only.
 The web UI provides bot cards and a rule editor with device-side **Try it**
 preview (same MicroPython regex and renderer, no transmission), channel
 management with write-only private keys, a live bounded activity feed and
-settings for an optional password, station identity, read-only network status
-and **Return to manager**. Open access is the default and is clearly marked,
-matching WebUI.
+settings with manager-managed access status, station identity, read-only
+network status and **Return to manager**. Open access is the default when no
+manager password is set and is clearly marked.
 
 Configuration persists in `/config/apps/bot/state.json` and the station node
 config under `/config/apps/bot/station/`. The app has CPython tests in

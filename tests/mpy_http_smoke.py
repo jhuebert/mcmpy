@@ -1,6 +1,7 @@
 # MicroPython unix-port smoke test for the public mcmpy.http helpers.
 import asyncio
 import binascii
+import json
 import os
 import sys
 
@@ -45,6 +46,13 @@ assert http.check_auth({"authorization": "Basic " + token}, "secret")
 assert http.check_auth({"X-Mcmpy-Password": "secret"}, "secret")
 assert not http.check_auth({"X-Mcmpy-Password": "bad"}, "secret")
 assert not http.check_auth({}, "secret")
+assert http.cookie({"Cookie": "a=1; session=abc"}, "session") == "abc"
+assert http.cookie({}, "session") == ""
+cookie_header = http.set_cookie_header("session", "tok", max_age=60)
+assert "session=tok" in cookie_header and "HttpOnly" in cookie_header and "Path=/" in cookie_header
+assert "Max-Age=0" in http.clear_cookie_header("session")
+status4, ctype4, body4, headers4 = http.json_response(200, {"ok": True}, headers={"Set-Cookie": cookie_header})
+assert status4 == 200 and headers4["Set-Cookie"] == cookie_header and json.loads(body4) == {"ok": True}
 
 root = "/tmp/mcmpy-mpy-http"
 try:

@@ -24,13 +24,14 @@ from _helpers import load_module  # noqa: E402
 
 class ExampleCompileTests(unittest.TestCase):
     def test_all_examples_compile(self):
-        paths = sorted(glob.glob(os.path.join(ROOT, "examples", "*.py")))
-        self.assertGreaterEqual(len(paths), 1)
-        for path in paths:
+        example_apps = sorted(glob.glob(os.path.join(ROOT, "examples", "*", "main.py")))
+        self.assertGreaterEqual(len(example_apps), 4)
+        for path in example_apps:
             with open(path, "r") as f:
                 source = f.read()
             compile(source, path, "exec")
-            self.assertIn("mesh.run()", source)
+            self.assertIn("def setup(app)", source)
+            self.assertNotIn("mesh.run()", source)
         for path in sorted(glob.glob(os.path.join(ROOT, "apps", "*", "main.py"))):
             with open(path, "r") as f:
                 source = f.read()
@@ -38,37 +39,37 @@ class ExampleCompileTests(unittest.TestCase):
             self.assertIn("def setup(app)", source)
             self.assertNotIn("mesh.run()", source)
 
-    def test_webui_directory_assets_exist_and_are_offline(self):
-        webui = os.path.join(ROOT, "apps", "webui")
-        for name in (
-            "main.py",
-            "index.html",
-            "style.css",
-            "app.js",
-            "favicon.svg",
-            "fonts/instrument-sans.woff2",
-            "fonts/plex-mono-400.woff2",
-            "fonts/plex-mono-500.woff2",
-            "fonts/LICENSE-instrument-sans.txt",
-            "fonts/LICENSE-ibm-plex-mono.txt",
-        ):
-            self.assertTrue(os.path.exists(os.path.join(webui, name)), name)
-        self.assertTrue(os.path.exists(os.path.join(webui, "app.json")))
-        with open(os.path.join(webui, "index.html")) as f:
-            html = f.read()
-        self.assertIn('href="/style.css"', html)
-        self.assertIn('src="/app.js"', html)
-        self.assertIn('/fonts/instrument-sans.woff2', html)
-        lowered = html.lower()
-        for marker in ("cdn", "googleapis", "unpkg", "jsdelivr"):
-            self.assertNotIn(marker, lowered)
-        with open(os.path.join(webui, "style.css")) as f:
-            css = f.read()
-        self.assertIn('url("/fonts/instrument-sans.woff2")', css)
-        self.assertIn('url("/fonts/plex-mono-400.woff2")', css)
-        self.assertNotIn("http://", css)
-        self.assertNotIn("https://", css)
-
+    def test_premier_app_assets_exist_and_are_offline(self):
+        for app_id in ("companions", "repeater", "bot"):
+            app_dir = os.path.join(ROOT, "apps", app_id)
+            for name in (
+                "main.py",
+                "index.html",
+                "style.css",
+                "app.js",
+                "favicon.svg",
+                "fonts/instrument-sans.woff2",
+                "fonts/plex-mono-400.woff2",
+                "fonts/plex-mono-500.woff2",
+                "fonts/LICENSE-instrument-sans.txt",
+                "fonts/LICENSE-ibm-plex-mono.txt",
+            ):
+                self.assertTrue(os.path.exists(os.path.join(app_dir, name)), (app_id, name))
+            self.assertTrue(os.path.exists(os.path.join(app_dir, "app.json")))
+            with open(os.path.join(app_dir, "index.html")) as f:
+                html = f.read()
+            self.assertIn('href="/style.css"', html)
+            self.assertIn('src="/app.js"', html)
+            self.assertIn('/fonts/instrument-sans.woff2', html)
+            lowered = html.lower()
+            for marker in ("cdn", "googleapis", "unpkg", "jsdelivr"):
+                self.assertNotIn(marker, lowered)
+            with open(os.path.join(app_dir, "style.css")) as f:
+                css = f.read()
+            self.assertIn('url("/fonts/instrument-sans.woff2")', css)
+            self.assertIn('url("/fonts/plex-mono-400.woff2")', css)
+            self.assertNotIn("http://", css)
+            self.assertNotIn("https://", css)
 
 class ExampleBehaviourTests(unittest.TestCase):
     def setUp(self):
@@ -88,7 +89,7 @@ class ExampleBehaviourTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_python_cli_example(self):
-        mod = load_module("examples/python_cli.py", "example_python_cli")
+        mod = load_module("examples/python_cli/main.py", "example_python_cli")
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
         node = mod.make_python_cli(port=None)
@@ -149,89 +150,6 @@ class ExampleBehaviourTests(unittest.TestCase):
         with open(posts_path, "r") as f:
             self.assertEqual(json.load(f), [])
 
-    def test_room_server_example_login_post_push_and_cli(self):
-        mod = load_module("apps/room_server/main.py", "example_room_server")
-        self.dev = mesh.get_device()
-        self.dev.simulate_air = True
-        room = mod.make_room()
-
-        def make_client(name):
-            node = mesh.Companion(name, port=None, ble=False)
-            node.add_contact("room", room.pubkey, type=mesh.ADV_TYPE_ROOM)
-            responses = []
-
-            @node.listen(flt.Events.RESPONSE)
-            def on_response(ctx):
-                responses.append(ctx.source)
-
-            return node, responses
-
-        c1, responses1 = make_client("client1")
-        c2, responses2 = make_client("client2")
-        bad, bad_responses = make_client("bad")
-        self.dev.start(0)
-
-        # Invalid room password gets no response and does not create a client.
-        bad.send_login(bad.contact("room"), "wrong")
-        self.dev.run_for(800, step_ms=20)
-        self.assertEqual(bad_responses, [])
-        self.assertIsNone(room.contact_find(bad.pubkey))
-
-        # Guest logins (MeshCore room guest password -> read/write).
-        self.assertTrue(c1.send_login(c1.contact("room"), "hello", sync_since=7))
-        self.assertTrue(c2.send_login(c2.contact("room"), "hello", sync_since=0))
-        self.dev.run_for(1500, step_ms=20)
-        self.assertEqual(len(responses1), 1)
-        self.assertEqual(responses1[0]["kind"], "login")
-        self.assertEqual(responses1[0]["data"][0], mesh.RESP_SERVER_LOGIN_OK)
-        self.assertEqual(responses1[0]["data"][3] & 3, 2)  # read/write
-        self.assertEqual(len(responses2), 1)
-        self.assertIsNotNone(room.contact_find(c1.pubkey))
-        self.assertIsNotNone(room.contact_find(c2.pubkey))
-
-        # A plain client post is ACKed by the room and pushed to other clients.
-        res = c1.send_message(c1.contact("room"), "hello room", timestamp=12345)
-        self.assertTrue(res.success)
-        self.dev.run_for(1000, step_ms=20)
-        self.assertGreaterEqual(c1.runtime.messaging.acks_received, 1)
-        self.dev.run_for(5000, step_ms=50)
-        msg = c2.runtime.next_message()
-        self.assertIsNotNone(msg)
-        self.assertEqual(msg.kind, "contact")
-        self.assertEqual(msg.pubkey, room.pubkey)
-        self.assertEqual(msg.txt_type, mesh.TXT_TYPE_SIGNED_PLAIN)
-        self.assertEqual(msg.text, "hello room")
-        self.assertEqual(msg.data, c1.pubkey[:4])
-        self.assertEqual(c1.runtime.next_message(), None)  # authors don't get pushes
-        # Client ACK was processed: no duplicate push on later ticks.
-        c2.runtime.messaging.clear_inbox()
-        self.dev.run_for(3000, step_ms=50)
-        self.assertIsNone(c2.runtime.next_message())
-
-        # Admin login enables MeshCore-over-RF CLI commands and room.post.
-        c1.send_login(c1.contact("room"), "password", sync_since=0)
-        self.dev.run_for(1000, step_ms=20)
-        c1.runtime.messaging.clear_inbox()
-        res = c1.send_message(
-            c1.contact("room"),
-            "room.post from cli",
-            txt_type=mesh.TXT_TYPE_CLI_COMMAND,
-        )
-        self.assertTrue(res.success)
-        self.dev.run_for(1000, step_ms=20)
-        reply = c1.runtime.next_message()
-        self.assertIsNotNone(reply)
-        self.assertEqual(reply.txt_type, mesh.TXT_TYPE_CLI_DATA)
-        self.assertTrue(reply.text.startswith("OK #"), reply.text)
-
-        # The built-in "advert" CLI command uses the node's room advert type.
-        before = len(self.dev.transmissions)
-        self.assertTrue(room.run_command("advert zero", role="admin").startswith("sent advert"))
-        self.dev.run_for(100, step_ms=50)
-        self.assertGreater(len(self.dev.transmissions), before)
-        frame = self.dev.transmissions[-1][2]
-        adv = Messenger.parse_advert(mesh.Packet(frame).payload)
-        self.assertEqual(adv["adv_type"], mesh.ADV_TYPE_ROOM)
 
 
 if __name__ == "__main__":

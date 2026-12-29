@@ -188,7 +188,9 @@ class BotAppTests(unittest.TestCase):
         self.assertIn(b".activity-card", body)
         status, ctype, body, _ = self.static("/app.js")
         self.assertEqual(status, 200)
-        self.assertIn(b"X-Mcmpy-Session", body)
+        self.assertIn(b'credentials: "same-origin"', body)
+        self.assertIn(b"/api/session", body)
+        self.assertNotIn(b"sessionStorage", body)
         self.assertIn(b"/api/test", body)
         self.assertNotIn(b"event: activity", body)
         status, ctype, body, _ = self.static("/favicon.svg")
@@ -728,31 +730,39 @@ class BotAppTests(unittest.TestCase):
         self.assertTrue(json.loads(payload)["open_access"])
         # Open access mutations are allowed.
         self.add_channel("#weather")
+        # The shared password is manager-owned; apps reject local password changes.
         status, _ctype, payload = self.dispatch(
             "POST", "/api/security", {"password": "secret-pass-1"}
         )
-        self.assertEqual(status, 200, payload)
-        first = json.loads(payload)
-        self.assertTrue(first["password_set"])
-        self.assertFalse(first["open_access"])
-        token = first["token"]
-        self.assertTrue(token)
-        with open(self.state_path(), "r") as f:
+        self.assertEqual(status, 400, payload)
+        mesh.auth.set_password("secret-pass-1")
+        snap = self.mgr.snapshot()
+        self.assertTrue(snap["password_set"])
+        self.assertFalse(snap["open_access"])
+        manager_cfg = os.path.join(self.tmp, "manager", "config.json")
+        with open(manager_cfg, "r") as f:
             state_text = f.read()
         self.assertNotIn("secret-pass-1", state_text)
-        self.assertIn("hash", state_text)
+        self.assertIn("password_hash", state_text)
         # Protected routes and SSE require a session; static stays public.
         self.assertEqual(self.dispatch("GET", "/api/state")[0], 401)
         self.assertEqual(self.dispatch("GET", "/api/events")[0], 401)
         self.assertEqual(self.static("/")[0], 200)
-        headers = {"x-mcmpy-session": token}
-        self.assertEqual(self.dispatch("GET", "/api/state", headers=headers)[0], 200)
-        snap = self.snapshot(headers=headers)
+        status, _ctype, payload, headers = self.dispatch(
+            "POST", "/api/session", {"password": "secret-pass-1"}
+        )
+        self.assertEqual(status, 200, payload)
+        token = json.loads(payload)["token"]
+        self.assertIn("Set-Cookie", headers)
+        self.assertIn("mcmpy_session=", headers["Set-Cookie"])
+        self.assertIn("HttpOnly", headers["Set-Cookie"])
+        cookie_headers = {"cookie": "mcmpy_session=" + token}
+        self.assertEqual(self.dispatch("GET", "/api/state", headers=cookie_headers)[0], 200)
+        snap = self.snapshot(headers=cookie_headers)
         self.assertTrue(snap["password_set"])
         self.assertFalse(snap["open_access"])
-        self.assertNotIn("password", snap)
         self.assertNotIn("secret-pass-1", json.dumps(snap))
-        status, _ctype, payload = self.dispatch("GET", "/api/session", headers=headers)
+        status, _ctype, payload = self.dispatch("GET", "/api/session", headers=cookie_headers)
         session = json.loads(payload)
         self.assertTrue(session["authenticated"])
         self.assertTrue(session["auth_required"])
@@ -769,66 +779,56 @@ class BotAppTests(unittest.TestCase):
         )
         self.assertEqual(status, 401)
         self.assertIn(b"Too many", payload)
-        mesh.clock._set_now_ms(30001)
-        status, _ctype, payload = self.dispatch(
+        mesh.clock.adjust(31)
+        status, _ctype, payload, headers = self.dispatch(
             "POST", "/api/session", {"password": "secret-pass-1"}
         )
         self.assertEqual(status, 200)
         fresh = json.loads(payload)["token"]
         self.assertTrue(fresh)
-        self.assertNotEqual(fresh, token)
-        # Old token still valid until changed; logout invalidates one token.
-        self.assertEqual(self.dispatch("GET", "/api/state", headers=headers)[0], 200)
-        self.assertEqual(
-            self.dispatch("DELETE", "/api/session", headers={"x-mcmpy-session": fresh})[0],
-            200,
-        )
-        self.assertEqual(
-            self.dispatch("GET", "/api/state", headers={"x-mcmpy-session": fresh})[0],
-            401,
-        )
-        # Changing password invalidates every prior session and returns a token.
-        status, _ctype, payload = self.dispatch(
-            "POST", "/api/security", {"password": "secret-pass-2"}, headers=headers
+        # Sign-out clears the shared cookie in the browser.
+        status, _ctype, _payload, headers = self.dispatch(
+            "DELETE", "/api/session", headers={"cookie": "mcmpy_session=" + fresh}
         )
         self.assertEqual(status, 200)
-        changed = json.loads(payload)
-        self.assertTrue(changed["token"])
-        self.assertEqual(self.dispatch("GET", "/api/state", headers=headers)[0], 401)
-        new_headers = {"x-mcmpy-session": changed["token"]}
+        self.assertIn("Max-Age=0", headers["Set-Cookie"])
+        # Changing the shared password invalidates every prior session.
+        mesh.auth.set_password("secret-pass-2")
+        self.assertEqual(self.dispatch("GET", "/api/state", headers=cookie_headers)[0], 401)
+        status, _ctype, payload, _headers = self.dispatch(
+            "POST", "/api/session", {"password": "secret-pass-2"}
+        )
+        self.assertEqual(status, 200)
+        new_headers = {"cookie": "mcmpy_session=" + json.loads(payload)["token"]}
         self.assertEqual(self.dispatch("GET", "/api/state", headers=new_headers)[0], 200)
-        # Short passwords are rejected.
-        status, _ctype, _payload = self.dispatch(
-            "POST", "/api/security", {"password": "short"}, headers=new_headers
-        )
-        self.assertEqual(status, 400)
-        # Clearing restores open access and invalidates sessions.
-        status, _ctype, payload = self.dispatch(
-            "POST", "/api/security", {"password": ""}, headers=new_headers
-        )
-        self.assertEqual(status, 200)
-        self.assertTrue(json.loads(payload)["open_access"])
+        # Short passwords are rejected by the shared auth service.
+        with self.assertRaises(ValueError):
+            mesh.auth.set_password("short")
+        # Clearing restores open access and ignores stale session tokens.
+        mesh.auth.clear_password()
         self.assertEqual(self.dispatch("GET", "/api/state")[0], 200)
-        # Open access ignores stale session tokens.
         self.assertEqual(self.dispatch("GET", "/api/state", headers=new_headers)[0], 200)
 
     def test_session_expires_after_twelve_idle_hours(self):
         self.add_channel("#weather")
-        status, _ctype, payload = self.dispatch(
-            "POST", "/api/security", {"password": "secret-pass-1"}
+        mesh.auth.set_password("secret-pass-1")
+        status, _ctype, payload, _headers = self.dispatch(
+            "POST", "/api/session", {"password": "secret-pass-1"}
         )
-        token = json.loads(payload)["token"]
-        headers = {"x-mcmpy-session": token}
+        self.assertEqual(status, 200, payload)
+        headers = {"cookie": "mcmpy_session=" + json.loads(payload)["token"]}
         self.assertEqual(self.dispatch("GET", "/api/state", headers=headers)[0], 200)
-        mesh.clock._set_now_ms(12 * 60 * 60 * 1000 + 1)
+        mesh.clock.set_unix(1700000000 + 12 * 60 * 60 + 1)
         self.assertEqual(self.dispatch("GET", "/api/state", headers=headers)[0], 401)
 
     def test_http_server_end_to_end_auth_and_sse(self):
         self.add_channel("#weather")
         self.make_bot(name="HttpBot", rules=[self.rule(regex="^hi$", reply="hello")])
-        status, _ctype, payload = self.dispatch(
-            "POST", "/api/security", {"password": "http-secret-1"}
+        mesh.auth.set_password("http-secret-1")
+        status, _ctype, payload, _headers = self.dispatch(
+            "POST", "/api/session", {"password": "http-secret-1"}
         )
+        self.assertEqual(status, 200, payload)
         token = json.loads(payload)["token"]
         mgr = self.mgr
 
@@ -853,7 +853,7 @@ class BotAppTests(unittest.TestCase):
                 data = await request(b"GET /api/state HTTP/1.1\r\nHost: x\r\n\r\n")
                 self.assertIn(b"401 Unauthorized", data)
                 authed = (
-                    b"GET /api/state HTTP/1.1\r\nHost: x\r\nX-Mcmpy-Session: "
+                    b"GET /api/state HTTP/1.1\r\nHost: x\r\nCookie: mcmpy_session="
                     + token.encode() + b"\r\n\r\n"
                 )
                 data = await request(authed)
@@ -864,7 +864,7 @@ class BotAppTests(unittest.TestCase):
                 mgr._emit_event("activity", {"entry": {"seq": 99}, "stats": mgr._stats()})
                 reader, writer = await asyncio.open_connection("127.0.0.1", port)
                 writer.write(
-                    b"GET /api/events?since=0 HTTP/1.1\r\nHost: x\r\nX-Mcmpy-Session: "
+                    b"GET /api/events?since=0 HTTP/1.1\r\nHost: x\r\nCookie: mcmpy_session="
                     + token.encode() + b"\r\n\r\n"
                 )
                 await writer.drain()

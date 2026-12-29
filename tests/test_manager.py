@@ -58,6 +58,7 @@ class ManagerBase(unittest.TestCase):
             manager_port=8080,
         )
         self.headers = {}
+        self.session_token = ""
 
     def tearDown(self):
         mesh.reset()
@@ -71,19 +72,27 @@ class ManagerBase(unittest.TestCase):
         hdrs = dict(self.headers)
         if headers:
             hdrs.update(headers)
-        if auth and self.svc.initialized():
-            hdrs["x-mcmpy-password"] = self.password
+        if auth and self.svc.initialized() and self.session_token:
+            hdrs["cookie"] = "mcmpy_session=" + self.session_token
         return self.svc.dispatch(method, path, payload, hdrs)
 
     def json_call(self, method, path, body=None, auth=True, expect=200):
-        status, ctype, payload = self.call(method, path, body, auth=auth)
+        result = self.call(method, path, body, auth=auth)
+        status, ctype, payload = result[0], result[1], result[2]
         self.assertEqual(status, expect, payload)
         self.assertEqual(ctype, "application/json")
-        return json.loads(payload)
+        doc = json.loads(payload)
+        if expect == 200 and isinstance(doc, dict) and doc.get("token") and not (
+            method == "POST" and path == "/api/session"
+        ):
+            self.session_token = doc["token"]
+        return doc
 
     def setup_password(self, password="secret123"):
         self.password = password
-        return self.json_call("POST", "/api/setup", {"password": password}, auth=False)
+        doc = self.json_call("POST", "/api/setup", {"password": password}, auth=False)
+        self.session_token = doc["token"]
+        return doc
 
     def write_chunk(self, path, data, offset=0, total=None, expect=200):
         if total is None:
@@ -266,11 +275,12 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.json_call("POST", "/api/setup", {"password": "another1"}, auth=False, expect=400)
         self.json_call("GET", "/api/state", auth=False, expect=401)
         status, _ct, _p = self.svc.dispatch(
-            "GET", "/api/state", b"", {"x-mcmpy-password": "wrong"}
+            "GET", "/api/state", b"", {"cookie": "mcmpy_session=wrong"}
         )
         self.assertEqual(status, 401)
-        basic = "Basic " + base64.b64encode(b"admin:" + self.password.encode()).decode()
-        status, _ct, payload = self.svc.dispatch("GET", "/api/state", b"", {"Authorization": basic})
+        status, _ct, payload = self.svc.dispatch(
+            "GET", "/api/state", b"", {"cookie": "mcmpy_session=" + self.session_token}
+        )
         self.assertEqual(status, 200, payload)
         state = json.loads(payload)
         self.assertTrue(state["authenticated"])
@@ -284,16 +294,22 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertIn("sta_ssid", info_auth["network"])
         self.assertEqual(info_auth["enabled_apps"], [])
         self.json_call("POST", "/api/security", {"current": "no", "new_password": "newsecret"}, expect=400)
-        self.json_call("POST", "/api/security", {"current": self.password, "new_password": "newsecret"})
+        old_token = self.session_token
+        changed = self.json_call("POST", "/api/security", {"current": self.password, "new_password": "newsecret"})
+        self.session_token = changed["token"]
         status, _ct, _p = self.svc.dispatch(
-            "GET", "/api/state", b"", {"x-mcmpy-password": self.password}
+            "GET", "/api/state", b"", {"cookie": "mcmpy_session=" + old_token}
         )
         self.assertEqual(status, 401)
         self.password = "newsecret"
         self.json_call("GET", "/api/state")
         saved = os.path.join(self.root, "config", "manager", "config.json")
         with open(saved) as f:
-            self.assertEqual(json.load(f)["password"], "newsecret")
+            doc = json.load(f)
+        self.assertNotIn("password", doc)
+        self.assertEqual(len(doc["password_salt"]), 32)
+        self.assertEqual(len(doc["password_hash"]), 64)
+        self.assertNotIn("newsecret", json.dumps(doc))
 
     def test_file_operations_chunks_checksums_and_traversal(self):
         self.setup_password()
@@ -753,14 +769,24 @@ class ManagerHttpTests(ManagerBase):
                 body_doc = json.dumps({"password": "secret123"}).encode()
                 status, body, head = await request("POST", "/api/setup", body_doc)
                 self.assertEqual(status, 200, body)
+                cookie = [
+                    line.split(b": ", 1)[1].decode().split(";", 1)[0]
+                    for line in head.split(b"\r\n")
+                    if line.lower().startswith(b"set-cookie:")
+                ][0]
                 status, body, head = await request("GET", "/api/state")
                 self.assertEqual(status, 401)
                 status, body, head = await request(
                     "GET", "/api/state",
-                    headers={"X-Mcmpy-Password": "secret123"},
+                    headers={"Cookie": cookie},
                 )
                 self.assertEqual(status, 200, body)
                 self.assertTrue(json.loads(body)["authenticated"])
+                status, body, head = await request(
+                    "GET", "/api/state",
+                    headers={"X-Mcmpy-Password": "secret123"},
+                )
+                self.assertEqual(status, 401)
             finally:
                 server.close()
                 try:

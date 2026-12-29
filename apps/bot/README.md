@@ -6,9 +6,9 @@ ordered rules and reply on the channel under their own sender name. The app is
 standalone and packaged like any other mcmpy app, and it can run alongside
 other enabled apps.
 
-The web UI listens on port `8090` with hostname `mcmpy-bots` and uses the
-shared WiFi credentials from manager mode. Open `http://<device-ip>:8090/`
-after enabling the app.
+The web UI listens on port `8200` and uses the shared WiFi credentials and
+saved hostname from manager mode. Open `http://<device-ip>:8200/` after
+enabling the app.
 
 ## Shared station, independent bots
 
@@ -80,7 +80,7 @@ configuration and are skipped.
 
 ## Web UI
 
-The web UI is fully offline and shares the visual language of WebUI 2.0, with
+The web UI is fully offline and follows the shared field console style, with
 bundled Instrument Sans and IBM Plex Mono fonts and light and night palettes.
 
 - **Bots**: cards with status, channels, pacing and last reply, plus a bot
@@ -96,31 +96,33 @@ bundled Instrument Sans and IBM Plex Mono fonts and light and night palettes.
   and each listening bot's outcome (`replied`, `no match`, `pacing`, `paused`,
   `too long`, `missing value`, `error`), with search, channel and outcome
   filters and expandable packet details. The feed clears on reboot.
-- **Settings**: optional password and sessions, the global pause switch,
-  shared station identity, read-only network status and **Return to manager**.
+- **Settings**: manager-managed access and sign-in status, the global pause
+  switch, shared station identity, read-only network status and **Return to
+  manager**.
 
 ## Access and persistence
 
-Open access is the default, matching WebUI. While no password is set, the web
-UI shows a persistent **Open access** chip and an explicit warning in Settings.
-Setting a password protects the API and live event stream with a session token
-in `X-Mcmpy-Session`; static assets remain public for the sign-in screen.
-Passwords are stored as a salted SHA-256 hash, not plaintext. Sessions live in
-browser `sessionStorage`, slide on use, expire after 12 hours of inactivity,
-end on sign-out, restart or password change, and five failed sign-ins lock
-sign-in for 30 seconds. A password must be at least 8 characters.
+Manager mode owns the shared web password and single sign-on cookie. Installed
+web apps read it through `mesh.auth` and accept the shared `mcmpy_session`
+cookie; the Bots app has no local password setting or password route. With no
+manager password set, the app runs in open access and shows a persistent
+**Open access** chip and warning in Settings. One sign-in covers manager and
+every enabled app on the same host, and signing out clears the shared cookie
+for all apps in that browser. Tokens are signed, slide on use, expire after 12
+hours of inactivity and are invalidated when the manager password changes.
+Five failed sign-ins on this app lock its sign-in for 30 seconds.
 
-Bots, ordered rules, replies, pacing, selected channels, the global pause and
-the password hash persist in `/config/apps/bot/state.json`. The shared station
-identity and channel keys live in the app-scoped node config under
-`/config/apps/bot/station/`. Activity, pacing timers, last reply times,
-session tokens and counters are RAM-only.
+Bots, ordered rules, replies, pacing, selected channels and the global pause
+persist in `/config/apps/bot/state.json`. The shared station identity and
+channel keys live in the app-scoped node config under
+`/config/apps/bot/station/`. Activity, pacing timers, last reply times and
+counters are RAM-only.
 
 ## Install
 
 From manager mode, open **Apps**, choose **Install app** and select
 `mcmpy-app-bot-1.0.0.zip`. Enable it, restart, then open
-`http://<device-ip>:8090/`. Use **Return to manager** from the sidebar, account
+`http://<device-ip>:8200/`. Use **Return to manager** from the sidebar, account
 menu or Settings to switch apps or manage files.
 
 Package a local checkout with:
@@ -137,8 +139,9 @@ rebuild.
 
 ## API summary
 
-All routes are JSON except static files and SSE. When a password is set, every
-`/api/*` route except `/api/session` requires `X-Mcmpy-Session`.
+All routes are JSON except static files and SSE. When the shared password is
+set, every `/api/*` route except `/api/session` requires the shared session
+cookie (or a valid `X-Mcmpy-Session` token from a non-browser client).
 
 - `GET/POST/DELETE /api/session`
 - `GET /api/state`, `GET/DELETE /api/activity`, `GET /api/events` (SSE)
@@ -146,5 +149,4 @@ All routes are JSON except static files and SSE. When a password is set, every
 - `POST /api/test`
 - `POST /api/channels`, `/api/channels/replace`, `/api/channels/remove`
 - `POST /api/pause`
-- `POST /api/security`
 - `POST /api/manager`

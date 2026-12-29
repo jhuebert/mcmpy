@@ -13,6 +13,8 @@ import os
 
 from . import _apps
 from . import _ota
+from . import auth as _auth
+from . import clock as _clock
 from . import http
 from . import storage as _storage
 from ._config import ManagerConfig
@@ -199,6 +201,8 @@ class ManagerService:
         self.pending_reboot = False
         self._config = config
         self._firmware_ota = ota
+        self._auth_failures = 0
+        self._auth_blocked_until = 0
 
     # -- config ---------------------------------------------------------------
 
@@ -207,11 +211,17 @@ class ManagerService:
             self._config = ManagerConfig("manager")
         return self._config
 
-    def password(self):
-        return self.config().password.get() or ""
-
     def initialized(self):
-        return bool(self.password())
+        return _auth.required()
+
+    def _session_headers(self, token):
+        if not token:
+            return {}
+        return {
+            "Set-Cookie": http.set_cookie_header(
+                _auth.cookie_name, token, max_age=_auth.session_ttl_s
+            )
+        }
 
     # -- paths / files --------------------------------------------------------
 
@@ -646,25 +656,69 @@ class ManagerService:
 
     def change_password(self, data):
         current = http.want_str(data, "current", max_len=64, required=True)
-        if current != self.password():
+        if not _auth.verify_password(current):
             raise ValueError("current password is incorrect")
         new = http.want_str(data, "new_password", max_len=64, required=True)
-        if len(new) < 8:
-            raise ValueError("new password must be at least 8 characters")
-        cfg = self.config()
-        cfg.password.set(new)
+        if len(new) < _auth.min_password_len:
+            raise ValueError(
+                "new password must be at least %d characters" % _auth.min_password_len
+            )
         try:
-            cfg.save()
+            _auth.set_password(new)
         except OSError as exc:
             raise ValueError("could not save password: %s" % (exc,))
-        return {"ok": True}
+        return {"ok": True, "token": _auth.issue_session()}
 
-    # -- auth / dispatch -------------------------------------------------------
+    # -- session / dispatch ----------------------------------------------------
+
+    def _authed(self, headers):
+        token = http.cookie(headers, _auth.cookie_name) or http._header(
+            headers, "x-mcmpy-session"
+        ) or ""
+        return bool(token and _auth.verify_session(token))
 
     def _authorized(self, headers):
-        return http.check_auth(headers, self.password())
+        if not self.initialized():
+            return False
+        return self._authed(headers)
 
-    def dispatch(self, method, path, body=b"", headers=None):
+    def session_status(self, headers=None):
+        required = self.initialized()
+        return {
+            "ok": True,
+            "auth_required": required,
+            "authenticated": (not required) or self._authorized(headers),
+            "open_access": not required,
+            "manager_managed": True,
+            "expires_in_s": _auth.session_ttl_s if required else 0,
+        }
+
+    def session_login(self, data):
+        if not self.initialized():
+            return {"ok": True, "token": None, "expires_in_s": 0}
+        now = int(_clock.now_seconds())
+        if now < self._auth_blocked_until:
+            raise ValueError(
+                "Too many attempts. Try again in %d seconds."
+                % ((self._auth_blocked_until - now + 999) // 1000)
+            )
+        supplied = data.get("password") if isinstance(data, dict) else None
+        if not _auth.verify_password(supplied):
+            self._auth_failures += 1
+            if self._auth_failures >= 5:
+                self._auth_failures = 0
+                self._auth_blocked_until = int(_clock.now_seconds()) + 30
+                raise ValueError("Too many attempts. Try again in 30 seconds.")
+            raise ValueError("Incorrect password")
+        self._auth_failures = 0
+        self._auth_blocked_until = 0
+        token = _auth.issue_session()
+        return {"ok": True, "token": token, "expires_in_s": _auth.session_ttl_s}
+
+    def session_logout(self):
+        return {"ok": True}
+
+    def _dispatch(self, method, path, body=b"", headers=None):
         method = (method or "GET").upper()
         path_only, query = http.split_path(path)
         # Public surface: static UI assets, setup state, first-run password setup.
@@ -683,18 +737,38 @@ class ManagerService:
         if method in ("GET", "HEAD") and path_only == "/api/info":
             authenticated = self.initialized() and self._authorized(headers)
             return http.json_response(200, self.info(authenticated=authenticated))
+        if method in ("GET", "HEAD") and path_only == "/api/session":
+            return http.json_response(200, self.session_status(headers))
+        if method == "DELETE" and path_only == "/api/session":
+            headers_out = {"Set-Cookie": http.clear_cookie_header(_auth.cookie_name)}
+            return http.json_response(200, self.session_logout(), headers=headers_out)
+        if method == "POST" and path_only == "/api/session":
+            try:
+                data = http.parse_json_body(body)
+                result = self.session_login(data)
+                headers_out = self._session_headers(result.get("token"))
+                return http.json_response(200, result, headers=headers_out)
+            except ValueError as exc:
+                return http.json_response(
+                    401, {"error": str(exc), "auth": "required"}
+                )
         try:
             if method == "POST" and path_only == "/api/setup":
                 if self.initialized():
                     raise ValueError("manager is already initialized; sign in to change the password")
                 data = http.parse_json_body(body)
                 password = http.want_str(data, "password", max_len=64, required=True)
-                if len(password) < 8:
-                    raise ValueError("password must be at least 8 characters")
-                cfg = self.config()
-                cfg.password.set(password)
-                cfg.save()
-                return http.json_response(200, {"ok": True, "initialized": True})
+                if len(password) < _auth.min_password_len:
+                    raise ValueError(
+                        "password must be at least %d characters" % _auth.min_password_len
+                    )
+                _auth.set_password(password)
+                token = _auth.issue_session()
+                return http.json_response(
+                    200,
+                    {"ok": True, "initialized": True, "token": token},
+                    headers=self._session_headers(token),
+                )
             if not self.initialized():
                 return http.json_response(401, {"error": "setup required", "initialized": False})
             if not self._authorized(headers):
@@ -784,7 +858,10 @@ class ManagerService:
                 chunk = _b64d(data.get("data_b64", ""))
                 return http.json_response(200, self.write_chunk(path, offset, chunk, total, sha))
             if path_only == "/api/security":
-                return http.json_response(200, self.change_password(data))
+                result = self.change_password(data)
+                return http.json_response(
+                    200, result, headers=self._session_headers(result.get("token"))
+                )
             if path_only == "/api/wifi":
                 return http.json_response(200, self.save_wifi(data))
             if path_only == "/api/reboot":
@@ -799,6 +876,21 @@ class ManagerService:
             return http.json_response(400, {"error": str(exc)})
         except Exception as exc:
             return http.json_response(500, {"error": "internal error: %s" % (exc,)})
+
+    def dispatch(self, method, path, body=b"", headers=None):
+        result = self._dispatch(method, path, body, headers)
+        token = http.cookie(headers or {}, _auth.cookie_name)
+        fresh = _auth.refresh_session(token) if self.initialized() and token else None
+        if not fresh:
+            return result
+        if len(result) == 4 and "Set-Cookie" in result[3]:
+            return result
+        extra = self._session_headers(fresh)
+        if len(result) == 4:
+            merged = dict(result[3])
+            merged.update(extra)
+            return result[0], result[1], result[2], merged
+        return result[0], result[1], result[2], extra
 
     def reboot_now(self):
         if self.pending_reboot:

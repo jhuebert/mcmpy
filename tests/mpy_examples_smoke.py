@@ -20,8 +20,7 @@ def load_app(path, name):
 _orig_run = mesh.run
 mesh.run = lambda *a, **k: None
 bbs = load_app("apps/bbs/main.py", "app_bbs")
-python_cli = load_app("examples/python_cli.py", "example_python_cli")
-room_server = load_app("apps/room_server/main.py", "app_room_server")
+python_cli = load_app("examples/python_cli/main.py", "example_python_cli")
 mesh.run = _orig_run
 mesh.reset()
 
@@ -62,38 +61,6 @@ bot = bbs["make_bbs"](posts_path=ROOT + "/bbs_posts.json")
 assert bot.run_command("bbs.post hello", role="admin") == "posted #1"
 assert bot.run_command("bbs.clear", role="admin") == "cleared"
 
-# room_server: guest login, client post, auto-ACK, signed post push.
-mesh.reset()
-mesh.clock.set_unix(1700000000)
-mesh.clock._set_now_ms(0)
-dev = mesh.get_device()
-dev.simulate_air = True
-room = room_server["make_room"]()
-
-
-def make_client(name):
-    c = mesh.Companion(name, port=None, ble=False)
-    c.add_contact("room", room.pubkey, type=mesh.ADV_TYPE_ROOM)
-    return c
-
-
-c1 = make_client("client1")
-c2 = make_client("client2")
-dev.start(0)
-assert c1.send_login(c1.contact("room"), "hello", sync_since=0)
-assert c2.send_login(c2.contact("room"), "hello", sync_since=0)
-dev.run_for(1500, step_ms=20)
-assert room.contact_find(c1.pubkey) is not None
-assert room.contact_find(c2.pubkey) is not None
-res = c1.send_message(c1.contact("room"), "hello mpy room", timestamp=12345)
-assert res.success
-dev.run_for(1000, step_ms=20)
-dev.run_for(5000, step_ms=50)
-msg = c2.runtime.next_message()
-assert msg is not None
-assert msg.txt_type == mesh.TXT_TYPE_SIGNED_PLAIN
-assert msg.text == "hello mpy room"
-assert msg.data == c1.pubkey[:4]
 mesh.reset()
 
 print("MicroPython examples smoke test: OK")

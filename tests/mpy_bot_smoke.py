@@ -62,7 +62,8 @@ status, ctype, body, headers304 = static("/style.css")
 assert status == 200 and ctype == "text/css" and b".editor-layout" in body
 assert headers["Cache-Control"] == "public, no-cache" and "ETag" in headers
 assert static("/app.js")[0] == 200
-assert b"X-Mcmpy-Session" in static("/app.js")[2]
+assert b'credentials: "same-origin"' in static("/app.js")[2]
+assert b"sessionStorage" not in static("/app.js")[2]
 
 status, ctype, body = dispatch("GET", "/api/state")
 assert status == 200, body
@@ -186,24 +187,23 @@ assert len(sent) == 1
 status, ctype, body = dispatch("POST", "/api/pause", {"paused": True})
 assert status == 200 and json.loads(body)["state"]["paused"] is True
 
-# Password sessions work on MicroPython and hash is stored, not plaintext.
-status, ctype, body = dispatch("POST", "/api/security", {"password": "smoke-pass-123"})
-assert status == 200, body
-security = json.loads(body)
-token = security["token"]
-assert security["password_set"] and token
+# Shared manager-owned password and SSO cookie work on MicroPython.
+mesh.auth.set_password("smoke-pass-123")
+with open(ROOT + "/config/manager/config.json") as f:
+    manager_text = f.read()
+assert "smoke-pass-123" not in manager_text and "password_hash" in manager_text
 assert dispatch("GET", "/api/state")[0] == 401
-assert dispatch("GET", "/api/state", headers={"x-mcmpy-session": token})[0] == 200
-with open(ROOT + "/config/apps/bot/state.json") as f:
-    state_text = f.read()
-assert "smoke-pass-123" not in state_text
+result = dispatch("POST", "/api/session", {"password": "smoke-pass-123"})
+assert result[0] == 200, result
+token = json.loads(result[2])["token"]
+assert "Set-Cookie" in result[3] and "HttpOnly" in result[3]["Set-Cookie"]
+cookie = {"cookie": "mcmpy_session=" + token}
+assert dispatch("GET", "/api/state", headers=cookie)[0] == 200
 assert dispatch("POST", "/api/session", {"password": "wrong"})[0] == 401
-status, ctype, body = dispatch("POST", "/api/session", {"password": "smoke-pass-123"})
-assert status == 200 and json.loads(body)["token"]
-status, ctype, body = dispatch(
-    "POST", "/api/security", {"password": ""}, headers={"x-mcmpy-session": token}
-)
-assert status == 200 and json.loads(body)["open_access"]
+assert dispatch("POST", "/api/security", {"password": "x"}, headers=cookie)[0] == 400
+mesh.auth.clear_password()
+assert dispatch("GET", "/api/state")[0] == 200
+assert dispatch("GET", "/api/state", headers=cookie)[0] == 200
 status, ctype, body = dispatch("GET", "/api/events?since=0")
 assert status == 200 and b"event: activity" in body
 
