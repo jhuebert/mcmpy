@@ -61,6 +61,7 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 | [`stats/`](stats/README.md) | `8500` | Read-only device and kernel diagnostics dashboard for system, memory, flash, radio, network, traffic and resource usage |
 | [`bridge/`](bridge/README.md) | `8600` | REST, SSE, webhook and pairing bridge for the Home Assistant integration and other external services |
 | [`weather/`](weather/README.md) | `8700` | Open-Meteo channel forecasts, `wx` city/zip commands, schedules and optional NWS alerts |
+| [`trail/`](trail/README.md) | `8800` | Shared party wagon game with channel commands, rotating active seats and spectator feed |
 
 Every app under `apps/` ships an offline web UI with local fonts, static
 assets listed in its manifest and a **Return to manager** action. Starter
@@ -163,6 +164,7 @@ App web ports are 100 apart, one block per app:
 | Stats app | `8500-8599` (`8500` UI) |
 | Bridge app | `8600-8699` (`8600` UI and API) |
 | Weather app | `8700-8799` (`8700` UI) |
+| Trail app | `8800-8899` (`8800` UI) |
 
 Companion TCP endpoints in the Companions app default to the next free port in
 `8101-8199`, and validation keeps endpoints inside that block. Standalone
@@ -203,7 +205,7 @@ obvious **Return to manager** action that confirms and then calls
 `mesh.reboot_to_manager()`. That sets `/config/manager/manager.flag` and resets
 the board; the frozen boot hook starts manager mode on the next boot instead
 of enabled apps. The `companions`, `repeater`, `bot`, `bbs`, `observer`,
-`stats`, `bridge` and `weather` apps include this in their interface.
+`stats`, `bridge`, `weather` and `trail` apps include this in their interface.
 
 Apps without a browser UI have no in-app surface. Document how users get back
 to manager:

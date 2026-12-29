@@ -108,7 +108,8 @@ Done:
   `bridge` port `8600` with bearer-token REST/SSE, pairing, OpenAPI and
   signed outbound webhooks for external services and the Home Assistant
   integration, `weather` port `8700` with Open-Meteo `wx` commands, scheduled
-  forecasts and optional NWS alerts),
+  forecasts and optional NWS alerts, `trail` port `8800` with the shared
+  party wagon game, rotating seats and channel/spectator feed),
   focused starter example app packages in
   `examples/` (`repeater`, `companion_ble`, `companion_tcp`, `python_cli`),
   explicit manifest `files` lists with optional gzip static assets,
@@ -163,6 +164,8 @@ Remaining validation and follow-ups:
 - Weather app hardware validation: live WiFi and TLS fetches from ESP32,
   clock synchronisation, scheduled posts, NWS alert baseline and dedupe,
   quiet hours and channel send/receive while sharing the radio.
+- Trail app hardware validation: live channel commands, round worker timing,
+  seat rotation and digest delivery while sharing the radio with other apps.
 - Low-power deep-sleep wake-on-radio (RX duty cycle is done).
 - Hardware validation of ESP32 A/B OTA on Heltec boards and true power-loss
   safety during partition writes, boot selection, and state updates.
