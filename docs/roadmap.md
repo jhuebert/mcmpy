@@ -102,8 +102,8 @@ Done:
   per-node filter documents and a Configure > Filters editor/API.
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
   primitives, premier installable apps in `apps/` (`repeater` port `8000`,
-  `companions` port `8100` with TCP endpoints `8101-8199`, `bot` port `8200`,
-  `bbs` port `8300`, `observer` port `8400` with six MQTT/WebSocket uplinks,
+  `companions` port `8100` with TCP endpoints `8101-8199`, `bot` port `8200`
+  with scheduled posts, `bbs` port `8300`, `observer` port `8400` with six MQTT/WebSocket uplinks,
   `stats` port `8500` with read-only aggregate device and kernel diagnostics,
   `bridge` port `8600` with bearer-token REST/SSE, pairing, OpenAPI and
   signed outbound webhooks for external services and the Home Assistant

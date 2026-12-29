@@ -24,7 +24,7 @@ except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
 import mcmpy as mesh
-from mcmpy import auth, clock, filtering as flt, http, net, storage
+from mcmpy import auth, battery, clock, filtering as flt, http, net, storage
 
 APP_ID = "bot"
 APP_NAME = "Bots"
@@ -37,6 +37,10 @@ MAX_BODY = 65536
 MAX_BOTS = 8
 MAX_RULES_PER_BOT = 24
 MAX_RULES_TOTAL = 96
+MAX_SCHEDULES_PER_BOT = 4
+MAX_SCHEDULES_TOTAL = 16
+SCHEDULE_MIN_S = 30
+SCHEDULE_MAX_S = 604800
 MAX_SENDER_NAMES = 8
 MAX_CHANNELS = 255  # one-byte snapshot/protocol ceiling; heap-backed in kernel
 MAX_NAME_BYTES = 31
@@ -76,6 +80,8 @@ REPLY_TOKENS = (
 
 _FACT_TOKENS = ("sender", "message", "hops", "path")
 _SENDER_MODES = ("any", "only")
+_SCHEDULE_TOKENS = ("time", "date", "uptime", "battery")
+_MIN_VALID_TIME = 1735689600
 
 
 class _AuthError(Exception):
@@ -377,6 +383,132 @@ def _render_template(parts, view, match):
     return "".join(pieces), None
 
 
+# -- scheduled post templates -------------------------------------------------
+
+
+def _schedule_clock_valid():
+    try:
+        return int(clock.now_seconds()) >= _MIN_VALID_TIME
+    except Exception:
+        return False
+
+
+def _utc_parts(epoch):
+    days = int(epoch) // 86400
+    secs = int(epoch) % 86400
+    z = days + 719468
+    era = (z if z >= 0 else z - 146096) // 146097
+    doe = z - era * 146097
+    yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
+    y = yoe + era * 400
+    doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+    mp = (5 * doy + 2) // 153
+    d = doy - (153 * mp + 2) // 5 + 1
+    m = mp + 3 if mp < 10 else mp - 9
+    if m <= 2:
+        y += 1
+    return y, m, d, secs // 3600, (secs % 3600) // 60
+
+
+def _format_uptime(seconds):
+    s = max(0, int(seconds))
+    if s >= 86400:
+        return "%dd %dh" % (s // 86400, (s % 86400) // 3600)
+    if s >= 3600:
+        return "%dh %dm" % (s // 3600, (s % 3600) // 60)
+    if s >= 60:
+        return "%dm" % (s // 60)
+    return "%ds" % s
+
+
+def _schedule_token_value(token):
+    if token in ("time", "date"):
+        if not _schedule_clock_valid():
+            return None, "clock is not synchronised"
+        epoch = int(clock.now_seconds())
+        y, m, d, hh, mm = _utc_parts(epoch)
+        if token == "time":
+            return "%02d:%02d UTC" % (hh, mm), None
+        return "%04d-%02d-%02d" % (y, m, d), None
+    if token == "uptime":
+        try:
+            return _format_uptime(clock.uptime_seconds()), None
+        except Exception:
+            return None, "uptime is unavailable"
+    if token == "battery":
+        try:
+            mv = battery.voltage_mv()
+        except Exception:
+            mv = None
+        if mv is None:
+            return None, "battery voltage is unavailable"
+        return "%.2fV" % (float(mv) / 1000.0), None
+    return None, "unknown schedule token {%s}" % token
+
+
+def _parse_schedule_template(text):
+    if not isinstance(text, str):
+        raise ValueError("schedule text must be a string")
+    if not text.strip():
+        raise ValueError("schedule text must not be empty")
+    if len(text) > MAX_REPLY_TEMPLATE:
+        raise ValueError("schedule text is too long (max %d characters)" % MAX_REPLY_TEMPLATE)
+    if "\x00" in text:
+        raise ValueError("schedule text contains a NUL character")
+    parts = []
+    literal = []
+    i = 0
+    n = len(text)
+
+    def flush():
+        if literal:
+            parts.append(("lit", "".join(literal)))
+            del literal[:]
+
+    while i < n:
+        ch = text[i]
+        if ch == "{":
+            if i + 1 < n and text[i + 1] == "{":
+                literal.append("{")
+                i += 2
+                continue
+            end = text.find("}", i + 1)
+            if end < 0:
+                raise ValueError("schedule text has an unclosed '{'")
+            flush()
+            token = text[i + 1 : end]
+            if token not in _SCHEDULE_TOKENS:
+                raise ValueError("unknown schedule token {%s}" % token)
+            parts.append(("token", token))
+            i = end + 1
+            continue
+        if ch == "}":
+            if i + 1 < n and text[i + 1] == "}":
+                literal.append("}")
+                i += 2
+                continue
+            raise ValueError("schedule text has an unmatched '}'")
+        literal.append(ch)
+        i += 1
+    flush()
+    if not parts:
+        raise ValueError("schedule text must not be empty")
+    return tuple(parts)
+
+
+def _render_schedule_template(parts):
+    pieces = []
+    for kind, value in parts:
+        if kind == "lit":
+            pieces.append(value)
+            continue
+        text, error = _schedule_token_value(value)
+        if error is not None:
+            return None, error
+        pieces.append(str(text))
+    return "".join(pieces), None
+
+
 # -- bot validation and compilation -------------------------------------------
 
 
@@ -457,6 +589,51 @@ def _normalize_rule(raw, index, channels):
     return plain, compiled
 
 
+def _normalize_schedule(raw, index, channels):
+    if not isinstance(raw, dict):
+        raise ValueError("schedule %d must be an object" % (index + 1))
+    schedule_id = raw.get("id")
+    if schedule_id is not None and not isinstance(schedule_id, str):
+        raise ValueError("schedule %d id must be a string" % (index + 1))
+    schedule_id = str(schedule_id or "").strip()
+    if schedule_id and (
+        len(schedule_id) > 24
+        or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for ch in schedule_id)
+    ):
+        raise ValueError("schedule %d id must be 1..24 letters, digits, '-' or '_'" % (index + 1))
+    name = _clean_text(raw.get("name", ""), "schedule name", 40, allow_empty=True)
+    enabled = _bool_value(raw, "enabled", True)
+    channel = raw.get("channel", "")
+    if not isinstance(channel, str):
+        raise ValueError("schedule channel must be a string")
+    channel = channel.strip()
+    if not channel:
+        raise ValueError("schedule channel is required")
+    if channel not in channels:
+        raise ValueError("schedule channel %r is not in this bot's channels" % channel)
+    every_s = _int_value(raw, "every_s", 3600, SCHEDULE_MIN_S, SCHEDULE_MAX_S)
+    text = raw.get("text", "")
+    parts = _parse_schedule_template(text)
+    plain = {
+        "id": schedule_id,
+        "name": name,
+        "enabled": enabled,
+        "channel": channel,
+        "every_s": every_s,
+        "text": text,
+    }
+    compiled = {
+        "id": schedule_id,
+        "name": name,
+        "enabled": enabled,
+        "channel": channel,
+        "every_s": every_s,
+        "text": text,
+        "parts": parts,
+    }
+    return plain, compiled
+
+
 def _validate_bot(raw, bot_id, available_channels, existing_names):
     if not isinstance(raw, dict):
         raise ValueError("bot must be a JSON object")
@@ -509,6 +686,37 @@ def _validate_bot(raw, bot_id, available_channels, existing_names):
         used_ids[rule_id] = True
         plain_rules.append(plain)
         compiled_rules.append(compiled)
+    raw_schedules = raw.get("schedules", [])
+    if raw_schedules is None:
+        raw_schedules = []
+    if not isinstance(raw_schedules, list):
+        raise ValueError("bot schedules must be a list")
+    if len(raw_schedules) > MAX_SCHEDULES_PER_BOT:
+        raise ValueError(
+            "a bot supports at most %d scheduled posts" % MAX_SCHEDULES_PER_BOT
+        )
+    used_schedule_ids = {}
+    next_schedule = 1
+    plain_schedules = []
+    compiled_schedules = []
+    for idx, item in enumerate(raw_schedules):
+        try:
+            plain, compiled = _normalize_schedule(item, idx, channels)
+        except ValueError as exc:
+            raise ValueError("Schedule %d: %s" % (idx + 1, exc))
+        schedule_id = plain["id"]
+        if schedule_id and schedule_id in used_schedule_ids:
+            raise ValueError("Schedule %d: duplicate schedule id %r" % (idx + 1, schedule_id))
+        if not schedule_id:
+            while ("s%d" % next_schedule) in used_schedule_ids:
+                next_schedule += 1
+            schedule_id = "s%d" % next_schedule
+            next_schedule += 1
+            plain["id"] = schedule_id
+            compiled["id"] = schedule_id
+        used_schedule_ids[schedule_id] = True
+        plain_schedules.append(plain)
+        compiled_schedules.append(compiled)
     plain_bot = {
         "id": bot_id,
         "name": name,
@@ -516,6 +724,7 @@ def _validate_bot(raw, bot_id, available_channels, existing_names):
         "channels": channels,
         "min_interval_s": min_interval,
         "rules": plain_rules,
+        "schedules": plain_schedules,
     }
     compiled_bot = {
         "id": bot_id,
@@ -525,6 +734,7 @@ def _validate_bot(raw, bot_id, available_channels, existing_names):
         "min_interval_s": min_interval,
         "limit_bytes": _fit_bytes_limit(name),
         "rules": compiled_rules,
+        "schedules": compiled_schedules,
     }
     return plain_bot, compiled_bot
 
@@ -661,6 +871,11 @@ class BotsManager:
         self.events = []
         self._last_reply_ms = {}
         self._last_reply_at = {}
+        self._schedule_next = {}
+        self._last_schedule_at = {}
+        self._scheduled_sent = 0
+        self._schedule_running = False
+        self._schedule_task = None
         self._observed = 0
         self._replies_sent = 0
         self._auth_failures = 0
@@ -671,6 +886,183 @@ class BotsManager:
             self.boot_id = "%08x" % (int(clock.now_ms()) & 0xFFFFFFFF)
         self.pending_reboot = False
         self.pending_manager = False
+        self._sync_schedule_timers(force=True)
+
+    # -- scheduled posts -------------------------------------------------------
+
+    def _schedule_key(self, bot_id, schedule_id):
+        return "%s:%s" % (bot_id, schedule_id)
+
+    def _sync_schedule_timers(self, bot_id=None, force=False):
+        now_ms = int(clock.now_ms())
+        keys = []
+        for bot in self._compiled.values():
+            if bot_id is not None and bot["id"] != bot_id:
+                continue
+            for sched in bot.get("schedules", []):
+                key = self._schedule_key(bot["id"], sched["id"])
+                keys.append(key)
+                if force or key not in self._schedule_next:
+                    self._schedule_next[key] = now_ms + int(sched["every_s"]) * 1000
+        if bot_id is None:
+            for existing in list(self._schedule_next.keys()):
+                if existing not in keys:
+                    del self._schedule_next[existing]
+        else:
+            prefix = bot_id + ":"
+            for existing in list(self._schedule_next.keys()):
+                if existing.startswith(prefix) and existing not in keys:
+                    del self._schedule_next[existing]
+
+    def _create_schedule_task(self, coro):
+        if self.app is not None:
+            return self.app.create_task(coro)
+        if asyncio is None:
+            return None
+        try:
+            return asyncio.ensure_future(coro)
+        except AttributeError:
+            return asyncio.create_task(coro)
+
+    async def start(self):
+        if asyncio is None or self._schedule_running:
+            return
+        self._schedule_running = True
+        self._schedule_task = self._create_schedule_task(self._schedule_worker())
+
+    async def stop(self):
+        self._schedule_running = False
+        task = self._schedule_task
+        self._schedule_task = None
+        if task is not None:
+            try:
+                task.cancel()
+            except Exception:
+                pass
+            try:
+                await task
+            except BaseException:
+                pass
+
+    async def _schedule_worker(self):
+        while self._schedule_running:
+            try:
+                self.tick_schedules()
+            except Exception as exc:
+                self._record_error("schedule", exc)
+            if hasattr(asyncio, "sleep_ms"):
+                await asyncio.sleep_ms(500)
+            else:
+                await asyncio.sleep(0.5)
+
+    def tick_schedules(self, now_ms=None, now_s=None):
+        if now_ms is None:
+            now_ms = int(clock.now_ms())
+        if now_s is None:
+            now_s = int(clock.now_seconds())
+        paused = bool(self.state.get("paused"))
+        for bot in list(self._compiled.values()):
+            if not bot.get("enabled"):
+                continue
+            for sched in bot.get("schedules", []):
+                key = self._schedule_key(bot["id"], sched["id"])
+                every_ms = int(sched["every_s"]) * 1000
+                due = self._schedule_next.get(key)
+                if due is None:
+                    self._schedule_next[key] = now_ms + every_ms
+                    continue
+                if now_ms - due < 0:
+                    continue
+                self._schedule_next[key] = now_ms + every_ms
+                if not sched.get("enabled") or paused:
+                    continue
+                self._run_schedule(bot, sched, now_ms, now_s)
+
+    def _run_schedule(self, bot, sched, now_ms, now_s):
+        channel = sched["channel"]
+        base = {
+            "bot_id": bot["id"],
+            "bot_name": bot["name"],
+            "schedule_id": sched["id"],
+        }
+        if sched.get("name"):
+            base["schedule_name"] = sched["name"]
+        rendered = None
+        status = "scheduled"
+        error = ""
+        if channel not in self._channel_names():
+            status = "error"
+            error = "channel is no longer configured"
+        else:
+            rendered, error = _render_schedule_template(sched["parts"])
+            if error is not None:
+                status = "missing_value"
+            else:
+                byte_count = _utf8_len(rendered)
+                if byte_count > bot["limit_bytes"]:
+                    status = "too_long"
+                    error = "message needs %d bytes; limit is %d" % (
+                        byte_count, bot["limit_bytes"]
+                    )
+        success = False
+        if status == "scheduled":
+            try:
+                result = self.node.send_channel_message(
+                    channel, rendered, sender_name=bot["name"]
+                )
+                success = bool(getattr(result, "success", result))
+                if not success:
+                    status = "error"
+                    error = "message was not queued"
+            except Exception as exc:
+                status = "error"
+                error = str(exc)[:120]
+        base["status"] = status
+        if rendered is not None:
+            base["reply"] = rendered
+            base["bytes"] = _utf8_len(rendered)
+            base["limit"] = bot["limit_bytes"]
+        if error:
+            base["error"] = error
+        if success:
+            self._scheduled_sent += 1
+            self._last_schedule_at[self._schedule_key(bot["id"], sched["id"])] = now_s
+        self._activity_seq += 1
+        entry = {
+            "seq": self._activity_seq,
+            "time": now_s,
+            "channel": channel,
+            "sender": bot["name"],
+            "text": rendered if rendered is not None else sched["text"],
+            "hops": 0,
+            "path": "",
+            "snr": 0.0,
+            "rssi": 0,
+            "route": "schedule",
+            "outcomes": [base],
+        }
+        _ring_append(self.activity, entry, MAX_ACTIVITY)
+        self._emit_event(
+            "activity", {"entry_seq": entry["seq"], "stats": self._stats()}
+        )
+        return base
+
+    def send_schedule_now(self, bot_id, schedule_id):
+        try:
+            bot = self._compiled[bot_id]
+        except KeyError:
+            raise KeyError("bot %r does not exist" % bot_id)
+        target = None
+        for sched in bot.get("schedules", []):
+            if sched["id"] == schedule_id:
+                target = sched
+                break
+        if target is None:
+            raise KeyError("schedule %r does not exist" % schedule_id)
+        outcome = self._run_schedule(
+            bot, target, int(clock.now_ms()), int(clock.now_seconds())
+        )
+        return {"ok": True, "outcome": outcome, "state": self.snapshot()}
 
     # -- persistence -----------------------------------------------------------
 
@@ -1038,6 +1430,18 @@ class BotsManager:
         raw_rules = raw.get("rules", []) if isinstance(raw, dict) else []
         if isinstance(raw_rules, list) and total_rules + len(raw_rules) > MAX_RULES_TOTAL:
             raise ValueError("at most %d rules are supported across all bots" % MAX_RULES_TOTAL)
+        total_schedules = sum(
+            len(b.get("schedules", [])) for b in self.state.get("bots", [])
+        )
+        raw_schedules = raw.get("schedules", []) if isinstance(raw, dict) else []
+        if (
+            isinstance(raw_schedules, list)
+            and total_schedules + len(raw_schedules) > MAX_SCHEDULES_TOTAL
+        ):
+            raise ValueError(
+                "at most %d scheduled posts are supported across all bots"
+                % MAX_SCHEDULES_TOTAL
+            )
         next_id = int(self.state.get("next_bot_id", 1))
         used_ids = {b["id"] for b in self.state.get("bots", [])}
         while ("b%d" % next_id) in used_ids:
@@ -1053,6 +1457,7 @@ class BotsManager:
         new_compiled = dict(self._compiled)
         new_compiled[bot_id] = compiled
         self._save_candidate(new_state, new_compiled)
+        self._sync_schedule_timers(bot_id=bot_id, force=True)
         return {"ok": True, "id": bot_id, "state": self.snapshot()}
 
     def _find_bot(self, bot_id):
@@ -1073,6 +1478,20 @@ class BotsManager:
         raw_rules = raw.get("rules", []) if isinstance(raw, dict) else []
         if isinstance(raw_rules, list) and total_rules + len(raw_rules) > MAX_RULES_TOTAL:
             raise ValueError("at most %d rules are supported across all bots" % MAX_RULES_TOTAL)
+        total_schedules = sum(
+            len(b.get("schedules", []))
+            for b in self.state.get("bots", [])
+            if b["id"] != bot_id
+        )
+        raw_schedules = raw.get("schedules", []) if isinstance(raw, dict) else []
+        if (
+            isinstance(raw_schedules, list)
+            and total_schedules + len(raw_schedules) > MAX_SCHEDULES_TOTAL
+        ):
+            raise ValueError(
+                "at most %d scheduled posts are supported across all bots"
+                % MAX_SCHEDULES_TOTAL
+            )
         plain, compiled = _validate_bot(
             raw, bot_id, self._channel_names(), used_names
         )
@@ -1084,6 +1503,7 @@ class BotsManager:
         new_compiled = dict(self._compiled)
         new_compiled[bot_id] = compiled
         self._save_candidate(new_state, new_compiled)
+        self._sync_schedule_timers(bot_id=bot_id, force=True)
         return {"ok": True, "id": bot_id, "state": self.snapshot()}
 
     def delete_bot(self, bot_id):
@@ -1094,7 +1514,11 @@ class BotsManager:
         new_compiled.pop(bot_id, None)
         self._last_reply_ms.pop(bot_id, None)
         self._last_reply_at.pop(bot_id, None)
+        for key in list(self._last_schedule_at.keys()):
+            if key.startswith(bot_id + ":"):
+                del self._last_schedule_at[key]
         self._save_candidate(new_state, new_compiled)
+        self._sync_schedule_timers(bot_id=bot_id, force=True)
         return {"ok": True, "state": self.snapshot()}
 
     def set_pause(self, data):
@@ -1253,9 +1677,23 @@ class BotsManager:
                 }
             )
         bots = []
+        now_ms = int(clock.now_ms())
         for bot in self.state.get("bots", []):
             plain = dict(bot)
             plain["rules"] = [dict(r) for r in bot.get("rules", [])]
+            schedules = []
+            for sched in bot.get("schedules", []):
+                item = dict(sched)
+                key = self._schedule_key(bot["id"], sched["id"])
+                due = self._schedule_next.get(key)
+                if due is None:
+                    item["next_run_in_s"] = None
+                else:
+                    remaining = int(due) - now_ms
+                    item["next_run_in_s"] = (remaining + 999) // 1000 if remaining > 0 else 0
+                item["last_sent_at"] = self._last_schedule_at.get(key)
+                schedules.append(item)
+            plain["schedules"] = schedules
             compiled = self._compiled.get(bot["id"]) or {}
             plain["limit_bytes"] = compiled.get("limit_bytes", _fit_bytes_limit(bot["name"]))
             plain["last_reply_at"] = self._last_reply_at.get(bot["id"])
@@ -1289,6 +1727,10 @@ class BotsManager:
                 "max_bots": MAX_BOTS,
                 "max_rules_per_bot": MAX_RULES_PER_BOT,
                 "max_rules_total": MAX_RULES_TOTAL,
+                "max_schedules_per_bot": MAX_SCHEDULES_PER_BOT,
+                "max_schedules_total": MAX_SCHEDULES_TOTAL,
+                "schedule_min_s": SCHEDULE_MIN_S,
+                "schedule_max_s": SCHEDULE_MAX_S,
                 "max_channels": MAX_CHANNELS,
                 "max_name_bytes": MAX_NAME_BYTES,
                 "max_regex_len": MAX_REGEX_LEN,
@@ -1301,6 +1743,12 @@ class BotsManager:
                 "min_interval_max_s": MIN_INTERVAL_MAX_S,
             },
             "reply_tokens": list(REPLY_TOKENS),
+            "schedule_tokens": [
+                {"token": "time", "label": "UTC time"},
+                {"token": "date", "label": "UTC date"},
+                {"token": "uptime", "label": "Device uptime"},
+                {"token": "battery", "label": "Battery voltage"},
+            ],
             "network": self._network_snapshot(),
         }
 
@@ -1386,6 +1834,16 @@ class BotsManager:
                 if method == "DELETE":
                     return http.json_response(200, self.delete_bot(bot_id))
                 return http.json_response(405, {"error": "method not allowed"})
+            if (
+                len(parts) == 4
+                and parts[1] == "schedules"
+                and parts[3] == "send"
+                and method == "POST"
+            ):
+                return http.json_response(
+                    200, self.send_schedule_now(bot_id, parts[2])
+                )
+            return http.json_response(404, {"error": "not found: " + path})
         if method == "POST" and path == "/api/test":
             return http.json_response(200, self.test_bot(data))
         if method == "POST" and path == "/api/channels":
@@ -1513,5 +1971,10 @@ def setup(app):
     @app.boot
     async def start_bots():
         await start_web(manager)
+        await manager.start()
+
+    @app.shutdown
+    async def stop_bots():
+        await manager.stop()
 
     return manager

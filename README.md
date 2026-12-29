@@ -94,7 +94,7 @@ app format, `AppContext`, packaging tool and authoring guidance.
 |---|---|
 | [`apps/repeater/`](apps/repeater/README.md) | Repeater console on `8000` with identity, forwarding, filters, radio, traffic and diagnostics |
 | [`apps/companions/`](apps/companions/README.md) | Companion manager on `8100` for multiple companions, messaging, BLE/TCP endpoints, routes and radio |
-| [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, pacing and a web UI on `8200` |
+| [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, scheduled posts, pacing and a web UI on `8200` |
 | [`apps/bbs/`](apps/bbs/README.md) | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console on `8300` |
 | [`apps/observer/`](apps/observer/README.md) | Receive-only observer on `8400` with six MQTT/WebSocket uplinks and passive neighbour publication |
 | [`apps/stats/`](apps/stats/README.md) | Read-only device and kernel diagnostics dashboard on `8500` for system, memory, flash, radio, network, traffic and resource usage |

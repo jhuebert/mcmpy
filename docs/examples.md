@@ -878,6 +878,17 @@ config under `/config/apps/bot/station/`. The app has CPython tests in
 `tests/test_bot.py` and a MicroPython unix-port smoke test in
 `tests/mpy_bot_smoke.py`; it requires no C kernel or board image changes.
 
+Bots can also post on a timer. Each bot supports up to four scheduled posts
+with an enabled switch, channel, interval from 30 seconds to 7 days and a
+template using `{time}` (UTC), `{date}` (UTC), `{uptime}` and `{battery}`.
+Posts over the wire limit or missing token values are skipped and recorded in
+the activity feed. Scheduled posts respect the bot enabled switch, per-schedule
+enabled switch and global **Pause all replies** switch. First posts run one
+interval after save or boot; missed intervals are skipped, never caught up in
+a burst. The editor shows next run and last send time, and **Send now** posts
+the saved schedule immediately. Schedule definitions persist; timing and
+last-send state are RAM-only.
+
 ## 18. Bridge app, REST API and Home Assistant
 
 `apps/bridge/` (app id `bridge`, port `8600`) is a standalone local API and

@@ -161,6 +161,17 @@
     };
   }
 
+  function scheduleTempId() {
+    return "s" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+  }
+
+  function defaultSchedule(channel) {
+    return {
+      id: scheduleTempId(), name: "", enabled: true, channel: channel || "",
+      every_s: 3600, text: ""
+    };
+  }
+
   function cleanBotPayload(bot) {
     return {
       id: bot.id,
@@ -174,8 +185,42 @@
           regex: rule.regex, sender_mode: rule.sender_mode, senders: rule.senders || [],
           reply: rule.reply
         };
+      }),
+      schedules: (bot.schedules || []).map(function (sched) {
+        return {
+          id: sched.id, name: sched.name || "", enabled: !!sched.enabled,
+          channel: sched.channel || "", every_s: sched.every_s || 3600,
+          text: sched.text || ""
+        };
       })
     };
+  }
+
+  function runtimeSchedule(botId, scheduleId) {
+    var bot = botById(botId);
+    if (!bot) return null;
+    var schedules = bot.schedules || [];
+    for (var i = 0; i < schedules.length; i++) {
+      if (schedules[i].id === scheduleId) return schedules[i];
+    }
+    return null;
+  }
+
+  function findDraftSchedule(id) {
+    if (!ui.draft) return null;
+    var schedules = ui.draft.schedules || [];
+    for (var i = 0; i < schedules.length; i++) {
+      if (schedules[i].id === id) return schedules[i];
+    }
+    return null;
+  }
+
+  function formatScheduleWait(seconds) {
+    var n = Math.max(0, Math.floor(Number(seconds || 0)));
+    if (n >= 86400) return Math.floor(n / 86400) + "d " + Math.floor((n % 86400) / 3600) + "h";
+    if (n >= 3600) return Math.floor(n / 3600) + "h " + Math.floor((n % 3600) / 60) + "m";
+    if (n >= 60) return Math.floor(n / 60) + "m " + (n % 60) + "s";
+    return n + "s";
   }
 
   function countRegexGroups(pattern) {
@@ -551,7 +596,8 @@
   function setupEditor(botId) {
     if (botId === "new") {
       ui.draft = {
-        id: null, name: "", enabled: true, channels: [], min_interval_s: 0, rules: [defaultRule()]
+        id: null, name: "", enabled: true, channels: [], min_interval_s: 0,
+        rules: [defaultRule()], schedules: []
       };
       ui.draftId = "new";
     } else {
@@ -703,7 +749,9 @@
           '<div class="bot-card-top"><span class="avatar' + avatarClass(bot.id) + '">' + esc(initialFor(bot.name)) + '</span>' +
           '<div><div class="bot-name-row"><span class="bot-name">' + esc(bot.name) + '</span>' +
           (bot.enabled ? '' : '<span class="badge">Disabled</span>') + '</div>' +
-          '<div class="bot-meta">' + bot.rules.length + ' rule' + (bot.rules.length === 1 ? '' : 's') + ' / ' + formatInterval(bot.min_interval_s) + '</div></div>' +
+          '<div class="bot-meta">' + bot.rules.length + ' rule' + (bot.rules.length === 1 ? '' : 's') +
+          ((bot.schedules || []).length ? ' / ' + bot.schedules.length + ' scheduled' : '') +
+          ' / ' + formatInterval(bot.min_interval_s) + '</div></div>' +
           '<label class="switch" title="Enable or disable bot"><input type="checkbox" data-bot-toggle="' + attr(bot.id) + '"' + (bot.enabled ? " checked" : "") + '><span class="track"></span></label></div>' +
           '<button type="button" class="bot-card-main" data-action="open-bot" data-bot-id="' + attr(bot.id) + '">' +
           '<div class="chip-row">' + channelChips(bot.channels) + '</div>' +
@@ -785,6 +833,22 @@
     }
     html += '</section>';
 
+    var schedules = draft.schedules || [];
+    var canAddSchedule = schedules.length < state.limits.max_schedules_per_bot &&
+      totalOtherSchedules(draft.id) + schedules.length < state.limits.max_schedules_total;
+    html += '<section><div class="section-title"><div><h2>Scheduled posts</h2><p>Periodic messages sent as this bot on a selected channel. The first post happens one interval after saving; missed intervals are skipped.</p></div>' +
+      '<button type="button" class="btn secondary small" data-action="add-schedule"' + (canAddSchedule ? "" : " disabled") + '>' + icon("plus") + 'Add scheduled post</button></div>';
+    if (schedules.length) {
+      html += '<div class="rules-list">';
+      schedules.forEach(function (sched, index) {
+        html += renderScheduleCard(sched, index);
+      });
+      html += '</div>';
+    } else {
+      html += '<div class="rule-empty">No scheduled posts. Add one to make this bot speak on a timer.</div>';
+    }
+    html += '</section>';
+
     html += '<div class="save-bar' + (ui.dirty ? "" : " hidden") + '" id="saveBar"><div class="save-note"><strong>Unsaved changes</strong> on this bot</div>' +
       '<div class="save-actions"><button type="button" class="btn secondary" data-action="discard-bot">Discard</button>' +
       '<button type="button" class="btn primary" data-action="save-bot" id="saveBotBtn">' + (isNew ? "Create bot" : "Save bot") + '</button></div></div>';
@@ -800,6 +864,48 @@
       if (state.bots[i].id !== botId) total += state.bots[i].rules.length;
     }
     return total;
+  }
+
+  function totalOtherSchedules(botId) {
+    var total = 0;
+    for (var i = 0; i < state.bots.length; i++) {
+      if (state.bots[i].id !== botId) total += (state.bots[i].schedules || []).length;
+    }
+    return total;
+  }
+
+  function renderScheduleCard(sched, index) {
+    var channelOptions = option("", "Select channel", !sched.channel);
+    ui.draft.channels.forEach(function (name) {
+      channelOptions += option(name, name, sched.channel === name);
+    });
+    var tokens = (state.schedule_tokens || []).map(function (item) {
+      return '<button type="button" class="token-chip fact" data-action="insert-schedule-token" data-token="' + attr(item.token) + '" title="' + attr(item.label || item.token) + '">{' + esc(item.token) + '}</button>';
+    }).join("");
+    var runtime = ui.draft.id ? runtimeSchedule(ui.draft.id, sched.id) : null;
+    var nextText = runtime && runtime.next_run_in_s !== null && runtime.next_run_in_s !== undefined
+      ? "Next in " + formatScheduleWait(runtime.next_run_in_s)
+      : "Next run starts after saving";
+    var lastText = runtime && runtime.last_sent_at ? "Last sent " + formatWhen(runtime.last_sent_at) : "";
+    return '<article class="rule-card' + (sched.enabled ? "" : " rule-disabled") + '" data-schedule="' + attr(sched.id) + '">' +
+      '<div class="rule-head"><span class="rule-index">' + (index + 1) + '</span>' +
+      '<input class="rule-title-input" data-schedule-field="name" maxlength="40" value="' + attr(sched.name) + '" placeholder="Schedule name" autocomplete="off" aria-label="Schedule name">' +
+      '<div class="rule-actions">' +
+      '<label class="switch" title="Enable or disable schedule"><input type="checkbox" data-schedule-field="enabled"' + (sched.enabled ? " checked" : "") + '><span class="track"></span></label>' +
+      '<button type="button" class="btn icon ghost" data-action="send-schedule" title="Send now"' + (ui.draft.id ? "" : " disabled") + '>' + icon("play") + '</button>' +
+      '<button type="button" class="btn icon ghost" data-action="remove-schedule" title="Remove schedule">' + icon("trash") + '</button>' +
+      '</div></div>' +
+      '<div class="rule-body">' +
+      '<div class="rule-row">' +
+      '<div class="field"><label>Post channel</label><select class="input" data-schedule-field="channel">' + channelOptions + '</select></div>' +
+      '<div class="field"><label>Every (seconds)</label><input class="input" type="number" min="' + state.limits.schedule_min_s + '" max="' + state.limits.schedule_max_s + '" step="1" data-schedule-field="every_s" value="' + attr(sched.every_s) + '"></div>' +
+      '</div>' +
+      '<div class="field"><div class="rule-reply-head"><label>Post text</label><span class="budget-hint">Up to ' + replyBudget(ui.draft.name) + ' bytes</span></div>' +
+      '<div class="token-wrap">' + tokens + '</div>' +
+      '<textarea class="input" rows="3" data-schedule-field="text" maxlength="' + state.limits.max_reply_template + '" placeholder="Good morning from the hilltop at {time}">' + esc(sched.text) + '</textarea>' +
+      '<span class="field-help">Tokens: {time}, {date}, {uptime}, {battery}. Use {{ and }} for literal braces. Posts over the wire limit are skipped, never truncated.</span>' +
+      '<span class="field-help">' + esc(nextText) + (lastText ? " / " + esc(lastText) : "") + '</span></div>' +
+      '</div></article>';
   }
 
   function option(value, label, selected) {
@@ -1011,6 +1117,11 @@
           ui.draft.rules[r].channel = "";
         }
       }
+      for (var sIdx = 0; sIdx < (ui.draft.schedules || []).length; sIdx++) {
+        if (ui.draft.schedules[sIdx].channel && selected.indexOf(ui.draft.schedules[sIdx].channel) < 0) {
+          ui.draft.schedules[sIdx].channel = "";
+        }
+      }
       if (selected.indexOf(ui.sample.channel) < 0) ui.sample.channel = selected[0] || "";
       ui.testResult = null;
       renderBotEditor();
@@ -1044,6 +1155,22 @@
       return;
     }
 
+    if (target.hasAttribute("data-schedule-field")) {
+      var schedCard = target.closest("[data-schedule]");
+      var sched = schedCard ? findDraftSchedule(schedCard.getAttribute("data-schedule")) : null;
+      if (!sched) return;
+      var schedField = target.getAttribute("data-schedule-field");
+      if (schedField === "name") sched.name = target.value;
+      else if (schedField === "enabled") {
+        sched.enabled = !!target.checked;
+        schedCard.classList.toggle("rule-disabled", !sched.enabled);
+      } else if (schedField === "channel") sched.channel = target.value;
+      else if (schedField === "every_s") sched.every_s = parseNumberField(target.value, true) || 0;
+      else if (schedField === "text") sched.text = target.value;
+      markDirty();
+      return;
+    }
+
     if (target.hasAttribute("data-sample-field")) {
       var sampleField = target.getAttribute("data-sample-field");
       if (sampleField === "channel" || sampleField === "sender" || sampleField === "text" || sampleField === "path") {
@@ -1072,6 +1199,39 @@
     try { area.setSelectionRange(caret, caret); } catch (e) {}
     rule.reply = area.value;
     markDirty();
+  }
+
+  function insertScheduleToken(tokenValue, card) {
+    if (!ui.draft || !card) return;
+    var sched = findDraftSchedule(card.getAttribute("data-schedule"));
+    if (!sched) return;
+    var area = card.querySelector('[data-schedule-field="text"]');
+    if (!area) return;
+    var text = "{" + tokenValue + "}";
+    var start = area.selectionStart == null ? area.value.length : area.selectionStart;
+    var end = area.selectionEnd == null ? start : area.selectionEnd;
+    area.value = area.value.slice(0, start) + text + area.value.slice(end);
+    var caret = start + text.length;
+    area.focus();
+    try { area.setSelectionRange(caret, caret); } catch (e) {}
+    sched.text = area.value;
+    markDirty();
+  }
+
+  function sendScheduleNow(botId, scheduleId) {
+    api("/api/bots/" + encodeURIComponent(botId) + "/schedules/" + encodeURIComponent(scheduleId) + "/send", { method: "POST", body: {} })
+      .then(function (data) {
+        applyState(data.state);
+        if (data.outcome && data.outcome.status === "scheduled") {
+          toast("Scheduled post sent", "ok");
+        } else {
+          toast("Scheduled post: " + ((data.outcome && (data.outcome.error || data.outcome.status)) || "not sent"), "error");
+        }
+        if (ui.view === "bot-editor") renderBotEditor();
+      })
+      .catch(function (error) {
+        toast(error.message || "Could not send scheduled post", "error");
+      });
   }
 
   function saveBot() {
@@ -1348,17 +1508,19 @@
     paused: "Paused",
     too_long: "Too long",
     source_unavailable: "Missing value",
+    missing_value: "Missing value",
+    scheduled: "Scheduled",
     error: "Error"
   };
 
   function statusBadge(status) {
-    var cls = status === "replied" ? "ok" : status === "no_match" ? "" :
+    var cls = status === "replied" || status === "scheduled" ? "ok" : status === "no_match" ? "" :
       status === "pacing" || status === "paused" ? "warn" : "danger";
     return '<span class="badge ' + cls + '">' + esc(STATUS_LABELS[status] || status) + '</span>';
   }
 
   function outcomeNeedsAttention(status) {
-    return status !== "replied" && status !== "no_match";
+    return status !== "replied" && status !== "no_match" && status !== "scheduled";
   }
 
   function activityMatches(entry) {
@@ -1453,9 +1615,10 @@
     } else {
       html += '<div class="outcome-list">';
       outcomes.forEach(function (outcome) {
-        var ruleText = outcome.rule_name ? outcome.rule_name : outcome.rule_id ? outcome.rule_id : "";
+        var ruleText = outcome.rule_name ? outcome.rule_name : outcome.schedule_name ? outcome.schedule_name :
+          outcome.schedule_id ? outcome.schedule_id : outcome.rule_id ? outcome.rule_id : "";
         html += '<div class="outcome-row"><div class="outcome-bot"><strong>' + esc(outcome.bot_name) + '</strong>' +
-          '<span>' + esc(ruleText || (outcome.status === "no_match" ? "No rule matched" : "Not evaluated")) + '</span></div>' +
+          '<span>' + esc(ruleText || (outcome.status === "no_match" ? "No rule matched" : outcome.schedule_id ? "Scheduled post" : "Not evaluated")) + '</span></div>' +
           '<div class="outcome-detail"><div class="outcome-status">' + statusBadge(outcome.status) +
           (outcome.status === "pacing" && outcome.retry_in_s ? '<span>Retry in ' + esc(outcome.retry_in_s) + ' s</span>' : "") +
           (outcome.bytes !== null && outcome.bytes !== undefined ? '<span>' + esc(outcome.bytes) + ' / ' + esc(outcome.limit) + ' bytes</span>' : "") +
@@ -1732,6 +1895,53 @@
           ui.activeRuleId = owner.getAttribute("data-rule");
           insertToken(tokenValue);
         }
+        return;
+      }
+      case "insert-schedule-token": {
+        var schedOwner = target.closest("[data-schedule]");
+        if (schedOwner) {
+          insertScheduleToken(target.getAttribute("data-token"), schedOwner);
+        }
+        return;
+      }
+      case "add-schedule": {
+        if (!ui.draft) return;
+        if ((ui.draft.schedules || []).length >= state.limits.max_schedules_per_bot) return;
+        if (totalOtherSchedules(ui.draft.id) + ui.draft.schedules.length >= state.limits.max_schedules_total) return;
+        ui.draft.schedules = ui.draft.schedules || [];
+        ui.draft.schedules.push(defaultSchedule(ui.draft.channels[0] || ""));
+        renderBotEditor();
+        hydrateIcons($("view"));
+        markDirty();
+        var scheduleCards = document.querySelectorAll("[data-schedule]");
+        if (scheduleCards.length) {
+          try { scheduleCards[scheduleCards.length - 1].querySelector(".rule-title-input").focus(); } catch (e) {}
+        }
+        return;
+      }
+      case "remove-schedule": {
+        if (!ui.draft) return;
+        var scheduleCard = target.closest("[data-schedule]");
+        if (!scheduleCard) return;
+        var sid = scheduleCard.getAttribute("data-schedule");
+        ui.draft.schedules = (ui.draft.schedules || []).filter(function (item) { return item.id !== sid; });
+        renderBotEditor();
+        hydrateIcons($("view"));
+        markDirty();
+        return;
+      }
+      case "send-schedule": {
+        if (!ui.draft || !ui.draft.id) {
+          toast("Save the bot before sending a scheduled post", "error");
+          return;
+        }
+        if (ui.dirty) {
+          toast("Save changes before sending this scheduled post", "error");
+          return;
+        }
+        var sendCard = target.closest("[data-schedule]");
+        if (!sendCard) return;
+        sendScheduleNow(ui.draft.id, sendCard.getAttribute("data-schedule"));
         return;
       }
       case "test-bot":
