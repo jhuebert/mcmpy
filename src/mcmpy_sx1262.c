@@ -642,6 +642,12 @@ int mcmpy_sx1262_is_receiving(mcmpy_sx1262_t *dev) {
     if (!dev || !dev->initialized || dev->tx_busy || dev->cad_active) {
         return 0;
     }
+    /* During duty-cycle sleep BUSY marks the sleep phase; probing IRQ flags
+     * over SPI there could wake the chip and break the cycle. */
+    if (dev->rx_duty_rx_us && dev->rx_duty_sleep_us && dev->hal.busy &&
+        dev->hal.busy(dev->hal.ctx)) {
+        return 0;
+    }
     uint16_t irq = 0;
     if (read_irq_status(dev, &irq) != MCMPY_RADIO_OK) {
         return 0;
@@ -701,6 +707,11 @@ int mcmpy_sx1262_is_receiving(mcmpy_sx1262_t *dev) {
 
 uint16_t mcmpy_sx1262_poll_irq(mcmpy_sx1262_t *dev) {
     if (!dev || !dev->initialized) {
+        return 0;
+    }
+    /* Skip SPI probes while RX duty-cycle sleep is active (BUSY high). */
+    if (dev->rx_duty_rx_us && dev->rx_duty_sleep_us && dev->hal.busy &&
+        dev->hal.busy(dev->hal.ctx)) {
         return 0;
     }
     uint8_t hdr[1] = {SX1262_CMD_GET_IRQ_STATUS};

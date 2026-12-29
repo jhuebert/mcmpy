@@ -1056,6 +1056,40 @@ void mcmpy_kernel_tick(mcmpy_kernel_t *k, uint32_t now_ms) {
     tick_outbound(k, now_ms);
 }
 
+uint32_t mcmpy_kernel_next_due_delay_ms(const mcmpy_kernel_t *k, uint32_t now_ms) {
+    if (!kernel_valid(k)) {
+        return 0xFFFFFFFFu;
+    }
+    uint32_t best = 0xFFFFFFFFu;
+    for (int i = 0; i < k->timer_count; i++) {
+        const mcmpy_timer_t *t = &k->timers[i];
+        if (!t->active) {
+            continue;
+        }
+        if (t->due_ms <= now_ms) {
+            return 0;
+        }
+        uint32_t delay = t->due_ms - now_ms;
+        if (delay < best) {
+            best = delay;
+        }
+    }
+    for (int i = 0; i < k->outbound_cap; i++) {
+        const outbound_t *o = &k->outbound[i];
+        if (!o->used) {
+            continue;
+        }
+        if (o->due_ms <= now_ms) {
+            return 0;
+        }
+        uint32_t delay = o->due_ms - now_ms;
+        if (delay < best) {
+            best = delay;
+        }
+    }
+    return best;
+}
+
 uint32_t mcmpy_kernel_timer_add(mcmpy_kernel_t *k, uint32_t now_ms, uint32_t delay_ms, uint32_t period_ms) {
     if (!kernel_valid(k)) {
         return 0;

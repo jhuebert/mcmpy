@@ -16,7 +16,7 @@ Public API:
     ``mcmpy.net``, ``mcmpy.mqtt`` and ``mcmpy.http``.
 """
 
-from . import auth, battery, clock, filtering, http, mqtt, net, radio, util
+from . import auth, battery, clock, filtering, http, mqtt, net, power, radio, util
 from . import telemetry
 from .telemetry import LPPRangeError
 from ._constants import (
@@ -197,6 +197,7 @@ from ._config import (
     Field,
     Float,
     Int,
+    PowerConfig,
     RadioConfig,
     RepeaterConfig,
     Str,
@@ -234,6 +235,7 @@ __all__ = [
     "net",
     "mqtt",
     "http",
+    "power",
     "telemetry",
     "LPPRangeError",
     "PERM_ACL_ROLE_MASK",
@@ -357,6 +359,7 @@ __all__ = [
     "RadioConfig",
     "RepeaterConfig",
     "CompanionConfig",
+    "PowerConfig",
     "Str",
     "Int",
     "Bool",

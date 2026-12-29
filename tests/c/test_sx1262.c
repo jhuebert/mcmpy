@@ -496,6 +496,15 @@ static void test_rx_duty_cycle(void) {
     CHECK(dev.rx_active == 1 && dev.rx_duty_rx_us == 100000 && dev.rx_duty_sleep_us == 900000);
     uint8_t duty[6] = {0x00, 0x18, 0xC1, 0x00, 0xDF, 0x80};
     CHECK(cmd_matches(&f, 0x94, duty, 6));
+    /* Duty-cycle sleep (BUSY high) skips SPI IRQ probes and reception checks. */
+    f.log_count = 0;
+    f.irq = MCMPY_IRQ_RX_DONE;
+    f.busy_force = 1;
+    CHECK(mcmpy_sx1262_poll_irq(&dev) == 0);
+    CHECK(mcmpy_sx1262_is_receiving(&dev) == 0);
+    CHECK(f.log_count == 0);
+    f.busy_force = 0;
+    f.irq = 0;
     CHECK(find_cmd(&f, 0x82, 0) < 0);
     CHECK(f.antenna_last == 0);
 

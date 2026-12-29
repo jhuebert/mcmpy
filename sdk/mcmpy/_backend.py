@@ -14,7 +14,7 @@ _KERNEL_BOUND = frozenset(
         "set_tx_callback", "set_gate", "set_forward_gate", "set_forwarding",
         "set_airtime_factor", "set_flood_limits", "set_loop_detect", "set_cad_enabled", "contact_set_lastmod",
         "set_identity_seed", "set_identity_private", "export_private_key", "set_event_mask", "inject_rx", "tick",
-        "pop_event", "send_raw", "send_packet", "timer_add", "timer_cancel",
+        "next_due_ms", "pop_event", "send_raw", "send_packet", "timer_add", "timer_cancel",
         "contact_add", "contacts", "contact_find", "contact_remove",
         "contact_set_meta", "contact_set_sync_since", "channels", "channel_find", "channel_add",
         "channel_remove", "channel_get_at", "channel_set_at", "set_name",
@@ -129,6 +129,15 @@ class MicroPythonBackend:
 
     def tick(self, now_ms):
         self._m.tick(now_ms)
+
+    def next_due_ms(self, now_ms):
+        try:
+            delay = int(self._m.next_due_ms(int(now_ms)))
+        except Exception:
+            return None
+        if delay < 0:
+            return None
+        return delay
 
     def pop_event(self):
         return self._m.pop_event()

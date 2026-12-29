@@ -255,6 +255,7 @@ def init_radio(profile, machine=None, radio=None):
     )
     cs = Pin(spi_cfg["cs"], Pin.OUT, value=1)
     busy = Pin(pins["busy"], Pin.IN) if pins.get("busy") is not None else None
+    dio1 = Pin(pins["dio1"], Pin.IN) if pins.get("dio1") is not None else None
     reset = Pin(pins["reset"], Pin.OUT, value=1) if pins.get("reset") is not None else None
     rxen = Pin(pins["rxen"], Pin.OUT, value=0) if pins.get("rxen") is not None else None
     txen = Pin(pins["txen"], Pin.OUT, value=0) if pins.get("txen") is not None else None
@@ -311,6 +312,7 @@ def init_radio(profile, machine=None, radio=None):
         "spi": spi,
         "cs": cs,
         "busy": busy,
+        "dio1": dio1,
         "reset": reset,
         "rxen": rxen,
         "txen": txen,

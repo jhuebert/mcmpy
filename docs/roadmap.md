@@ -53,6 +53,10 @@ Done:
 - ESP32 networking: Wi-Fi STA/AP/STA+AP modes with shared manager config,
   STA-only fallback AP and reconnect supervision, and NTP helpers (`mcmpy.net`),
   async MQTT client (`mcmpy.mqtt`), frozen micropython-lib networking bundle.
+- Device-global power saving (`mcmpy.power`, `/config/power/config.json`):
+  `powersaving` CLI and manager Power view, 80 MHz CPU cap, WiFi boot/session
+  window with 120 second idle stop, DIO1-woken light sleep, USB console hold-off
+  and `network: "required"` app conflicts; admin WiFi CLI and `mcmpy manager boot`.
 - Hardware profiles and MicroPython board definitions for `heltec_v3`,
   `heltec_v4`, `heltec_v42`, `heltec_v43`, `heltec_v4_r8` and `xiao_s3_wio`.
 - Apps are standalone owner-installed Python packages under `/apps/<id>/`
@@ -161,8 +165,12 @@ Remaining validation and follow-ups:
 - Stats app hardware validation: live heap, flash, radio loop queue, kernel
   resource and observed traffic readings while sharing the radio with other
   apps, plus manual refresh and Return to manager on ESP32.
-- Low-power deep-sleep wake-on-radio; guarded RXPS presets are implemented and
-  simulated-SPI tested, with on-air validation pending.
+- Hardware current measurements and on-air validation of power saving (CPU cap,
+  WiFi boot/idle window and app HTTP servers bound while WiFi is off, DIO1
+  light sleep, USB hold-off), RXPS presets and the XIAO solar repeater power
+  workflow remain empirical. Deep-sleep wake-on-radio and automatic tickless
+  idle remain future work; guarded RXPS presets are simulated-SPI tested, with
+  on-air validation pending.
 - Hardware validation of ESP32 A/B OTA on Heltec boards and true power-loss
   safety during partition writes, boot selection, and state updates.
 - Browser/wasm simulator and broader virtual-mesh scenarios.

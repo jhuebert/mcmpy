@@ -15,6 +15,7 @@ import types
 import unittest
 
 import mcmpy as mesh
+from mcmpy import _config as config_mod
 from mcmpy import clock, mqtt, net
 
 
@@ -501,6 +502,216 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
             else:
                 sys.modules["network"] = old_network
             await asyncio.sleep(0)
+
+    async def test_powersaving_wifi_boot_window_session_and_idle(self):
+        class FakeWLAN:
+            def __init__(self, iface):
+                self.iface = iface
+                self._active = False
+                self._connected = False
+                self.connect_calls = []
+
+            def active(self, value=None):
+                if value is None:
+                    return self._active
+                self._active = bool(value)
+                return True
+
+            def connect(self, *args):
+                self.connect_calls.append(args)
+
+            def disconnect(self):
+                self._connected = False
+
+            def isconnected(self):
+                return self._connected
+
+            def config(self, **kwargs):
+                pass
+
+            def ifconfig(self):
+                if self.iface == 0:
+                    return ("192.0.2.10", "255.255.255.0", "192.0.2.1", "192.0.2.1")
+                return ("192.168.4.1", "255.255.255.0", "192.168.4.1", "8.8.8.8")
+
+        class Field:
+            def __init__(self, value):
+                self.value = value
+
+            def get(self):
+                return self.value
+
+        fake = types.SimpleNamespace()
+        fake.STA_IF = 0
+        fake.AP_IF = 1
+        fake.AUTH_WPA_WPA2_PSK = 4
+        fake.AUTH_OPEN = 0
+        fake.hostname = lambda name: None
+        fake.WLAN = FakeWLAN
+        old_network = sys.modules.get("network")
+        old_config = net.config
+        old_root = config_mod._CONFIG_ROOT
+        old_idle = net._IDLE_MS
+        old_poll = net._SESSION_POLL_MS
+        tmp = tempfile.mkdtemp(prefix="mcmpy-net-power-")
+        sys.modules["network"] = fake
+        config_mod._CONFIG_ROOT = tmp
+        from mcmpy import power as power_mod
+
+        power_mod._power_config = None
+        power_mod._reset_runtime()
+        power_mod.config().powersaving.set(True)
+        cfg = types.SimpleNamespace(
+            mode=Field("sta"),
+            sta_ssid=Field("home-ssid"),
+            sta_password=Field("homepass"),
+            sta_hostname=Field("node"),
+            ap_ssid=Field("mcmpy-ap"),
+            ap_password=Field("secretpass"),
+            _persisted=True,
+        )
+        net.config = lambda: cfg
+        net._sta_iface = None
+        net._ap_iface = None
+        net._configured = None
+        net._auto_registered = False
+        net._ensure_state = "idle"
+        net._ensure_error = ""
+        net._session_active = False
+        net._session_holds = 0
+        net._session_gen = 0
+        net._session_task = None
+        net._app_power_mode = True
+        net._IDLE_MS = 60
+        net._SESSION_POLL_MS = 10
+        try:
+            # Boot window starts saved WiFi and holds it while requests arrive.
+            await net.ensure_started(timeout_ms=20, sync_ntp=False)
+            self.assertTrue(net._session_active)
+            self.assertTrue(net.wifi_active())
+            for _ in range(5):
+                await asyncio.sleep(0.02)
+                net.touch_activity()
+            self.assertTrue(net.wifi_active())
+            # No activity for the idle window stops WiFi and the supervisor.
+            stopped = False
+            for _ in range(40):
+                await asyncio.sleep(0.01)
+                if not net.wifi_active():
+                    stopped = True
+                    break
+            self.assertTrue(stopped)
+            self.assertFalse(net._session_active)
+            # Later wifi on starts a fresh idle session; disable stops it.
+            net.wifi_enable(sync_ntp=False)
+            for _ in range(40):
+                await asyncio.sleep(0.01)
+                if net.wifi_active():
+                    break
+            self.assertTrue(net.wifi_active())
+            net.schedule_disable(0)
+            for _ in range(30):
+                await asyncio.sleep(0.01)
+                if not net.wifi_active():
+                    break
+            self.assertFalse(net.wifi_active())
+            # A companion TCP session holds WiFi on while idle.
+            net.wifi_enable(sync_ntp=False)
+            for _ in range(30):
+                await asyncio.sleep(0.01)
+                if net.wifi_active():
+                    break
+            net.session_begin()
+            net.touch_activity()
+            await asyncio.sleep(0.12)
+            self.assertTrue(net.wifi_active())
+            net.session_end()
+            for _ in range(40):
+                await asyncio.sleep(0.01)
+                if not net.wifi_active():
+                    break
+            self.assertFalse(net.wifi_active())
+            # Unconfigured defaults do not start the setup AP in apps.
+            fake2 = types.SimpleNamespace(**vars(fake))
+            fake2.WLAN = FakeWLAN
+            sys.modules["network"] = fake2
+            net._sta_iface = None
+            net._ap_iface = None
+            net._ensure_state = "idle"
+            net._session_active = False
+            cfg2 = types.SimpleNamespace(
+                mode=Field("sta_ap"),
+                sta_ssid=Field(""),
+                sta_password=Field(""),
+                sta_hostname=Field("mcmpy-manager"),
+                ap_ssid=Field(net.DEFAULT_AP_SSID),
+                ap_password=Field(net.DEFAULT_AP_PASSWORD),
+            )
+            net.config = lambda: cfg2
+            await net.ensure_started(timeout_ms=20, sync_ntp=False)
+            self.assertFalse(net.wifi_active())
+            self.assertFalse(net._session_active)
+        finally:
+            net.stop_wifi()
+            net._sta_iface = None
+            net._ap_iface = None
+            net._configured = None
+            net._supervisor_task = None
+            net._ntp_task = None
+            net._session_task = None
+            net._session_active = False
+            net._session_holds = 0
+            net._IDLE_MS = old_idle
+            net._SESSION_POLL_MS = old_poll
+            net.config = old_config
+            config_mod._CONFIG_ROOT = old_root
+            power_mod._power_config = None
+            power_mod._reset_runtime()
+            if old_network is None:
+                sys.modules.pop("network", None)
+            else:
+                sys.modules["network"] = old_network
+            shutil.rmtree(tmp, ignore_errors=True)
+            await asyncio.sleep(0)
+
+    def test_update_config_persists_mode_and_ap_settings(self):
+        old_root = config_mod._CONFIG_ROOT
+        old_cfg = net._net_config
+        tmp = tempfile.mkdtemp(prefix="mcmpy-net-config-")
+        config_mod._CONFIG_ROOT = tmp
+        net._net_config = None
+        try:
+            net.update_config({
+                "mode": "sta",
+                "sta_ssid": "FieldNet",
+                "sta_password": "field-secret",
+                "sta_hostname": "solar-repeater",
+                "ap_ssid": "mcmpy-field",
+                "ap_password": "field-ap-secret",
+            })
+            saved = os.path.join(tmp, "network", "config.json")
+            with open(saved) as f:
+                doc = json.load(f)
+            self.assertEqual(doc["mode"], "sta")
+            self.assertEqual(doc["sta_ssid"], "FieldNet")
+            self.assertEqual(doc["sta_password"], "field-secret")
+            self.assertEqual(doc["sta_hostname"], "solar-repeater")
+            self.assertEqual(doc["ap_ssid"], "mcmpy-field")
+            self.assertEqual(doc["ap_password"], "field-ap-secret")
+            with self.assertRaises(ValueError):
+                net.update_config({"mode": "bogus"})
+            with self.assertRaises(ValueError):
+                net.update_config({"mode": "sta", "sta_ssid": ""})
+            with self.assertRaises(ValueError):
+                net.update_config({"ap_password": "short"})
+            # AP-only mode allows an empty station SSID after clearing it.
+            net.update_config({"mode": "ap", "sta_ssid": ""})
+            with open(saved) as f:
+                self.assertEqual(json.load(f)["mode"], "ap")
+        finally:
+            net._net_config = old_cfg
+            config_mod._CONFIG_ROOT = old_root
+            shutil.rmtree(tmp, ignore_errors=True)
 
     async def test_ntp_sync_against_local_udp_server(self):
         ready = threading.Event()

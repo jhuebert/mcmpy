@@ -39,6 +39,7 @@ _ALLOWED_MANIFEST_KEYS = (
     "api_version",
     "entry",
     "files",
+    "network",
 )
 _ALLOWED_FILE_KEYS = ("path", "compress")
 _GENERATED_SUFFIXES = (".mpy", ".pyc", ".pyo", ".uploading", ".tmp")
@@ -268,6 +269,9 @@ def validate_manifest(manifest, app_id=None):
         )
     entry = validate_entry(manifest.get("entry"))
     files = _validate_files(manifest.get("files"), entry)
+    network = manifest.get("network", "optional")
+    if network not in ("optional", "required"):
+        raise ValueError("app network must be 'optional' or 'required'")
     return {
         "id": mid,
         "name": name,
@@ -276,6 +280,7 @@ def validate_manifest(manifest, app_id=None):
         "api_version": api_version,
         "entry": entry,
         "files": files,
+        "network": network,
     }
 
 
@@ -358,13 +363,38 @@ def enabled_app_ids(apps_dir=APPS_DIR):
     return list(read_registry()["enabled"])
 
 
+def network_required_apps(apps_dir=APPS_DIR):
+    """Return enabled app ids whose manifest declares network required."""
+    root = _apps_root(apps_dir)
+    out = []
+    for app_id in read_registry()["enabled"]:
+        try:
+            manifest = validate_manifest(load_manifest(_join(root, app_id)), app_id)
+        except Exception:
+            continue
+        if manifest.get("network") == "required":
+            out.append(app_id)
+    return out
+
+
 def set_app_enabled(app_id, enabled, apps_dir=APPS_DIR):
     app_id = validate_app_id(app_id)
     app_dir = _join(_apps_root(apps_dir), app_id)
     if enabled:
         if not _is_dir(app_dir):
             raise ValueError("app %r is not installed" % (app_id,))
-        validate_manifest(load_manifest(app_dir), app_id)
+        manifest = validate_manifest(load_manifest(app_dir), app_id)
+        if manifest.get("network") == "required":
+            try:
+                from . import power
+
+                saving = power.powersaving()
+            except Exception:
+                saving = False
+            if saving:
+                raise ValueError(
+                    "app %s requires network; disable power saving first" % app_id
+                )
     registry = read_registry()
     if enabled:
         if app_id not in registry["enabled"]:
@@ -597,6 +627,17 @@ def uninstall_app(app_id, apps_dir=APPS_DIR, config_apps_dir=None, delete_config
     return removed
 
 
+def manager_mode_supported():
+    """Return True when this image has the boot hook for manager mode."""
+    try:
+        from . import boards
+
+        profile = boards.embedded_profile()
+    except Exception:
+        return True
+    return profile is None or profile.get("image") != "kernel"
+
+
 def request_manager_boot(reset=True):
     """Set the boot flag so the next reset enters manager mode."""
     path = _manager_flag_path()
@@ -684,13 +725,19 @@ def boot_decision(apps_dir=APPS_DIR, check_button=True):
     if not enabled:
         return {"mode": "manager", "reason": "no_app"}
     root = _apps_root(apps_dir)
+    try:
+        from . import power
+
+        saving = power.powersaving()
+    except Exception:
+        saving = False
     candidates = []
+    skipped_power = []
     for app_id in enabled:
         record = registry["apps"].get(app_id) or {}
         if record.get("faulted"):
             continue
         app_dir = _join(root, app_id)
-        begin_app_attempt(app_id)
         try:
             if not _is_dir(app_dir):
                 raise ValueError("app %r is not installed" % (app_id,))
@@ -704,18 +751,29 @@ def boot_decision(apps_dir=APPS_DIR, check_button=True):
             ):
                 raise ValueError("app package is missing __init__.py")
         except Exception as exc:
+            begin_app_attempt(app_id)
             record_app_failure(app_id, str(exc))
             try:
                 sys.print_exception(exc)
             except Exception:
                 print("mcmpy app error: %r" % (exc,))
             continue
+        if saving and manifest.get("network") == "required":
+            skipped_power.append(app_id)
+            continue
+        begin_app_attempt(app_id)
         candidates.append({
             "app": app_id,
             "manifest": manifest,
             "app_dir": app_dir,
         })
     if not candidates:
+        if skipped_power:
+            return {
+                "mode": "manager",
+                "reason": "power_saving",
+                "skipped": skipped_power,
+            }
         return {"mode": "manager", "reason": "boot_failures"}
     return {
         "mode": "apps",
@@ -878,6 +936,18 @@ def boot_entry():
     except Exception:
         pass
     if decision["mode"] == "manager":
+        try:
+            from . import power
+
+            power.boot(manager=True)
+        except Exception:
+            pass
         _run_manager_and_exit()
         return
+    try:
+        from . import power
+
+        power.boot(manager=False)
+    except Exception:
+        pass
     run_apps(decision)

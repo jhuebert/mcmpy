@@ -12,7 +12,7 @@ shared WiFi and shared LoRa radio settings while it is running. Several
 standalone apps can be enabled and run together on one device; the manager
 never runs at the same time as enabled apps.
 
-The manager has five sections in the left navigation:
+The manager has six sections in the left navigation:
 
 - **Apps**: install app zips, enable or disable any number of apps, back up and
   restore apps, roll back to a previous version, or uninstall an app.
@@ -25,6 +25,7 @@ The manager has five sections in the left navigation:
 - **LoRa**: shared radio tuning, TX power, preamble, TX duty cycle, CAD/LBT
   and RX power saving. Changes apply live to the radio hardware and to every
   node started by apps.
+- **Power**: device-wide power saving for apps. See Power saving below.
 
 <p align="center">
   <img src="images/manager/apps.png" alt="mcmpy manager Apps page with installed apps" width="760">
@@ -169,6 +170,60 @@ warning and the saved config is used at the next boot. Repeater CLI and
 companion radio commands update the same global configuration and affect every
 node on the device.
 
+## Power saving
+
+The **Power** view has one device-wide **Enable power saving in apps** switch.
+It is saved in `/config/power/config.json` and is off by default. Manager mode
+itself never sleeps and keeps its WiFi up; the setting applies when apps run.
+
+When power saving is on:
+
+- The ESP32-S3 CPU is capped at 80 MHz while an app runs.
+- WiFi comes up for 120 seconds after an app boot from the saved mode and
+  credentials, and stays up while web pages, SSE streams or companion TCP
+  sessions are active. After 120 seconds with no activity it stops.
+- The device enters bounded light sleep once the radio is idle, waking on the
+  SX1262 DIO1 interrupt or for scheduled work. A USB console host, an active
+  BLE companion or WiFi activity holds sleep off.
+- Network-required apps (Observer) cannot be enabled together with power
+  saving. The Apps view marks them **Requires network** and the toggle is
+  refused with the conflicting app named.
+- RX power saving remains a separate setting in the LoRa view and is never
+  changed by this switch.
+
+To use an app web UI later while power saving is on, start a WiFi session from
+an admin repeater or companion CLI:
+
+```
+set wifi.enabled on
+```
+
+WiFi stays up while the browser is active and stops again 120 seconds after
+the last request or stream closes. `set wifi.enabled off` stops it immediately.
+The same admin CLI can configure the network without WiFi:
+
+```
+set wifi.mode sta
+set wifi.ssid FieldNet
+set wifi.pwd field-secret
+set wifi.hostname solar-repeater
+set wifi.ap.ssid mcmpy-field
+set wifi.ap.pwd field-ap-secret
+```
+
+`set wifi.mode` accepts `ap`, `sta` or `sta_ap`; password reads are masked
+unless secret access is allowed. `get wifi.status` and `get wifi.ip` report
+live state. Manager mode ignores power saving while it runs, so a remote
+repeater can enter manager mode for firmware OTA with:
+
+```
+mcmpy manager boot
+reboot
+```
+
+Manager comes up with the saved WiFi mode and stays reachable through the OTA
+upload; rebooting back into the app resumes power saving with WiFi off.
+
 ## Install and enable apps
 
 Open the **Apps** tab. From here you can install, enable, disable, back up, roll
@@ -195,7 +250,9 @@ Manager mode starts only when no runnable app remains.
 The Repeater, Companions, Bots, BBS, Observer and Stats apps include **Return
 to manager** in their interface. If another app has no in-app manager action,
 restart the board and hold the boot button during startup to select manager
-mode. Manager mode also takes over automatically when no enabled app can start.
+mode, or run `mcmpy manager boot` from the admin repeater or companion CLI and
+then reboot. Manager mode also takes over automatically when no enabled app can
+start.
 
 Each web app gets its own 100-port block:
 
@@ -348,9 +405,10 @@ only if you also want to wipe `/config` and apps.
 
 **I need to leave a working app without a manager button.**
 Restart the board and hold the boot button during startup to enter manager
-mode. The recovery gesture window is short on some boards because buttons
-share boot strapping pins. Booting into manager mode clears the boot failure
-record.
+mode, or send `mcmpy manager boot` from the admin repeater or companion CLI and
+then `reboot`. The recovery gesture window is short on some boards because
+buttons share boot strapping pins. Booting into manager mode clears the boot
+failure record.
 
 **I forgot the manager password.**
 There is no password reset in the manager UI. Reflash the firmware with flash

@@ -705,6 +705,21 @@ class NetworkConfig(Config):
     _FIXED_FIELDS = _NETWORK_FIELDS
 
 
+_POWER_FIELDS = {
+    "powersaving": Bool(
+        False,
+        help="device power saving: 80 MHz CPU, idle light sleep and WiFi on demand",
+    ),
+}
+
+
+class PowerConfig(Config):
+    """Fixed-schema device-global power saving settings."""
+
+    _GLOBAL = True
+    _FIXED_FIELDS = _POWER_FIELDS
+
+
 _MANAGER_FIELDS = {
     "password_salt": Str("", max_len=64, secret=True, help="shared web password salt"),
     "password_hash": Str("", max_len=64, secret=True, help="shared web password hash"),

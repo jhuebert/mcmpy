@@ -372,6 +372,7 @@ static void test_timers_and_state(void) {
     uint32_t t1 = mcmpy_kernel_timer_add(k, 1000, 100, 0);
     uint32_t t2 = mcmpy_kernel_timer_add(k, 1000, 50, 200);
     CHECK(t1 != 0 && t2 != 0 && t1 != t2);
+    CHECK(mcmpy_kernel_next_due_delay_ms(k, 1000) == 50);
     mcmpy_event_t ev;
     mcmpy_kernel_tick(k, 1049);
     CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
@@ -387,6 +388,7 @@ static void test_timers_and_state(void) {
     mcmpy_kernel_timer_cancel(k, t2);
     mcmpy_kernel_tick(k, 1500);
     CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+    CHECK(mcmpy_kernel_next_due_delay_ms(k, 1500) == 0xFFFFFFFFu);
 
     /* contacts */
     uint8_t cpub[32];

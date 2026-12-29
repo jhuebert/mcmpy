@@ -936,8 +936,8 @@ class RepeaterServer:
         if command.startswith("tempradio "):
             return "Error, invalid params"
         if command in ("help", "?"):
-            return "get/set/region/neighbors/advert/password/ver/board/role/clock/reboot"
-        out = rt._firmware_cli(command)
+            return "get/set/region/neighbors/advert/password/ver/board/role/clock/reboot/powersaving/mcmpy"
+        out = rt._firmware_cli(command, admin=True)
         if out is not None:
             return out
         # Allow user-registered @node.command handlers and runtime CLI.

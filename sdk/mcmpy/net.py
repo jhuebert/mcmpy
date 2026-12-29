@@ -30,6 +30,7 @@ route and works on CPython too.
 
 from . import _config as _config_mod
 from . import clock as _clock
+from . import power as _power
 from ._config import NetworkConfig
 from .util import _elapsed, _mono_ms, _sleep_ms, _spawn
 
@@ -46,12 +47,20 @@ DEFAULT_MODE = MODE_STA_AP
 _MODES = (MODE_AP, MODE_STA, MODE_STA_AP)
 _RECONNECT_MS = 15000
 _LINK_POLL_MS = 2000
+_IDLE_MS = _power.WIFI_IDLE_MS
+_SESSION_POLL_MS = 1000
 _supervisor_task = None
 _supervisor_gen = 0
 _ntp_task = None
 _net_config = None
 _ensure_state = "idle"
 _ensure_error = ""
+_session_active = False
+_session_last_ms = 0
+_session_task = None
+_session_gen = 0
+_session_holds = 0
+_app_power_mode = True
 
 
 def _reset_ensure():
@@ -99,6 +108,236 @@ def saved_config():
     }
 
 
+def _wifi_configured():
+    cfg = config()
+    try:
+        if cfg.sta_ssid.get():
+            return True
+    except Exception:
+        pass
+    if getattr(cfg, "_persisted", False):
+        return True
+    try:
+        if cfg.ap_ssid.get() != DEFAULT_AP_SSID or cfg.ap_password.get() != DEFAULT_AP_PASSWORD:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def update_config(values, save=True):
+    """Validate and persist a partial NetworkConfig update."""
+    if not isinstance(values, dict):
+        raise ValueError("network config update must be a mapping")
+    cfg = config()
+    updates = {}
+    for key, value in values.items():
+        if key not in cfg._fields:
+            raise KeyError(key)
+        updates[key] = cfg._fields[key].definition.validate(value)
+    merged = dict(cfg._values)
+    merged.update(updates)
+    try:
+        mode = normalize_mode(merged["mode"])
+    except ValueError as exc:
+        raise ValueError(str(exc) or "invalid WiFi mode")
+    merged["mode"] = mode
+    if mode == MODE_STA and not str(merged.get("sta_ssid") or "").strip():
+        raise ValueError("sta_ssid is required for sta mode")
+    ap_pwd = merged.get("ap_password") or ""
+    if updates.get("ap_password") and ap_pwd and len(ap_pwd) < 8:
+        raise ValueError("ap_password must be at least 8 characters")
+    old = {key: cfg._values[key] for key in updates}
+    for key, value in updates.items():
+        cfg._set_internal(key, value)
+    if save:
+        try:
+            cfg.save()
+        except OSError:
+            for key, value in old.items():
+                cfg._set_internal(key, value)
+            raise
+    return {"ok": True, "mode": mode}
+
+
+def _wifi_active_status():
+    try:
+        return bool(_sta_connected() or _ap_active())
+    except Exception:
+        return False
+
+
+def _power_saving():
+    return bool(_app_power_mode and _power.powersaving())
+
+
+def touch_activity():
+    """Refresh the current WiFi session idle timer."""
+    global _session_last_ms
+    if _session_active:
+        _session_last_ms = _mono_ms()
+
+
+def session_begin():
+    """Hold WiFi on while a non-HTTP network session is open."""
+    global _session_holds
+    _session_holds += 1
+    touch_activity()
+
+
+def session_end():
+    global _session_holds
+    if _session_holds > 0:
+        _session_holds -= 1
+    touch_activity()
+
+
+def _begin_session():
+    global _session_active, _session_last_ms, _session_gen, _session_task
+    _session_active = True
+    _session_last_ms = _mono_ms()
+    _session_gen += 1
+    old = _session_task
+    if old is not None:
+        try:
+            old.cancel()
+        except Exception:
+            pass
+    _session_task = _spawn(_session_loop(_session_gen))
+
+
+def _cancel_session_watch():
+    global _session_gen, _session_task
+    _session_gen += 1
+    task = _session_task
+    _session_task = None
+    if task is not None:
+        try:
+            task.cancel()
+        except Exception:
+            pass
+
+
+async def _session_loop(gen):
+    global _session_active, _session_task
+    while gen == _session_gen and _session_active:
+        await _sleep_ms(_SESSION_POLL_MS)
+        if gen != _session_gen or not _session_active:
+            return
+        if _session_holds > 0:
+            continue
+        if _elapsed(_session_last_ms, _mono_ms()) < _IDLE_MS:
+            continue
+        _reset_ensure()
+        _stop_supervisor()
+        _stop_ntp_sync()
+        stop_sta()
+        stop_ap()
+        _session_active = False
+        _session_task = None
+        return
+
+
+async def _enable_session_now(hostname=None, timeout_ms=15000, sync_ntp=True):
+    global _ensure_state, _ensure_error
+    _begin_session()
+    _reset_ensure()
+    _ensure_state = "starting"
+    _ensure_error = ""
+    try:
+        await start_saved(hostname=hostname, timeout_ms=timeout_ms, sync_ntp=sync_ntp)
+    except Exception as exc:
+        _ensure_state = "error"
+        _ensure_error = str(exc) or repr(exc)
+        raise
+    _ensure_state = "ready"
+    _ensure_error = ""
+    return wifi_status()
+
+
+async def _enable_normal_now(hostname=None, timeout_ms=15000, sync_ntp=True):
+    try:
+        await ensure_started(hostname=hostname, timeout_ms=timeout_ms, sync_ntp=sync_ntp)
+    except Exception:
+        pass
+
+
+def wifi_enable(hostname=None, timeout_ms=15000, sync_ntp=True):
+    """Start a WiFi session from the saved network config."""
+    if not _wifi_configured():
+        raise ValueError("WiFi is not configured")
+    if _power_saving():
+        _spawn(_enable_session_now(hostname, timeout_ms, sync_ntp))
+    else:
+        _reset_ensure()
+        _spawn(_enable_normal_now(hostname, timeout_ms, sync_ntp))
+    return True
+
+
+def wifi_disable():
+    """Stop WiFi immediately and cancel any idle session timer."""
+    return stop_wifi()
+
+
+def wifi_active():
+    try:
+        return wifi_status().get("mode") not in (None, "off", "unavailable")
+    except Exception:
+        return False
+
+
+def _schedule_restart(delay_ms=300):
+    if not wifi_active():
+        return False
+    _spawn(_restart_after(delay_ms))
+    return True
+
+
+async def _restart_after(delay_ms):
+    await _sleep_ms(delay_ms)
+    saving = _power_saving()
+    stop_wifi()
+    if saving:
+        if _wifi_configured():
+            await _enable_session_now()
+    else:
+        if _wifi_configured():
+            await start_saved()
+
+
+def schedule_disable(delay_ms=300):
+    """Stop WiFi after the CLI reply has a chance to leave over TCP."""
+    task = _spawn(_disable_after(delay_ms))
+    if task is None:
+        return stop_wifi()
+    return True
+
+
+async def _disable_after(delay_ms):
+    await _sleep_ms(delay_ms)
+    stop_wifi()
+
+
+def _power_boot(manager):
+    global _app_power_mode, _session_active, _session_holds
+    _app_power_mode = not manager
+    _cancel_session_watch()
+    _session_active = False
+    _session_holds = 0
+    _reset_ensure()
+
+
+def _power_mode_changed():
+    if _power_saving():
+        if wifi_active():
+            _begin_session()
+    else:
+        _cancel_session_watch()
+        if not wifi_active() and _wifi_configured():
+            _reset_ensure()
+            _spawn(_enable_normal_now())
+
+
 async def connect_saved(hostname=None, timeout_ms=15000, sync_ntp=True):
     """Connect the saved STA network from ``net.config()``.
 
@@ -141,6 +380,31 @@ async def ensure_started(hostname=None, timeout_ms=15000, sync_ntp=True):
     this, so WiFi stays off.
     """
     global _ensure_state, _ensure_error
+    if _power_saving():
+        if _ensure_state == "ready":
+            if _wifi_active_status():
+                return wifi_status()
+            _reset_ensure()
+        if _ensure_state == "error":
+            if _wifi_active_status():
+                _ensure_state = "ready"
+                _ensure_error = ""
+                return wifi_status()
+            raise OSError(_ensure_error or "WiFi startup failed")
+        if _ensure_state == "starting":
+            while _ensure_state == "starting":
+                await _sleep_ms(20)
+            if _ensure_state == "ready":
+                return wifi_status()
+            if _wifi_active_status():
+                return wifi_status()
+            raise OSError(_ensure_error or "WiFi startup failed")
+        if not _wifi_configured():
+            _reset_ensure()
+            _ensure_state = "ready"
+            return wifi_status()
+        await _enable_session_now(hostname=hostname, timeout_ms=timeout_ms, sync_ntp=sync_ntp)
+        return wifi_status()
     if _ensure_state == "ready":
         return wifi_status()
     if _ensure_state == "error":
@@ -378,8 +642,13 @@ def stop_ap():
 
 def stop_wifi():
     """Cancel supervised WiFi and deactivate both STA and AP interfaces."""
+    global _session_active, _session_holds
     _reset_ensure()
     _stop_supervisor()
+    _cancel_session_watch()
+    _stop_ntp_sync()
+    _session_active = False
+    _session_holds = 0
     stop_sta()
     stop_ap()
     return True
@@ -817,6 +1086,17 @@ async def _ntp_sync_loop():
             delay = _NTP_BACKOFF_S[min(backoff, len(_NTP_BACKOFF_S) - 1)]
             backoff += 1
         await _sleep_ms(delay * 1000)
+
+
+def _stop_ntp_sync():
+    global _ntp_task
+    task = _ntp_task
+    _ntp_task = None
+    if task is not None:
+        try:
+            task.cancel()
+        except Exception:
+            pass
 
 
 def _start_ntp_sync():

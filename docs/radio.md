@@ -211,10 +211,15 @@ are rejected by `radio.update_config()` and manager mode.
 sleep-transition subtraction and the SX1262 timer workaround, and remembers the
 configured periods so frequency/modem changes, `RX_DONE`/timeout handling and
 TX completion re-enter the duty cycle via `mcmpy_sx1262_resume_rx()`. Passing
-`(0, 0)` restores continuous RX. The raw MicroPython wrapper
-`radio.set_rx_duty_cycle(rx_ms, sleep_ms)` converts milliseconds to
-microseconds for programmatic overrides; manager and persisted config use the
-safe RXPS presets above.
+`(0, 0)` restores continuous RX. While RX duty cycling is armed and the SX1262
+BUSY line marks its sleep phase, the driver skips SPI IRQ probes and
+reception checks so polling cannot wake the chip or break the cycle. The raw
+MicroPython wrapper `radio.set_rx_duty_cycle(rx_ms, sleep_ms)` converts
+milliseconds to microseconds for programmatic overrides; manager and persisted
+config use the safe RXPS presets above. Device `powersaving` light sleep uses
+the same DIO1 interrupt line as its radio wake source in bounded 1 second
+chunks so asyncio tasks run between sleeps; deep sleep wake-on-radio remains
+future work.
 
 Tested against simulated SPI in `tests/c/test_sx1262.c`,
 `tests/c/test_radio_loop.c` and `tests/mpy_radio_smoke.py`, plus the Python
@@ -278,10 +283,10 @@ Board profiles map to MicroPython board directories under
 
 | Profile | MCU | MicroPython board dir | Artifacts |
 |---|---|---|---|
-| `heltec_v3` | esp32s3 | `boards/micropython/esp32/heltec_v3` | `mcmpy-heltec_v3.bin`, `.ota` |
+| `heltec_v3` | 2,174,624 / 446,816 B of a 2.5 MiB OTA slot (full image 2,240,160 B) | DIRAM 141,707 / 200,053 B of 341,760 B; IRAM 16,383 / 1 B |
 | `heltec_v4`, `heltec_v42`, `heltec_v43` | esp32s3 | `boards/micropython/esp32/heltec_v4` | `mcmpy-<board>.bin`, `.ota` |
-| `heltec_v4_r8` | esp32s3 | `boards/micropython/esp32/heltec_v4_r8` | `mcmpy-heltec_v4_r8.bin`, `.ota` |
-| `xiao_s3_wio` | esp32s3 | `boards/micropython/esp32/xiao_s3_wio` | `mcmpy-xiao_s3_wio.bin`, `.ota` |
+| `heltec_v4_r8` | 2,183,760 / 2,010,544 B of a 4 MiB OTA slot (full image 2,249,296 B) | DIRAM 147,723 / 194,037 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,138,192 / 483,248 B of a 2.5 MiB OTA slot (full image 2,203,728 B) | DIRAM 147,523 / 194,237 B of 341,760 B; IRAM 16,383 / 1 B |
 
 Heltec V4/V4.2/V4.3 share the `heltec_v4` MicroPython board directory and
 select their FEM wiring via the embedded profile (`heltec_v4.json` /
@@ -323,12 +328,12 @@ include manager mode, the OTA runtime and the frozen boot hook:
 
 | Board | Flash app used / slot free | Static RAM used / free |
 |---|---|---|
-| `heltec_v3` | 2,162,944 / 458,496 B of a 2.5 MiB OTA slot (full image 2,228,480 B) | DIRAM 141,707 / 200,053 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v4` | 2,168,720 / 2,025,584 B of a 4 MiB OTA slot (full image 2,234,256 B) | DIRAM 144,263 / 197,497 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v42` | 2,168,736 / 2,025,568 B of a 4 MiB OTA slot (full image 2,234,272 B) | DIRAM 144,263 / 197,497 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v43` | 2,168,736 / 2,025,568 B of a 4 MiB OTA slot (full image 2,234,272 B) | DIRAM 144,263 / 197,497 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v4_r8` | 2,172,144 / 2,022,160 B of a 4 MiB OTA slot (full image 2,237,680 B) | DIRAM 147,723 / 194,037 B of 341,760 B; IRAM 16,383 / 1 B |
-| `xiao_s3_wio` | 2,126,608 / 494,832 B of a 2.5 MiB OTA slot (full image 2,192,144 B) | DIRAM 147,523 / 194,237 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v3` | 2,174,624 / 446,816 B of a 2.5 MiB OTA slot (full image 2,240,160 B) | DIRAM 141,707 / 200,053 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4` | 2,180,336 / 2,013,968 B of a 4 MiB OTA slot (full image 2,245,872 B) | DIRAM 144,263 / 197,497 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v42` | 2,180,352 / 2,013,952 B of a 4 MiB OTA slot (full image 2,245,888 B) | DIRAM 144,263 / 197,497 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v43` | 2,180,336 / 2,013,968 B of a 4 MiB OTA slot (full image 2,245,872 B) | DIRAM 144,263 / 197,497 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4_r8` | 2,183,760 / 2,010,544 B of a 4 MiB OTA slot (full image 2,249,296 B) | DIRAM 147,723 / 194,037 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,138,192 / 483,248 B of a 2.5 MiB OTA slot (full image 2,203,728 B) | DIRAM 147,523 / 194,237 B of 341,760 B; IRAM 16,383 / 1 B |
 
 On ESP32-S3, "full image" includes bootloader + partition table and the app
 is `micropython.bin`; remaining physical flash is registered as LittleFS at

@@ -774,6 +774,15 @@ class Runtime:
             self._dispatch_event(ev)
         return self.now_ms
 
+    def next_due_ms(self, now_ms):
+        fn = getattr(self.backend, "next_due_ms", None)
+        if fn is None:
+            return None
+        try:
+            return fn(now_ms)
+        except Exception:
+            return None
+
     async def run_for(self, duration_ms, step_ms=5):
         """Advance virtual time for tests/simulator, letting async handlers run."""
         self.start()
@@ -2104,84 +2113,105 @@ class Runtime:
             busy = int(st.get("cad_busy_count", 0) or 0)
             return "> %s; channel busy: %d" % ("on" if st.get("cad_enabled") else "off", busy)
         if key.startswith("wifi."):
-            return self._fw_get_wifi(key)
+            return self._fw_get_wifi(key, allow_secrets=allow_secrets)
         # custom vars: get <name> falls back to custom.<name>
         val = rt.kv_get("custom." + key)
         if val is not None:
             return "> " + bytes(val).decode("utf-8", "replace")
         return "??: " + key
 
-    def _fw_get_wifi(self, key):
+    def _fw_get_wifi(self, key, allow_secrets=False):
         try:
-            from . import net as _netmod
+            from . import net as _net
         except Exception:
             return "??: " + key
-        cfg = getattr(_netmod, "_configured", None) or {}
+        cfg = _net.config()
         try:
-            status = _netmod.wifi_status()
+            status = _net.wifi_status()
         except Exception:
             status = {"mode": "unavailable", "sta": {}, "ap": {}}
         sta = status.get("sta") or {}
         ap = status.get("ap") or {}
         if key == "wifi.ssid":
-            return "> %s" % (cfg.get("sta_ssid") or "")
+            return "> %s" % (cfg.sta_ssid.get() or "")
         if key == "wifi.pwd":
-            return "> %s" % (cfg.get("sta_password") or "")
+            return "> %s" % ((cfg.sta_password.get() or "") if allow_secrets else "***")
+        if key == "wifi.mode":
+            try:
+                mode = _net.normalize_mode(cfg.mode.get())
+            except ValueError:
+                mode = _net.DEFAULT_MODE
+            return "> %s" % mode
+        if key == "wifi.hostname":
+            return "> %s" % (cfg.sta_hostname.get() or "")
+        if key == "wifi.ap.ssid":
+            return "> %s" % (cfg.ap_ssid.get() or "")
+        if key == "wifi.ap.pwd":
+            return "> %s" % ((cfg.ap_password.get() or "") if allow_secrets else "***")
         if key == "wifi.enabled":
-            on = bool(cfg.get("sta_ssid") or cfg.get("ap_ssid") or status.get("mode") not in (None, "off", "unavailable"))
-            return "> %s" % ("on" if on else "off")
+            return "> %s" % ("on" if _net.wifi_active() else "off")
         if key == "wifi.ip":
-            return "> %s" % (sta.get("ip") or ap.get("ip") or "")
+            ip = sta.get("ip") or ap.get("ip") or ""
+            return "> %s" % ip
         if key == "wifi.status":
-            return "> %s %s" % (status.get("mode") or "off", sta.get("ip") or ap.get("ip") or "")
+            mode = status.get("mode") or "off"
+            if mode in ("off", "unavailable"):
+                return "> off"
+            ip = (sta.get("ip") if sta.get("connected") else "") or ap.get("ip") or sta.get("ip") or ""
+            return "> %s %s" % (mode, ip) if ip else "> %s" % mode
         return "??: " + key
 
     def _fw_set_wifi(self, key, value):
         try:
             from . import net as _net
-
-            cfg = dict(getattr(_net, "_configured", None) or {})
         except Exception:
             return "Error, wifi not available"
         value = value.strip()
+        if key == "wifi.enabled":
+            on = _fw_parse_bool(value)
+            if on:
+                try:
+                    _net.wifi_enable()
+                except (ValueError, OSError) as exc:
+                    return "Error, %s" % (exc,)
+                return "OK - starting"
+            _net.schedule_disable()
+            return "OK - stopping"
         if key == "wifi.clear":
             try:
-                _net.stop_sta()
-            except Exception:
-                pass
-            _net.configure()
+                cfg = _net.config()
+                updates = {"sta_ssid": "", "sta_password": ""}
+                if _net.normalize_mode(cfg.mode.get()) == _net.MODE_STA:
+                    updates["mode"] = _net.MODE_AP
+                _net.update_config(updates)
+            except (TypeError, ValueError, OSError) as exc:
+                return "Error, %s" % (exc,)
+            _net._schedule_restart()
             return "OK"
-        if key == "wifi.ssid":
-            cfg["sta_ssid"] = value or None
+        updates = {}
+        if key == "wifi.mode":
+            updates["mode"] = value
+        elif key == "wifi.ssid":
+            updates["sta_ssid"] = value
         elif key == "wifi.pwd":
-            cfg["sta_password"] = value or None
-        elif key == "wifi.enabled":
-            if not _fw_parse_bool(value):
-                try:
-                    _net.stop_sta()
-                except Exception:
-                    pass
-                cfg["sta_ssid"] = None
-                cfg["ap_ssid"] = None
-            elif not cfg.get("sta_ssid") and not cfg.get("ap_ssid"):
-                return "Error, wifi not configured"
+            updates["sta_password"] = value
+        elif key == "wifi.hostname":
+            if not value:
+                return "Error, hostname required"
+            updates["sta_hostname"] = value
+        elif key == "wifi.ap.ssid":
+            if not value:
+                return "Error, AP SSID required"
+            updates["ap_ssid"] = value
+        elif key == "wifi.ap.pwd":
+            updates["ap_password"] = value
         else:
             return "??: " + key
-        _net.configure(
-            sta_ssid=cfg.get("sta_ssid"),
-            sta_password=cfg.get("sta_password"),
-            sta_hostname=cfg.get("sta_hostname"),
-            ap_ssid=cfg.get("ap_ssid"),
-            ap_password=cfg.get("ap_password"),
-            ap_channel=cfg.get("ap_channel"),
-            timeout_ms=cfg.get("timeout_ms", 15000),
-            mode=cfg.get("mode"),
-        )
-        if key == "wifi.enabled" and _fw_parse_bool(value):
-            try:
-                _spawn(_net.apply_configured())
-            except Exception:
-                pass
+        try:
+            _net.update_config(updates)
+        except (TypeError, ValueError, OSError) as exc:
+            return "Error, %s" % (exc,)
+        _net._schedule_restart()
         return "OK"
 
     def _fw_set_auth_field(self, key, value, node):
@@ -2474,9 +2504,54 @@ class Runtime:
             (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,
         )
 
-    def _firmware_cli(self, line, allow_secrets=False):
+    def _mcmpy_cli(self, args):
+        if not args or args == "help":
+            return "mcmpy commands: manager boot"
+        if args == "manager boot":
+            from . import _apps
+
+            if not _apps.manager_mode_supported():
+                return "error: manager mode not available"
+            if not _apps.request_manager_boot(reset=False):
+                return "error: could not set manager boot flag"
+            return "OK - manager mode on next boot"
+        return "error: unknown mcmpy command %r" % (args,)
+
+    def _power_cli(self, args):
+        try:
+            from . import power
+        except Exception:
+            return "Error, power unavailable"
+        args = (args or "").strip()
+        if not args:
+            return "on" if power.powersaving() else "off"
+        if args == "on":
+            try:
+                power.set_enabled(True)
+            except (TypeError, ValueError, OSError) as exc:
+                return "Error, %s" % (exc,)
+            return "on - After 2 minutes"
+        if args == "off":
+            try:
+                power.set_enabled(False)
+            except (TypeError, ValueError, OSError) as exc:
+                return "Error, %s" % (exc,)
+            return "off"
+        return "Error, use powersaving on|off"
+
+    def _firmware_cli(self, line, allow_secrets=False, admin=False):
         """Firmware-style CLI commands, as on stock companion/repeater
         firmware serial consoles. Returns None if not a firmware command."""
+        if line == "mcmpy" or line.startswith("mcmpy "):
+            if not admin:
+                return "Error, admin required"
+            return self._mcmpy_cli(line[5:].strip())
+        if line == "powersaving" or line.startswith("powersaving "):
+            if not admin:
+                return "Error, admin required"
+            return self._power_cli(line[11:].strip())
+        if (line.startswith("get wifi.") or line.startswith("set wifi.")) and not admin:
+            return "Error, admin required"
         if line == "ver":
             return "mcmpy %s" % VERSION
         if line == "board":
@@ -2568,7 +2643,7 @@ class Runtime:
             caller_roles.add("admin")
 
         if name == "help":
-            cmds = ["help", "apps", "get", "set", "stats", "contacts", "channels", "hooks", "errors", "identity", "inbox", "advert"]
+            cmds = ["help", "apps", "get", "set", "stats", "contacts", "channels", "hooks", "errors", "identity", "inbox", "advert", "mcmpy", "powersaving"]
             cmds.extend(sorted(self._commands))
             return "commands: " + " ".join(cmds)
         if name in ("apps", "config"):
@@ -2667,7 +2742,8 @@ class Runtime:
             if _is_coroutine_like(res):
                 self._schedule_coro(res)
             return "" if ctx.response is None else str(ctx.response)
-        fw = self._firmware_cli(line, allow_secrets=allow_secrets)
+        is_admin = "owner" in caller_roles or "admin" in caller_roles
+        fw = self._firmware_cli(line, allow_secrets=allow_secrets, admin=is_admin)
         if fw is not None:
             return fw
         return "error: unknown command %r" % (name,)
