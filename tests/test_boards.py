@@ -198,6 +198,16 @@ class BoardTests(unittest.TestCase):
                 'CONFIG_ESPTOOLPY_FLASHSIZE="%dMB"' % flash_mb, text
             )
 
+    def test_board_sdkconfig_allows_multiple_app_web_sockets(self):
+        for board_dir in ("heltec_v3", "heltec_v4", "heltec_v4_r8", "xiao_s3_wio"):
+            path = os.path.join(
+                ROOT, "boards", "micropython", "esp32", board_dir, "sdkconfig.board"
+            )
+            with open(path, "r") as f:
+                text = f.read()
+            self.assertIn("CONFIG_LWIP_MAX_SOCKETS=32", text)
+            self.assertIn("CONFIG_LWIP_MAX_ACTIVE_TCP=32", text)
+
     def test_preamble_defaults_follow_meshcore_sf_rule(self):
         self.assertEqual(preamble_for_sf(5), 32)
         self.assertEqual(preamble_for_sf(8), 32)
