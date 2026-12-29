@@ -727,11 +727,14 @@ async def sync_clock():
 
 ## 14. Direct-message BBS app
 
-`apps/bbs/` (app id `bbs`) is a headless `Companion` bulletin board for
-MeshCore direct messages. Its command surface follows the MeshCore user
-experience of Supply Drop BBS: accounts and Aide/Sysop validation, public and
-private rooms, paged reading and writing, Mail, profiles, blocking and
-moderation. The app opens no network port; port `8300` remains reserved.
+`apps/bbs/` (app id `bbs`) is a `Companion` bulletin board for MeshCore direct
+messages with an operator web console on port `8300`. Its DM command surface
+follows the MeshCore user experience of Supply Drop BBS: accounts and
+Aide/Sysop validation, public and private rooms, paged reading and writing,
+Mail, profiles, blocking and moderation. The console uses shared WiFi and the
+shared manager password and SSO cookie; it manages accounts, rooms, public
+messages, policy, live sessions and activity. Mail contents stay hidden from
+the browser and API.
 
 Users add the BBS node's public key as a contact and send DMs to it. The first
 account registered becomes a Sysop; later accounts stay Unvalidated until an
@@ -764,19 +767,28 @@ messages and unblocking reports skipped-message catch-up IDs. `.ER` and
 Senders enter the BBS contact table from signed chat adverts; the app configures
 the node to auto-add chat adverts only and prunes the oldest non-account
 contact when the kernel's 255-contact table is full. The app never advertises
-automatically. Replies longer than one DM are split at 156 UTF-8 bytes and
-paced one chunk at a time with ACK or timeout, using normal MeshCore ACKs.
+automatically; use **Send chat advert now** in the console or call
+`send_advert()` explicitly. Replies longer than one DM are split at 156 UTF-8
+bytes and paced one chunk at a time with ACK or timeout, using normal MeshCore
+ACKs.
 
 State is bounded and stored atomically with `mcmpy.storage` under
 `/config/apps/bbs/`: accounts, rooms, policy, blocks, read pointers and
 14-day node credentials in `state.json`, and one message list per room in
 `msgs/<room_id>.json` (Mail is room `2`). Limits are 32 accounts, 12 rooms,
 24 messages per public room, 64 Mail messages, 512-byte bodies, 8 blocks per
-account and 16 RAM sessions, with oldest-first eviction. Sessions, prompts and
-drafts are RAM-only. Old `posts.json` data is ignored.
+account and 16 RAM sessions, with oldest-first eviction. Sessions, prompts,
+drafts and the 64-entry operator activity feed are RAM-only. Mail listing and
+deletion are rejected by the web API (HTTP 403); the snapshot exposes only the
+aggregate Mail count. Old `posts.json` data is ignored.
 
+Open the console at `http://<device-ip>:8300/` after enabling and rebooting.
+It provides Overview, Rooms, Accounts, Activity and Settings views, including
+room and account management, one-time password reset modals, guest-room and
+verification policy controls, session monitoring and **Return to manager**.
+See [`apps/bbs/README.md`](../apps/bbs/README.md) for the API route summary.
 Install it from manager mode (zip `apps/bbs/`, or release bundle
-`mcmpy-app-bbs-2.0.0.zip`).
+`mcmpy-app-bbs-2.1.0.zip`).
 
 ## 15. Execute MicroPython from the companion/repeater CLI
 

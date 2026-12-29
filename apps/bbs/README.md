@@ -1,23 +1,73 @@
 # BBS app
 
-The BBS app turns a headless mcmpy `Companion` node into a direct-message
-bulletin board. Its command surface follows the MeshCore user experience of
-Supply Drop BBS: accounts and validation, public and private rooms, paged
-reading and writing, Mail, profiles, blocking, moderation and sysop
-administration. It has no web UI and does not open a network port; port
-`8300` remains reserved.
+The BBS app turns an mcmpy `Companion` node into a direct-message bulletin
+board with an operator web console. Its DM command surface follows the
+MeshCore user experience of Supply Drop BBS: accounts and validation, public
+and private rooms, paged reading and writing, Mail, profiles, blocking,
+moderation and sysop administration. The console on port `8300` manages
+accounts, rooms, public messages, access policy, live sessions and activity;
+radio users keep reading and posting over MeshCore DMs. Mail contents remain
+private between BBS accounts and are hidden from the web UI and API.
 
 ## Getting started
 
-Install `bbs` from manager mode, enable it and reboot. On the device the app
-creates a `Companion` node named `bbs`. Users add that node's public key as a
-contact in their MeshCore client and send direct messages to it. The first
-account registered on a fresh BBS becomes the Sysop automatically.
+Install `bbs` from manager mode, enable it and reboot. Open
+`http://<device-ip>:8300/` using the shared WiFi settings. The console uses
+the shared manager-owned password and `mcmpy_session` single sign-on cookie,
+or runs in open access with a visible warning when no password is set.
+
+On the device the app creates a `Companion` node named `bbs`. Users add that
+node's public key as a contact in their MeshCore client and send direct
+messages to it. The first account registered on a fresh BBS becomes the Sysop
+automatically.
 
 Unknown senders receive a short welcome message with the registration and
 login commands. The app never sends automatic adverts; make the BBS node
-discoverable by sharing its public key, adding a contact manually, or calling
-`send_advert()` from your own app or script if you want a periodic advert.
+discoverable by sharing its public key, adding a contact manually, using
+**Send chat advert now** in the console, or calling `send_advert()` from your
+own app or script if you want a periodic advert.
+
+## Web UI
+
+The offline console shares the field-console layout, bundled Instrument Sans
+and IBM Plex Mono fonts, day and night themes and **Return to manager** action
+used by the other premier apps.
+
+- **Overview**: account, room, post and session counts; BBS policy summary;
+  node public key and contact usage; active radio sessions; recent activity.
+- **Rooms**: create, edit and delete custom rooms and edit supported settings
+  for built-in rooms. Browse, filter and delete messages in public rooms. Mail
+  shows only its count, room settings and a privacy notice; its message list
+  and delete routes are rejected.
+- **Accounts**: search and filter by status or level; view safe account
+  details; edit display name and permission level; validate, ban, suspend for
+  1 to 5 days, reactivate, reset password and delete. Password resets return a
+  one-time temporary password in a modal; it is never stored in the browser or
+  audit feed.
+- **Activity**: live radio sessions and a bounded, RAM-only operator audit feed
+  with search, kind filters and clear action. See the privacy notes below.
+- **Settings**: shared access and sign-in status, verification requirement,
+  guest room, node identity, manual chat advert, read-only network state and
+  **Return to manager**.
+
+Signed-in operators have device Sysop authority in the console. This is
+separate from BBS account passwords and DM logins. Five failed sign-ins lock
+the console for 30 seconds. Signing out clears the shared cookie for manager
+and every app in that browser.
+
+Mail privacy is enforced by the API, not just hidden in the page:
+
+- `GET /api/state` exposes only the aggregate Mail count and Mail room settings.
+- `GET /api/rooms/2/messages` and Mail message deletion return HTTP 403.
+- Mail sender, recipient, subject/body, message IDs and per-account unread
+  counts are never returned to the browser.
+- Audit entries for private Mail are generic count-level events only.
+
+Sessions, prompts, drafts, activity entries, SSE cursors and sign-in rate
+limits are RAM-only. Activity is capped at 64 entries, never records
+passwords, drafts, workflow input, raw command text, message bodies or Mail
+metadata, and clears on reboot. Sessions expose only account or anonymous
+status, current room, prompt category, idle time and queued reply count.
 
 ## Commands
 
@@ -188,13 +238,53 @@ for example `H N`, `H BAN` or `H .PW`.
   RAM only and are bounded; an idle session expires after 24 hours and drafts
   are lost on reboot. Logging in again is all that is needed after a logout,
   credential expiry or restart.
-- Passwords are stored as salted SHA-256 hashes. A temporary password from
-  `.PW` is shown in the Sysop's session and must be changed at the next login.
+- Passwords are stored as salted SHA-256 hashes and never returned by the web
+  API. A temporary password from `.PW` or the console's password reset is shown
+  once and must be changed at the next DM login.
 - The BBS node is configured to auto-add chat adverts so senders enter its
   contact table. If the kernel contact table reaches its 255-contact limit, the
   app removes the oldest contact not bound to a registered account before
-  adding a new chat node. Send `send_advert()` on the BBS node only if you
+  adding a new chat node. There are no automatic adverts; use **Send chat
+  advert now** in the console or call `send_advert()` on the BBS node when you
   want it advertised.
+- The web console can act on any account when more than one active Sysop
+  exists, but it never allows demoting, banning, suspending or deleting the
+  last active Sysop. It applies the same room limits, message caps and live
+  session cleanup as the DM commands.
+
+## Install
+
+From manager mode, open **Apps**, choose **Install app** and select
+`mcmpy-app-bbs-2.1.0.zip`. Enable it, restart, then open
+`http://<device-ip>:8300/`. Package a local checkout with:
+
+```bash
+tools/package_app.py apps/bbs
+```
+
+The bundle compiles `main.py` to `main.mpy` and compresses `index.html`,
+`style.css` and `app.js`. Static responses carry ETags and
+`Cache-Control: public, no-cache`, so browsers revalidate unchanged assets with
+`304 Not Modified`. The app has no C kernel changes and needs no board image
+rebuild.
+
+## API summary
+
+All routes are JSON except static files and SSE. When the shared password is
+set, every `/api/*` route except `/api/session` requires the shared session
+cookie (or a valid `X-Mcmpy-Session` token from a non-browser client).
+
+- `GET/POST/DELETE /api/session`
+- `GET /api/state`
+- `GET /api/rooms/<id>/messages` (public rooms only; HTTP 403 for Mail)
+- `DELETE /api/rooms/<id>/messages/<message_id>` (public rooms only)
+- `POST /api/rooms`, `PUT/DELETE /api/rooms/<id>`
+- `PUT/DELETE /api/users/<id>`
+- `POST /api/users/<id>/validate`, `/ban`, `/unban`, `/timeout` (body
+  `{"days": 1..5}`), `/password-reset`
+- `POST /api/policy` (body may contain `require_verify` and/or `guest_room`)
+- `POST /api/advert`, `POST /api/manager`
+- `GET/DELETE /api/activity`, `GET /api/events` (SSE)
 
 ## Limits and storage
 
@@ -209,6 +299,7 @@ State is bounded to fit on-device flash and RAM:
 | Message body | 512 bytes |
 | Blocks per account | 8 |
 | Concurrent RAM sessions | 16 |
+| RAM activity entries | 64 |
 
 When a room or Mail reaches its message cap, the oldest message is evicted
 first. Mail is capped as one shared mailbox, so eviction is oldest across all

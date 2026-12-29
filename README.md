@@ -28,8 +28,9 @@ MeshCore clients and other nodes can join the same mesh.
   apps can run together on one shared radio, each with private configs and
   nodes, and apps are enabled or disabled on reboot. Install, update, back up,
   restore, roll back and uninstall apps from the manager.
-- **Use apps that are ready to run.** Repeater, Companions, Bots and the DM BBS
-  are installable bundles, with focused starter examples under `examples/`.
+- **Use apps that are ready to run.** Repeater, Companions, Bots and the BBS
+  are installable bundles with first-party web consoles, plus focused starter
+  examples under `examples/`.
 - **Configure WiFi once.** Manager mode owns shared WiFi settings and mode
   (AP only, STA only with fallback AP, or AP + STA), and apps reuse them.
 - **Build your own app.** Write Python with the mcmpy SDK, package it as a zip,
@@ -55,7 +56,7 @@ version:
    new IP address.
 5. **Open Apps**, choose **Install app**, pick a zip, enable it, and reboot.
    Apps use 100-port blocks: Repeater at `http://<device-ip>:8000/`,
-   Companions at `:8100/`, Bots at `:8200/` and BBS is reserved for `:8300/`.
+   Companions at `:8100/`, Bots at `:8200/` and BBS at `:8300/`.
    One shared manager-owned password and SSO cookie cover manager and all apps.
 
 ## Manager mode
@@ -93,7 +94,7 @@ app format, `AppContext`, packaging tool and authoring guidance.
 | [`apps/repeater/`](apps/repeater/README.md) | Repeater console on `8000` with identity, forwarding, filters, radio, traffic and diagnostics |
 | [`apps/companions/`](apps/companions/README.md) | Companion manager on `8100` for multiple companions, messaging, BLE/TCP endpoints, routes and radio |
 | [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, pacing and a web UI on `8200` |
-| [`apps/bbs/`](apps/bbs/README.md) | Headless direct-message BBS with accounts, rooms, Mail, blocking and moderation (`8300` reserved) |
+| [`apps/bbs/`](apps/bbs/README.md) | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console on `8300` |
 
 Focused starter example app packages live under [`examples/`](examples/):
 `repeater`, `companion_ble`, `companion_tcp` and `python_cli`.

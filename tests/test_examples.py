@@ -1,4 +1,5 @@
 import glob
+import json
 import os
 import shutil
 import struct
@@ -38,37 +39,55 @@ class ExampleCompileTests(unittest.TestCase):
             self.assertIn("def setup(app)", source)
             self.assertNotIn("mesh.run()", source)
 
-    def test_premier_app_assets_exist_and_are_offline(self):
-        for app_id in ("companions", "repeater", "bot"):
-            app_dir = os.path.join(ROOT, "apps", app_id)
-            for name in (
-                "main.py",
-                "index.html",
-                "style.css",
-                "app.js",
-                "favicon.svg",
-                "fonts/instrument-sans.woff2",
-                "fonts/plex-mono-400.woff2",
-                "fonts/plex-mono-500.woff2",
-                "fonts/LICENSE-instrument-sans.txt",
-                "fonts/LICENSE-ibm-plex-mono.txt",
-            ):
+    def test_all_apps_have_offline_webui_assets_and_package_them(self):
+        app_dirs = sorted(
+            path
+            for path in glob.glob(os.path.join(ROOT, "apps", "*"))
+            if os.path.isdir(path)
+        )
+        self.assertGreaterEqual(len(app_dirs), 4)
+        required_assets = (
+            "main.py",
+            "index.html",
+            "style.css",
+            "app.js",
+            "favicon.svg",
+            "fonts/instrument-sans.woff2",
+            "fonts/plex-mono-400.woff2",
+            "fonts/plex-mono-500.woff2",
+            "fonts/LICENSE-instrument-sans.txt",
+            "fonts/LICENSE-ibm-plex-mono.txt",
+        )
+        for app_dir in app_dirs:
+            app_id = os.path.basename(app_dir)
+            for name in required_assets + ("app.json", "__init__.py"):
                 self.assertTrue(os.path.exists(os.path.join(app_dir, name)), (app_id, name))
-            self.assertTrue(os.path.exists(os.path.join(app_dir, "app.json")))
+            with open(os.path.join(app_dir, "app.json")) as f:
+                manifest = json.load(f)
+            self.assertEqual(manifest["id"], app_id)
+            files = {item["path"]: item for item in manifest["files"]}
+            for name in required_assets:
+                self.assertIn(name, files, (app_id, name))
+            for name in ("index.html", "style.css", "app.js"):
+                self.assertTrue(files[name].get("compress"), (app_id, name))
             with open(os.path.join(app_dir, "index.html")) as f:
                 html = f.read()
             self.assertIn('href="/style.css"', html)
             self.assertIn('src="/app.js"', html)
             self.assertIn('/fonts/instrument-sans.woff2', html)
+            self.assertIn("Return to manager", html)
             lowered = html.lower()
             for marker in ("cdn", "googleapis", "unpkg", "jsdelivr"):
                 self.assertNotIn(marker, lowered)
+            for name in ("index.html", "style.css"):
+                with open(os.path.join(app_dir, name)) as f:
+                    text = f.read()
+                self.assertNotIn("http://", text)
+                self.assertNotIn("https://", text)
             with open(os.path.join(app_dir, "style.css")) as f:
                 css = f.read()
             self.assertIn('url("/fonts/instrument-sans.woff2")', css)
             self.assertIn('url("/fonts/plex-mono-400.woff2")', css)
-            self.assertNotIn("http://", css)
-            self.assertNotIn("https://", css)
 
 class ExampleBehaviourTests(unittest.TestCase):
     def setUp(self):

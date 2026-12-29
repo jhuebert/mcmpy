@@ -101,14 +101,16 @@ Done:
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
   primitives, premier installable apps in `apps/` (`repeater` port `8000`,
   `companions` port `8100` with TCP endpoints `8101-8199`, `bot` port `8200`,
-  `bbs` with `8300` reserved), focused starter example app packages in
+  `bbs` port `8300`), focused starter example app packages in
   `examples/` (`repeater`, `companion_ble`, `companion_tcp`, `python_cli`),
   explicit manifest `files` lists with optional gzip static assets,
   `tools/package_app.py` (compiles app zips to `.mpy` by default with a source
   option) and `tools/build_app_bundles.py`. Manager mode owns the shared web
   password; manager and all web apps use one `mcmpy_session` SSO cookie across
-  ports. The old monolithic WebUI, room server and starter app directories in
-  `apps/` were removed; BBS room protocol and web UI work remains a follow-up.
+  ports. Every app under `apps/` ships an offline web UI with local fonts and
+  **Return to manager**. The old monolithic WebUI, room server and starter app
+  directories in `apps/` were removed; BBS room protocol work remains a
+  follow-up.
 - Hardware CAD/LBT before TX (default on, OpenHop style): per-node
   `cad_enabled` in kernel and radio loop with SX1262 scans, passive reception
   guard, 200 ms busy retry and 4 s force-TX (upstream Dispatcher), plus
@@ -136,9 +138,8 @@ Remaining validation and follow-ups:
   companions are practical and unused nodes consume less RAM. The Companions
   app already allows more than 8 configured nodes and reports current pool
   exhaustion per companion.
-- BBS follow-up: web UI on reserved port `8300`, room protocol behavior
-  (room advert, login/permissions/sync, signed pushes) and any remaining
-  `room_server` features.
+- BBS follow-up: room protocol behavior (room advert, login/permissions/sync,
+  signed pushes) and any remaining `room_server` features.
 - Companion extensions still open: optional USB serial transport and hardware
   validation of BLE pairing/PIN.
 - Low-power deep-sleep wake-on-radio (RX duty cycle is done).

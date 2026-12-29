@@ -155,11 +155,11 @@ running. A failed enabled app is also skipped and shown as faulted after
 repeated failed starts; enable, reinstall or roll back it to clear the fault.
 Manager mode starts only when no runnable app remains.
 
-The Repeater, Companions and Bots apps include **Return to manager** in their
-sidebar, account menu and Configure -> Power and manager or Settings view. If
-an app has no in-app manager action, restart the board and hold the boot
-button during startup to select manager mode. Manager mode also takes over
-automatically when no enabled app can start.
+The Repeater, Companions, Bots and BBS apps include **Return to manager** in
+their sidebar, account menu and Configure -> Power and manager or Settings
+view. If another app has no in-app manager action, restart the board and hold
+the boot button during startup to select manager mode. Manager mode also takes
+over automatically when no enabled app can start.
 
 Each web app gets its own 100-port block:
 
@@ -168,7 +168,7 @@ Each web app gets its own 100-port block:
 | Repeater | `http://<device-ip>:8000/` |
 | Companions | `http://<device-ip>:8100/` |
 | Bots | `http://<device-ip>:8200/` |
-| BBS (headless DM commands) | `8300` reserved |
+| BBS | `http://<device-ip>:8300/` |
 
 Apps use the shared manager-owned password and single sign-on cookie. Sign in
 once on the same hostname or IP and manager plus all enabled apps accept the
@@ -184,9 +184,11 @@ TCP endpoints in `8101-8199`. The Repeater app covers repeater identity,
 forwarding, filters/policies, radio settings and traffic diagnostics. Radio
 settings are device-wide and can be edited from both apps. The Bots app runs
 named local channel bots with ordered regex rules, reply substitutions, pacing
-and a live activity feed. The DM BBS app is headless and answers MeshCore
-direct messages with accounts, rooms, Mail, blocking and moderation commands.
-Focused starter example packages live under `examples/`.
+and a live activity feed. The BBS app answers MeshCore direct messages with
+accounts, rooms, Mail, blocking and moderation commands, and provides an
+operator web console on `:8300/` for accounts, rooms, public messages, policy,
+sessions and activity. Mail contents stay hidden from the console. Focused
+starter example packages live under `examples/`.
 
 ## Manage apps and backups
 
