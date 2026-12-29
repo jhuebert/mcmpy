@@ -93,7 +93,7 @@ app format, `AppContext`, packaging tool and authoring guidance.
 | [`apps/repeater/`](apps/repeater/README.md) | Repeater console on `8000` with identity, forwarding, filters, radio, traffic and diagnostics |
 | [`apps/companions/`](apps/companions/README.md) | Companion manager on `8100` for multiple companions, messaging, BLE/TCP endpoints, routes and radio |
 | [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, pacing and a web UI on `8200` |
-| [`apps/bbs/`](apps/bbs/) | Persistent direct-message BBS bot (`8300` reserved for its future web UI) |
+| [`apps/bbs/`](apps/bbs/README.md) | Headless direct-message BBS with accounts, rooms, Mail, blocking and moderation (`8300` reserved) |
 
 Focused starter example app packages live under [`examples/`](examples/):
 `repeater`, `companion_ble`, `companion_tcp` and `python_cli`.

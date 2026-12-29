@@ -56,7 +56,7 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 | [`companions/`](companions/README.md) | `8100` | Companion manager for multiple companions, messaging, BLE and TCP endpoints, routes and radio settings |
 | [`repeater/`](repeater/README.md) | `8000` | Repeater console for identity, forwarding, policies, filters, radio settings and live traffic diagnostics |
 | [`bot/`](bot/README.md) | `8200` | Named local channel bots with regex rules, reply substitutions, pacing and a web UI |
-| `bbs/` | `8300` reserved | Persistent direct-message BBS bot (headless today) |
+| [`bbs/`](bbs/README.md) | `8300` reserved | Headless direct-message BBS with accounts, rooms, Mail, blocking and moderation |
 
 Starter example app packages under `examples/`: `repeater`, `companion_ble`,
 `companion_tcp` and `python_cli`. They are not published as release bundles.

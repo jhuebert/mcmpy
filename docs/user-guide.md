@@ -168,7 +168,7 @@ Each web app gets its own 100-port block:
 | Repeater | `http://<device-ip>:8000/` |
 | Companions | `http://<device-ip>:8100/` |
 | Bots | `http://<device-ip>:8200/` |
-| BBS (headless today) | `8300` reserved |
+| BBS (headless DM commands) | `8300` reserved |
 
 Apps use the shared manager-owned password and single sign-on cookie. Sign in
 once on the same hostname or IP and manager plus all enabled apps accept the
@@ -184,8 +184,9 @@ TCP endpoints in `8101-8199`. The Repeater app covers repeater identity,
 forwarding, filters/policies, radio settings and traffic diagnostics. Radio
 settings are device-wide and can be edited from both apps. The Bots app runs
 named local channel bots with ordered regex rules, reply substitutions, pacing
-and a live activity feed. The DM BBS app is headless. Focused starter example
-packages live under `examples/`.
+and a live activity feed. The DM BBS app is headless and answers MeshCore
+direct messages with accounts, rooms, Mail, blocking and moderation commands.
+Focused starter example packages live under `examples/`.
 
 ## Manage apps and backups
 

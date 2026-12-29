@@ -725,45 +725,58 @@ async def sync_clock():
 # advert with the accurate clock timestamp should be sent out.
 ```
 
-## 14. Direct-message BBS bot
+## 14. Direct-message BBS app
 
-`apps/bbs/` (app id `bbs`) is a lightweight persistent BBS bot for direct
-messages. It is a headless `Companion` using a message listener with a contact
-condition and a small JSON post file (`/config/apps/bbs/bbs/posts.json`):
+`apps/bbs/` (app id `bbs`) is a headless `Companion` bulletin board for
+MeshCore direct messages. Its command surface follows the MeshCore user
+experience of Supply Drop BBS: accounts and Aide/Sysop validation, public and
+private rooms, paged reading and writing, Mail, profiles, blocking and
+moderation. The app opens no network port; port `8300` remains reserved.
 
-```python
-@node.listen(
-    flt.Events.MESSAGE,
-    when=flt.ValueMatch(flt.Field.MESSAGE_KIND, flt.Operator.IS, "contact"),
-)
-def on_dm(ctx):
-    msg = ctx.source
-    reply = handle_command(msg)
-    if reply:
-        ctx.reply(reply)        # DM back to the sender
-```
-
-Commands accepted over DM:
+Users add the BBS node's public key as a contact and send DMs to it. The first
+account registered becomes a Sysop; later accounts stay Unvalidated until an
+Aide or Sysop validates them. A compact command tour:
 
 ```text
-post <text>     add a post
-read [id]       read one post (or the latest 3)
-latest          read the newest post
-del <id>        delete your own post
-help            list commands
+REGISTER <user> [password]   LOGIN <user> [password]   Q
+K  C <room|id>  M  G  N  F [id]  R [id]  S  .FF
+E [text]  E @user <text>     .  C
+WHOAMI  PROFILE  PASSWD  B <user>  W  U  WHOIS <user>
+H  H all  H MAIL  H READ  H POST  H USERS  H NAV  H ACCT
+PENDING  V <user>  BAN <user>  TIMEOUT <user> <days>  UNBAN <user>
+.ER  .EU <user>  .C <name>  .DR <name>  .DU <user>  .PW <user>
+.AIDE <user>  .SYSOP <user>  .USER <user>
+OPENACCESS  CLOSEACCESS  GUESTROOM <name>|OFF
 ```
 
-DMs only decrypt when the sender is in the BBS contact table. Contacts are
-added automatically from signed named adverts, or provision user contacts with
-`bbs.add_contact("alice", pubkey)` (users add the BBS pubkey as a contact on
-their side). The bot also exposes admin CLI commands `bbs.post <text>` and
-`bbs.clear` (admin companion CLI or `node.run_command()`). Posts are stored
-atomically with `mcmpy.storage` and survive restarts; DM replies and requests
-use normal MeshCore ACKs. Port `8300` is reserved for a future BBS web UI and
-room-protocol work.
+Drafts are staged with `E` and sent with `.`, cancelled with `C`, and a
+repeated `.` or `C` replays the confirmation. `K` lists accessible rooms with
+real IDs and unread markers, paging by byte budget. `N` reads new messages in
+batches of five; rooms can be switched to newest-first with `.ER`. Reading
+mode supports `F`, `R`, `F/R <id>`, `E`, `D`, `H` and `X`.
+
+Mail is private to sender and recipient, with unread notifications shown on
+login or the next DM and system notices from `bbs`. Blocking hides a sender's
+messages and unblocking reports skipped-message catch-up IDs. `.ER` and
+`.EU` are working prompt workflows for room and user settings (see
+[`apps/bbs/README.md`](../apps/bbs/README.md) for exact prompts and rules).
+
+Senders enter the BBS contact table from signed chat adverts; the app configures
+the node to auto-add chat adverts only and prunes the oldest non-account
+contact when the kernel's 255-contact table is full. The app never advertises
+automatically. Replies longer than one DM are split at 156 UTF-8 bytes and
+paced one chunk at a time with ACK or timeout, using normal MeshCore ACKs.
+
+State is bounded and stored atomically with `mcmpy.storage` under
+`/config/apps/bbs/`: accounts, rooms, policy, blocks, read pointers and
+14-day node credentials in `state.json`, and one message list per room in
+`msgs/<room_id>.json` (Mail is room `2`). Limits are 32 accounts, 12 rooms,
+24 messages per public room, 64 Mail messages, 512-byte bodies, 8 blocks per
+account and 16 RAM sessions, with oldest-first eviction. Sessions, prompts and
+drafts are RAM-only. Old `posts.json` data is ignored.
 
 Install it from manager mode (zip `apps/bbs/`, or release bundle
-`mcmpy-app-bbs-1.0.0.zip`).
+`mcmpy-app-bbs-2.0.0.zip`).
 
 ## 15. Execute MicroPython from the companion/repeater CLI
 

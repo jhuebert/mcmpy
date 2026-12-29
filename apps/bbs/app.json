@@ -1,8 +1,8 @@
 {
   "id": "bbs",
-  "name": "BBS Bot",
-  "version": "1.0.0",
-  "description": "Persistent direct-message bulletin board bot with post, read, latest and delete commands.",
+  "name": "BBS",
+  "version": "2.0.0",
+  "description": "Direct-message bulletin board with accounts, rooms, Mail, blocking and moderation over MeshCore DMs.",
   "api_version": 1,
   "entry": "main",
   "files": [

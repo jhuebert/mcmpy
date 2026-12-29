@@ -1,5 +1,4 @@
 import glob
-import json
 import os
 import shutil
 import struct
@@ -114,43 +113,6 @@ class ExampleBehaviourTests(unittest.TestCase):
         )[0]
         self.assertEqual(reply[0], RESP_CODE_CLI_REPLY)
         self.assertEqual(reply[1:], b"5")
-
-    def test_bbs_example_dm_commands_and_persistence(self):
-        mod = load_module("apps/bbs/main.py", "example_bbs")
-        self.dev = mesh.get_device()
-        self.dev.simulate_air = True
-        posts_path = os.path.join(self.tmp, "bbs", "posts.json")
-        node = mod.make_bbs(posts_path=posts_path)
-        other = mesh.Companion("alice", port=None, ble=False)
-        node.add_contact("alice", other.pubkey)
-        other.add_contact("bbs", node.pubkey)
-        self.dev.start(0)
-
-        def ask(text):
-            other.runtime.messaging.clear_inbox()
-            other.send_dm("bbs", text)
-            self.dev.run_for(1500, step_ms=20)
-            msg = other.runtime.next_message()
-            return msg.text if msg is not None else None
-
-        self.assertIn("post <text>", ask("help"))
-        self.assertEqual(ask("post hello world"), "posted #1")
-        self.assertEqual(ask("latest"), "#1 alice: hello world")
-        self.assertEqual(ask("read"), "#1 alice: hello world")
-        self.assertEqual(ask("post second post"), "posted #2")
-        self.assertEqual(ask("read 1"), "#1 alice: hello world")
-        self.assertEqual(ask("del 2"), "deleted #2")
-        with open(posts_path, "r") as f:
-            posts = json.load(f)
-        self.assertEqual(len(posts), 1)
-        self.assertEqual(posts[0]["text"], "hello world")
-        self.assertEqual(node.run_command("bbs.post admin post", role="admin"),
-                         "posted #3")
-        self.assertEqual(node.run_command("bbs.clear", role="admin"), "cleared")
-        with open(posts_path, "r") as f:
-            self.assertEqual(json.load(f), [])
-
-
 
 if __name__ == "__main__":
     unittest.main()
