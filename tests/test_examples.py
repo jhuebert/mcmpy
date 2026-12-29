@@ -121,6 +121,7 @@ class ExampleCompileTests(unittest.TestCase):
         expected_ports = {
             "companions": 8100, "repeater": 8000, "bot": 8200,
             "bbs": 8300, "observer": 8400, "stats": 8500, "aichat": 8600,
+            "weather": 8700,
         }
         seen_ports = set()
         for app_id, port in expected_ports.items():

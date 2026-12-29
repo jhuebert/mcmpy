@@ -241,8 +241,8 @@ Values are average mA with observed min-max in parentheses:
 | **Fast response** | 33 (26-62) | 36 (29-64) | 33 (28-51) (WiFi up) |
 | **Max performance** | 39 (36-62) | 48 (39-74) | 44 (38-61) (WiFi up) |
 
-Observer and AI Chat declare `network: "required"`, so they hold WiFi up for
-every preset.
+Observer, AI Chat and Weather declare `network: "required"`, so they hold WiFi
+up for every preset.
 Companions and Repeater have optional network: Plugged in, Fast response and
 Max performance keep WiFi up because `wifi_auto_stop` is off, while Battery and
 Minimum power stop WiFi after the 120 second idle window. Each reading was
@@ -284,8 +284,8 @@ When **Allow WiFi to stop after the idle session window** is on:
   credentials, and stays up while web pages, SSE streams or companion TCP
   sessions are active. After 120 seconds with no activity it stops. The
   launcher uses the same on-demand startup in app mode.
-- Apps whose manifest declares `network: "required"` (Observer and AI Chat)
-  hold WiFi up for as long as they run, including under power saving.
+- Apps whose manifest declares `network: "required"` (Observer, AI Chat and
+  Weather) hold WiFi up for as long as they run, including under power saving.
 - Light sleep, CPU frequency, BLE timing and RX gain/power-saving settings keep
   applying when WiFi is stopped.
 - RX power saving and RX gain remain separate LoRa view settings and are never
@@ -374,6 +374,7 @@ manager mode, launcher while enabled apps run. Each web app gets its own
 | Observer | `http://<device-ip>:8400/` |
 | Stats | `http://<device-ip>:8500/` |
 | AI Chat | `http://<device-ip>:8600/` |
+| Weather | `http://<device-ip>:8700/` |
 
 Apps use the shared manager-owned password and single sign-on cookie. Sign in
 once on the same hostname or IP and manager, the launcher and all enabled apps
@@ -381,8 +382,9 @@ accept the session; signing out clears the cookie for every app in that browser.
 password set, apps open directly. Sessions last 12 hours
 of inactivity, slide on use and end when the password changes. Fresh state
 starts with the single Repeater node in the Repeater app, an empty companion
-list in the Companions app, and no BBS, Bot or AI Chat state beyond each app's
-own defaults. Existing WebUI data under `/config/apps/webui/` is not migrated.
+list in the Companions app, and no BBS, Bot, AI Chat or Weather state beyond
+each app's own defaults. Existing WebUI data under `/config/apps/webui/` is
+not migrated.
 
 The Companions app manages multiple companions, BLE selection, TCP endpoints
 in `8101-8199` and manual adverts. Complete app backup and restore live in
@@ -411,6 +413,10 @@ posts at most one short message per response under the bot name, keeps bounded
 recent context and model-maintained private notes, supports relative wake-ups
 and exposes only configuration, read-only status, pause and forget controls on
 `:8600/`.
+The Weather app runs a headless channel companion on configured channels using
+Open-Meteo forecasts and optional US NWS alerts, with `wx` commands, scheduled
+digests, quiet hours and a local configuration UI on `:8700/`. Shared WiFi and
+LoRa settings remain managed in manager mode.
 Repeater and Companions keep only the stats directly related to their own
 operations, and manager mode remains the standalone place for device settings.
 Focused starter example packages live under `examples/`.
@@ -542,8 +548,9 @@ Check your router's client list, or connect to the setup AP when it is active
 and open the WiFi page. Use the new `http://<device-ip>/` address for the
 manager or launcher, `http://<device-ip>:8000/` for the Repeater app, `:8100/`
 for the Companions app, `:8200/` for the Bots app, `:8300/` for the BBS app,
-`:8400/` for the Observer app, `:8500/` for the Stats app and `:8600/` for the
-AI Chat app. Sign in again because cookies are scoped to the host.
+`:8400/` for the Observer app, `:8500/` for the Stats app, `:8600/` for the
+AI Chat app and `:8700/` for the Weather app. Sign in again because cookies
+are scoped to the host.
 
 ## Security notes
 

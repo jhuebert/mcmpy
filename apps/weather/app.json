@@ -1,0 +1,19 @@
+{
+  "id": "weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "description": "Open-Meteo weather forecasts on a channel, wx city/zip commands and optional NWS emergency alerts.",
+  "port": 8700,
+  "api_version": 2,
+  "network": "required",
+  "entry": "main",
+  "files": [
+    {"path": "__init__.py"},
+    {"path": "main.py"},
+    {"path": "weather_format.py"},
+    {"path": "index.html", "compress": true},
+    {"path": "style.css", "compress": true},
+    {"path": "app.js", "compress": true},
+    {"path": "favicon.svg"}
+  ]
+}
