@@ -1,26 +1,13 @@
 #include "mcmpy_radio_loop.h"
 
+#include <stdlib.h>
 #include <string.h>
 
-/* Decide local loopback delivery for a queued TX frame. Every frame is
- * copied to the other attached kernels (they cannot hear the shared radio
- * transmit, so this mirrors over-air reception). Radio TX is suppressed
- * only when the frame is positively addressed to a co-located kernel:
- * a direct packet whose first path hash matches that kernel, or a
- * zero-hop direct datagram whose destination prefix byte matches it. */
-static void radio_loop_tx_targets(const mcmpy_radio_loop_t *loop, uint8_t source_idx,
-                                  const uint8_t *frame, size_t len, uint8_t *mask_out,
-                                  uint8_t *suppress_out) {
-    uint8_t all = 0;
-    for (uint8_t i = 0; i < loop->kernel_count; i++) {
-        if (i != source_idx) {
-            all |= (uint8_t)(1u << i);
-        }
-    }
-    *mask_out = all;
-    *suppress_out = 0;
+#define RADIO_LOOP_KERNEL_INITIAL 4
+
+static int radio_loop_frame_matches(mcmpy_kernel_t *target, const uint8_t *frame, size_t len) {
     if (len < 2) {
-        return;
+        return 0;
     }
     uint8_t route = frame[0] & 0x03;
     uint8_t ptype = (frame[0] >> 2) & 0x0F;
@@ -29,7 +16,7 @@ static void radio_loop_tx_targets(const mcmpy_radio_loop_t *loop, uint8_t source
         off += 4;
     }
     if (len <= off) {
-        return;
+        return 0;
     }
     uint8_t path_enc = frame[off++];
     uint8_t hash_size = (uint8_t)((path_enc >> 6) + 1);
@@ -37,91 +24,156 @@ static void radio_loop_tx_targets(const mcmpy_radio_loop_t *loop, uint8_t source
     int is_direct = (route == MCMPY_ROUTE_DIRECT || route == MCMPY_ROUTE_TRANSPORT_DIRECT);
     if (is_direct && count > 0) {
         if (len < off + hash_size) {
-            return;
+            return 0;
         }
-        uint8_t match = 0;
-        for (uint8_t i = 0; i < loop->kernel_count; i++) {
-            if (i == source_idx || !loop->kernels[i]) {
-                continue;
-            }
-            uint8_t pub[MCMPY_PUBKEY_SIZE];
-            mcmpy_kernel_get_pubkey(loop->kernels[i], pub);
-            if (memcmp(pub, frame + off, hash_size) == 0) {
-                match |= (uint8_t)(1u << i);
-            }
-        }
-        if (match) {
-            *mask_out = match;
-            *suppress_out = 1;
-        }
-        return;
+        uint8_t pub[MCMPY_PUBKEY_SIZE];
+        mcmpy_kernel_get_pubkey(target, pub);
+        return memcmp(pub, frame + off, hash_size) == 0;
     }
     if (!is_direct || count != 0) {
-        return;
+        return 0;
     }
     if (ptype != MCMPY_PAYLOAD_REQ && ptype != MCMPY_PAYLOAD_RESPONSE &&
         ptype != MCMPY_PAYLOAD_TXT_MSG && ptype != MCMPY_PAYLOAD_PATH &&
         ptype != MCMPY_PAYLOAD_ANON_REQ) {
-        return;
+        return 0;
     }
     if (len <= off) {
-        return;
+        return 0;
     }
-    uint8_t match = 0;
-    for (uint8_t i = 0; i < loop->kernel_count; i++) {
-        if (i == source_idx || !loop->kernels[i]) {
-            continue;
+    uint8_t pub[MCMPY_PUBKEY_SIZE];
+    mcmpy_kernel_get_pubkey(target, pub);
+    return pub[0] == frame[off];
+}
+
+static int radio_loop_tx_reserve(mcmpy_radio_loop_t *loop, uint16_t need) {
+    if (need > MCMPY_RADIO_LOOP_TX_QUEUE_MAX) {
+        return -1;
+    }
+    if (loop->tx_cap >= need) {
+        return 0;
+    }
+    uint16_t cap = loop->tx_cap ? loop->tx_cap : MCMPY_RADIO_LOOP_TX_QUEUE_INITIAL;
+    if (cap > MCMPY_RADIO_LOOP_TX_QUEUE_MAX) {
+        cap = MCMPY_RADIO_LOOP_TX_QUEUE_MAX;
+    }
+    while (cap < need) {
+        uint16_t next = (uint16_t)(cap * 2);
+        if (next <= cap || next > MCMPY_RADIO_LOOP_TX_QUEUE_MAX) {
+            cap = MCMPY_RADIO_LOOP_TX_QUEUE_MAX;
+            break;
         }
-        uint8_t pub[MCMPY_PUBKEY_SIZE];
-        mcmpy_kernel_get_pubkey(loop->kernels[i], pub);
-        if (pub[0] == frame[off]) {
-            match |= (uint8_t)(1u << i);
+        cap = next;
+    }
+    if (cap < need) {
+        cap = need;
+    }
+    mcmpy_radio_loop_tx_entry_t *grown =
+        (mcmpy_radio_loop_tx_entry_t *)calloc(cap, sizeof(*grown));
+    if (!grown) {
+        return -1;
+    }
+    if (loop->tx_count) {
+        memcpy(grown, loop->tx_entries, (size_t)loop->tx_count * sizeof(*grown));
+    }
+    free(loop->tx_entries);
+    loop->tx_entries = grown;
+    loop->tx_cap = cap;
+    return 0;
+}
+
+static int radio_loop_kernels_reserve(mcmpy_radio_loop_t *loop, uint16_t need) {
+    if (loop->kernel_cap >= need) {
+        return 0;
+    }
+    uint16_t cap = loop->kernel_cap ? loop->kernel_cap : RADIO_LOOP_KERNEL_INITIAL;
+    while (cap < need) {
+        if (cap > 0x7FFF) {
+            return -1;
+        }
+        cap = (uint16_t)(cap * 2);
+    }
+    mcmpy_kernel_t **kernels = (mcmpy_kernel_t **)calloc(cap, sizeof(*kernels));
+    mcmpy_radio_loop_tx_ctx_t **ctxs =
+        (mcmpy_radio_loop_tx_ctx_t **)calloc(cap, sizeof(*ctxs));
+    if (!kernels || !ctxs) {
+        free(kernels);
+        free(ctxs);
+        return -1;
+    }
+    if (loop->kernel_count) {
+        memcpy(kernels, loop->kernels, (size_t)loop->kernel_count * sizeof(*kernels));
+        memcpy(ctxs, loop->tx_ctxs, (size_t)loop->kernel_count * sizeof(*ctxs));
+    }
+    free(loop->kernels);
+    free(loop->tx_ctxs);
+    loop->kernels = kernels;
+    loop->tx_ctxs = ctxs;
+    loop->kernel_cap = cap;
+    return 0;
+}
+
+static void radio_loop_free_storage(mcmpy_radio_loop_t *loop) {
+    if (loop->tx_ctxs) {
+        for (uint16_t i = 0; i < loop->kernel_count; i++) {
+            free(loop->tx_ctxs[i]);
         }
     }
-    if (match) {
-        *mask_out = match;
-        *suppress_out = 1;
-    }
+    free(loop->kernels);
+    free(loop->tx_ctxs);
+    free(loop->tx_entries);
+    loop->kernels = NULL;
+    loop->tx_ctxs = NULL;
+    loop->tx_entries = NULL;
+    loop->kernel_count = 0;
+    loop->kernel_cap = 0;
+    loop->tx_cap = 0;
+    loop->tx_count = 0;
 }
 
 static void radio_loop_tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms,
                              uint8_t priority) {
     (void)airtime_ms;
     const mcmpy_radio_loop_tx_ctx_t *tctx = (const mcmpy_radio_loop_tx_ctx_t *)ctx;
-    if (!tctx || !tctx->loop || !frame || len == 0 || len > MCMPY_MAX_FRAME) {
+    if (!tctx || !tctx->loop || !tctx->kernel || !frame || len == 0 || len > MCMPY_MAX_FRAME) {
         return;
     }
     mcmpy_radio_loop_t *loop = tctx->loop;
+    if (loop->tx_count >= loop->tx_cap && loop->tx_cap < MCMPY_RADIO_LOOP_TX_QUEUE_MAX) {
+        (void)radio_loop_tx_reserve(loop, (uint16_t)(loop->tx_count + 1));
+    }
     uint8_t idx;
-    if (loop->tx_count >= MCMPY_RADIO_LOOP_TX_QUEUE) {
+    if (loop->tx_count < loop->tx_cap) {
+        idx = loop->tx_count++;
+    } else {
+        if (!loop->tx_entries || loop->tx_cap == 0) {
+            loop->tx_dropped++;
+            return;
+        }
         /* Full: evict the lowest-priority queued frame (newest on ties)
          * only when the newcomer outranks it, else drop the newcomer. */
         idx = 0;
         for (uint8_t i = 1; i < loop->tx_count; i++) {
-            if (loop->tx_prios[i] >= loop->tx_prios[idx]) {
+            if (loop->tx_entries[i].priority >= loop->tx_entries[idx].priority) {
                 idx = i;
             }
         }
-        if (priority >= loop->tx_prios[idx]) {
+        if (priority >= loop->tx_entries[idx].priority) {
             loop->tx_dropped++;
             return;
         }
         loop->tx_dropped++;
-    } else {
-        idx = loop->tx_count++;
     }
-    memcpy(loop->tx_frames[idx], frame, len);
-    loop->tx_lens[idx] = (uint16_t)len;
-    loop->tx_prios[idx] = priority;
-    loop->tx_cad[idx] = (tctx->index < loop->kernel_count && loop->kernels[tctx->index])
-                             ? mcmpy_kernel_cad_enabled(loop->kernels[tctx->index])
-                             : 0;
-    radio_loop_tx_targets(loop, tctx->index, frame, len, &loop->tx_targets[idx],
-                          &loop->tx_suppress[idx]);
+    mcmpy_radio_loop_tx_entry_t *entry = &loop->tx_entries[idx];
+    memcpy(entry->frame, frame, len);
+    entry->len = (uint16_t)len;
+    entry->priority = priority;
+    entry->cad = mcmpy_kernel_cad_enabled(tctx->kernel);
+    entry->source = tctx->kernel;
 }
 
 static int radio_ready(const mcmpy_radio_loop_t *loop) {
-    return loop && loop->ops && loop->radio && loop->kernel;
+    return loop && loop->ops && loop->radio;
 }
 
 int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, const mcmpy_radio_ops_t *ops,
@@ -132,15 +184,20 @@ int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, const mcmpy_radio_ops_t *ops
     memset(loop, 0, sizeof(*loop));
     loop->ops = ops;
     loop->radio = radio;
-    loop->kernel = kernel;
-    loop->kernels[0] = kernel;
-    loop->kernel_count = 1;
-    loop->tx_ctxs[0].loop = loop;
-    loop->tx_ctxs[0].kernel = kernel;
-    loop->tx_ctxs[0].index = 0;
-    mcmpy_kernel_set_tx_cb(kernel, radio_loop_tx_cb, &loop->tx_ctxs[0]);
+    if (radio_loop_tx_reserve(loop, MCMPY_RADIO_LOOP_TX_QUEUE_INITIAL) != 0) {
+        memset(loop, 0, sizeof(*loop));
+        return -1;
+    }
+    if (mcmpy_radio_loop_add_kernel(loop, kernel) != 0) {
+        radio_loop_free_storage(loop);
+        memset(loop, 0, sizeof(*loop));
+        return -1;
+    }
     if (!ops->rx_active(radio)) {
-        return ops->resume_rx(radio) == MCMPY_RADIO_OK ? 0 : -1;
+        if (ops->resume_rx(radio) != MCMPY_RADIO_OK) {
+            mcmpy_radio_loop_deinit(loop);
+            return -1;
+        }
     }
     return 0;
 }
@@ -149,21 +206,98 @@ int mcmpy_radio_loop_add_kernel(mcmpy_radio_loop_t *loop, mcmpy_kernel_t *kernel
     if (!loop || !loop->ops || !kernel) {
         return -1;
     }
-    for (uint8_t i = 0; i < loop->kernel_count; i++) {
+    for (uint16_t i = 0; i < loop->kernel_count; i++) {
         if (loop->kernels[i] == kernel) {
             return 0;
         }
     }
-    if (loop->kernel_count >= MCMPY_RADIO_LOOP_MAX_KERNELS) {
+    uint16_t slot = 0;
+    int reuse = 0;
+    for (uint16_t i = 0; i < loop->kernel_count; i++) {
+        if (!loop->kernels[i]) {
+            slot = i;
+            reuse = 1;
+            break;
+        }
+    }
+    if (!reuse) {
+        if (loop->kernel_count >= loop->kernel_cap &&
+            radio_loop_kernels_reserve(loop, (uint16_t)(loop->kernel_count + 1)) != 0) {
+            return -1;
+        }
+        slot = loop->kernel_count;
+    }
+    mcmpy_radio_loop_tx_ctx_t *ctx = (mcmpy_radio_loop_tx_ctx_t *)calloc(1, sizeof(*ctx));
+    if (!ctx) {
         return -1;
     }
-    uint8_t idx = loop->kernel_count++;
-    loop->kernels[idx] = kernel;
-    loop->tx_ctxs[idx].loop = loop;
-    loop->tx_ctxs[idx].kernel = kernel;
-    loop->tx_ctxs[idx].index = idx;
-    mcmpy_kernel_set_tx_cb(kernel, radio_loop_tx_cb, &loop->tx_ctxs[idx]);
+    ctx->loop = loop;
+    ctx->kernel = kernel;
+    loop->kernels[slot] = kernel;
+    loop->tx_ctxs[slot] = ctx;
+    if (!reuse) {
+        loop->kernel_count++;
+    }
+    if (!loop->kernel) {
+        loop->kernel = kernel;
+    }
+    mcmpy_kernel_set_tx_cb(kernel, radio_loop_tx_cb, ctx);
     return 0;
+}
+
+int mcmpy_radio_loop_remove_kernel(mcmpy_radio_loop_t *loop, mcmpy_kernel_t *kernel) {
+    if (!loop || !loop->ops || !kernel) {
+        return -1;
+    }
+    for (uint16_t i = 0; i < loop->kernel_count; i++) {
+        if (loop->kernels[i] != kernel) {
+            continue;
+        }
+        mcmpy_kernel_set_tx_cb(kernel, NULL, NULL);
+        free(loop->tx_ctxs[i]);
+        loop->kernels[i] = NULL;
+        loop->tx_ctxs[i] = NULL;
+        uint8_t keep = 0;
+        for (uint8_t j = 0; j < loop->tx_count; j++) {
+            if (loop->tx_entries[j].source == kernel) {
+                continue;
+            }
+            if (keep != j) {
+                loop->tx_entries[keep] = loop->tx_entries[j];
+            }
+            keep++;
+        }
+        loop->tx_count = keep;
+        while (loop->kernel_count > 0 && !loop->kernels[loop->kernel_count - 1]) {
+            loop->kernel_count--;
+        }
+        if (loop->kernel == kernel) {
+            loop->kernel = NULL;
+            for (uint16_t j = 0; j < loop->kernel_count; j++) {
+                if (loop->kernels[j]) {
+                    loop->kernel = loop->kernels[j];
+                    break;
+                }
+            }
+        }
+        return 0;
+    }
+    return -1;
+}
+
+void mcmpy_radio_loop_deinit(mcmpy_radio_loop_t *loop) {
+    if (!loop) {
+        return;
+    }
+    if (loop->kernels) {
+        for (uint16_t i = 0; i < loop->kernel_count; i++) {
+            if (loop->kernels[i]) {
+                mcmpy_kernel_set_tx_cb(loop->kernels[i], NULL, NULL);
+            }
+        }
+    }
+    radio_loop_free_storage(loop);
+    memset(loop, 0, sizeof(*loop));
 }
 
 /* Noise floor calibration constants mirror upstream MeshCore
@@ -257,7 +391,7 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
                     loop->rx_frames++;
                     loop->last_rx_snr_q4 = snr_q4;
                     loop->last_rx_rssi = rssi;
-                    for (uint8_t i = 0; i < loop->kernel_count; i++) {
+                    for (uint16_t i = 0; i < loop->kernel_count; i++) {
                         if (loop->kernels[i]) {
                             mcmpy_kernel_rx_frame(loop->kernels[i], now_ms, buf, len, snr_q4, rssi);
                         }
@@ -299,13 +433,23 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
         /* Highest priority first (lowest numeric priority wins), FIFO on ties. */
         uint8_t idx = 0;
         for (uint8_t i = 1; i < loop->tx_count; i++) {
-            if (loop->tx_prios[i] < loop->tx_prios[idx]) {
+            if (loop->tx_entries[i].priority < loop->tx_entries[idx].priority) {
                 idx = i;
             }
         }
-        uint16_t len = loop->tx_lens[idx];
-        uint8_t targets = loop->tx_targets[idx];
-        uint8_t suppress = loop->tx_suppress[idx];
+        uint16_t len = loop->tx_entries[idx].len;
+        uint8_t suppress = 0;
+        int unicast = 0;
+        for (uint16_t i = 0; i < loop->kernel_count; i++) {
+            if (!loop->kernels[i] || loop->kernels[i] == loop->tx_entries[idx].source) {
+                continue;
+            }
+            if (radio_loop_frame_matches(loop->kernels[i], loop->tx_entries[idx].frame, len)) {
+                unicast = 1;
+                break;
+            }
+        }
+        suppress = (uint8_t)unicast;
         if (!suppress && !cad_cleared) {
             int expired = cad_busy_expired(loop, now_ms);
             if (loop->cad_in_flight) {
@@ -327,7 +471,7 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
                 }
                 expired = 1;
             }
-            if (!expired && loop->tx_cad[idx] && ops->start_cad) {
+            if (!expired && loop->tx_entries[idx].cad && ops->start_cad) {
                 if (ops->start_cad(radio) == MCMPY_RADIO_OK) {
                     loop->cad_in_flight = 1;
                     loop->cad_started_ms = now_ms;
@@ -337,23 +481,25 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
             }
         }
         uint8_t frame_copy[MCMPY_MAX_FRAME];
-        memcpy(frame_copy, loop->tx_frames[idx], len);
-        for (uint8_t i = idx; i + 1 < loop->tx_count; i++) {
-            memcpy(loop->tx_frames[i], loop->tx_frames[i + 1], sizeof(loop->tx_frames[i]));
-            loop->tx_lens[i] = loop->tx_lens[i + 1];
-            loop->tx_prios[i] = loop->tx_prios[i + 1];
-            loop->tx_targets[i] = loop->tx_targets[i + 1];
-            loop->tx_suppress[i] = loop->tx_suppress[i + 1];
-            loop->tx_cad[i] = loop->tx_cad[i + 1];
+        memcpy(frame_copy, loop->tx_entries[idx].frame, len);
+        mcmpy_kernel_t *source = loop->tx_entries[idx].source;
+        if (idx + 1 < loop->tx_count) {
+            memmove(&loop->tx_entries[idx], &loop->tx_entries[idx + 1],
+                    (size_t)(loop->tx_count - idx - 1) * sizeof(*loop->tx_entries));
         }
         loop->tx_count--;
         /* Local loopback: co-located kernels cannot hear this radio's own
          * transmissions, so deliver copies like over-air RX first. */
-        for (uint8_t i = 0; i < loop->kernel_count; i++) {
-            if ((targets & (uint8_t)(1u << i)) && loop->kernels[i]) {
-                mcmpy_kernel_rx_frame(loop->kernels[i], now_ms, frame_copy, len,
-                                      loop->last_rx_snr_q4, loop->last_rx_rssi);
+        for (uint16_t i = 0; i < loop->kernel_count; i++) {
+            mcmpy_kernel_t *target = loop->kernels[i];
+            if (!target || target == source) {
+                continue;
             }
+            if (unicast && !radio_loop_frame_matches(target, frame_copy, len)) {
+                continue;
+            }
+            mcmpy_kernel_rx_frame(target, now_ms, frame_copy, len, loop->last_rx_snr_q4,
+                                  loop->last_rx_rssi);
         }
         if (suppress) {
             /* Addressed to a co-located kernel: no LoRa TX, service the

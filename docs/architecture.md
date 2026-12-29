@@ -14,7 +14,7 @@
 ├──────────────────────────────────────────────────────────────────────┤
 │ _mcmpy C module  (MicroPython)   │  ctypes backend (CPython/tests)  │
 ├──────────────────────────────────────────────────────────────────────┤
-│ C kernel  (portable, no Arduino, no hot-path malloc)                 │
+│ C kernel  (portable, no Arduino, lazy bounded heap tables)           │
 │   packet wire codec · SHA-256 dedup · flood/direct forwarding ·      │
 │   airtime + delay scheduler · outbound queue · timers · event ring · │
 │   contacts · channels/PSKs · KV store · stats                        │
@@ -109,14 +109,17 @@ never decide admission or forwarding.
 
 Measured from the current build:
 
-- C kernel state: base struct is 15,120 B plus lazily grown contacts, channels,
-  KV and timers (initial capacity 0 each, capped at 255 contacts/channels, 48
-  KV entries and 32 timers). Events (32), outbound (16) and dedup (160) still
-  use static hot-path pools. `_mcmpy` creates per-node kernel handles
-  dynamically (up to 8), a radio loop fans RX out to all attached kernels and
-  shares the TX queue, and the Python node/device layer is dynamically
-  allocated. Converting remaining C pools and flash-backed lazy contact
-  storage is tracked in `docs/roadmap.md`.
+- C kernel state: base struct is 464 B plus lazy heap tables for events
+  (initial 4, ceiling 32), outbound (initial 2, ceiling 16), dedup (initial 16,
+  ceiling 160), contacts and channels (ceiling 255 each), KV (initial 4,
+  ceiling 48) and timers (initial 4, ceiling 32). Initial capacities are
+  independent of the ceilings, so raising a limit later does not grow static
+  or per-node initial memory. `_mcmpy` creates per-node kernel handles
+  dynamically and releases them when a node is disposed; a radio loop fans RX
+  out to all attached kernels and shares a growable TX queue (initial 4,
+  ceiling 16), and the Python node/device layer is dynamically allocated. Node
+  count is bounded by available RAM, not a fixed slot count. Flash-backed lazy
+  contact storage remains tracked in `docs/roadmap.md`.
 - Python-side node data (contact handles, channels, messages, queues, timers,
   rate limiters, observer/app buffers) is heap-allocated on demand; the inbox
   has no fixed count cap by default. Packets are immutable; device RX packets
@@ -131,15 +134,14 @@ Measured from the current build:
   synchronous and permission-gated. Battery voltage comes from the shared
   `battery` service refresh into `runtime.battery_mv`.
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
-  `v5.4.2`):
-  - `xiao_s3_wio`: app 2,100,016 B of a 2.5 MiB OTA slot (521,424 B free);
-    DIRAM 147,371 B used / 194,389 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 1,948,032 B of a 4 MiB OTA slot; DIRAM
-    145,367 B used / 196,393 B free of 341,760 B; IRAM 16,383 / 1 B.
-  The Heltec figure predates the OTA runtime and `_ota.py`; refresh it on the
-  next ESP-IDF image build. The `xiao_s3_wio` row includes manager mode and
-  the frozen boot hook; the Heltec row predates manager mode. See
-  [docs/radio.md](radio.md#measured-image-footprints) for the full table.
+  `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
+  hook:
+  - `xiao_s3_wio`: app 2,112,544 B of a 2.5 MiB OTA slot (508,896 B free);
+    DIRAM 146,195 B used / 195,565 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `heltec_v42`: app 2,154,720 B of a 4 MiB OTA slot (2,039,584 B free);
+    DIRAM 144,255 B used / 197,505 B free of 341,760 B; IRAM 16,383 / 1 B.
+  See [docs/radio.md](radio.md#measured-image-footprints) for the full board
+  table.
 - Frozen modules execute from flash and use little heap; images store the
   manager UI HTML, CSS and JS as gzip bytes in the generated frozen asset
   module. User apps live as Python/`.mpy` packages on LittleFS so they can be
@@ -165,8 +167,9 @@ Measured from the current build:
   `/config/manager/config.json` and issues stateless HMAC-signed session tokens;
   apps read it through the frozen SDK rather than reading manager files, and
   the shared host-scoped `mcmpy_session` cookie provides SSO across app ports.
-  One repeater, one BLE companion and the kernel node slot pool remain
-  device-wide limits; a conflicting app fails its own startup.
+  One repeater and one BLE companion remain device-wide limits; a conflicting
+  app fails its own startup. Node count is bounded by RAM, and disposing a node
+  releases its kernel slot and memory.
 - Apps cannot import or reach another app's files or nodes. One blocking
   callback or fatal memory exhaustion still affects the shared VM; this is
   packaging/state isolation, not process isolation.
@@ -174,9 +177,9 @@ Measured from the current build:
 Design rules for future work:
 
 - Keep protocol state and hot paths in C; keep Python for policy/services.
-- Prefer caller-supplied time and no hidden allocation in the RX/TX hot path;
-  move variable per-node collections to lazy heap/flash-backed storage while
-  keeping shared immutable packet buffers.
+- Prefer caller-supplied time and bounded hot-path pools; variable per-node
+  collections grow lazily on the heap toward fixed ceilings without per-frame
+  allocation once sized, while shared immutable packet buffers stay in use.
 - C-side subscription masks (`mcmpy_kernel_set_event_mask`) are driven by the
   runtime: only payload types with Python handlers (plus the built-in message
   layer types) generate RX events, and TX events are suppressed unless a TX

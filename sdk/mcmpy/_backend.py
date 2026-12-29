@@ -68,9 +68,12 @@ class MicroPythonBackend:
         if isinstance(handle, int):
             self._m = _KernelModuleProxy(_mcmpy, handle)
             self._handle = handle
+            self._owned = True
         else:
             self._m = _mcmpy
             self._handle = 0
+            self._owned = False
+        self._closed = False
         self.pubkey = self._m.pubkey()
 
     def set_tx_callback(self, cb):
@@ -278,6 +281,15 @@ class MicroPythonBackend:
 
     def restore(self, data):
         return self._m.load_state(data)
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        if self._owned:
+            import _mcmpy
+
+            _mcmpy.kernel_release(self._handle)
 
 
 def _ctypes_fallback():

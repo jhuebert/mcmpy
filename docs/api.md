@@ -879,11 +879,13 @@ enabled apps. See `apps/README.md` for app authoring guidance.
 - Packet buffers are shared at device level; `Packet` objects are immutable.
   Messages decrypt per node (different identities/keys) and reference the
   same raw frame bytes.
-- Static compile-time C limits still exist in the C kernel (events, outbound
-  and dedup still use fixed hot-path pools; contacts, channels, KV and timers
-  grow on the heap); per-node kernels themselves are allocated dynamically when
-  nodes are created by `_mcmpy` (up to 8 per device). Converting remaining C
-  pools to lazy heap tables is tracked on the roadmap.
+- C kernel state uses heap tables throughout: events, outbound, dedup,
+  contacts, channels, KV and timers start at small or zero initial capacities
+  and grow on demand up to fixed ceilings. Raising a ceiling later does not
+  change static or initial allocation sizes. Per-node kernels are created on
+  demand by `_mcmpy` and released when a node is disposed, so node count is
+  limited by available RAM; the shared radio loop's kernel list and TX queue
+  also grow dynamically within their own ceilings.
 - Firmware images freeze the selected board profile as `_mcmpy_board`; a single
   `/boards/*.json` file overrides it. ESP32 images freeze the full SDK plus
   `umqtt.simple`, `umqtt.robust`, `ntptime`, `webrepl` and `requests`, the

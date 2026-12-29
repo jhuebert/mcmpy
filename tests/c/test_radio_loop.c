@@ -293,18 +293,31 @@ int main(void) {
     CHECK(mcmpy_packet_parse(f.tx_buf, (size_t)f.tx_len, &fwd) == 0);
     CHECK(fwd.payload_len == 3 && memcmp(fwd.payload, payload2, 3) == 0);
 
-    /* TX queue overflow: the radio is busy with payload2, so a burst of 6
-     * due frames fills the 4-slot queue and drops the rest. */
+    /* TX queue growth: the radio is busy with payload2, so due frames
+     * accumulate in the shared queue and grow it from 4 toward 16 slots. */
     for (int i = 0; i < 6; i++) {
         uint8_t b = (uint8_t)i;
         CHECK(mcmpy_kernel_send_packet(k, 3100, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, &b, 1, NULL, 0, 1, 0) == 0);
     }
     mcmpy_kernel_tick(k, 3100);
-    CHECK(loop.tx_dropped == 2);
-    CHECK(loop.tx_count == 4);
+    CHECK(loop.tx_dropped == 0);
+    CHECK(loop.tx_count == 6 && loop.tx_cap == 8);
+    for (int i = 0; i < 10; i++) {
+        uint8_t b = (uint8_t)(i + 10);
+        CHECK(mcmpy_kernel_send_packet(k, 3200, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, &b, 1, NULL, 0, 1, 0) == 0);
+    }
+    mcmpy_kernel_tick(k, 3200);
+    CHECK(loop.tx_dropped == 0);
+    CHECK(loop.tx_count == 16 && loop.tx_cap == MCMPY_RADIO_LOOP_TX_QUEUE_MAX);
+    /* At the ceiling, an equal-priority newcomer is dropped. */
+    uint8_t extra_byte = 99;
+    CHECK(mcmpy_kernel_send_packet(k, 3300, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, &extra_byte, 1, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 3300);
+    CHECK(loop.tx_dropped == 1);
+    CHECK(loop.tx_count == MCMPY_RADIO_LOOP_TX_QUEUE_MAX);
 
     /* Drain the in-flight + queued frames from the burst test first. */
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 17; i++) {
         f.irq = MCMPY_IRQ_TX_DONE;
         mcmpy_radio_loop_poll(&loop, 3500 + (uint32_t)i * 10);
     }
@@ -517,6 +530,81 @@ int main(void) {
     mcmpy_radio_loop_poll(&loop, 50310);
     f.irq = 0;
 
+    /* More than 8 co-located kernels: dynamic kernel table, broadcast
+     * loopback and direct suppression beyond the old 8-bit mask limit. */
+    mcmpy_kernel_t *extra[8];
+    for (int i = 0; i < 8; i++) {
+        extra[i] = mcmpy_kernel_create();
+        CHECK(extra[i] != NULL);
+        uint8_t ep[32];
+        memset(ep, (uint8_t)(0xC0 + i), sizeof(ep));
+        mcmpy_kernel_set_identity(extra[i], ep, "radio-extra");
+        CHECK(mcmpy_radio_loop_add_kernel(&loop, extra[i]) == 0);
+    }
+    CHECK(loop.kernel_count == 10);
+    CHECK(mcmpy_radio_loop_add_kernel(&loop, extra[7]) == 0 && loop.kernel_count == 10);
+
+    /* Zero-hop direct datagram to the kernel at slot 9: local only. */
+    f.tx_len = 0;
+    f.tx_count = 0;
+    f.set_tx_count = 0;
+    f.irq = 0;
+    uint8_t dm_extra[2] = {0xC7, 'z'};
+    CHECK(mcmpy_kernel_send_packet(k, 60000, MCMPY_ROUTE_DIRECT, MCMPY_PAYLOAD_TXT_MSG,
+                                   dm_extra, 2, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 60000);
+    mcmpy_radio_loop_poll(&loop, 60000);
+    CHECK(f.set_tx_count == 0 && loop.tx_count == 0);
+    CHECK(mcmpy_kernel_pop_event(extra[7], &ev) == 1 && ev.type == MCMPY_EVENT_RX &&
+          ev.payload_type == MCMPY_PAYLOAD_TXT_MSG);
+    CHECK(mcmpy_kernel_pop_event(extra[6], &ev) == 0);
+
+    /* Flood TX: copied locally to every attached kernel and sent on LoRa. */
+    f.tx_len = 0;
+    f.tx_count = 0;
+    f.set_tx_count = 0;
+    CHECK(mcmpy_kernel_send_packet(k, 60100, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM,
+                                   payload2, 3, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 60100);
+    mcmpy_radio_loop_poll(&loop, 60100);
+    CHECK(f.set_tx_count == 1 && f.tx_count == 1);
+    CHECK(mcmpy_kernel_pop_event(extra[7], &ev) == 1 && ev.type == MCMPY_EVENT_RX);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 60110);
+    f.irq = 0;
+
+    /* Removing a kernel detaches it and leaves the slot reusable. */
+    CHECK(mcmpy_radio_loop_remove_kernel(&loop, extra[7]) == 0);
+    CHECK(mcmpy_radio_loop_remove_kernel(&loop, extra[7]) == -1);
+    CHECK(loop.kernel_count == 9);
+    f.tx_count = 0;
+    f.set_tx_count = 0;
+    CHECK(mcmpy_kernel_send_packet(k, 60200, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM,
+                                   payload2, 3, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 60200);
+    mcmpy_radio_loop_poll(&loop, 60200);
+    CHECK(mcmpy_kernel_pop_event(extra[7], &ev) == 0);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 60210);
+    f.irq = 0;
+    CHECK(mcmpy_radio_loop_add_kernel(&loop, extra[7]) == 0);
+    CHECK(loop.kernel_count == 10);
+
+    /* RX fan-out reaches a kernel attached above index 7. */
+    fake_set_rx(&f, frame, (size_t)flen, -20, 80);
+    f.irq = MCMPY_IRQ_RX_DONE;
+    mcmpy_radio_loop_poll(&loop, 60300);
+    CHECK(mcmpy_kernel_pop_event(extra[7], &ev) == 1 && ev.type == MCMPY_EVENT_RX);
+    f.irq = 0;
+
+    /* Deinit detaches callbacks and frees all loop storage. */
+    mcmpy_radio_loop_deinit(&loop);
+    CHECK(loop.kernels == NULL && loop.tx_ctxs == NULL && loop.tx_entries == NULL);
+    CHECK(loop.kernel_count == 0 && loop.kernel == NULL);
+
+    for (int i = 0; i < 8; i++) {
+        mcmpy_kernel_destroy(extra[i]);
+    }
     mcmpy_kernel_set_tx_cb(k2, NULL, NULL);
     mcmpy_kernel_destroy(k2);
 

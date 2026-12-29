@@ -66,6 +66,13 @@ class BackendTests(unittest.TestCase):
         self.assertIsNone(rt.kv_get("a"))
         self.assertEqual(rt.stats()["tx_total"], 0)
 
+    def test_dispose_releases_kernel(self):
+        rt = make_rt("dispose")
+        self.assertIsNotNone(rt.backend.k)
+        rt.dispose()
+        self.assertIsNone(rt.backend.k)
+        rt.dispose()
+
     def test_ctypes_backend_imported_lazily(self):
         # _backend must not pull in the CPython-only ctypes backend at import
         # time: firmware images freeze _backend without _backend_ctypes.
