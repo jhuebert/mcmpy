@@ -243,6 +243,9 @@ void mcmpy_kernel_set_event_mask(mcmpy_kernel_t *k, uint32_t rx_type_mask, uint8
 int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *frame, size_t len,
                           int16_t snr_q4, int16_t rssi);
 void mcmpy_kernel_tick(mcmpy_kernel_t *k, uint32_t now_ms);
+/* Milliseconds until the next kernel timer or outbound frame is due, or
+ * 0xFFFFFFFF when the kernel has no scheduled work. */
+uint32_t mcmpy_kernel_next_due_delay_ms(const mcmpy_kernel_t *k, uint32_t now_ms);
 int mcmpy_kernel_send_raw(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *frame, size_t len,
                           uint32_t delay_ms, uint8_t priority);
 int mcmpy_kernel_send_packet(mcmpy_kernel_t *k, uint32_t now_ms, uint8_t route, uint8_t payload_type,

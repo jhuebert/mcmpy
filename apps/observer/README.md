@@ -80,7 +80,8 @@ capped exponential backoff, sends a keepalive ping, refreshes expired JWTs and
 waits for a valid UTC clock before connecting. Six enabled secure brokers may
 exceed available heap on smaller boards. The app does not silently disable a
 slot: connection or memory failures remain visible on that broker while others
-continue.
+continue. Observer declares `"network": "required"` because its MQTT uplinks
+need WiFi; it cannot be enabled while device power saving is on.
 
 ## Limits
 

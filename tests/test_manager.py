@@ -193,8 +193,9 @@ class ManagerAuthAndFileTests(ManagerBase):
                        b"Storage and memory", b'id="newFileBtn"',
                        b'id="i-rename"', b'id="i-file-plus"',
                        b'id="wifiMode"', b"STA only (fallback AP)",
-                       b'data-nav="wifi"', b'data-nav="lora"',
-                       b'id="viewWifi"', b'id="viewLora"', b'id="loraForm"',
+                       b'data-nav="wifi"', b'data-nav="lora"', b'data-nav="power"',
+                       b'id="viewWifi"', b'id="viewLora"', b'id="viewPower"',
+                       b'id="loraForm"', b'id="powerForm"', b'id="powerSaving"',
                        b'id="loraRxps"', b'id="loraCad"'):
             self.assertIn(marker, html)
         self.assertNotIn(b'data-nav="configs"', html)
@@ -383,6 +384,82 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.svc.reboot_now()
         self.assertEqual(self.reset_calls, [1])
 
+
+class ManagerPowerTests(ManagerBase):
+    def test_power_toggle_and_network_required_app_conflict(self):
+        self.setup_password()
+        state = self.json_call("GET", "/api/state")
+        self.assertFalse(state["power"]["powersaving"])
+        self.assertEqual(state["power"]["conflicts"], [])
+        self.assertEqual(state["power"]["first_sleep_ms"], 120000)
+        self.assertEqual(state["power"]["wifi_boot_window_ms"], 120000)
+        self.assertEqual(state["power"]["wifi_idle_ms"], 120000)
+        info = self.json_call("GET", "/api/info", auth=False)
+        self.assertNotIn("power", info)
+        # Network-required app installs and shows its manifest flag.
+        res = self.install_app(
+            "netapp", manifest=make_manifest("netapp", api_version=2, network="required")
+        )
+        self.assertTrue(res["ok"])
+        app = self.json_call("GET", "/api/apps")["apps"][0]
+        self.assertEqual(app["manifest"]["network"], "required")
+        # Enabling powersaving first is allowed; then the app cannot be enabled.
+        res = self.json_call("POST", "/api/power", {"powersaving": True})
+        self.assertTrue(res["power"]["powersaving"])
+        saved = os.path.join(self.root, "config", "power", "config.json")
+        with open(saved) as f:
+            self.assertTrue(json.load(f)["powersaving"])
+        self.json_call("POST", "/api/apps/enable", {"id": "netapp"}, expect=400)
+        self.assertEqual(self.json_call("GET", "/api/apps")["enabled"], [])
+        self.json_call("POST", "/api/power", {"powersaving": False})
+        self.json_call("POST", "/api/apps/enable", {"id": "netapp"})
+        state = self.json_call("GET", "/api/state")
+        self.assertEqual(state["power"]["conflicts"], ["netapp"])
+        self.json_call("POST", "/api/power", {"powersaving": True}, expect=400)
+        with open(saved) as f:
+            self.assertFalse(json.load(f)["powersaving"])
+        self.json_call("POST", "/api/power", {"powersaving": "bogus"}, expect=400)
+
+    def test_boot_skips_network_required_app_without_failure(self):
+        self.setup_password()
+        self.install_app(
+            "netapp", manifest=make_manifest("netapp", api_version=2, network="required")
+        )
+        self.json_call("POST", "/api/apps/enable", {"id": "netapp"})
+        self.json_call("POST", "/api/power", {"powersaving": False})
+        from mcmpy import power as power_mod
+
+        power_mod.save_enabled(True)
+        dec = _apps.boot_decision(
+            apps_dir=self.svc._apps_dir(), check_button=False
+        )
+        self.assertEqual(dec["mode"], "manager")
+        self.assertEqual(dec["reason"], "power_saving")
+        self.assertEqual(dec["skipped"], ["netapp"])
+        self.assertEqual(_apps.app_boot_state("netapp")["failures"], 0)
+        power_mod.save_enabled(False)
+        dec = _apps.boot_decision(
+            apps_dir=self.svc._apps_dir(), check_button=False
+        )
+        self.assertEqual(dec["mode"], "apps")
+        self.assertEqual([a["app"] for a in dec["apps"]], ["netapp"])
+
+    def test_manifest_network_validation(self):
+        from mcmpy import _apps as apps_mod
+
+        manifest = {
+            "id": "badnet",
+            "name": "Bad net",
+            "version": "1.0.0",
+            "api_version": 2,
+            "entry": "main",
+            "files": [{"path": "__init__.py"}, {"path": "main.py"}],
+            "network": "bogus",
+        }
+        with self.assertRaises(ValueError):
+            apps_mod.validate_manifest(manifest, "badnet")
+        manifest["network"] = "required"
+        self.assertEqual(apps_mod.validate_manifest(manifest, "badnet")["network"], "required")
 
 class ManagerAppTests(ManagerBase):
     def test_install_enable_disable_rollback_uninstall_and_configs(self):

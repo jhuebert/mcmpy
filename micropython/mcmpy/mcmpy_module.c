@@ -19,6 +19,11 @@
 #if MICROPY_PY_MACHINE_SPI || MICROPY_PY_MACHINE_SOFTSPI
 #define MCMPY_SPI_FASTPATH 1
 #endif
+#if defined(ESP_PLATFORM) && MICROPY_HW_ESP_USB_SERIAL_JTAG
+#include "driver/usb_serial_jtag.h"
+#elif defined(ESP_PLATFORM) && MICROPY_HW_USB_CDC
+#include "tusb.h"
+#endif
 
 #include <stdlib.h>
 #include <string.h>
@@ -567,6 +572,28 @@ static mp_obj_t mpy_tick(mp_obj_t now_obj) {
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_tick_obj, mpy_tick);
+
+static mp_obj_t mpy_next_due_ms(mp_obj_t now_obj) {
+    require_kernel();
+    uint32_t delay = mcmpy_kernel_next_due_delay_ms(
+        g_kernel, (uint32_t)mp_obj_get_int(now_obj));
+    if (delay == 0xFFFFFFFFu) {
+        return mp_obj_new_int(-1);
+    }
+    return mp_obj_new_int_from_uint(delay);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_next_due_ms_obj, mpy_next_due_ms);
+
+static mp_obj_t mpy_usb_console_connected(void) {
+#if defined(ESP_PLATFORM) && MICROPY_HW_ESP_USB_SERIAL_JTAG
+    return mp_obj_new_bool(usb_serial_jtag_is_connected());
+#elif defined(ESP_PLATFORM) && MICROPY_HW_USB_CDC
+    return mp_obj_new_bool(tud_mounted());
+#else
+    return mp_const_false;
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpy_usb_console_connected_obj, mpy_usb_console_connected);
 
 static mp_obj_t mpy_pop_event(void) {
     require_kernel();
@@ -1654,6 +1681,8 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_set_event_mask), MP_ROM_PTR(&mpy_set_event_mask_obj) },
     { MP_ROM_QSTR(MP_QSTR_inject_rx), MP_ROM_PTR(&mpy_inject_rx_obj) },
     { MP_ROM_QSTR(MP_QSTR_tick), MP_ROM_PTR(&mpy_tick_obj) },
+    { MP_ROM_QSTR(MP_QSTR_next_due_ms), MP_ROM_PTR(&mpy_next_due_ms_obj) },
+    { MP_ROM_QSTR(MP_QSTR_usb_console_connected), MP_ROM_PTR(&mpy_usb_console_connected_obj) },
     { MP_ROM_QSTR(MP_QSTR_pop_event), MP_ROM_PTR(&mpy_pop_event_obj) },
     { MP_ROM_QSTR(MP_QSTR_send_raw), MP_ROM_PTR(&mpy_send_raw_obj) },
     { MP_ROM_QSTR(MP_QSTR_send_packet), MP_ROM_PTR(&mpy_send_packet_obj) },

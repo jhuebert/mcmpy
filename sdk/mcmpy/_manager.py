@@ -630,7 +630,49 @@ class ManagerService:
             doc["enabled_apps"] = _apps.enabled_app_ids(self._apps_dir())
             doc["apps_root"] = "/apps"
             doc["radio"] = _radio_view()
+            doc["power"] = self._power_view()
         return doc
+
+    def _power_view(self):
+        try:
+            from . import power
+
+            st = power.status()
+        except Exception as exc:
+            return {
+                "error": str(exc) or type(exc).__name__,
+                "powersaving": False,
+                "conflicts": [],
+            }
+        return {
+            "powersaving": bool(st.get("powersaving", False)),
+            "first_sleep_ms": int(st.get("first_sleep_ms", 0) or 0),
+            "wifi_boot_window_ms": int(st.get("wifi_boot_window_ms", 0) or 0),
+            "wifi_idle_ms": int(st.get("wifi_idle_ms", 0) or 0),
+            "conflicts": _apps.network_required_apps(self._apps_dir()),
+        }
+
+    def save_power(self, data):
+        if not isinstance(data, dict):
+            raise ValueError("request body must be a JSON object")
+        saving = http.want_bool(data, "powersaving")
+        if saving is None:
+            raise ValueError("powersaving is required")
+        if saving:
+            conflicts = _apps.network_required_apps(self._apps_dir())
+            if conflicts:
+                raise ValueError(
+                    "app %s requires network; disable it first" % conflicts[0]
+                )
+        try:
+            from . import power
+
+            power.save_enabled(bool(saving))
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(str(exc) or "power support unavailable")
+        return {"ok": True, "power": self._power_view()}
 
     def save_wifi(self, data):
         try:
@@ -674,13 +716,11 @@ class ManagerService:
             final_sta = updates.get("sta_ssid", cfg.sta_ssid.get())
             if not final_sta:
                 raise ValueError("sta_ssid is required for sta mode")
-        for key, value in updates.items():
-            getattr(cfg, key).set(value)
         if updates:
             try:
-                cfg.save()
-            except OSError as exc:
-                raise ValueError("could not save network config: %s" % (exc,))
+                net.update_config(updates)
+            except (TypeError, ValueError, OSError) as exc:
+                raise ValueError(str(exc) or "invalid network settings")
         return {"ok": True, "reboot_required": True}
 
     def scan_wifi(self):
@@ -957,6 +997,8 @@ class ManagerService:
                 )
             if path_only == "/api/wifi":
                 return http.json_response(200, self.save_wifi(data))
+            if path_only == "/api/power":
+                return http.json_response(200, self.save_power(data))
             if path_only == "/api/radio":
                 return http.json_response(200, self.save_radio(data))
             if path_only == "/api/reboot":
@@ -1021,6 +1063,12 @@ async def start_manager_http(service, host="0.0.0.0", port=None):
 async def run_manager(service=None):
     """Run manager mode until the device reboots (async)."""
     service = service or ManagerService()
+    try:
+        from . import power
+
+        power.boot(manager=True)
+    except Exception:
+        pass
     try:
         from . import net
 

@@ -91,7 +91,7 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 | 62 | SEND_CHANNEL_DATA | encrypted GRP_DATA datagram (flood or direct path), OK |
 | 63 / 64 | SET/GET_DEFAULT_FLOOD_SCOPE | stores name (31 bytes) + 16-byte key or returns it (empty frame when unset) |
 | 65 | SEND_RAW_PACKET | priority + raw frame → `send_raw` |
-| 66 | RUN_CLI_COMMAND | runs `runtime.run_command` (admin sessions) including firmware-style commands (`get/set radio`, `tx`, `af`, `dutycycle`, `rxdelay`, `int.thresh`, `agc.reset.interval`, `name`, `ver`, `board`, `clock`, `reboot`, `poweroff`, ...), returns CLI_REPLY (truncated to 168 bytes) |
+| 66 | RUN_CLI_COMMAND | runs `runtime.run_command` (admin sessions) including firmware-style commands (`get/set radio`, `tx`, `af`, `dutycycle`, `rxdelay`, `int.thresh`, `agc.reset.interval`, `name`, `ver`, `board`, `clock`, `reboot`, `poweroff`, `powersaving`, `get/set wifi.*`, `mcmpy manager boot`, ...), returns CLI_REPLY (truncated to 168 bytes) |
 
 Unknown commands return `RESP_CODE_ERR` with `ERR_CODE_UNSUPPORTED_CMD`;
 command argument/length validation follows MeshCore firmware error codes.
@@ -170,8 +170,14 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   As an exception matching the binary private-key commands, direct-client
   `get prv.key`/`set prv.key` CLI is available to non-admin sessions when
   `allow_secrets` (and `allow_config` for set) permits; it is never available
-  through remote LoRa peer CLI. WiFi `get/set wifi.*` CLI keys remain
-  admin-only and are not part of the custom-variables list.
+  through remote LoRa peer CLI. `powersaving`, `mcmpy manager boot` and
+  `get/set wifi.*` are admin-only and are not part of the custom-variables
+  list. WiFi keys edit the persisted `NetworkConfig`: `set wifi.mode`,
+  `set wifi.ssid`, `set wifi.pwd`, `set wifi.hostname`, `set wifi.ap.ssid`,
+  `set wifi.ap.pwd`, runtime session `set wifi.enabled on|off`,
+  `get wifi.status`/`wifi.ip`/`wifi.mode`, and `wifi.clear` clears saved
+  station credentials. `get wifi.pwd` and `get wifi.ap.pwd` return `***`
+  unless secret access is permitted.
 - Contact advert blobs used by `SHARE_CONTACT` / `EXPORT_CONTACT` are persisted
   in the node config directory as `adverts.json` alongside `config.json` so
   they survive reboot; `GET_ADVERT_PATH` matches MeshCore's RAM-only

@@ -429,6 +429,15 @@ def sse_event(event):
     )
 
 
+def _touch_network():
+    try:
+        from . import net
+
+        net.touch_activity()
+    except Exception:
+        pass
+
+
 async def stream_events(
     writer,
     events_after,
@@ -442,6 +451,7 @@ async def stream_events(
     Sends a keepalive comment every ``ping_polls`` idle polls and stops when
     the stream transport reports itself closed.
     """
+    _touch_network()
     try:
         since = int(since or 0)
     except Exception:
@@ -453,6 +463,7 @@ async def stream_events(
     await writer.drain()
     idle_loops = 0
     while True:
+        _touch_network()
         transport = getattr(writer, "transport", None)
         if transport is not None:
             try:
@@ -578,6 +589,7 @@ async def handle_client(
     and can return True after handling a long-lived response itself.  ``on_close``
     runs after the socket closes (used for reboot hooks).
     """
+    _touch_network()
     try:
         line = await reader.readline()
         if not line:

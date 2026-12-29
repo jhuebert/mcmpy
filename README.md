@@ -36,6 +36,11 @@ MeshCore clients and other nodes can join the same mesh.
   radio config (frequency, bandwidth, SF, CR, TX power, preamble, TX duty
   cycle, CAD/LBT, interference threshold, AGC reset interval and safe RX power
   saving presets), and apps reuse them.
+- **Turn power saving on for solar and battery nodes.** Device-wide
+  `powersaving` caps the CPU at 80 MHz, starts WiFi on demand while web clients
+  are active, lets WiFi stop after 120 seconds idle, and enters light sleep
+  waking on the radio interrupt. Network-required apps are blocked while it is
+  on; admin CLI can toggle WiFi and configure STA/AP modes remotely.
 - **Build your own app.** Write Python with the mcmpy SDK, package it as a zip,
   and install it from the manager.
 - **Share one radio across nodes.** Run a repeater next to a companion, keep a
@@ -85,6 +90,8 @@ app.
 - **LoRa**: shared radio tuning, TX duty cycle, CAD/LBT, interference
   threshold, AGC reset interval and RX power saving, applied live to the radio
   hardware and to every node.
+- **Power**: device-wide power saving for apps, with conflict checks against
+  network-required apps and separate RX power saving in LoRa.
 - **Recovery and return**: apps with a UI should offer a **Return to manager**
   action. Manager mode also wins when no enabled app can start, startup with
   no enabled app, or the board recovery button gesture.
@@ -109,8 +116,8 @@ Focused starter example app packages live under [`examples/`](examples/):
 `repeater`, `companion_ble`, `companion_tcp` and `python_cli`.
 
 App configs are scoped by app id under `/config/apps/<id>/`, so apps do not
-collide. Device-wide LoRa, network and manager settings stay directly under
-`/config/` and are managed in manager mode. Any number of enabled apps run
+collide. Device-wide LoRa, network, power and manager settings stay directly
+under `/config/` and are managed in manager mode. Any number of enabled apps run
 together, each unaware of the others and unable to reach another app's nodes;
 shared platform services such as WiFi start on demand and are shared safely.
 

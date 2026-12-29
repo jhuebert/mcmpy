@@ -140,9 +140,9 @@ Measured from the current build:
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
   hook:
-  - `xiao_s3_wio`: app 2,126,608 B of a 2.5 MiB OTA slot (494,832 B free);
+  - `xiao_s3_wio`: app 2,138,192 B of a 2.5 MiB OTA slot (483,248 B free);
     DIRAM 147,523 B used / 194,237 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 2,168,736 B of a 4 MiB OTA slot (2,025,568 B free);
+  - `heltec_v42`: app 2,180,352 B of a 4 MiB OTA slot (2,013,952 B free);
     DIRAM 144,263 B used / 197,497 B free of 341,760 B; IRAM 16,383 / 1 B.
   See [docs/radio.md](radio.md#measured-image-footprints) for the full board
   table.
@@ -166,8 +166,13 @@ Measured from the current build:
   that app and continues with the remaining apps; repeated failures quarantine
   the app until re-enabled, reinstalled or rolled back.
 - Shared platform services stay device-global: `radio`, `clock`, `battery`,
-  `auth` and a single on-demand network startup (`net.ensure_started`) shared
-  by concurrent callers. Manager mode owns the global radio configuration
+  `auth`, `power` and a single on-demand network startup
+  (`net.ensure_started`) shared by concurrent callers. `power` owns
+  `/config/power/config.json` (`powersaving`) and coordinates the 80 MHz CPU
+  cap, WiFi boot/idle sessions, DIO1 light sleep and USB/BLE/radio gates;
+  manager mode ignores its sleep and CPU policy while running. Apps whose
+  manifest declares `network: "required"` are blocked from coexisting with
+  power saving and skipped at boot without counting a failure. Manager mode owns the global radio configuration
   (`/config/radio/config.json`: radio tuning, TX duty cycle, CAD/LBT,
   interference threshold, AGC reset interval and safe RX power saving presets)
   and initializes the SX1262 at startup so changes apply live. Apps do not expose radio editors; diagnostics remain read-only in

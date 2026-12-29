@@ -11,6 +11,9 @@ import mcmpy as mesh
 from mcmpy import _apps
 from mcmpy import _config as config_mod
 from mcmpy import _manager as manager_mod
+from mcmpy import power
+from mcmpy import storage
+from mcmpy._runtime import Runtime
 
 try:
     _suffix = bytes(os.urandom(4)).hex()
@@ -138,6 +141,37 @@ assert mesh.radio.config().path == ROOT + "/config/radio/"
 from mcmpy import net
 
 assert net.config().path == ROOT + "/config/network/"
+assert power.config().path == ROOT + "/config/power/"
+assert power.powersaving() is False
+assert power.status()["wifi_boot_window_ms"] == 120000
+
+# Manager power toggle persists globally; network field is accepted in a
+# second app and conflicts with power saving.
+status, payload = call("POST", "/api/power", {"powersaving": True}, auth)
+assert status == 200 and json.loads(payload)["power"]["powersaving"] is True, payload
+with open(ROOT + "/config/power/config.json") as _f:
+    assert json.load(_f)["powersaving"] is True
+status, payload = call("POST", "/api/power", {"powersaving": False}, auth)
+assert status == 200 and json.loads(payload)["power"]["powersaving"] is False
+
+# Admin CLI exposes powersaving, persisted WiFi settings and mcmpy manager boot.
+rt = Runtime()
+assert "powersaving" in rt.run_command("help")
+assert rt.run_command("powersaving", role="client") == "Error, admin required"
+assert rt.run_command("powersaving", role="admin") == "off"
+assert rt.run_command("powersaving on", role="admin") == "on - After 2 minutes"
+assert rt.run_command("powersaving on") == "Error, admin required"
+assert rt.run_command("powersaving off", role="admin") == "off"
+assert rt.run_command("set wifi.ssid SolarNet", role="admin") == "OK"
+assert rt.run_command("set wifi.pwd solar-secret", role="admin") == "OK"
+assert rt.run_command("set wifi.mode sta", role="admin") == "OK"
+assert rt.run_command("get wifi.ssid", role="admin") == "> SolarNet"
+assert rt.run_command("get wifi.pwd", role="admin") == "> ***"
+assert rt.run_command("get wifi.pwd", role="admin", allow_secrets=True) == "> solar-secret"
+assert rt.run_command("set wifi.mode bogus", role="admin") == "Error, mode must be ap, sta or sta_ap"
+assert rt.run_command("mcmpy", role="admin") == "mcmpy commands: manager boot"
+assert rt.run_command("mcmpy manager boot", role="admin") == "OK - manager mode on next boot"
+assert storage.exists(ROOT + "/config/manager/manager.flag")
 
 mesh.reset()
 print("MicroPython manager smoke test: OK")

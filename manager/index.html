@@ -57,6 +57,7 @@
       <button class="nav-btn" data-nav="device" type="button"><svg><use href="#i-device"/></svg><span>Device</span></button>
       <button class="nav-btn" data-nav="wifi" type="button"><svg><use href="#i-wifi"/></svg><span>WiFi</span></button>
       <button class="nav-btn" data-nav="lora" type="button"><svg><use href="#i-lora"/></svg><span>LoRa</span></button>
+      <button class="nav-btn" data-nav="power" type="button"><svg><use href="#i-power"/></svg><span>Power</span></button>
     </nav>
     <div class="sidebar-foot">
       <div class="row"><span>Storage</span><b id="sideStorage">-</b></div>
@@ -227,6 +228,20 @@
             <div class="msg" id="loraNotice" hidden></div>
             <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Save LoRa settings</button></div>
           </form>
+        </div>
+      </section>
+      <section class="view" data-view="power" id="viewPower">
+        <div class="card" id="powerCard">
+          <div class="section-head"><div><h2>Power saving</h2><p>Device-wide power policy for apps. Manager mode stays awake and reachable while it runs.</p></div><span class="badge" id="powerBadge">Off</span></div>
+          <form id="powerForm" autocomplete="off">
+            <div class="field">
+              <label class="check"><input id="powerSaving" type="checkbox"><span>Enable power saving in apps</span></label>
+              <div class="help" id="powerSummary">Caps the CPU at 80 MHz, keeps WiFi up for a 2 minute app boot window and while web clients are active, then stops WiFi after 2 minutes idle and allows light sleep when the radio is idle.</div>
+            </div>
+            <div class="msg" id="powerNotice" hidden></div>
+            <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Save power settings</button></div>
+          </form>
+          <p class="small muted" style="margin-top:12px">RX power saving is configured separately in the LoRa view. Network-required apps cannot run while power saving is enabled.</p>
         </div>
       </section>
     </main>

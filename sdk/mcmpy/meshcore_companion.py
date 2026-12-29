@@ -397,6 +397,7 @@ class MeshCoreCompanionSession:
         idle_timeout=None,
         role=None,
         heartbeat_interval_s=None,
+        holds_network=False,
     ):
         self.runtime = runtime
         self.transport = transport
@@ -404,6 +405,7 @@ class MeshCoreCompanionSession:
         self.admin = self.acl.admin
         self.role = role or ("admin" if self.admin else "client")
         self.idle_timeout = idle_timeout
+        self.holds_network = bool(holds_network)
         # OpenHop TCP heartbeat: CURR_TIME frame after this many idle
         # seconds (None/0 disables). BLE sessions leave it off.
         self.heartbeat_interval_s = heartbeat_interval_s or 0
@@ -1902,6 +1904,13 @@ class MeshCoreCompanionSession:
             return
         self.runtime.add_event_listener(self._on_runtime_event)
         self.runtime.add_message_listener(self._on_message_event)
+        if self.holds_network:
+            try:
+                from . import net
+
+                net.session_begin()
+            except Exception:
+                pass
         self._writer_task = _spawn(self._writer_loop())
         try:
             while True:
@@ -1934,6 +1943,13 @@ class MeshCoreCompanionSession:
                 self.transport.close()
             except Exception:
                 pass
+            if self.holds_network:
+                try:
+                    from . import net
+
+                    net.session_end()
+                except Exception:
+                    pass
             self.runtime.release_companion(self)
 
 
@@ -2070,6 +2086,7 @@ async def start_meshcore_tcp_server(
             idle_timeout=idle_timeout,
             role=role,
             heartbeat_interval_s=heartbeat_interval_s,
+            holds_network=True,
         )
         wrapper.sessions.append(session)
         if on_session is not None:

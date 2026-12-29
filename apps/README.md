@@ -39,7 +39,11 @@ served through `http.StaticFiles`; compressed files are stored as `.gz` and
 served with `Content-Encoding: gzip`. The entry source and `__init__.py` must
 be listed. `.mpy`, `.pyc`, `.pyo` and temporary inputs are rejected, and
 `compress` cannot be used on Python files or a name already ending in `.gz`.
-`app.json` is always included implicitly.
+`app.json` is always included implicitly. The optional manifest field
+`network` is `"optional"` by default or `"required"` for apps that need
+internet/WiFi for their function (for example Observer's MQTT uplinks). A
+required app cannot be enabled while device power saving is on, and boot
+selection skips it defensively without counting a boot failure.
 
 `tools/package_app.py` compiles listed `.py` files to `.mpy` by default and
 leaves the manifest unchanged. Pass `--no-mpy` to package source `.py` files
@@ -123,19 +127,23 @@ included unless explicitly listed. Shared screenshots belong under
 `docs/images/`.
 
 Platform services are device-wide and shared safely. `radio`, `clock`,
-`battery` and `auth` are single device services. Shared WiFi credentials
+`battery`, `power` and `auth` are single device services. Shared WiFi credentials
 (`mode`, `sta_ssid`, `sta_password`, `sta_hostname`, `ap_ssid`, `ap_password`)
 live in `/config/network/config.json`; shared LoRa settings (frequency,
 bandwidth, spreading factor, coding rate, TX power, preamble, TX duty cycle,
 CAD/LBT, interference threshold, AGC reset interval and RX power saving) live
-in `/config/radio/config.json`. Both are
-configured in manager mode. Apps do not duplicate WiFi or radio provisioning;
-they may read `radio.status()` for diagnostics. If an app needs the network,
-call `await net.ensure_started(hostname=..., timeout_ms=...)`; the first caller
-starts the saved network mode and supervisor, and concurrent callers receive
-the same result or error. Leave the saved hostname alone unless overridden
-explicitly so apps do not overwrite each other. LoRa-only apps never call it,
-so WiFi stays off.
+in `/config/radio/config.json`; device power saving (`powersaving`) lives in
+`/config/power/config.json`. All are configured in manager mode. Apps do not
+duplicate WiFi, radio or power provisioning; they may read `radio.status()` for
+diagnostics and `power.powersaving()` to report power saving state. If an app
+needs the network, call `await net.ensure_started(hostname=..., timeout_ms=...)`;
+the first caller starts the saved network mode and supervisor, and concurrent
+callers receive the same result or error. Under `powersaving` that call starts
+the 120 second app boot window from saved settings and returns without
+auto-starting unconfigured default AP settings; HTTP/SSE and companion TCP
+activity keep WiFi on, then it stops after 120 seconds idle. Leave the saved
+hostname alone unless overridden explicitly so apps do not overwrite each
+other. LoRa-only apps never call it, so WiFi stays off.
 
 Web apps share one manager-owned password and single sign-on session cookie:
 

@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import struct
@@ -319,6 +320,34 @@ class RepeaterProtocolTests(unittest.TestCase):
             (915000, 125000, 9, 6, 17),
         )
         self.assertEqual(rpt2.runtime.preamble, 16)
+
+    def test_repeater_cli_powersaving_wifi_and_mcmpy_manager_boot(self):
+        rpt = mesh.Repeater("power-cli", lib_path=LIB)
+        self.assertIn("mcmpy", rpt.server.execute_cli("help"))
+        self.assertIn("powersaving", rpt.server.execute_cli("help"))
+        self.assertEqual(rpt.server.execute_cli("powersaving"), "off")
+        self.assertEqual(
+            rpt.server.execute_cli("powersaving on"), "on - After 2 minutes"
+        )
+        self.assertEqual(rpt.server.execute_cli("powersaving"), "on")
+        self.assertEqual(rpt.server.execute_cli("powersaving off"), "off")
+        self.assertEqual(rpt.server.execute_cli("mcmpy"), "mcmpy commands: manager boot")
+        self.assertEqual(
+            rpt.server.execute_cli("mcmpy manager boot"),
+            "OK - manager mode on next boot",
+        )
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "manager", "manager.flag")))
+        # WiFi CLI edits the persisted NetworkConfig.
+        self.assertEqual(rpt.server.execute_cli("set wifi.ssid SolarNet"), "OK")
+        self.assertEqual(rpt.server.execute_cli("set wifi.pwd solar-secret"), "OK")
+        self.assertEqual(rpt.server.execute_cli("set wifi.mode sta"), "OK")
+        self.assertEqual(rpt.server.execute_cli("get wifi.ssid"), "> SolarNet")
+        self.assertEqual(rpt.server.execute_cli("get wifi.mode"), "> sta")
+        with open(os.path.join(self.tmp, "network", "config.json")) as f:
+            doc = json.load(f)
+        self.assertEqual(doc["sta_ssid"], "SolarNet")
+        self.assertEqual(doc["mode"], "sta")
+        mesh.reset()
 
     def test_companion_private_key_import_validation(self):
         comp = mesh.Companion(

@@ -200,6 +200,7 @@ async function enterShell(){
   populateDevice();
   populateWifi();
   populateLora();
+  populatePower();
   await loadApps();
   switchView(state.view||"apps");
   if(state.files.entries.length===0)await goFiles(state.files.path||"/",{push:false});
@@ -236,11 +237,13 @@ function switchView(name){
   else if(name==="files")setViewTitle("Files","Browse, upload, download and edit device files.");
   else if(name==="wifi")setViewTitle("WiFi","Shared device network settings.");
   else if(name==="lora")setViewTitle("LoRa","Shared device radio settings.");
+  else if(name==="power")setViewTitle("Power","Shared device power saving policy.");
   else setViewTitle("Device","Board, flash, RAM, storage and device settings.");
   if(name==="apps")loadApps().catch(fail);
   else if(name==="files")goFiles(state.files.path||"/",{push:false}).catch(fail);
   else if(name==="wifi")populateWifi();
   else if(name==="lora")populateLora();
+  else if(name==="power")populatePower();
   else if(name==="device"){
     populateDevice();
     loadFirmware().catch(fail);
@@ -370,6 +373,7 @@ function renderApps(){
     }
     const enabledCls=app.enabled?" active-app":"";
     const badges=[];if(app.enabled)badges.push('<span class="badge active">Enabled</span>');
+    if(app.manifest&&app.manifest.network==="required")badges.push('<span class="badge warn">Requires network</span>');
     if(app.faulted)badges.push('<span class="badge danger">Faulted</span>');
     if(app.has_previous)badges.push('<span class="badge">Rollback available</span>');
     const actions=[];
@@ -470,6 +474,7 @@ async function showAppDetails(id){
       '<dt>Version</dt><dd>'+esc(app.version)+'</dd>'+
       '<dt>SDK API</dt><dd>'+esc(app.api_version)+'</dd>'+
       '<dt>Entry</dt><dd class="mono">'+esc(app.entry)+'</dd>'+
+      '<dt>Network</dt><dd>'+((app.manifest&&app.manifest.network==="required")?"Required":"Optional")+'</dd>'+
       '<dt>Size</dt><dd>'+fmtBytes(app.size)+'</dd>'+
       '<dt>Status</dt><dd>'+(app.enabled?"Enabled":"Disabled")+(app.faulted?" &middot; faulted ("+esc(app.failures||0)+" failures)":"")+(app.has_previous?" &middot; rollback available":"")+'</dd>'+
       (app.last_error?'<dt>Last error</dt><dd class="mono">'+esc(app.last_error)+'</dd>':"")+
@@ -504,7 +509,7 @@ function validateManifestPath(path,label){
 }
 
 function validateAppManifest(manifest){
-  const allowed={id:1,name:1,version:1,description:1,api_version:1,entry:1,files:1};
+  const allowed={id:1,name:1,version:1,description:1,api_version:1,entry:1,files:1,network:1};
   if(!manifest||typeof manifest!=="object"||Array.isArray(manifest))throw new Error("app.json must be a JSON object");
   Object.keys(manifest).forEach(function(key){
     if(!allowed[key])throw new Error("Unknown app manifest field: "+key);
@@ -513,6 +518,7 @@ function validateAppManifest(manifest){
   if(typeof manifest.name!=="string"||!manifest.name.trim()||manifest.name.length>64)throw new Error("app.json needs a name up to 64 characters");
   if(typeof manifest.version!=="string"||!manifest.version.trim()||manifest.version.length>32)throw new Error("app.json needs a version up to 32 characters");
   if(manifest.description!==undefined&&(typeof manifest.description!=="string"||manifest.description.length>256))throw new Error("app.json description must be a string up to 256 characters");
+  if(manifest.network!==undefined&&manifest.network!=="optional"&&manifest.network!=="required")throw new Error("app.json network must be optional or required");
   if(typeof manifest.api_version!=="number"||!isFinite(manifest.api_version)||Math.floor(manifest.api_version)!==manifest.api_version||manifest.api_version<1)throw new Error("app.json api_version must be a positive integer");
   if(manifest.api_version>(state.apps.api_version||1))throw new Error("App API version "+manifest.api_version+" is newer than this device supports");
   if(typeof manifest.entry!=="string"||!manifest.entry)throw new Error("app.json needs entry");
@@ -1074,6 +1080,7 @@ async function refreshInfo(){
   populateDevice();
   populateWifi();
   populateLora();
+  populatePower();
 }
 async function bulkCopyMove(mode){
   const paths=Array.from(state.files.selected);
@@ -1500,6 +1507,50 @@ $("#loraForm").addEventListener("submit",async function(ev){
       toast("LoRa settings saved; hardware apply needs attention","err");
     }
     await refreshInfo();
+  }catch(err){fail(err);}
+});
+function populatePower(){
+  const p=(state.info||{}).power||{};
+  const saving=!!p.powersaving;
+  const checkbox=$("#powerSaving");
+  if(!checkbox)return;
+  checkbox.checked=saving;
+  const badge=$("#powerBadge");
+  if(badge){
+    badge.textContent=saving?"On":"Off";
+    badge.className="badge "+(saving?"ok":"");
+  }
+  const notice=$("#powerNotice");
+  const conflicts=p.conflicts||[];
+  if(notice){
+    if(conflicts.length){
+      notice.hidden=false;notice.className="msg warn";
+      notice.textContent="Network-required apps are enabled: "+conflicts.join(", ")+". Disable them before turning power saving on.";
+    }else if(p.error){
+      notice.hidden=false;notice.className="msg err";notice.textContent=p.error;
+    }else{
+      notice.hidden=true;notice.textContent="";
+    }
+  }
+  const help=$("#powerSummary");
+  if(help){
+    const boot=Math.round(Number(p.wifi_boot_window_ms||120000)/60000);
+    const idle=Math.round(Number(p.wifi_idle_ms||120000)/1000);
+    help.textContent="Caps the CPU at 80 MHz, keeps WiFi up for a "+boot+" minute app boot window and while web clients are active, then stops WiFi after "+idle+" seconds idle and allows light sleep when the radio is idle.";
+  }
+}
+$("#powerForm").addEventListener("submit",async function(ev){
+  ev.preventDefault();
+  const p=(state.info||{}).power||{};
+  const wanted=$("#powerSaving").checked;
+  if(wanted&&(p.conflicts||[]).length){
+    toast("Disable network-required apps first: "+(p.conflicts||[]).join(", "),"err");return;
+  }
+  try{
+    const res=await api("POST","/api/power",{powersaving:wanted});
+    if(res.power)state.info.power=res.power;
+    populatePower();
+    toast("Power settings saved","ok");
   }catch(err){fail(err);}
 });
 $("#wifiMode").addEventListener("change",syncWifiModeHelp);

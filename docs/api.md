@@ -5,7 +5,7 @@ virtual mesh). See [docs/examples.md](examples.md) for complete focused apps.
 
 ```python
 import mcmpy as mesh
-from mcmpy import auth, battery, clock, http, radio, util
+from mcmpy import auth, battery, clock, http, power, radio, util
 ```
 
 ## Simple node API (the fundamental path)
@@ -73,6 +73,36 @@ filters, handles and (for a repeater) forwards independently.
     `RadioConfig` immediately for every node on the device.
     `SET_TUNING_PARAMS`/`GET_TUNING_PARAMS` keep `rxdelay` per node while the
     airtime/duty-cycle component updates the global radio config.
+- **`power`**: device-global power saving policy and idle sleep:
+  - `power.config()` -> fixed-schema `PowerConfig` at
+    `/config/power/config.json` with a single persisted boolean
+    `powersaving` (default `False`). It is device-wide and shared by every
+    app, not stored in node or app configs.
+  - `power.powersaving()` returns the saved mode; apps may read it for status
+    and command replies. `power.status()` returns `powersaving`,
+    `cpu_freq_hz`, `default_cpu_freq_hz`, `cpu_limited`, `first_sleep_ms`,
+    `wifi_boot_window_ms`, `wifi_idle_ms`, `sleep_count` and
+    `last_sleep_ms`.
+  - `power.set_enabled(enabled, apply_live=True)` persists the switch and
+    applies it to a running app; `power.save_enabled(enabled)` is the manager
+    save path used by `POST /api/power`. Enabling is refused while a
+    network-required app is enabled.
+  - With `powersaving` off, behavior is unchanged: board CPU clock, no
+    automatic light sleep, WiFi follows saved network settings and RXPS is
+    untouched. With it on in an app boot, the ESP32-S3 CPU is capped at
+    80 MHz, WiFi starts on demand from the saved network for a 120 second app
+    boot window and while HTTP/SSE or companion TCP clients are active, stops
+    after 120 seconds with no activity, and the device enters bounded light
+    sleep after the 120 second boot grace when the radio is idle. DIO1 is the
+    radio wake source and timers wake for pending kernel or device work; each
+    sleep is bounded to 1 second so asyncio tasks run between sleeps.
+    USB console hosts hold sleep off for 5 seconds after unplug; active BLE
+    nodes, pending TX/CAD work and active WiFi also hold it off. Manager mode
+    ignores the CPU cap, WiFi idling and sleep while it runs.
+  - RX power saving remains a separate `RadioConfig` setting configured in
+    the LoRa view; `powersaving` never changes it. Enabled apps whose manifest
+    declares `network: "required"` are refused while power saving is on (and
+    boot selection skips them defensively without recording a boot failure).
 - **`clock`** — shared device clock:
   - `clock.now_ms()`, `clock.now_seconds()`, `clock.set_unix(epoch)`,
     `clock.adjust(seconds)`, `clock.uptime_seconds()`
@@ -147,7 +177,15 @@ filters, handles and (for a repeater) forwards independently.
     (using the saved hostname unless overridden) and returns the IP or `""`
     when no STA SSID is configured. `net.start_saved_ap(channel=None)` starts
     the saved setup AP, falling back to `net.DEFAULT_AP_SSID` /
-    `net.DEFAULT_AP_PASSWORD`.
+    `net.DEFAULT_AP_PASSWORD`. `net.update_config(values, save=True)`
+    validates and persists a partial `NetworkConfig` update (including `mode`
+    and AP fields) through the same path manager and CLI use.
+    `net.wifi_enable()` starts the saved network on demand and
+    `net.wifi_disable()` stops it; `net.touch_activity()` refreshes the WiFi
+    session idle timer, and `net.session_begin()` / `net.session_end()` hold
+    WiFi on for a non-HTTP session such as companion TCP. Under
+    `powersaving`, apps call `net.ensure_started()` during the boot window;
+    unconfigured default AP settings are not auto-started in apps.
   - `await net.sync_time(host=..., port=123)` (SNTP -> shared clock);
     `net.hostname(name)`. Raises RuntimeError for WiFi on ports without
     `network`. NTP sync starts automatically in the background when STA
@@ -811,8 +849,12 @@ enabled in the manager; enabling or disabling takes effect on the next boot.
 A frozen boot hook loads all enabled apps into one shared device loop. There
 is no legacy `/main.py` boot path: with no runnable enabled app the device
 enters manager mode. An app manifest has `id`, `name`, `version`,
-`description` (optional), `api_version`, `entry` and `files`. Unknown fields
-are rejected. `id` must be a valid lowercase Python package identifier (`a-z`,
+`description` (optional), `api_version`, `entry`, `files` and optional
+`network` (`"optional"` default or `"required"`). Unknown fields are rejected.
+`network: "required"` marks an internet/WiFi-dependent app such as Observer;
+manager and CLI refuse enabling it while `powersaving` is on, refuse
+`powersaving on` while it is enabled, and boot selection skips it defensively
+without recording a boot failure. `id` must be a valid lowercase Python package identifier (`a-z`,
 `0-9`, `_`, starting with a letter). `entry` is a required extensionless
 Python module path such as `main` for `main.py`; mcmpy imports the app as
 `<id>.<entry>` and resolves the installed source or compiled file, preferring
@@ -896,9 +938,11 @@ should provide a clear **Return to manager** action that confirms and calls
 `mesh.reboot_to_manager()`; the Repeater, Companions and Bots apps do this
 from their sidebar, account menu and power/settings views. That call
 only sets the boot flag and resets: manager mode is not an app and never starts
-in-process. Headless apps should document the recovery button gesture during
-boot or the boot flag path. Ordinary restarts of healthy apps stay with the
-enabled apps. See `apps/README.md` for app authoring guidance.
+in-process. Connected firmware also exposes the admin `mcmpy manager boot` CLI
+command on companions and repeaters; it sets the same boot flag without
+resetting, so a later `reboot` enters manager mode. Headless apps should
+document the recovery button gesture during boot, the boot flag path, or the
+CLI command. Ordinary restarts of healthy apps stay with the enabled apps. See `apps/README.md` for app authoring guidance.
 
 ### Persistence & memory model
 
@@ -910,7 +954,8 @@ enabled apps. See `apps/README.md` for app authoring guidance.
   configs do not carry radio `sys.*` KV entries or duty/CAD/interference/AGC
   fields.
   Device-global network settings live at
-  `/config/network/config.json` and manager settings (including the shared web
+  `/config/network/config.json`, power saving settings at
+  `/config/power/config.json` and manager settings (including the shared web
   password salt/hash) at `/config/manager/config.json`. Autosave is default;
   snapshot state includes identity
   seed/pubkey, name, contacts + learned paths/meta, channels/PSKs,

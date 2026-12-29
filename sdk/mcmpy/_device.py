@@ -8,6 +8,7 @@ except ImportError:  # pragma: no cover
     asyncio = None
 
 from . import clock as _clock
+from . import power as _power
 from . import radio as _radio
 from ._backend import ed25519_verify
 from ._constants import (
@@ -388,6 +389,10 @@ class Device:
     def start(self, now_ms=None, run_boot=True):
         if self._started:
             return self
+        try:
+            _power.boot(manager=False)
+        except Exception:
+            pass
         if now_ms is not None:
             self.now_ms = now_ms
             _clock._set_now_ms(now_ms)
@@ -599,13 +604,50 @@ class Device:
             self.step(self.now_ms)
         return self.now_ms
 
+    def _next_due_ms(self, now_ms):
+        """Return milliseconds until the next device step work, or None."""
+        best = None
+        for tid in list(self._timers.keys()):
+            entry = self._timers.get(tid)
+            if entry is None:
+                continue
+            due = entry[1]
+            delay = due - now_ms
+            if delay <= 0:
+                return 0
+            if best is None or delay < best:
+                best = delay
+        for node in list(self.nodes):
+            fn = getattr(node.runtime, "next_due_ms", None)
+            if fn is None:
+                continue
+            try:
+                delay = fn(now_ms)
+            except Exception:
+                delay = None
+            if delay is None:
+                continue
+            if delay <= 0:
+                return 0
+            if best is None or delay < best:
+                best = delay
+        return best
+
     async def _loop_after_started(self, step_ms):
         while self._running:
             self.step()
             self._drain_pending()
             for node in list(self.nodes):
                 node.runtime._drain_pending()
-            await _sleep_ms(step_ms)
+            slept = 0
+            try:
+                slept = _power.idle_sleep(self)
+            except Exception:
+                slept = 0
+            if slept:
+                await _sleep_ms(0)
+            else:
+                await _sleep_ms(step_ms)
 
     async def _main_forever(self, step_ms):
         self.start()
@@ -657,3 +699,7 @@ def reset_device():
         except Exception:
             pass
     _device = None
+    try:
+        _power._reset_runtime()
+    except Exception:
+        pass

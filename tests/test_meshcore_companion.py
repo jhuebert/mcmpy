@@ -8,6 +8,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
@@ -176,6 +177,104 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get gps")[0][1:], b"> 1")
         self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set gps_interval 60")[0][1:], b"OK")
         self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get gps_interval")[0][1:], b"> 60")
+
+    def test_cli_powersaving_wifi_and_mcmpy_manager_boot(self):
+        from mcmpy import power as power_mod
+
+        power_mod._reset_runtime()
+        power_mod._power_config = None
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"powersaving")[0][1:], b"off")
+        f = self.cmd(CMD_RUN_CLI_COMMAND, b"powersaving on")[0]
+        self.assertEqual(f[0], RESP_CODE_CLI_REPLY)
+        self.assertEqual(f[1:], b"on - After 2 minutes")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"powersaving")[0][1:], b"on")
+        saved = os.path.join(self.tmp, "power", "config.json")
+        with open(saved) as fh:
+            self.assertTrue(json.load(fh)["powersaving"])
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"powersaving off")[0][1:], b"off")
+        self.assertEqual(
+            self.rt.run_command("powersaving", role="client"), "Error, admin required"
+        )
+        self.assertEqual(
+            self.rt.run_command("set wifi.ssid x", role="client"), "Error, admin required"
+        )
+
+        # WiFi settings persist to NetworkConfig and mask secrets without
+        # secret access.
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get wifi.mode")[0][1:], b"> sta_ap")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set wifi.ssid FieldNet")[0][1:], b"OK")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set wifi.pwd field-secret")[0][1:], b"OK")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set wifi.hostname relay-1")[0][1:], b"OK")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set wifi.ap.ssid FieldAP")[0][1:], b"OK")
+        self.assertEqual(
+            self.cmd(CMD_RUN_CLI_COMMAND, b"set wifi.ap.pwd field-ap-secret")[0][1:], b"OK"
+        )
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set wifi.mode sta")[0][1:], b"OK")
+        net_saved = os.path.join(self.tmp, "network", "config.json")
+        with open(net_saved) as fh:
+            doc = json.load(fh)
+        self.assertEqual(doc["mode"], "sta")
+        self.assertEqual(doc["sta_ssid"], "FieldNet")
+        self.assertEqual(doc["sta_password"], "field-secret")
+        self.assertEqual(doc["sta_hostname"], "relay-1")
+        self.assertEqual(doc["ap_ssid"], "FieldAP")
+        self.assertEqual(doc["ap_password"], "field-ap-secret")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get wifi.ssid")[0][1:], b"> FieldNet")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get wifi.mode")[0][1:], b"> sta")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get wifi.ap.ssid")[0][1:], b"> FieldAP")
+        self.assertEqual(
+            self.cmd(CMD_RUN_CLI_COMMAND, b"get wifi.pwd")[0][1:], b"> field-secret"
+        )
+        self.assertEqual(
+            self.rt.run_command("get wifi.pwd", role="admin"), "> ***"
+        )
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set wifi.mode bogus")[0][1:], b"Error, mode must be ap, sta or sta_ap")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set wifi.ap.pwd short")[0][1:], b"Error, ap_password must be at least 8 characters")
+        # Runtime wifi enabled starts/stops the saved session.
+        with mock.patch.object(mesh.net, "wifi_enable", return_value=True) as enable, \
+                mock.patch.object(mesh.net, "schedule_disable", return_value=True) as disable:
+            self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set wifi.enabled on")[0][1:], b"OK - starting")
+            enable.assert_called_once()
+            self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set wifi.enabled off")[0][1:], b"OK - stopping")
+            disable.assert_called_once()
+            enable.side_effect = ValueError("WiFi is not configured")
+            self.assertEqual(
+                self.cmd(CMD_RUN_CLI_COMMAND, b"set wifi.enabled on")[0][1:],
+                b"Error, WiFi is not configured",
+            )
+
+        # mcmpy manager boot sets the flag without resetting.
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"mcmpy")[0][1:], b"mcmpy commands: manager boot")
+        self.assertTrue(
+            self.cmd(CMD_RUN_CLI_COMMAND, b"mcmpy manager bogus")[0][1:].startswith(
+                b"error: unknown mcmpy command"
+            )
+        )
+        flag = os.path.join(self.tmp, "manager", "manager.flag")
+        with mock.patch.object(mesh.boards, "embedded_profile", return_value={"image": "kernel"}):
+            self.assertEqual(
+                self.cmd(CMD_RUN_CLI_COMMAND, b"mcmpy manager boot")[0][1:],
+                b"error: manager mode not available",
+            )
+        self.assertFalse(os.path.exists(flag))
+        with mock.patch.object(
+            mesh.boards, "embedded_profile", return_value={"id": "xiao_s3_wio"}
+        ):
+            self.assertEqual(
+                self.cmd(CMD_RUN_CLI_COMMAND, b"mcmpy manager boot")[0][1:],
+                b"OK - manager mode on next boot",
+            )
+        os.remove(flag)
+        self.assertEqual(
+            self.cmd(CMD_RUN_CLI_COMMAND, b"mcmpy manager boot")[0][1:],
+            b"OK - manager mode on next boot",
+        )
+        self.assertTrue(os.path.exists(flag))
+        self.assertEqual(
+            self.rt.run_command("mcmpy manager boot", role="client"), "Error, admin required"
+        )
+        power_mod._reset_runtime()
+        power_mod._power_config = None
 
     def test_time_name_latlon(self):
         f = self.cmd(CMD_GET_DEVICE_TIME)[0]

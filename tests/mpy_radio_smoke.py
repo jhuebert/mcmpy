@@ -227,6 +227,15 @@ assert bus.reset_calls[:2] == [0, 1]
 assert bus.mod_params == bytes((8, 3, 1, 0)), bus.mod_params
 assert bus.pkt_params[0:2] == bytes((0, 32)), bus.pkt_params
 assert bus.freq_reg == ((869525000 << 25) // 32000000) & 0xFFFFFFFF
+assert isinstance(_mcmpy.usb_console_connected(), bool)
+
+# Kernel deadline query mirrors active C timers.
+rt.step(0)
+_tid = _mcmpy.timer_add(0, 500, 0)
+assert _tid != 0
+assert _mcmpy.next_due_ms(0) == 500
+_mcmpy.timer_cancel(_tid)
+assert _mcmpy.next_due_ms(0) == -1
 
 # RX frame -> kernel -> handler, then delayed forwarding through fake SX1262.
 frame = mesh.build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"hello")

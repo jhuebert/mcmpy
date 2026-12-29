@@ -1,7 +1,7 @@
 """Shared constants for the mcmpy SDK (MicroPython and CPython compatible)."""
 
 VERSION = "0.4.0"
-API_VERSION = 1
+API_VERSION = 2
 
 # Route types (MeshCore wire format).
 ROUTE_TRANSPORT_FLOOD = 0
