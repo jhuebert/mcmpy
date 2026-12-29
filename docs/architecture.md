@@ -118,8 +118,12 @@ Measured from the current build:
   dynamically and releases them when a node is disposed; a radio loop fans RX
   out to all attached kernels and shares a growable TX queue (initial 4,
   ceiling 16), and the Python node/device layer is dynamically allocated. Node
-  count is bounded by available RAM, not a fixed slot count. Flash-backed lazy
-  contact storage remains tracked in `docs/roadmap.md`.
+  count is bounded by available RAM, not a fixed slot count. Kernel and radio
+  loop tables use the system heap outside the MicroPython GC heap; node and
+  radio setup allocation failures retry once after `gc_collect()` before
+  raising `MemoryError`, while hot-path pool growth keeps its drop/counter
+  semantics. Flash-backed lazy contact storage remains tracked in
+  `docs/roadmap.md`.
 - Python-side node data (contact handles, channels, messages, queues, timers,
   rate limiters, observer/app buffers) is heap-allocated on demand; the inbox
   has no fixed count cap by default. Packets are immutable; device RX packets
@@ -136,9 +140,9 @@ Measured from the current build:
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
   hook:
-  - `xiao_s3_wio`: app 2,112,544 B of a 2.5 MiB OTA slot (508,896 B free);
+  - `xiao_s3_wio`: app 2,112,624 B of a 2.5 MiB OTA slot (508,816 B free);
     DIRAM 146,195 B used / 195,565 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 2,154,720 B of a 4 MiB OTA slot (2,039,584 B free);
+  - `heltec_v42`: app 2,154,784 B of a 4 MiB OTA slot (2,039,520 B free);
     DIRAM 144,255 B used / 197,505 B free of 341,760 B; IRAM 16,383 / 1 B.
   See [docs/radio.md](radio.md#measured-image-footprints) for the full board
   table.

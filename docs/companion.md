@@ -63,14 +63,14 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 | 19 | REBOOT | persists and reboots (requires `reboot` argument) |
 | 20 | GET_BATT_AND_STORAGE | BATT_AND_STORAGE frame (battery/storage) |
 | 21 / 43 | SET/GET_TUNING_PARAMS | stores rx/airtime tuning ms values and returns them |
-| 22 | DEVICE_QUERY | DEVICE_INFO (fw code 14, max contacts/channels, BLE PIN, model/version, repeat, path hash mode; model is `mcmpy` plus the embedded board name when available); records app protocol version for V3 message frames |
+| 22 | DEVICE_QUERY | DEVICE_INFO (fw code 14, max contacts/channels, BLE PIN, model/version, repeat, path hash mode; model is `mcmpy` plus the embedded board name when available; advertises the kernel ceilings of 254 contacts and 255 channels); records app protocol version for V3 message frames |
 | 23 / 24 | EXPORT/IMPORT_PRIVATE_KEY | 64-byte Ed25519 private key export/import with MeshCore key validation |
 | 25 | SEND_RAW_DATA | sends raw custom payload with an encoded direct path, OK |
 | 26 | SEND_LOGIN | anonymous login (room contacts use stored sync_since); pushes LOGIN_SUCCESS/LOGIN_FAIL |
 | 27 | SEND_STATUS_REQ | encrypted status request to a contact; response pushes STATUS_RESPONSE |
 | 28 / 29 | HAS_CONNECTION / LOGOUT | active room connection check/logout (32-byte pubkey) |
 | 30 | GET_CONTACT_BY_KEY | CONTACT frame or NOT_FOUND |
-| 31 / 32 | GET/SET_CHANNEL | CHANNEL_INFO frames with 32-byte name + 16-byte secret; empty name clears slot |
+| 31 / 32 | GET/SET_CHANNEL | CHANNEL_INFO frames with 32-byte name + 16-byte secret for channel indices 0..254 (no-arg GET_CHANNEL returns all 255 slots); empty name clears slot |
 | 33 / 34 / 35 | SIGN_START / SIGN_DATA / SIGN_FINISH | incremental Ed25519 signing (up to 8192 bytes) |
 | 36 | SEND_TRACE_PATH | sends a TRACE packet, returns SENT with tag/timeout |
 | 37 | SET_DEVICE_PIN | stores 32-bit BLE PIN (0 or 6 digits, reflected in DEVICE_INFO), OK; a running BLE service adopts the new PIN for the next pairing without a reboot |
@@ -137,7 +137,11 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
 ### Notes
 
 - `GET_CHANNEL` returns channel secrets, matching MeshCore/OpenHop behavior.
-  Companion endpoints are disabled by default (`port=None, ble=False`).
+  Channel indices and the advertised channel count follow the kernel ceiling of
+  255; DEVICE_INFO encodes the 255-contact kernel ceiling as the half-count
+  byte 127, which clients read as 254. A no-argument `GET_CHANNEL` returns all
+  255 slot frames at once. Companion endpoints are disabled by default
+  (`port=None, ble=False`).
   Radio tuning lives in the device-global persisted `RadioConfig`
   (`/config/radio/config.json`), shared with co-located repeaters.
   `admin` defaults to true; pass `admin=False` or configure

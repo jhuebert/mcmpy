@@ -39,6 +39,7 @@ from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_SET_RADIO_PARAMS,
     CMD_SET_RADIO_TX_POWER,
     ERR_CODE_UNSUPPORTED_CMD,
+    MAX_CHANNELS,
     RESP_CODE_CHANNEL_INFO,
     RESP_CODE_CONTACTS_START,
     RESP_CODE_CURR_TIME,
@@ -128,7 +129,7 @@ class SessionACLTests(unittest.TestCase):
         self.assertEqual(f[2:34].rstrip(b"\x00"), b"home")
         self.assertEqual(f[34:50], b"\x00" * 16)
         frames = s.handle_payload(bytes((CMD_GET_CHANNEL,)))
-        self.assertEqual(len(frames), 8)
+        self.assertEqual(len(frames), MAX_CHANNELS)
         self.assertEqual(frames[0][34:50], b"\x00" * 16)
         # Radio writes denied but contact/config writes still allowed.
         self.assertEqual(

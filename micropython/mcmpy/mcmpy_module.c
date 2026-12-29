@@ -8,6 +8,7 @@
 #include "py/obj.h"
 #include "py/nlr.h"
 #include "py/mphal.h"
+#include "py/gc.h"
 
 #include "mcmpy.h"
 #include "mcmpy_crypto.h"
@@ -280,19 +281,24 @@ static int slot_alloc(mcmpy_kernel_t *kernel, mpy_kernel_slot_t **slot_out, int 
 }
 
 static int kernel_alloc_slot(void) {
-    mcmpy_kernel_t *k = mcmpy_kernel_create();
-    if (k == NULL) {
-        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("mcmpy kernel allocation failed"));
+    for (int attempt = 0; attempt < 2; attempt++) {
+        mcmpy_kernel_t *k = mcmpy_kernel_create();
+        if (k != NULL) {
+            mpy_kernel_slot_t *slot = NULL;
+            int handle = -1;
+            if (slot_alloc(k, &slot, &handle) == 0) {
+                g_kernel = k;
+                g_active_slot = slot;
+                return handle;
+            }
+            mcmpy_kernel_destroy(k);
+        }
+        if (attempt == 0) {
+            gc_collect();
+        }
     }
-    mpy_kernel_slot_t *slot = NULL;
-    int handle = -1;
-    if (slot_alloc(k, &slot, &handle) != 0) {
-        mcmpy_kernel_destroy(k);
-        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("mcmpy kernel allocation failed"));
-    }
-    g_kernel = k;
-    g_active_slot = slot;
-    return handle;
+    mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("mcmpy kernel allocation failed"));
+    return -1;
 }
 
 static int kernel_release_handle(int handle) {
@@ -345,11 +351,18 @@ static mp_obj_t kernel_init_seed_common(const uint8_t *seed, const uint8_t *pubk
     mcmpy_kernel_set_tx_cb(k, NULL, NULL);
     mcmpy_kernel_set_gate_cb(k, NULL, NULL);
     mcmpy_kernel_set_forward_gate_cb(k, NULL, NULL);
-    if (g_radio_ready && mcmpy_radio_loop_add_kernel(&g_radio_loop, k) != 0) {
-        (void)kernel_release_handle(handle);
-        g_kernel = prev_kernel;
-        g_active_slot = prev_slot;
-        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("mcmpy kernel allocation failed"));
+    if (g_radio_ready) {
+        int add_rc = mcmpy_radio_loop_add_kernel(&g_radio_loop, k);
+        if (add_rc != 0) {
+            gc_collect();
+            add_rc = mcmpy_radio_loop_add_kernel(&g_radio_loop, k);
+        }
+        if (add_rc != 0) {
+            (void)kernel_release_handle(handle);
+            g_kernel = prev_kernel;
+            g_active_slot = prev_slot;
+            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("mcmpy kernel allocation failed"));
+        }
     }
     return mp_obj_new_int(handle);
 }
@@ -1161,6 +1174,10 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("no mcmpy kernel for radio init"));
     }
     rc = mcmpy_radio_loop_init(&g_radio_loop, g_radio_ops, g_radio_ctx, first);
+    if (rc != MCMPY_RADIO_OK && !g_hal_error) {
+        gc_collect();
+        rc = mcmpy_radio_loop_init(&g_radio_loop, g_radio_ops, g_radio_ctx, first);
+    }
     if (rc != MCMPY_RADIO_OK || g_hal_error) {
         radio_shutdown_driver();
         radio_clear_refs();
@@ -1168,7 +1185,12 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
     }
     for (size_t i = 0; i < g_slot_count; i++) {
         if (g_slots[i] && g_slots[i]->kernel && g_slots[i]->kernel != first) {
-            if (mcmpy_radio_loop_add_kernel(&g_radio_loop, g_slots[i]->kernel) != 0) {
+            int add_rc = mcmpy_radio_loop_add_kernel(&g_radio_loop, g_slots[i]->kernel);
+            if (add_rc != 0) {
+                gc_collect();
+                add_rc = mcmpy_radio_loop_add_kernel(&g_radio_loop, g_slots[i]->kernel);
+            }
+            if (add_rc != 0) {
                 mcmpy_radio_loop_deinit(&g_radio_loop);
                 radio_shutdown_driver();
                 radio_clear_refs();
