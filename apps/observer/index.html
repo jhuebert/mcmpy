@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3f1eb">
+  <title>mcmpy Observer</title>
+  <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body>
+  <div id="boot" class="boot-screen" role="status" aria-live="polite">
+    <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+    <p>Connecting to observer</p>
+  </div>
+
+  <section id="login" class="login-screen" hidden aria-labelledby="loginTitle">
+    <div class="login-frame">
+      <div class="brand-row">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="brand-word">mcmpy <b>Observer</b></span>
+      </div>
+      <span class="eyebrow">Protected observer</span>
+      <h1 id="loginTitle">Sign in to continue</h1>
+      <p class="muted">Enter the shared web password configured in manager mode.</p>
+      <form id="loginForm" class="stack" novalidate>
+        <label class="field">
+          <span>Device password</span>
+          <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <p id="loginError" class="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn primary wide" id="loginSubmit">Sign in</button>
+      </form>
+      <p class="fine-print">One sign-in covers manager and every app on this device.</p>
+    </div>
+    <div class="login-note" aria-hidden="true">
+      <span class="mono">PACKET OBSERVER</span>
+      <span>Receive-only capture with up to six MQTT uplinks. Configured and served entirely by the device.</span>
+    </div>
+  </section>
+
+  <div id="app" class="app-shell" hidden>
+    <aside class="sidebar" aria-label="Primary navigation">
+      <a class="brand" href="#overview">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="brand-text">
+          <span class="brand-word">mcmpy <b>Observer</b></span>
+          <span class="brand-sub">Companion role, receive only</span>
+        </span>
+      </a>
+      <nav class="nav" aria-label="Observer sections">
+        <a href="#overview" class="nav-item">Overview</a>
+        <a href="#brokers" class="nav-item">Brokers</a>
+        <a href="#radio" class="nav-item">Radio</a>
+        <a href="#settings" class="nav-item">Observer settings</a>
+        <a href="#activity" class="nav-item">Activity</a>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="side-status">
+          <span class="dot" id="sideDot"></span>
+          <div>
+            <strong id="sideState">Loading</strong>
+            <span id="sideSummary">Waiting for state</span>
+          </div>
+        </div>
+        <button type="button" class="link-btn" id="managerBtn">Return to manager</button>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="brand-row mobile-brand">
+          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+          <span class="brand-word">mcmpy <b>Observer</b></span>
+        </div>
+        <div class="chips">
+          <span class="chip" id="wifiChip">WiFi -</span>
+          <span class="chip" id="clockChip">Clock -</span>
+          <span class="chip" id="queueChip">Queue 0/0</span>
+          <button type="button" class="chip action" id="syncTimeBtn" title="Request an SNTP clock update">Sync clock</button>
+          <button type="button" class="chip action" id="refreshBtn">Refresh</button>
+        </div>
+      </header>
+
+      <p id="notice" class="notice" role="alert" hidden></p>
+
+      <section id="overview" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Observer</span>
+            <h1>Packet uplink at a glance</h1>
+            <p>Frames are captured before node filtering. Packets stay in RAM and are never written to flash.</p>
+          </div>
+        </div>
+        <div class="stat-grid">
+          <article class="card stat">
+            <span class="stat-label">Identity</span>
+            <strong class="mono" id="identityName">-</strong>
+            <code id="identityKey">-</code>
+            <span class="muted" id="identityRole">companion, repeat off</span>
+          </article>
+          <article class="card stat">
+            <span class="stat-label">Captured since boot</span>
+            <strong id="captureCount">0</strong>
+            <span class="muted" id="captureBreakdown">0 received, 0 transmitted</span>
+            <span class="muted" id="dropBreakdown">0 queue drops</span>
+          </article>
+          <article class="card stat">
+            <span class="stat-label">Brokers connected</span>
+            <strong id="brokerUpCount">0 / 0</strong>
+            <span class="muted" id="brokerUpNote">No brokers enabled</span>
+          </article>
+          <article class="card stat">
+            <span class="stat-label">Origin and region</span>
+            <strong id="originValue">-</strong>
+            <span class="muted" id="regionValue">Region not set</span>
+          </article>
+        </div>
+        <div class="card setup-card">
+          <div class="card-head">
+            <div>
+              <h2>Setup checklist</h2>
+              <p>Manager mode owns WiFi and the shared web password. Everything observer-specific is configured here.</p>
+            </div>
+          </div>
+          <ul class="checklist" id="setupChecklist">
+            <li data-check="wifi">WiFi connection</li>
+            <li data-check="clock">Synchronised UTC clock</li>
+            <li data-check="radio">Radio settings</li>
+            <li data-check="iata">Region code</li>
+            <li data-check="broker">At least one enabled broker</li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="brokers" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Uplinks</span>
+            <h1>MQTT brokers</h1>
+            <p>Six independent slots. Unencrypted URLs and unverified TLS are explicit per broker. No broker starts enabled.</p>
+          </div>
+        </div>
+        <div id="brokerList" class="broker-grid"></div>
+      </section>
+
+      <section id="radio" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Receiver</span>
+            <h1>Radio settings</h1>
+            <p>Shared device radio configuration. Applying settings retunes the radio and briefly interrupts capture.</p>
+          </div>
+        </div>
+        <form id="radioForm" class="card form-grid">
+          <label class="field"><span>Frequency (MHz)</span><input id="radioFreq" type="number" step="0.001" min="150" max="2500" required></label>
+          <label class="field"><span>Bandwidth (kHz)</span><input id="radioBw" type="number" step="0.1" min="7" max="500" required></label>
+          <label class="field"><span>Spreading factor</span><input id="radioSf" type="number" min="5" max="12" required></label>
+          <label class="field"><span>Coding rate</span><input id="radioCr" type="number" min="5" max="8" required></label>
+          <label class="field"><span>TX power (dBm)</span><input id="radioPower" type="number" min="-9" max="22" required></label>
+          <label class="field"><span>Preamble (0 automatic)</span><input id="radioPreamble" type="number" min="0" max="65535" required></label>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Apply radio settings</button>
+            <span class="muted" id="radioSummary"></span>
+          </div>
+        </form>
+      </section>
+
+      <section id="settings" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Identity and cadence</span>
+            <h1>Observer settings</h1>
+            <p>The observer creates a new dedicated identity on first run. Its public key is shown above.</p>
+          </div>
+        </div>
+        <form id="settingsForm" class="card form-grid">
+          <label class="field"><span>Node name (31 characters max)</span><input id="settingName" maxlength="31" required></label>
+          <label class="field"><span>Origin in MQTT documents</span><input id="settingOrigin" maxlength="64" required></label>
+          <label class="field"><span>Default region (IATA, three letters)</span><input id="settingIata" maxlength="3" placeholder="e.g. SEA"></label>
+          <label class="field"><span>Status interval (seconds)</span><input id="settingStatusInt" type="number" min="10" max="3600" required></label>
+          <label class="field"><span>Neighbours interval (seconds)</span><input id="settingNeighInt" type="number" min="60" max="86400" required></label>
+          <label class="check-field"><input id="settingNeighbors" type="checkbox"><span>Publish passively heard zero-hop repeaters</span></label>
+          <div class="form-actions wide-field">
+            <button type="submit" class="btn primary">Save observer settings</button>
+            <span class="muted">Neighbour documents contain only what was heard: identity, name, SNR and age. No discovery requests are sent.</span>
+          </div>
+        </form>
+      </section>
+
+      <section id="activity" class="section">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Diagnostics</span>
+            <h1>Recent radio activity</h1>
+            <p>The newest captured frames. Packet contents remain in the bounded RAM ring.</p>
+          </div>
+        </div>
+        <div class="card table-wrap">
+          <table>
+            <thead><tr><th>Received</th><th>Dir</th><th>Hash</th><th>Type</th><th>Route</th><th>Length</th><th>SNR</th><th>RSSI</th></tr></thead>
+            <tbody id="activityBody"></tbody>
+          </table>
+          <p id="activityEmpty" class="empty" hidden>No frames captured yet.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="brokerDialog" class="dialog">
+    <form id="brokerForm" class="dialog-card" novalidate>
+      <div class="card-head">
+        <div>
+          <span class="eyebrow" id="brokerDialogEyebrow">Broker</span>
+          <h2 id="brokerDialogTitle">Configure broker</h2>
+        </div>
+        <button type="button" class="icon-btn" id="brokerClose" aria-label="Close">x</button>
+      </div>
+      <div class="dialog-body form-grid">
+        <label class="check-field wide-field"><input id="bEnabled" type="checkbox"><span>Enable this broker</span></label>
+        <label class="field wide-field"><span>Broker URL (mqtt, mqtts, ws or wss)</span><input id="bUrl" maxlength="512" placeholder="wss://broker.example:443/mqtt"></label>
+        <label class="field"><span>Authentication</span>
+          <select id="bAuth">
+            <option value="none">None</option>
+            <option value="password">Username and password</option>
+            <option value="jwt">MeshCore observer JWT</option>
+          </select>
+        </label>
+        <label class="field"><span>Region override (optional)</span><input id="bIata" maxlength="3" placeholder="Use default region"></label>
+        <label class="field" data-auth="password"><span>Username</span><input id="bUsername" maxlength="128" autocomplete="off"></label>
+        <label class="field" data-auth="password"><span>Password</span><input id="bPassword" type="password" maxlength="256" autocomplete="new-password" placeholder="Leave blank to keep saved password"></label>
+        <label class="field" data-auth="jwt"><span>Audience</span><input id="bAudience" maxlength="256" placeholder="Required for JWT"></label>
+        <label class="field" data-auth="jwt"><span>Owner (optional)</span><input id="bOwner" maxlength="128"></label>
+        <label class="field" data-auth="jwt"><span>Email (optional)</span><input id="bEmail" maxlength="256" type="email"></label>
+        <label class="field wide-field"><span>Topic template</span><input id="bTopic" maxlength="160" placeholder="meshcore/{iata}/{device}/{type}"><small>Must include {type}. Also supports {iata} and {device}. The public key fills {device}.</small></label>
+        <label class="check-field wide-field"><input id="bVerifyTls" type="checkbox"><span>Verify TLS certificate and hostname</span></label>
+        <p class="warning wide-field" id="bTlsWarning" hidden>Unverified TLS is disabled. An attacker on the network can read broker credentials and observer traffic for this broker.</p>
+        <p class="form-error wide-field" id="brokerError" role="alert" hidden></p>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn danger-ghost" id="brokerReset">Reset slot</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="brokerCancel">Cancel</button>
+        <button type="button" class="btn" id="brokerCheck">Save and check</button>
+        <button type="submit" class="btn primary" id="brokerSave">Save broker</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
