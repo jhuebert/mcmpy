@@ -2,16 +2,8 @@
   "name": "mcmpy Companions app fixture",
   "state": {
     "device": {
-      "board": "xiao_s3_wio",
-      "machine": "Seeed XIAO ESP32S3 + Wio-SX1262 with ESP32-S3",
-      "version": "0.3.0",
-      "battery_mv": 4172,
       "uptime_s": 172800,
-      "now_iso": "2026-12-22T18:30:00Z",
       "epoch": 1797964200,
-      "storage_used_kb": 248,
-      "storage_total_kb": 5056,
-      "mem_free": 174208,
       "boot_id": "7a3f9c21",
       "webui_port": 8100,
       "webui_auth": true,
@@ -21,21 +13,6 @@
       "port": 8100,
       "manager_managed_auth": true
     },
-    "wifi": {
-      "mode": "sta",
-      "sta": {
-        "present": true,
-        "active": true,
-        "connected": true,
-        "ip": "192.168.1.50"
-      },
-      "ap": {
-        "present": true,
-        "active": false,
-        "ip": "192.168.4.1"
-      }
-    },
-    "wifi_configured_ssid": "HomeMesh",
     "radio": {
       "freq_khz": 869618,
       "freq_mhz": 869.618,
@@ -46,8 +23,6 @@
       "preamble": 32,
       "preamble_auto": true,
       "initialized": true,
-      "noise_floor_dbm": -112,
-      "cad_busy_count": 3,
       "tx_duty_cycle": 50.0
     },
     "compact": false,

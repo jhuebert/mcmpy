@@ -20,6 +20,7 @@ from ._constants import (
     RX_FLAG_DUPLICATE,
     ROUTE_DIRECT,
     ROUTE_TRANSPORT_DIRECT,
+    STAT_NAMES,
 )
 from ._model import Packet
 from .messaging import Messenger
@@ -30,6 +31,7 @@ from .util import _run_background, _run_until_complete
 from .util import _sleep_ms
 
 _NOARG = object()
+DEVICE_ERROR_LIMIT = 32
 
 
 class Device:
@@ -288,10 +290,77 @@ class Device:
         return tid
 
     def _log_error(self, where, exc):
-        _record_error(self._errors, where, exc, 32, "mcmpy device error")
+        _record_error(self._errors, where, exc, DEVICE_ERROR_LIMIT, "mcmpy device error")
 
     def errors(self):
         return list(self._errors)
+
+    def diagnostics(self):
+        """Return an aggregate read-only diagnostics snapshot for live nodes."""
+        resource_names = (
+            "contacts", "channels", "kv", "timers", "events", "outbound", "dedup",
+        )
+        totals = {}
+        for name in resource_names:
+            totals[name] = {"used": 0, "allocated": 0, "limit": 0}
+        timer_slots = 0
+        stats = {}
+        for name in STAT_NAMES:
+            stats[name] = 0
+        kernel_bytes = 0
+        table_bytes = 0
+        node_errors = 0
+        count = 0
+        for node in list(self.nodes):
+            try:
+                rt = node.runtime
+                diag = rt.diagnostics()
+                st = rt.stats()
+                errs = rt.errors()
+            except Exception:
+                continue
+            count += 1
+            memory = diag["memory"]
+            kernel_bytes += int(memory["kernel_bytes"])
+            table_bytes += int(memory["table_bytes"])
+            resources = diag["resources"]
+            for name in resource_names:
+                src = resources[name]
+                dst = totals[name]
+                dst["used"] += int(src["used"])
+                dst["allocated"] += int(src["allocated"])
+                dst["limit"] = int(src["limit"])
+            timer_slots += int(resources["timers"].get("slots", 0))
+            for name in STAT_NAMES:
+                stats[name] += int(st.get(name, 0))
+            node_errors += len(errs)
+        resources = {}
+        for name in resource_names:
+            item = totals[name]
+            entry = {
+                "used": item["used"],
+                "allocated": item["allocated"],
+                "limit_per_node": item["limit"],
+                "combined_limit": item["limit"] * count,
+            }
+            if name == "timers":
+                entry["slots"] = timer_slots
+            resources[name] = entry
+        return {
+            "active_nodes": count,
+            "memory": {
+                "kernel_bytes": kernel_bytes,
+                "table_bytes": table_bytes,
+                "total_bytes": kernel_bytes + table_bytes,
+            },
+            "resources": resources,
+            "stats": stats,
+            "errors": {
+                "device_used": len(self._errors),
+                "device_limit": DEVICE_ERROR_LIMIT,
+                "node_used": node_errors,
+            },
+        }
 
     def _invoke(self, fn, arg=_NOARG):
         try:

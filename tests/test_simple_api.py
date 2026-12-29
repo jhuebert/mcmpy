@@ -298,6 +298,14 @@ class NodeApiTests(unittest.TestCase):
         before = mesh.radio.status()
         self.assertEqual(before["preamble"], 32)
         self.assertTrue(before["preamble_auto"])
+        for key in (
+            "rx_frames", "tx_dropped", "tx_queue_len", "tx_queue_capacity",
+            "tx_queue_limit", "kernel_count", "kernel_capacity", "tx_in_flight",
+            "last_rx_snr_db", "last_rx_rssi_dbm", "noise_floor_dbm", "cad_busy_count",
+        ):
+            self.assertIn(key, before)
+        self.assertIsNone(before["last_rx_snr_db"])
+        self.assertIsNone(before["last_rx_rssi_dbm"])
         cfg.freq_khz.set(915000)
         cfg.bw_hz.set(125000)
         cfg.sf.set(9)

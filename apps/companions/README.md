@@ -15,7 +15,7 @@ use port `0`.
 ### Home
 
 <p align="center">
-  <img src="../../docs/images/companions/home.png" alt="Companions Home with configured companions, radio summary and inboxes" width="760">
+  <img src="../../docs/images/companions/home.png" alt="Companions Home with configured companions and inboxes" width="760">
 </p>
 
 ### Network
@@ -39,7 +39,7 @@ use port `0`.
 ## What it covers
 
 - **Home**: attention items, companion cards with endpoint, BLE, inbox and
-  live state, inbox summary, device radio summary, storage and quick actions.
+  live state, inbox summary and quick actions.
 - **Network**: per-companion contacts, channels (hashtag and private PSK),
   neighbours, regions, routes and path discovery/direct traces.
 - **Messages**: channel and direct chats to chat/client contacts with favorites,
@@ -50,8 +50,8 @@ use port `0`.
 - **Configure**: companion cards with add/edit/remove, endpoint port, role,
   read-only and secrets flags, pending restart and node-limit state, manual
   advert, BLE PIN; the single BLE companion picker; radio settings; owner
-  console per companion; read-only WiFi status; manager-managed access and
-  sign-in status; backup/restore; and restart/return to manager.
+  console per companion; manager-managed access and sign-in status;
+  backup/restore; and restart/return to manager.
 
 The app is focused on companion duties. It has no Traffic packet view and no
 filter/policy editor. Those live in the Repeater app.
@@ -59,11 +59,10 @@ filter/policy editor. Those live in the Repeater app.
 ## Companion cap and ports
 
 The app does not enforce the old 5 or 6 companion limit. TCP ports stay inside
-`8101-8199` and new companions default to the next free port. The current
-firmware kernel has a fixed shared node pool; if companion node creation fails
-at startup, that companion is marked unavailable with the recorded error while
-the rest of the app and other enabled apps keep running. A later kernel
-follow-up will make node capacity dynamic and lazy for larger deployments.
+`8101-8199` and new companions default to the next free port. Kernel and
+radio-loop node capacity grows dynamically within available RAM; if companion
+node creation fails at startup, that companion is marked unavailable with the
+recorded error while the rest of the app and other enabled apps keep running.
 
 ## State and persistence
 

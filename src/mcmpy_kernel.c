@@ -272,7 +272,7 @@ static void *table_reserve(void *items, uint16_t *cap_ptr, size_t elem_size, uin
 static int contact_reserve(mcmpy_kernel_t *k, uint16_t need) {
     int ok = 0;
     void *grown = table_reserve(k->contacts, &k->contact_cap, sizeof(mcmpy_contact_t), need,
-                                255, 4, &ok);
+                                MCMPY_MAX_CONTACTS, 4, &ok);
     if (!ok) {
         return -1;
     }
@@ -1499,6 +1499,60 @@ void mcmpy_kernel_reset_stats(mcmpy_kernel_t *k) {
     if (kernel_valid(k)) {
         memset(&k->stats, 0, sizeof(k->stats));
     }
+}
+
+void mcmpy_kernel_diag(const mcmpy_kernel_t *k, mcmpy_diag_t *out) {
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!kernel_valid(k)) {
+        return;
+    }
+    uint32_t timer_active = 0;
+    for (uint16_t i = 0; i < k->timer_count; i++) {
+        if (k->timers[i].active) {
+            timer_active++;
+        }
+    }
+    uint32_t outbound_used = 0;
+    for (uint16_t i = 0; i < k->outbound_cap; i++) {
+        if (k->outbound[i].used) {
+            outbound_used++;
+        }
+    }
+    out->kernel_bytes = (uint32_t)sizeof(struct mcmpy_kernel);
+    out->table_bytes = (uint32_t)(
+        (size_t)k->contact_cap * sizeof(mcmpy_contact_t) +
+        (size_t)k->channel_cap * sizeof(channel_entry_t) +
+        (size_t)k->kv_cap * sizeof(kv_entry_t) +
+        (size_t)k->timer_cap * sizeof(mcmpy_timer_t) +
+        (size_t)k->ev_cap * sizeof(mcmpy_event_t) +
+        (size_t)k->outbound_cap * sizeof(outbound_t) +
+        (size_t)k->dedup_cap * sizeof(dedup_slot_t));
+    out->contact_count = k->contact_count;
+    out->contact_cap = k->contact_cap;
+    out->contact_limit = MCMPY_MAX_CONTACTS;
+    out->channel_count = k->channel_count;
+    out->channel_cap = k->channel_cap;
+    out->channel_limit = MCMPY_MAX_CHANNELS;
+    out->kv_count = k->kv_count;
+    out->kv_cap = k->kv_cap;
+    out->kv_limit = MCMPY_MAX_KV;
+    out->timer_active = timer_active;
+    out->timer_slots = k->timer_count;
+    out->timer_cap = k->timer_cap;
+    out->timer_limit = MCMPY_MAX_TIMERS;
+    out->event_count = k->ev_count;
+    out->event_cap = k->ev_cap;
+    out->event_limit = MCMPY_MAX_EVENTS;
+    out->outbound_count = outbound_used;
+    out->outbound_cap = k->outbound_cap;
+    out->outbound_limit = MCMPY_MAX_OUTBOUND;
+    out->dedup_count = k->dedup_count;
+    out->dedup_cap = k->dedup_cap;
+    out->dedup_cursor = k->dedup_next;
+    out->dedup_limit = MCMPY_DEDUP_SLOTS;
 }
 
 /* State snapshot ----------------------------------------------------------- */

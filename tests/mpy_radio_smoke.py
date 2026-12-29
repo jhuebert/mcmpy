@@ -212,7 +212,9 @@ _mcmpy.radio_init(
     rx_boost=1,
 )
 st = _mcmpy.radio_status()
-assert len(st) == 8 and st[0] == 1 and st[1] == 1 and st[2] == 0 and st[7] == 0, st
+assert len(st) == 16 and st[0] == 1 and st[1] == 1 and st[2] == 0 and st[7] == 0, st
+assert st[8] == 0 and st[9] == 4 and st[10] == 16, st  # TX queue use, capacity, ceiling
+assert st[11] == 1 and st[12] == 4 and st[13] == 0, st  # attached kernels, capacity, in-flight
 assert bus.set_rx_count >= 1 and bus.antenna_calls[-1] == 0
 assert bus.reset_calls[:2] == [0, 1]
 assert bus.mod_params == bytes((8, 3, 1, 0)), bus.mod_params

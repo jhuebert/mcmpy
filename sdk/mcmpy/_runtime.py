@@ -19,6 +19,7 @@ from ._constants import (
     EVENT_RX,
     EVENT_TIMER,
     EVENT_TX,
+    DIAG_NAMES,
     FLOOD,
     RAW_CUSTOM,
     ROUTE_DIRECT,
@@ -1452,6 +1453,58 @@ class Runtime:
 
     def reset_stats(self):
         self.backend.reset_stats()
+
+    def diagnostics(self):
+        raw = dict(zip(DIAG_NAMES, self.backend.diag()))
+        resources = {
+            "contacts": {
+                "used": raw["contact_count"],
+                "allocated": raw["contact_cap"],
+                "limit": raw["contact_limit"],
+            },
+            "channels": {
+                "used": raw["channel_count"],
+                "allocated": raw["channel_cap"],
+                "limit": raw["channel_limit"],
+            },
+            "kv": {
+                "used": raw["kv_count"],
+                "allocated": raw["kv_cap"],
+                "limit": raw["kv_limit"],
+            },
+            "timers": {
+                "used": raw["timer_active"],
+                "allocated": raw["timer_cap"],
+                "limit": raw["timer_limit"],
+                "slots": raw["timer_slots"],
+            },
+            "events": {
+                "used": raw["event_count"],
+                "allocated": raw["event_cap"],
+                "limit": raw["event_limit"],
+            },
+            "outbound": {
+                "used": raw["outbound_count"],
+                "allocated": raw["outbound_cap"],
+                "limit": raw["outbound_limit"],
+            },
+            "dedup": {
+                "used": raw["dedup_count"],
+                "allocated": raw["dedup_cap"],
+                "limit": raw["dedup_limit"],
+                "cursor": raw["dedup_cursor"],
+            },
+        }
+        kernel_bytes = raw["kernel_bytes"]
+        table_bytes = raw["table_bytes"]
+        return {
+            "memory": {
+                "kernel_bytes": kernel_bytes,
+                "table_bytes": table_bytes,
+                "total_bytes": kernel_bytes + table_bytes,
+            },
+            "resources": resources,
+        }
 
     def snapshot(self):
         return self.backend.snapshot()

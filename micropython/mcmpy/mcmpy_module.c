@@ -877,6 +877,41 @@ static mp_obj_t mpy_reset_stats(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_reset_stats_obj, mpy_reset_stats);
 
+static mp_obj_t mpy_diag(void) {
+    require_kernel();
+    mcmpy_diag_t d;
+    mcmpy_kernel_diag(g_kernel, &d);
+    mp_obj_t items[25] = {
+        mp_obj_new_int_from_uint(d.kernel_bytes),
+        mp_obj_new_int_from_uint(d.table_bytes),
+        mp_obj_new_int_from_uint(d.contact_count),
+        mp_obj_new_int_from_uint(d.contact_cap),
+        mp_obj_new_int_from_uint(d.contact_limit),
+        mp_obj_new_int_from_uint(d.channel_count),
+        mp_obj_new_int_from_uint(d.channel_cap),
+        mp_obj_new_int_from_uint(d.channel_limit),
+        mp_obj_new_int_from_uint(d.kv_count),
+        mp_obj_new_int_from_uint(d.kv_cap),
+        mp_obj_new_int_from_uint(d.kv_limit),
+        mp_obj_new_int_from_uint(d.timer_active),
+        mp_obj_new_int_from_uint(d.timer_slots),
+        mp_obj_new_int_from_uint(d.timer_cap),
+        mp_obj_new_int_from_uint(d.timer_limit),
+        mp_obj_new_int_from_uint(d.event_count),
+        mp_obj_new_int_from_uint(d.event_cap),
+        mp_obj_new_int_from_uint(d.event_limit),
+        mp_obj_new_int_from_uint(d.outbound_count),
+        mp_obj_new_int_from_uint(d.outbound_cap),
+        mp_obj_new_int_from_uint(d.outbound_limit),
+        mp_obj_new_int_from_uint(d.dedup_count),
+        mp_obj_new_int_from_uint(d.dedup_cap),
+        mp_obj_new_int_from_uint(d.dedup_cursor),
+        mp_obj_new_int_from_uint(d.dedup_limit),
+    };
+    return mp_obj_new_tuple(25, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpy_diag_obj, mpy_diag);
+
 
 static mp_obj_t mpy_save_state(void) {
     require_kernel();
@@ -1223,12 +1258,15 @@ static MP_DEFINE_CONST_FUN_OBJ_0(mpy_radio_deinit_obj, mpy_radio_deinit);
 
 static mp_obj_t mpy_radio_status(void) {
     if (!g_radio_ready || !g_radio_ops || !g_radio_ctx) {
-        mp_obj_t items[8] = {mp_obj_new_int(0), mp_obj_new_int(0), mp_obj_new_int(0),
-                             mp_obj_new_int_from_uint(0), mp_obj_new_int_from_uint(0), mp_obj_new_int(0),
-                             mp_obj_new_int(0), mp_obj_new_int_from_uint(0)};
-        return mp_obj_new_tuple(8, items);
+        mp_obj_t items[16] = {mp_obj_new_int(0), mp_obj_new_int(0), mp_obj_new_int(0),
+                              mp_obj_new_int_from_uint(0), mp_obj_new_int_from_uint(0), mp_obj_new_int(0),
+                              mp_obj_new_int(0), mp_obj_new_int_from_uint(0), mp_obj_new_int(0),
+                              mp_obj_new_int(0), mp_obj_new_int(MCMPY_RADIO_LOOP_TX_QUEUE_MAX),
+                              mp_obj_new_int(0), mp_obj_new_int(0), mp_obj_new_int(0),
+                              mp_obj_new_int(0), mp_obj_new_int(0)};
+        return mp_obj_new_tuple(16, items);
     }
-    mp_obj_t items[8] = {
+    mp_obj_t items[16] = {
         mp_obj_new_int(1),
         mp_obj_new_int(g_radio_ops->rx_active(g_radio_ctx)),
         mp_obj_new_int(g_radio_ops->tx_busy(g_radio_ctx)),
@@ -1237,8 +1275,16 @@ static mp_obj_t mpy_radio_status(void) {
         mp_obj_new_int(g_radio_ops->last_irq(g_radio_ctx)),
         mp_obj_new_int(mcmpy_radio_loop_noise_floor(&g_radio_loop)),
         mp_obj_new_int_from_uint(mcmpy_radio_loop_cad_busy_count(&g_radio_loop)),
+        mp_obj_new_int(g_radio_loop.tx_count),
+        mp_obj_new_int(g_radio_loop.tx_cap),
+        mp_obj_new_int(MCMPY_RADIO_LOOP_TX_QUEUE_MAX),
+        mp_obj_new_int(g_radio_loop.kernel_count),
+        mp_obj_new_int(g_radio_loop.kernel_cap),
+        mp_obj_new_int(g_radio_loop.tx_in_flight),
+        mp_obj_new_int(g_radio_loop.last_rx_snr_q4),
+        mp_obj_new_int(g_radio_loop.last_rx_rssi),
     };
-    return mp_obj_new_tuple(8, items);
+    return mp_obj_new_tuple(16, items);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_radio_status_obj, mpy_radio_status);
 
@@ -1620,6 +1666,7 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_kv_list), MP_ROM_PTR(&mpy_kv_list_obj) },
     { MP_ROM_QSTR(MP_QSTR_stats), MP_ROM_PTR(&mpy_stats_obj) },
     { MP_ROM_QSTR(MP_QSTR_reset_stats), MP_ROM_PTR(&mpy_reset_stats_obj) },
+    { MP_ROM_QSTR(MP_QSTR_diag), MP_ROM_PTR(&mpy_diag_obj) },
     { MP_ROM_QSTR(MP_QSTR_save_state), MP_ROM_PTR(&mpy_save_state_obj) },
     { MP_ROM_QSTR(MP_QSTR_load_state), MP_ROM_PTR(&mpy_load_state_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_init), MP_ROM_PTR(&mpy_radio_init_obj) },

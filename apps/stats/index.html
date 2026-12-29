@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3f1eb">
+  <title>mcmpy Stats</title>
+  <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body>
+  <div id="boot" class="boot-screen" role="status" aria-live="polite">
+    <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+    <p>Loading device diagnostics</p>
+  </div>
+
+  <section id="login" class="login-screen" hidden aria-labelledby="loginTitle">
+    <div class="login-frame">
+      <div class="brand-row">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="brand-word">mcmpy <b>Stats</b></span>
+      </div>
+      <span class="eyebrow">Read-only diagnostics</span>
+      <h1 id="loginTitle">Sign in to continue</h1>
+      <p class="muted">Enter the shared web password configured in manager mode.</p>
+      <form id="loginForm" class="stack" novalidate>
+        <label class="field">
+          <span>Device password</span>
+          <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <p id="loginError" class="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn primary wide" id="loginSubmit">Sign in</button>
+      </form>
+      <p class="fine-print">One sign-in covers manager and every app on this device.</p>
+    </div>
+    <div class="login-note" aria-hidden="true">
+      <span class="mono">DEVICE DIAGNOSTICS</span>
+      <span>System, memory, flash, radio, network, kernel resources and observed traffic, served entirely by the device.</span>
+    </div>
+  </section>
+
+  <div id="app" class="app-shell" hidden>
+    <header class="topbar">
+      <a class="brand" href="#top">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="brand-text">
+          <span class="brand-word">mcmpy <b>Stats</b></span>
+          <span class="brand-sub">Read-only device diagnostics</span>
+        </span>
+      </a>
+      <div class="chips" aria-live="polite">
+        <span class="chip" id="boardChip">Board -</span>
+        <span class="chip" id="wifiChip">WiFi -</span>
+        <span class="chip" id="uptimeChip">Uptime -</span>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="refreshBtn">Refresh</button>
+        <button type="button" class="btn ghost" id="signOutBtn" hidden>Sign out</button>
+        <button type="button" class="btn primary" id="managerBtn">Return to manager</button>
+      </div>
+    </header>
+
+    <main id="view" class="workspace" aria-live="polite">
+      <div id="notice" class="notice" hidden></div>
+      <div id="content" class="content"></div>
+    </main>
+    <footer class="footer">
+      <span id="updatedAt">Not loaded</span>
+      <span>Read-only. Refresh updates this page manually; traffic counters reset when the device restarts.</span>
+    </footer>
+  </div>
+
+  <div id="rebootOverlay" class="reboot-overlay" hidden>
+    <div class="reboot-card">
+      <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+      <h2>Returning to manager mode</h2>
+      <p class="muted">Diagnostics stop while the device restarts into the built-in manager.</p>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

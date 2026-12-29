@@ -155,11 +155,10 @@ running. A failed enabled app is also skipped and shown as faulted after
 repeated failed starts; enable, reinstall or roll back it to clear the fault.
 Manager mode starts only when no runnable app remains.
 
-The Repeater, Companions, Bots, BBS and Observer apps include **Return to
-manager** in their sidebar, account menu and Configure -> Power and manager or
-Settings view. If another app has no in-app manager action, restart the board
-and hold the boot button during startup to select manager mode. Manager mode
-also takes over automatically when no enabled app can start.
+The Repeater, Companions, Bots, BBS, Observer and Stats apps include **Return
+to manager** in their interface. If another app has no in-app manager action,
+restart the board and hold the boot button during startup to select manager
+mode. Manager mode also takes over automatically when no enabled app can start.
 
 Each web app gets its own 100-port block:
 
@@ -170,6 +169,7 @@ Each web app gets its own 100-port block:
 | Bots | `http://<device-ip>:8200/` |
 | BBS | `http://<device-ip>:8300/` |
 | Observer | `http://<device-ip>:8400/` |
+| Stats | `http://<device-ip>:8500/` |
 
 Apps use the shared manager-owned password and single sign-on cookie. Sign in
 once on the same hostname or IP and manager plus all enabled apps accept the
@@ -193,6 +193,12 @@ Observer app captures radio frames without relaying and publishes packets,
 status and passively heard neighbours to up to six custom MQTT or WebSocket
 brokers. Its UI configures brokers, radio, identity, region and intervals. No
 broker is enabled initially, and shared WiFi remains managed in manager mode.
+The Stats app is a read-only diagnostics dashboard for board and firmware
+details, heap, flash and filesystem usage, radio and WiFi state, aggregate
+kernel resource usage and counters, observed device traffic and device errors.
+It owns no node and has no reset actions; refresh reloads the page manually.
+Repeater and Companions keep only the stats directly related to their own
+operations, and manager mode remains the standalone place for device settings.
 Focused starter example packages live under `examples/`.
 
 ## Manage apps and backups
@@ -318,9 +324,9 @@ erasing.
 Check your router's client list, or connect to the setup AP when it is active
 and open the Device page. Use the new `http://<device-ip>/` address for the
 manager, `http://<device-ip>:8000/` for the Repeater app, `:8100/` for the
-Companions app, `:8200/` for the Bots app and `:8400/` for the Observer app.
-Sign in again because cookies
-are scoped to the host.
+Companions app, `:8200/` for the Bots app, `:8300/` for the BBS app, `:8400/`
+for the Observer app and `:8500/` for the Stats app. Sign in again because
+cookies are scoped to the host.
 
 ## Security notes
 

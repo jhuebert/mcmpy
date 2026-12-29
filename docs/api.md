@@ -26,9 +26,14 @@ filters, handles and (for a repeater) forwards independently.
     and every node, and autosave. Construction and reads do not write flash.
     Radio settings are device-wide and owned only here; repeaters and
     companions do not keep separate radio fields or `sys.*` KV keys.
-  - `radio.status()` -> dict with `board`, `initialized`, and effective values
+  - `radio.status()` -> dict with `board`, `initialized`, effective values
     (`preamble` is resolved, `preamble_auto` is derived from
-    `config().preamble == 0`)
+    `config().preamble == 0`), `noise_floor_dbm`, `cad_busy_count`,
+    `rx_frames`, `tx_dropped`, `tx_queue_len`, `tx_queue_capacity`,
+    `tx_queue_limit`, `kernel_count`, `kernel_capacity`, `tx_in_flight`,
+    `last_rx_snr_db` and `last_rx_rssi_dbm`. Queue and attached-kernel counts
+    report live use, allocated capacity and applicable ceilings; last RX values
+    are `None` until a frame has been received.
   - `radio.board` -> board profile id string
   - `radio.init(profile=None, boards_dir="/boards", machine=None, radio=None)`
     advanced explicit hardware init; normal `mesh.run()` initializes from the
@@ -366,7 +371,16 @@ Common methods on `BaseNode`:
   single path-return ACK.
 - Diagnostics: `stats()` (per-node C kernel counters), `reset_stats()`,
   `errors()`, `now_ms()`, `now_seconds()`, `uptime_seconds()`, `sign(data)` ->
-  Ed25519 signature.
+  Ed25519 signature. `mesh.get_device().diagnostics()` returns a read-only
+  aggregate snapshot across live nodes: `active_nodes`; `memory` (`kernel_bytes`,
+  `table_bytes`, `total_bytes`); `resources` for `contacts`, `channels`, `kv`,
+  `timers`, `events`, `outbound` and `dedup`, each with aggregate `used`,
+  `allocated`, `limit_per_node` and `combined_limit` (`limit_per_node` times
+  active node count, plus `slots` for timers); summed `stats` for every
+  `STAT_NAMES` counter; and `errors` with device error ring use/limit and
+  aggregate node error count. It returns plain copies without node names,
+  public keys or node handles, so apps can display device diagnostics without
+  reaching other apps' nodes.
 - Telemetry: `@node.telemetry(channel=None, kind=mesh.LPP_*, permission=mesh.TELEM_PERM_*)`
   or `node.add_telemetry(...)` registers a synchronous no-argument provider
   callback returning a scalar or tuple value (`None` omits it); `@node.raw_telemetry(permission=...)`

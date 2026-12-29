@@ -200,6 +200,34 @@ STAT_NAMES = (
     "tx_queue_len",
 )
 
+DIAG_NAMES = (
+    "kernel_bytes",
+    "table_bytes",
+    "contact_count",
+    "contact_cap",
+    "contact_limit",
+    "channel_count",
+    "channel_cap",
+    "channel_limit",
+    "kv_count",
+    "kv_cap",
+    "kv_limit",
+    "timer_active",
+    "timer_slots",
+    "timer_cap",
+    "timer_limit",
+    "event_count",
+    "event_cap",
+    "event_limit",
+    "outbound_count",
+    "outbound_cap",
+    "outbound_limit",
+    "dedup_count",
+    "dedup_cap",
+    "dedup_cursor",
+    "dedup_limit",
+)
+
 
 class Route:
     """Namespace for route-type constants (usable in annotations/filters)."""

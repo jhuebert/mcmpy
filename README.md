@@ -28,9 +28,9 @@ MeshCore clients and other nodes can join the same mesh.
   apps can run together on one shared radio, each with private configs and
   nodes, and apps are enabled or disabled on reboot. Install, update, back up,
   restore, roll back and uninstall apps from the manager.
-- **Use apps that are ready to run.** Repeater, Companions, Bots, the BBS and
-  Observer are installable bundles with first-party web consoles, plus focused
-  starter examples under `examples/`.
+- **Use apps that are ready to run.** Repeater, Companions, Bots, the BBS,
+  Observer and Stats are installable bundles with first-party web consoles,
+  plus focused starter examples under `examples/`.
 - **Configure WiFi once.** Manager mode owns shared WiFi settings and mode
   (AP only, STA only with fallback AP, or AP + STA), and apps reuse them.
 - **Build your own app.** Write Python with the mcmpy SDK, package it as a zip,
@@ -56,8 +56,8 @@ version:
    new IP address.
 5. **Open Apps**, choose **Install app**, pick a zip, enable it, and reboot.
    Apps use 100-port blocks: Repeater at `http://<device-ip>:8000/`,
-   Companions at `:8100/`, Bots at `:8200/`, BBS at `:8300/` and Observer at
-   `:8400/`.
+   Companions at `:8100/`, Bots at `:8200/`, BBS at `:8300/`, Observer at
+   `:8400/` and Stats at `:8500/`.
    One shared manager-owned password and SSO cookie cover manager and all apps.
 
 ## Manager mode
@@ -97,6 +97,7 @@ app format, `AppContext`, packaging tool and authoring guidance.
 | [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, pacing and a web UI on `8200` |
 | [`apps/bbs/`](apps/bbs/README.md) | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console on `8300` |
 | [`apps/observer/`](apps/observer/README.md) | Receive-only observer on `8400` with six MQTT/WebSocket uplinks and passive neighbour publication |
+| [`apps/stats/`](apps/stats/README.md) | Read-only device and kernel diagnostics dashboard on `8500` for system, memory, flash, radio, network, traffic and resource usage |
 
 Focused starter example app packages live under [`examples/`](examples/):
 `repeater`, `companion_ble`, `companion_tcp` and `python_cli`.
@@ -216,6 +217,7 @@ deployments and client connection steps.
 | Learn about the Companions app | [apps/companions/README.md](apps/companions/README.md) |
 | Learn about the channel Bots app | [apps/bot/README.md](apps/bot/README.md) |
 | Learn about the Observer app | [apps/observer/README.md](apps/observer/README.md) |
+| Learn about the Stats app | [apps/stats/README.md](apps/stats/README.md) |
 | Author an app or package a starter | [apps/README.md](apps/README.md) |
 | Use the SDK API and decorators | [docs/api.md](docs/api.md) |
 | Copy focused recipes for bots, filters, MQTT, telemetry and more | [docs/examples.md](docs/examples.md) |
