@@ -125,6 +125,16 @@ filters, handles and (for a repeater) forwards independently.
     connects (and re-syncs hourly with retry backoff while offline), so
     companion/repeater clocks track UTC; opt out with
     `net.configure(..., ntp=False)` or `start_sta(..., sync_ntp=False)`.
+- **Outbound HTTP**: `await net.http_request(method, url, headers=None,
+  body=None, timeout_ms=15000, verify_tls=True, max_bytes=65536)` performs
+  one async HTTP(S) request and returns `(status, body_bytes)`.
+  `await net.http_get_json(url, headers=None, timeout_ms=15000,
+  verify_tls=True, max_bytes=65536)` decodes a JSON response and raises
+  `OSError` on non-2xx or invalid JSON. `net.parse_http_url(url)` returns
+  `(tls, host, port, path)`. The client uses asyncio streams, sends
+  `Connection: close` and `Accept-Encoding: identity`, handles chunked and
+  content-length responses and caps the response body without blocking the
+  radio loop.
 - **`mqtt`**: optional async MQTT 3.1.1 client (`mqtt.Client(url,
   client_id=..., username=..., password=..., keepalive=60, ssl=None,
   verify_tls=True)`): `await connect(timeout_ms=...)`,

@@ -421,122 +421,18 @@ def _default_reset():
     raise SystemExit(0)
 
 
-def _ssl_context(verify_tls):
-    try:
-        import ssl as _ssl
-    except Exception:
-        return None
-    if verify_tls:
-        if hasattr(_ssl, "create_default_context"):
-            try:
-                return _ssl.create_default_context()
-            except Exception:
-                pass
-    else:
-        if hasattr(_ssl, "_create_unverified_context"):
-            try:
-                return _ssl._create_unverified_context()
-            except Exception:
-                pass
-    if hasattr(_ssl, "SSLContext"):
-        protocol = getattr(_ssl, "PROTOCOL_TLS_CLIENT", None)
-        if protocol is None:
-            protocol = getattr(_ssl, "PROTOCOL_TLS", None)
-        try:
-            ctx = _ssl.SSLContext(protocol)
-            if not verify_tls:
-                ctx.verify_mode = getattr(_ssl, "CERT_NONE", 0)
-            return ctx
-        except Exception:
-            pass
-    return None
-
-
-def _split_url(url):
-    text = str(url or "").strip()
-    if text.startswith("https://"):
-        tls = True
-        rest = text[8:]
-    elif text.startswith("http://"):
-        tls = False
-        rest = text[7:]
-    else:
-        raise ValueError("url must start with http:// or https://")
-    if not rest:
-        raise ValueError("url host is required")
-    slash = rest.find("/")
-    if slash >= 0:
-        hostport = rest[:slash]
-        path = rest[slash:]
-    else:
-        hostport = rest
-        path = "/"
-    if not path:
-        path = "/"
-    host = hostport
-    port = 443 if tls else 80
-    if ":" in hostport:
-        host, port_text = hostport.rsplit(":", 1)
-        try:
-            port = int(port_text)
-        except Exception:
-            raise ValueError("invalid url port")
-    if not host or any(ch in host for ch in " \r\n\t"):
-        raise ValueError("invalid url host")
-    if port < 1 or port > 65535:
-        raise ValueError("invalid url port")
-    return tls, host, port, path
-
-
 async def _post_json(url, body, headers, verify_tls, timeout_ms=WEBHOOK_TIMEOUT_MS):
-    """POST raw bytes to an HTTP(S) URL using asyncio streams."""
-    tls, host, port, path = _split_url(url)
-    body = bytes(body or b"")
-    kwargs = {}
-    if tls:
-        ctx = _ssl_context(verify_tls)
-        if ctx is not None:
-            kwargs["ssl"] = ctx
-
-    async def _run():
-        reader, writer = await asyncio.open_connection(host, port, **kwargs)
-        lines = [
-            "POST %s HTTP/1.1\r\n" % path,
-            "Host: %s\r\n" % host,
-            "User-Agent: mcmpy-bridge/1.0\r\n",
-            "Content-Type: application/json\r\n",
-            "Content-Length: %d\r\n" % len(body),
-            "Connection: close\r\n",
-        ]
-        for key, value in (headers or {}).items():
-            lines.append("%s: %s\r\n" % (key, value))
-        lines.append("\r\n")
-        writer.write("".join(lines).encode())
-        writer.write(body)
-        await writer.drain()
-        status_line = await reader.readline()
-        parts = _text(status_line).strip().split(" ", 2)
-        status = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 0
-        # Drain a bounded amount of the response so servers do not see a reset
-        # before they have finished writing headers. The body is not used.
-        try:
-            left = 4096
-            while left > 0:
-                chunk = await reader.read(min(512, left))
-                if not chunk:
-                    break
-                left -= len(chunk)
-        except Exception:
-            pass
-        try:
-            writer.close()
-        except Exception:
-            pass
-        return status
-
-    if timeout_ms and hasattr(asyncio, "wait_for"):
-        return await asyncio.wait_for(_run(), timeout_ms / 1000.0)
-    return await _run()
+    """POST raw bytes to an HTTP(S) URL using the shared async client."""
+    status, _data = await net.http_request(
+        "POST",
+        url,
+        headers=headers,
+        body=body,
+        timeout_ms=timeout_ms,
+        verify_tls=verify_tls,
+        max_bytes=4096,
+    )
+    return status
 
 
 # -- persistence ---------------------------------------------------------------
@@ -1551,7 +1447,7 @@ class BridgeManager:
             url = url.strip()
             if len(url) > 512:
                 raise ValueError("url is too long")
-            _split_url(url)
+            net.parse_http_url(url)
             hook["url"] = url
         elif not existing:
             raise ValueError("url is required")

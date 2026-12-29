@@ -928,6 +928,10 @@ validation are tracked in `docs/roadmap.md`.
   from micropython-lib.
 - **NTP**: `mcmpy.net.sync_time()` performs SNTP over UDP and steps the shared
   device clock; `ntptime` is also frozen into firmware images.
+- **Outbound HTTP**: `mcmpy.net.http_request()` and `mcmpy.net.http_get_json()`
+  perform non-blocking HTTP(S) requests over asyncio streams, with timeouts,
+  TLS verification control, chunked response decoding and a response size cap.
+  They are intended for small JSON APIs such as weather and alert feeds.
 - **mDNS**: ESP32 MicroPython ports have the ESP-IDF mDNS responder/`.local`
   query support built in; `network.hostname("name")` before WLAN connect
   advertises `name.local`, and `socket.getaddrinfo("peer.local", ...)` performs
