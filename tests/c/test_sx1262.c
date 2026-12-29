@@ -489,12 +489,12 @@ static void test_rx_duty_cycle(void) {
     mcmpy_sx1262_config_t cfg;
     setup(&f, &dev, &hal, &cfg, 1);
     CHECK(mcmpy_sx1262_init(&dev, &hal, &cfg) == MCMPY_RADIO_OK);
-    CHECK(dev.rx_duty_rx_ms == 0 && dev.rx_duty_sleep_ms == 0);
+    CHECK(dev.rx_duty_rx_us == 0 && dev.rx_duty_sleep_us == 0);
 
     f.log_count = 0;
-    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 500, 4500) == MCMPY_RADIO_OK);
-    CHECK(dev.rx_active == 1 && dev.rx_duty_rx_ms == 500 && dev.rx_duty_sleep_ms == 4500);
-    uint8_t duty[6] = {0x00, 0x7D, 0x00, 0x04, 0x65, 0x00};
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 100000, 900000) == MCMPY_RADIO_OK);
+    CHECK(dev.rx_active == 1 && dev.rx_duty_rx_us == 100000 && dev.rx_duty_sleep_us == 900000);
+    uint8_t duty[6] = {0x00, 0x18, 0xC1, 0x00, 0xDF, 0x80};
     CHECK(cmd_matches(&f, 0x94, duty, 6));
     CHECK(find_cmd(&f, 0x82, 0) < 0);
     CHECK(f.antenna_last == 0);
@@ -527,24 +527,70 @@ static void test_rx_duty_cycle(void) {
     CHECK(mcmpy_sx1262_resume_rx(&dev) == MCMPY_RADIO_OK);
     CHECK(find_cmd(&f, 0x94, 0) >= 0);
 
-    /* Clamping very long periods to 24-bit ticks. */
-    f.log_count = 0;
-    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 1000000, 1000000) == MCMPY_RADIO_OK);
-    uint8_t max_duty[6] = {0xFF, 0xFF, 0xC0, 0xFF, 0xFF, 0xC0};
-    CHECK(cmd_matches(&f, 0x94, max_duty, 6));
-    CHECK(dev.rx_duty_rx_ms == 0x3FFFF && dev.rx_duty_sleep_ms == 0x3FFFF);
-
     /* Continuous RX clears the duty cycle config; invalid pairs rejected. */
     f.log_count = 0;
     CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 0, 0) == MCMPY_RADIO_OK);
     CHECK(find_cmd(&f, 0x82, 0) >= 0);
-    CHECK(dev.rx_duty_rx_ms == 0 && dev.rx_duty_sleep_ms == 0);
+    CHECK(dev.rx_duty_rx_us == 0 && dev.rx_duty_sleep_us == 0);
     f.log_count = 0;
     CHECK(mcmpy_sx1262_resume_rx(&dev) == MCMPY_RADIO_OK);
     CHECK(find_cmd(&f, 0x82, 0) >= 0);
-    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 0, 100) == MCMPY_RADIO_ERR_ARG);
-    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 100, 0) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 0, 900000) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 100000, 0) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 500, 900000) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 100000, 900) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 31000000, 30000000) == MCMPY_RADIO_ERR_ARG);
     CHECK(mcmpy_sx1262_set_rx_duty_cycle(NULL, 1, 1) == MCMPY_RADIO_ERR_ARG);
+
+    /* TCXO transition is included in the sleep period; higher floors still arm. */
+    cfg.tcxo_mv = 1800;
+    cfg.tcxo_start_us = 5000;
+    CHECK(mcmpy_sx1262_init(&dev, &hal, &cfg) == MCMPY_RADIO_OK);
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 100000, 900000) == MCMPY_RADIO_OK);
+    CHECK(dev.rx_duty_rx_us == 100000 && dev.rx_duty_sleep_us == 900000);
+}
+
+static void test_agc_reset(void) {
+    fake_t f;
+    mcmpy_sx1262_t dev;
+    mcmpy_radio_hal_t hal;
+    mcmpy_sx1262_config_t cfg;
+    setup(&f, &dev, &hal, &cfg, 1);
+    CHECK(mcmpy_sx1262_init(&dev, &hal, &cfg) == MCMPY_RADIO_OK);
+
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_reset_agc(&dev) == MCMPY_RADIO_OK);
+    CHECK(dev.rx_active == 0 && dev.tx_busy == 0 && dev.cad_active == 0);
+    uint8_t sleep_arg[1] = {0x04};
+    uint8_t standby_rc[1] = {0};
+    uint8_t cal_all[1] = {0x7F};
+    uint8_t image_869[2] = {0xD7, 0xDB};
+    uint8_t dio2[1] = {1};
+    uint8_t gain[3] = {0x08, 0xAC, 0x96};
+    CHECK(cmd_matches(&f, 0x84, sleep_arg, 1));
+    CHECK(cmd_matches(&f, 0x80, standby_rc, 1));
+    CHECK(cmd_matches(&f, 0x89, cal_all, 1));
+    CHECK(cmd_matches(&f, 0x98, image_869, 2));
+    CHECK(cmd_matches(&f, 0x9D, dio2, 1));
+    CHECK(cmd_matches(&f, 0x0D, gain, 3));
+    int si = find_cmd(&f, 0x84, 0);
+    int st = find_cmd(&f, 0x80, 0);
+    int ci = find_cmd(&f, 0x89, 0);
+    int ii = find_cmd(&f, 0x98, 0);
+    CHECK(si >= 0 && st > si && ci > st && ii > ci);
+
+    /* 915 MHz uses the 902-928 MHz image calibration pair. */
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_set_frequency(&dev, 915000000) == MCMPY_RADIO_OK);
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_reset_agc(&dev) == MCMPY_RADIO_OK);
+    uint8_t image_915[2] = {0xE1, 0xE9};
+    CHECK(cmd_matches(&f, 0x98, image_915, 2));
+
+    mcmpy_sx1262_t uninit;
+    memset(&uninit, 0, sizeof(uninit));
+    CHECK(mcmpy_sx1262_reset_agc(&uninit) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_sx1262_reset_agc(NULL) == MCMPY_RADIO_ERR_ARG);
 }
 
 static void test_cad_and_receiving(void) {
@@ -615,6 +661,7 @@ int main(void) {
     test_tx_rx();
     test_config_and_errors();
     test_rx_duty_cycle();
+    test_agc_reset();
     test_cad_and_receiving();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

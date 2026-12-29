@@ -5,7 +5,7 @@
 # COMPANIONS_PORT (8100) and companion TCP endpoints in the app's port block
 # 8101-8199. The app owns its configured Companion nodes and covers companion
 # cards, BLE selection and PIN, ports, contacts, channels, neighbours, regions,
-# routes, traces, messaging, console, radio settings, backup and restart.
+# routes, traces, messaging, console, backup and restart.
 #
 # WiFi credentials and mode come from the shared device NetworkConfig at
 # /config/network/config.json, configured in manager mode. The shared web
@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
 import mcmpy as mesh
-from mcmpy import auth, clock, filtering as flt, http, net, radio, storage
+from mcmpy import auth, clock, filtering as flt, http, net, storage
 
 APP_ID = "companions"
 APP_NAME = "Companions"
@@ -671,16 +671,7 @@ class CompanionsManager:
             snap["contacts"] = contacts
         return snap
 
-    def _tx_duty_cycle_percent(self):
-        for _nid, node, _kind, _entry in self._all_nodes():
-            rt = getattr(node, "runtime", None)
-            if rt is not None:
-                af = float(getattr(rt, "airtime_factor", 1.0) or 0.0)
-                return round(100.0 / (af + 1.0), 2)
-        return 50.0
-
     def snapshot(self, compact=False):
-        st = radio.status()
         nodes = []
         ble_id = self.state.get("ble_id")
         for entry in self.state.get("companions", []):
@@ -708,18 +699,6 @@ class CompanionsManager:
                 "needs_setup": bool(needs_setup),
                 "event_seq": self._event_seq,
             },
-            "radio": {
-                "freq_khz": st["freq_khz"],
-                "freq_mhz": st["freq_khz"] / 1000.0,
-                "bw_hz": st["bw_hz"],
-                "sf": st["sf"],
-                "cr": st["cr"],
-                "tx_power": st["tx_power"],
-                "preamble": st["preamble"],
-                "preamble_auto": bool(st["preamble_auto"]),
-                "initialized": bool(st["initialized"]),
-                "tx_duty_cycle": self._tx_duty_cycle_percent(),
-            },
             "compact": bool(compact),
             "nodes": nodes,
             "ble_id": self.state.get("ble_id"),
@@ -735,39 +714,13 @@ class CompanionsManager:
             "features": {"sse": True, "polling": True, "local_nodes": True},
         }
 
-    # -- mutations: repeater / radio ------------------------------------------------
+    # -- mutations: companions -------------------------------------------------------
 
     def _find_companion(self, comp_id):
         for entry in self.state.get("companions", []):
             if entry.get("id") == comp_id:
                 return entry
         return None
-
-    def apply_radio(self, data):
-        cfg = radio.config()
-        freq_khz = http.want_int(data, "freq_khz", min=150000, max=2500000)
-        freq_mhz = http.want_float(data, "freq_mhz", min=150.0, max=2500.0)
-        if freq_mhz is not None:
-            freq_khz = int(round(freq_mhz * 1000))
-        if freq_khz is not None:
-            cfg.freq_khz.set(freq_khz)
-        for key, field, lo, hi in (
-            ("bw_hz", cfg.bw_hz, 7000, 500000),
-            ("sf", cfg.sf, 5, 12),
-            ("cr", cfg.cr, 5, 8),
-            ("tx_power", cfg.tx_power, -9, 22),
-            ("preamble", cfg.preamble, 0, 65535),
-        ):
-            value = http.want_int(data, key, min=lo, max=hi)
-            if value is not None:
-                field.set(value)
-        duty = http.want_float(data, "tx_duty_cycle", min=1.0, max=100.0)
-        if duty is not None:
-            for _nid, node, _kind, _entry in self._all_nodes():
-                reply = node.run_command("set dutycycle %s" % duty, role="owner")
-                if isinstance(reply, str) and reply.startswith("ERROR"):
-                    raise ValueError(reply)
-        return {"ok": True, "reboot_required": False}
 
     # -- mutations: companions ---------------------------------------------------------
 
@@ -935,8 +888,6 @@ class CompanionsManager:
 
     def apply_setup(self, data):
         result = {"ok": True, "reboot_required": False}
-        if any(k in data for k in ("freq_mhz", "freq_khz", "bw_hz", "sf", "cr", "tx_power", "preamble")):
-            self.apply_radio(data)
         self.state["setup_done"] = True
         self.save()
         result["ok"] = True
@@ -1396,7 +1347,6 @@ class CompanionsManager:
         if len(parts) == 4 and parts[:2] == ["api", "companions"] and parts[3] == "delete":
             return http.json_response(200, self.remove_companion(parts[2]))
         routes = {
-            "/api/radio": self.apply_radio,
             "/api/companions": self.add_companion,
             "/api/ble": self.set_ble,
             "/api/clock/sync": lambda d: self.sync_clock(),

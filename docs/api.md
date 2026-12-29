@@ -17,33 +17,62 @@ filters, handles and (for a repeater) forwards independently.
 
 ### Device services
 
-- **`radio`**: global singleton, never created by user code:
+- **`radio`**: global singleton for shared radio hardware and configuration,
+  managed from manager mode's **LoRa** view; apps do not expose radio editors:
   - `radio.config()` -> fixed-schema `RadioConfig` stored at
     `/config/radio/config.json` with fields `freq_khz` (default 869618),
-    `bw_hz` (62500), `sf` (8), `cr` (5), `tx_power` (22), and `preamble`
+    `bw_hz` (62500), `sf` (8), `cr` (5), `tx_power` (22), `preamble`
     (0 = automatic by SF: 32 symbols for SF<=8, 16 for SF>8; 1..65535 pins
-    an explicit length). Field changes validate, apply immediately to hardware
-    and every node, and autosave. Construction and reads do not write flash.
-    Radio settings are device-wide and owned only here; repeaters and
-    companions do not keep separate radio fields or `sys.*` KV keys.
-  - `radio.status()` -> dict with `board`, `initialized`, effective values
-    (`preamble` is resolved, `preamble_auto` is derived from
-    `config().preamble == 0`), `noise_floor_dbm`, `cad_busy_count`,
-    `rx_frames`, `tx_dropped`, `tx_queue_len`, `tx_queue_capacity`,
-    `tx_queue_limit`, `kernel_count`, `kernel_capacity`, `tx_in_flight`,
-    `last_rx_snr_db` and `last_rx_rssi_dbm`. Queue and attached-kernel counts
-    report live use, allocated capacity and applicable ceilings; last RX values
-    are `None` until a frame has been received.
+    an explicit length), `tx_duty_cycle` (50.0 percent, 1..100),
+    `cad_enabled` (True), `int_thresh` (0, RSSI interference threshold in dB
+    above the noise floor; 0 disables), `agc_reset_interval` (0..1020 seconds;
+    0 disables), and `rx_power_saving` (`off`, `conservative`, `balanced`,
+    `max`). Field changes validate, autosave, and propagate to every node;
+    enforced radio fields apply immediately to hardware and the radio loop
+    (`int_thresh` interference deferral and `agc_reset_interval` timer).
+    Construction and reads do not write flash. All LoRa settings are device-wide and owned only
+    here; repeaters and companions do not keep radio, duty-cycle, CAD,
+    interference or AGC fields in node configs.
+  - `radio.update_config(values, save=True, strict_save=False)` validates a
+    partial update as one batch (including the combined RX power saving timing
+    and preamble), writes the global config, applies hardware, and propagates
+    the effective settings to every node. Manager `POST /api/radio` uses this
+    path.
+  - RX power saving presets are safe guarded levels derived from SF, bandwidth
+    and the effective preamble. `radio.rx_power_saving_periods(mode, sf, bw_hz,
+    preamble, transition_us=None)` returns the guarded `(rx_us, sleep_us)`
+    timing or `None` for `off`, and raises `ValueError` for an invalid geometry.
+    The derived values appear in `radio.status()` as `rx_power_saving_rx_us`
+    and `rx_power_saving_sleep_us`; invalid configs report
+    `rx_power_saving_error`.
+  - `radio.status()` -> dict with `board`, `initialized`, `apply_error`,
+    effective values (`preamble` resolved, `preamble_auto` derived from
+    `config().preamble == 0`, plus `tx_duty_cycle`, `airtime_factor`,
+    `cad_enabled`, `int_thresh`, `agc_reset_interval`, `rx_power_saving`,
+    `rx_power_saving_rx_us`, `rx_power_saving_sleep_us`,
+    `rx_power_saving_error`), `noise_floor_dbm`,
+    `cad_busy_count`, `rx_frames`, `tx_dropped`, `tx_queue_len`,
+    `tx_queue_capacity`, `tx_queue_limit`, `kernel_count`, `kernel_capacity`,
+    `tx_in_flight`, `last_rx_snr_db` and `last_rx_rssi_dbm`. Queue and
+    attached-kernel counts report live use, allocated capacity and applicable
+    ceilings; last RX values are `None` until a frame has been received.
   - `radio.board` -> board profile id string
   - `radio.init(profile=None, boards_dir="/boards", machine=None, radio=None)`
-    advanced explicit hardware init; normal `mesh.run()` initializes from the
+    advanced explicit hardware init. Normal `mesh.run()` initializes from the
     single `/boards/*.json` profile, or the board profile embedded in the
     firmware image (`_mcmpy_board`) when no `/boards/` profile is present.
+    Manager mode initializes the radio at startup without a kernel so radio
+    settings apply live; `mcmpy_radio_loop_init()` also accepts a NULL kernel.
     Supported profiles include Heltec V3/V4/V4.2/V4.3/V4-R8 and Seeed XIAO
     S3 WIO; see [radio.md](radio.md).
-  - `radio.set_rx_duty_cycle(rx_ms, sleep_ms)`, `radio.deinit()`.
+  - `radio.set_rx_duty_cycle(rx_ms, sleep_ms)` raw non-persisted duty-cycle
+    override (0, 0 restores continuous RX), `radio.deinit()`.
   - Companion `SET_RADIO_PARAMS`/`SET_RADIO_TX_POWER` and repeater CLI
-    `set radio`/`set freq`/`set tx` update the same `RadioConfig` immediately.
+    `set radio`/`set freq`/`set tx`/`set dutycycle`/`set af`/`set cad`/
+    `set int.thresh`/`set agc.reset.interval` update the same global
+    `RadioConfig` immediately for every node on the device.
+    `SET_TUNING_PARAMS`/`GET_TUNING_PARAMS` keep `rxdelay` per node while the
+    airtime/duty-cycle component updates the global radio config.
 - **`clock`** — shared device clock:
   - `clock.now_ms()`, `clock.now_seconds()`, `clock.set_unix(epoch)`,
     `clock.adjust(seconds)`, `clock.uptime_seconds()`
@@ -251,8 +280,10 @@ wrapper or metadata header:
   `latitude`, `longitude`, `multi_acks`, companion/repeater settings such as
   `repeat`, `path_hash_mode`, `autoadd_config`, `autoadd_max_hops`,
   `manual_add_contacts`, `telemetry_modes`, `advert_loc_policy`, `ble_pin`,
-  tuning/flood settings, `guest_password`, `read_only_password`,
-  `allow_read_only`, `owner_info`, `default_scope_*`, and `state`. Fresh
+  per-node forwarding tuning/flood settings, `guest_password`,
+  `read_only_password`, `allow_read_only`, `owner_info`, `default_scope_*`,
+  and `state`. Global radio tuning, TX duty cycle, CAD, interference
+  threshold, AGC reset and RX power saving are not node fields. Fresh
   configs take schema defaults directly (for example Repeater `repeat=True`,
   `advert_loc_policy=2`, `direct_tx_delay_factor=0.3`; a fresh node's display
   name defaults to the config name). Core node implementations own writes to
@@ -261,7 +292,9 @@ wrapper or metadata header:
   constructor raises `TypeError`; pass the config name string instead.
 - `RadioConfig` is the device-global fixed schema returned by `radio.config()`
   and stored at `/config/radio/config.json`; see the radio service above.
-  Radio tuning is not stored in node configs.
+  Radio tuning, TX duty cycle, CAD enable, interference threshold, AGC reset
+  and RX power saving are not stored in node configs. Manager mode's **LoRa**
+  view owns editing them.
 
 ### Nodes
 
@@ -825,8 +858,9 @@ packaging tool rejects imports outside the app package or frozen
 SDK/platform modules.
 
 Radio, network and manager configs remain device-global. Shared WiFi mode and
-credentials are provisioned in manager mode; apps request shared startup with
-`await net.ensure_started(...)` and do not duplicate provisioning. One
+credentials plus LoRa radio settings are provisioned in manager mode; apps
+request shared network startup with `await net.ensure_started(...)` and do not
+duplicate provisioning or expose radio configuration editors. One
 repeater, one BLE-enabled companion and the kernel node slot pool are
 device-wide limits; a conflicting app fails during startup and is skipped
 while other apps keep running.
@@ -840,9 +874,10 @@ After `MAX_BOOT_FAILURES` failed starts the app is quarantined and skipped on
 later boots until it is re-enabled, reinstalled or rolled back. Manager mode
 starts when no runnable app remains, when the boot flag is set, or when the
 recovery button gesture is seen. Manager mode handles files, app
-enable/disable/install/rollback/uninstall and shared WiFi settings over
-device-served HTTP and requires the shared web password stored as a salted
-hash in `/config/manager/config.json`, managed through `mesh.auth`.
+enable/disable/install/rollback/uninstall plus shared WiFi and LoRa radio
+settings over device-served HTTP and requires the shared web password stored
+as a salted hash in `/config/manager/config.json`, managed through
+`mesh.auth`.
 
 `tools/package_app.py` builds installable zips from the manifest `files` list
 only, with no directory scan or implicit exclusions. It compiles listed `.py`
@@ -870,9 +905,11 @@ enabled apps. See `apps/README.md` for app authoring guidance.
 - Node config directories hold an atomic flat JSON key/value document at
   `<config-dir>/config.json` (`.tmp` → rename with `.bak` fallback via
   `mcmpy.storage`). Under an app, `<config-dir>` is
-  `/config/apps/<app-id>/<name>/`. Radio tuning lives in its own fixed
-  `RadioConfig` at `/config/radio/config.json`; node configs no longer carry
-  radio `sys.*` KV entries. Device-global network settings live at
+  `/config/apps/<app-id>/<name>/`. Radio tuning, duty cycle, CAD and RX power
+  saving live in the fixed `RadioConfig` at `/config/radio/config.json`; node
+  configs do not carry radio `sys.*` KV entries or duty/CAD/interference/AGC
+  fields.
+  Device-global network settings live at
   `/config/network/config.json` and manager settings (including the shared web
   password salt/hash) at `/config/manager/config.json`. Autosave is default;
   snapshot state includes identity

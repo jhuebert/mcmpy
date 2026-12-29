@@ -1,11 +1,11 @@
-# mcmpy Repeater app: one device repeater with radio, traffic and policies.
+# mcmpy Repeater app: one device repeater with traffic and policies.
 #
 # Serves a styled, fully offline web UI (index.html, style.css, app.js in
 # this app directory, installed under /apps/repeater/) plus a JSON API on
 # REPEATER_PORT (8000). The app always owns the device's single Repeater node
 # while enabled. It covers repeater identity, forwarding and advert settings,
 # network/ACL/regions/routes, live traffic diagnostics, per-node filtering and
-# policies, radio settings, console, backup and restart/return to manager.
+# policies, console, backup and restart/return to manager.
 #
 # WiFi credentials and mode come from the shared device NetworkConfig at
 # /config/network/config.json, configured in manager mode. The shared web
@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
 import mcmpy as mesh
-from mcmpy import auth, clock, filtering as flt, http, net, radio, storage
+from mcmpy import auth, clock, filtering as flt, http, net, storage
 
 APP_ID = "repeater"
 APP_NAME = "Repeater"
@@ -754,18 +754,9 @@ class RepeaterManager:
             snap["flood_advert_interval_s"] = 0
         return snap
 
-    def _tx_duty_cycle_percent(self):
-        for _nid, node, _kind, _entry in self._all_nodes():
-            rt = getattr(node, "runtime", None)
-            if rt is not None:
-                af = float(getattr(rt, "airtime_factor", 1.0) or 0.0)
-                return round(100.0 / (af + 1.0), 2)
-        return 50.0
-
     def snapshot(self, compact=False):
         if not self.history:
             self.sample_history()
-        st = radio.status()
         rpt_entry = self.state.get("repeater") or {}
         repeater_snap = self._node_snapshot(
             "repeater", self.repeater, "repeater", rpt_entry, compact
@@ -795,18 +786,6 @@ class RepeaterManager:
                 "needs_setup": bool(needs_setup),
                 "event_seq": self._event_seq,
             },
-            "radio": {
-                "freq_khz": st["freq_khz"],
-                "freq_mhz": st["freq_khz"] / 1000.0,
-                "bw_hz": st["bw_hz"],
-                "sf": st["sf"],
-                "cr": st["cr"],
-                "tx_power": st["tx_power"],
-                "preamble": st["preamble"],
-                "preamble_auto": bool(st["preamble_auto"]),
-                "initialized": bool(st["initialized"]),
-                "tx_duty_cycle": self._tx_duty_cycle_percent(),
-            },
             "compact": bool(compact),
             "nodes": [repeater_snap],
             "counts": {
@@ -823,7 +802,7 @@ class RepeaterManager:
             "features": {"sse": True, "polling": True, "local_nodes": True},
         }
 
-    # -- mutations: repeater / radio ------------------------------------------------
+    # -- mutations: repeater ---------------------------------------------------------
 
     def apply_repeater(self, data):
         node = self.repeater
@@ -861,32 +840,6 @@ class RepeaterManager:
             if not isinstance(admin_pw, str):
                 raise ValueError("admin_password must be a string")
             node.admin_password(admin_pw)
-        return {"ok": True, "reboot_required": False}
-
-    def apply_radio(self, data):
-        cfg = radio.config()
-        freq_khz = http.want_int(data, "freq_khz", min=150000, max=2500000)
-        freq_mhz = http.want_float(data, "freq_mhz", min=150.0, max=2500.0)
-        if freq_mhz is not None:
-            freq_khz = int(round(freq_mhz * 1000))
-        if freq_khz is not None:
-            cfg.freq_khz.set(freq_khz)
-        for key, field, lo, hi in (
-            ("bw_hz", cfg.bw_hz, 7000, 500000),
-            ("sf", cfg.sf, 5, 12),
-            ("cr", cfg.cr, 5, 8),
-            ("tx_power", cfg.tx_power, -9, 22),
-            ("preamble", cfg.preamble, 0, 65535),
-        ):
-            value = http.want_int(data, key, min=lo, max=hi)
-            if value is not None:
-                field.set(value)
-        duty = http.want_float(data, "tx_duty_cycle", min=1.0, max=100.0)
-        if duty is not None:
-            for _nid, node, _kind, _entry in self._all_nodes():
-                reply = node.run_command("set dutycycle %s" % duty, role="owner")
-                if isinstance(reply, str) and reply.startswith("ERROR"):
-                    raise ValueError(reply)
         return {"ok": True, "reboot_required": False}
 
     # -- backup / setup ----------------------------------------------------------------
@@ -929,8 +882,6 @@ class RepeaterManager:
         repeater_data = data.get("repeater") if isinstance(data.get("repeater"), dict) else data
         if repeater_data:
             result = self.apply_repeater(dict(repeater_data))
-        if any(k in data for k in ("freq_mhz", "freq_khz", "bw_hz", "sf", "cr", "tx_power", "preamble")):
-            self.apply_radio(data)
         self.state["setup_done"] = True
         self.save()
         result["ok"] = True
@@ -1261,7 +1212,6 @@ class RepeaterManager:
             return http.json_response(200, self._node_acl_remove(parts[2], data))
         routes = {
             "/api/repeater": self.apply_repeater,
-            "/api/radio": self.apply_radio,
             "/api/clock/sync": lambda d: self.sync_clock(),
             "/api/setup": self.apply_setup,
             "/api/advert": self.send_advert,

@@ -46,7 +46,7 @@
     page: "home",
     sub: "",
     networkTab: "contacts",
-    configTab: "radio",
+    configTab: "repeater",
     convKey: "",
     convSearch: "",
     chatFilter: "",
@@ -61,9 +61,7 @@
     traceHash: "1",
     traceSentPath: "",
     base: {},
-    radioBaseline: null,
     repeaterBaseline: null,
-    radioValues: null,
     repeaterValues: null,
     rebootNotes: [],
     mobileChat: false,
@@ -708,7 +706,6 @@
     ui.traceHops = "";
     ui.traceHash = "1";
     ui.traceSentPath = "";
-    ui.radioBaseline = null;
     ui.repeaterBaseline = null;
     renderCurrent(true);
   }
@@ -759,7 +756,6 @@
   }
   function hasDirtyForm() {
     if (ui.page !== "configure") return false;
-    if (ui.configTab === "radio") return radioDirty();
     if (ui.configTab === "repeater") return repeaterDirty();
     return false;
   }
@@ -1536,11 +1532,10 @@
   }
   function renderTraffic() {
     var stats = packetStats();
-    var rad = (S && S.radio) || {};
     var history = (S && S.history) || [];
     var lastTime = history.length ? formatIsoDateTime(history[history.length - 1].time || "") : "";
     var avg = stats.snrs.length ? (stats.snrs.reduce(function (a, b) { return a + b; }, 0) / stats.snrs.length) : 0;
-    var view = pageHead("Radio and packets", "Traffic", "Live packet stream, RF context, adverts and recorded errors for this station.",
+    var view = pageHead("Traffic and packets", "Traffic", "Live packet stream, adverts and recorded errors for this station.",
       '<button type="button" class="btn" data-action="toggle-packet-pause">' + icon(ui.pktPaused ? "play" : "pause") + (ui.pktPaused ? "Resume stream" : "Pause stream") + "</button>") +
       '<div class="metric-band">' +
       '<div class="metric"><div class="metric-label">Packets in mirror</div><div class="metric-value">' + PACKETS.length + '</div><div class="metric-sub">device ring ' + Number((S && S.counts && S.counts.packets) || PACKETS.length) + "</div></div>" +
@@ -1548,7 +1543,7 @@
       '<div class="metric"><div class="metric-label">Routes</div><div class="metric-value">' + esc(stats.routes.slice(0, 2).map(function (x) { return x[0] + " " + x[1]; }).join(" / ") || "-") + '</div><div class="metric-sub">' + (stats.routes.length ? "flood and direct mix" : "no packets yet") + "</div></div>" +
       '<div class="metric"><div class="metric-label">Signal</div><div class="metric-value">' + (stats.snrs.length ? esc(avg.toFixed(1)) + " dB" : "-") + '</div><div class="metric-sub">' + (stats.rssis != null ? "best RSSI " + esc(stats.rssis) + " dBm" : "no SNR samples") + "</div></div>" +
       "</div>" +
-      '<section class="panel pulse-panel"><div class="pulse-head"><div><span class="eyebrow">RF context</span><h2 class="panel-title">' + esc(Number(rad.freq_mhz || 0).toFixed(3)) + " MHz / SF" + esc(rad.sf != null ? rad.sf : "-") + '</h2><p class="panel-sub">RX and TX counter movement between history samples<span id="pulseLastSample">' + (lastTime ? " / last sample " + esc(formatIsoDateTime(lastTime)) : "") + '</span></p></div></div><div class="pulse-chart-wrap"><div class="pulse-chart" id="pulseChart">' + pulseBarsHtml(history) + '</div></div><div class="pulse-axis"><span>RX history</span><span>' + history.length + ' samples</span><span>Now</span></div></section>' +
+      '<section class="panel pulse-panel"><div class="pulse-head"><div><span class="eyebrow">Packet activity</span><h2 class="panel-title">Activity history</h2><p class="panel-sub">RX and TX counter movement between history samples<span id="pulseLastSample">' + (lastTime ? " / last sample " + esc(formatIsoDateTime(lastTime)) : "") + '</span></p></div></div><div class="pulse-chart-wrap"><div class="pulse-chart" id="pulseChart">' + pulseBarsHtml(history) + '</div></div><div class="pulse-axis"><span>RX history</span><span>' + history.length + ' samples</span><span>Now</span></div></section>' +
       '<div class="traffic-layout"><div class="stream-panel"><div class="stream-head"><div><h2>Packet stream</h2><p class="panel-sub">Device RAM ring mirrored in this browser. Select a packet for payload and raw hex.</p></div><span class="badge" id="streamCount">' + PACKETS.length + ' captured</span></div>' +
       '<div class="filter-bar"><div class="search-box">' + icon("search") + '<input type="search" id="pktSearch" placeholder="Search hash, type, path" value="' + esc(ui.pktSearch) + '"></div>' +
       '<select id="pktTypeSel" aria-label="Filter packet type"><option value="">All types</option>' + packetTypeOptions() + "</select>" +
@@ -1692,7 +1687,6 @@
   // -- configure view --------------------------------------------------------
 
   var CONFIG_TABS = [
-    ["radio", "Radio", "radio"],
     ["repeater", "Repeater", "cpu"],
     ["filters", "Filters", "shield"],
     ["console", "Advanced console", "terminal"],
@@ -1709,68 +1703,11 @@
     if (!isFinite(n)) return "";
     return String(Number(n.toFixed(6)));
   }
-  function radioValuesFromState() {
-    var rad = (S && S.radio) || {};
-    return {
-      freq_mhz: Number(rad.freq_mhz != null ? rad.freq_mhz : (rad.freq_khz ? rad.freq_khz / 1000 : 869.618)),
-      bw_hz: Number(rad.bw_hz || 62500),
-      sf: Number(rad.sf != null ? rad.sf : 8),
-      cr: Number(rad.cr != null ? rad.cr : 5),
-      tx_power: Number(rad.tx_power != null ? rad.tx_power : 22),
-      preamble: Number(rad.preamble != null ? rad.preamble : 0),
-      tx_duty_cycle: Number(rad.tx_duty_cycle != null ? rad.tx_duty_cycle : 50)
-    };
-  }
-  function radioFormValues() {
-    if (!$("rad_freq") || !$("rad_bw")) return null;
-    return {
-      freq_mhz: parseFloat($("rad_freq").value),
-      bw_hz: parseInt($("rad_bw").value, 10),
-      sf: parseInt($("rad_sf").value, 10),
-      cr: parseInt($("rad_cr").value, 10),
-      tx_power: parseInt($("rad_tx").value, 10),
-      preamble: parseInt($("rad_pre").value, 10),
-      tx_duty_cycle: parseFloat($("rad_duty").value)
-    };
-  }
   function numbersDiffer(a, b) {
     var na = Number(a), nb = Number(b);
     if (isNaN(na) && isNaN(nb)) return false;
     if (isNaN(na) || isNaN(nb)) return true;
     return Math.abs(na - nb) > 0.000001;
-  }
-  function radioChangedCount() {
-    var baseline = ui.radioBaseline;
-    var current = radioFormValues();
-    if (!baseline || !current) return 0;
-    var count = 0;
-    Object.keys(baseline).forEach(function (key) { if (numbersDiffer(baseline[key], current[key])) count++; });
-    return count;
-  }
-  function radioDirty() { return ui.radioBaseline !== null && radioChangedCount() > 0; }
-  function radioPreambleHint() {
-    var sf = $("rad_sf") ? parseInt($("rad_sf").value, 10) : 8;
-    var auto = sf > 8 ? 16 : 32;
-    var el = $("radPreHint");
-    if (el) el.textContent = "0 or blank uses automatic preamble (" + auto + " symbols for SF" + sf + ").";
-  }
-  function renderRadioSection() {
-    var vals = radioValuesFromState();
-    ui.radioBaseline = vals;
-    var rad = (S && S.radio) || {};
-    var body = '<div class="settings-title"><h2>Radio</h2><p>Device-wide LoRa settings shared by every node on this station. Saved values apply to the hardware immediately.</p></div>' +
-      '<div class="settings-columns"><section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">LoRa parameters</h3><p class="panel-sub">Defaults follow MeshCore. Set values valid in your region.</p></div>' + badge(rad.initialized ? "Radio ready" : "Not initialized", rad.initialized ? "ok" : "danger") + "</div>" +
-      '<form id="radioForm" data-form="radio" novalidate><div class="form-grid">' +
-      '<div class="field"><label for="rad_freq">Frequency (MHz)</label><input id="rad_freq" name="freq_mhz" type="number" step="0.001" min="150" max="2500" value="' + esc(fmtInputNum(vals.freq_mhz)) + '"><span class="hint">Common MeshCore band: 869.618 MHz.</span></div>' +
-      '<div class="field"><label for="rad_bw">Bandwidth (Hz)</label><input id="rad_bw" name="bw_hz" type="number" step="100" min="7000" max="500000" value="' + esc(fmtInputNum(vals.bw_hz)) + '"><span class="hint">62,500 = 62.5 kHz. 125,000 and 250,000 are common.</span></div>' +
-      '<div class="field"><label for="rad_sf">Spreading factor</label><select id="rad_sf" name="sf">' + [5,6,7,8,9,10,11,12].map(function (v) { return '<option value="' + v + '"' + (vals.sf === v ? " selected" : "") + ">SF" + v + "</option>"; }).join("") + '</select></div>' +
-      '<div class="field"><label for="rad_cr">Coding rate (4/x)</label><select id="rad_cr" name="cr">' + [5,6,7,8].map(function (v) { return '<option value="' + v + '"' + (vals.cr === v ? " selected" : "") + ">4/" + v + "</option>"; }).join("") + '</select></div>' +
-      '<div class="field"><label for="rad_tx">TX power (dBm)</label><input id="rad_tx" name="tx_power" type="number" min="-9" max="22" step="1" value="' + esc(fmtInputNum(vals.tx_power)) + '"></div>' +
-      '<div class="field"><label for="rad_pre">Preamble symbols</label><input id="rad_pre" name="preamble" type="number" min="0" max="65535" step="1" value="' + esc(fmtInputNum(vals.preamble)) + '"><span class="hint" id="radPreHint"></span></div>' +
-      '<div class="field span-2"><label for="rad_duty">TX duty cycle (%)</label><input id="rad_duty" name="tx_duty_cycle" type="number" min="1" max="100" step="1" value="' + esc(fmtInputNum(vals.tx_duty_cycle)) + '"><span class="hint">Default 50%. Lower it for EU 868 MHz limits, for example 10% or 1%.</span></div>' +
-      '</div>' + changeBarHtml() + "</form></section>" +
-      '<div class="stack"><div class="info-panel"><h3>Radio ownership</h3><p>One radio is shared by the repeater and every companion node. Changing parameters applies immediately to the live driver and is persisted in the device config.</p></div></div></div>';
-    return body;
   }
   function repeaterValuesFromState() {
     var rep = nodeById("repeater") || {};
@@ -1884,8 +1821,7 @@
     var bar = $("changeBar");
     if (!bar) return;
     var count = 0;
-    if (ui.configTab === "radio") count = radioChangedCount();
-    else if (ui.configTab === "repeater") count = repeaterChangedCount();
+    if (ui.configTab === "repeater") count = repeaterChangedCount();
     bar.hidden = count === 0;
     var c = $("changeCount");
     if (c) c.textContent = String(count);
@@ -1977,7 +1913,7 @@
       (pending ? '<div class="inline-note warn">' + icon("power") + "<span><strong>Restart needed.</strong> " + esc(rebootSummaryText()) + '</span><button type="button" class="btn sm" data-action="reboot" style="margin-left:auto">Review restart</button></div>' : "") +
       '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Station actions</h3><p class="panel-sub">Node identities and configs persist across restarts in /config.</p></div></div>' +
       '<div class="action-list">' +
-      '<div class="action-row"><div class="action-copy"><strong>Restart station</strong><span>Applies repeater, radio and backup changes. The app reconnects after a sign-in.</span></div><button type="button" class="btn" data-action="reboot">' + icon("refresh") + "Restart station</button></div>" +
+      '<div class="action-row"><div class="action-copy"><strong>Restart station</strong><span>Applies repeater and backup changes. The app reconnects after a sign-in.</span></div><button type="button" class="btn" data-action="reboot">' + icon("refresh") + "Restart station</button></div>" +
       '<div class="action-row"><div class="action-copy"><strong>Return to manager</strong><span>Restarts into the built-in manager to change WiFi, switch apps or update firmware. This app stops serving.</span></div><button type="button" class="btn danger" data-action="manager">' + icon("exit") + "Return to manager</button></div>" +
       "</div></section></div>";
   }
@@ -2033,7 +1969,6 @@
     return '<div class="settings-title"><h2>Filters</h2><p>Per-node forwarding policies, responder rules, adaptive checks and recent local decisions. Policies apply while the Repeater app is active, whether or not a browser is connected.</p></div>' + cards + summary;
   }
   function renderConfigureSection(section) {
-    if (section === "radio") return renderRadioSection();
     if (section === "repeater") return renderRepeaterSection();
     if (section === "companions") return renderCompanionsSection();
     if (section === "filters") return renderFiltersSection();
@@ -2043,17 +1978,16 @@
     return renderPowerSection();
   }
   function renderConfigure() {
-    if (!configTabLabel(ui.configTab)) ui.configTab = "radio";
+    if (!configTabLabel(ui.configTab)) ui.configTab = "repeater";
     var nav = CONFIG_TABS.map(function (tab) {
       return '<a href="#/configure/' + tab[0] + '"' + (ui.configTab === tab[0] ? ' class="active"' : "") + '><span data-icon="' + tab[2] + '"></span>' + esc(tab[1]) + "</a>";
     }).join("");
-    $("view").innerHTML = pageHead("Station setup", "Configure", "Device-wide radio, repeater identity, policies and station services.",
+    $("view").innerHTML = pageHead("Station setup", "Configure", "Repeater identity, policies and station services.",
       '<button type="button" class="btn" data-action="reboot">' + icon("power") + "Restart</button>") +
       '<div class="settings-layout"><nav class="settings-nav" aria-label="Configure sections"><div class="settings-nav-label">Settings</div>' + nav + "</nav>" +
       '<div class="settings-main">' + renderConfigureSection(ui.configTab) + "</div></div>";
     hydrateIcons($("view"));
-    if (ui.configTab === "radio") radioPreambleHint();
-    if (ui.configTab === "radio" || ui.configTab === "repeater") updateChangeBar();
+    if (ui.configTab === "repeater") updateChangeBar();
   }
 
   // -- mutations and dialogs -------------------------------------------------
@@ -2230,14 +2164,12 @@
     stopRebootTimers();
     $("rebootOverlay").hidden = true;
     ui.rebootNotes = [];
-    ui.radioBaseline = null;
     ui.repeaterBaseline = null;
     S = null;
     lastEventSeq = 0;
     ADVERTS = [];
     TRACES = [];
     PATH_DISC = [];
-    ui.radioBaseline = null;
     ui.repeaterBaseline = null;
     if (needsLogin) {
       storeToken("");
@@ -2319,28 +2251,11 @@
     });
   }
   function discardConfig() {
-    if (ui.configTab === "radio") ui.radioBaseline = radioValuesFromState();
     if (ui.configTab === "repeater") ui.repeaterBaseline = repeaterValuesFromState();
     toast("Changes discarded");
     renderCurrent(true);
   }
   function saveConfig() {
-    ui.radioBaseline = ui.radioBaseline;
-    if (ui.configTab === "radio") {
-      var vals = radioFormValues();
-      if (!vals) return;
-      vals.preamble = isNaN(vals.preamble) ? 0 : vals.preamble;
-      if (!isFinite(vals.freq_mhz) || !isFinite(vals.bw_hz) || !isFinite(vals.sf) || !isFinite(vals.cr) || !isFinite(vals.tx_power) || !isFinite(vals.tx_duty_cycle)) {
-        toast("Enter valid radio values", true);
-        return;
-      }
-      api("/api/radio", vals).then(function () {
-        ui.radioBaseline = vals;
-        toast("Radio settings saved and applied");
-        return reloadState();
-      }).catch(function (err) { toast(err.message, true); });
-      return;
-    }
     if (ui.configTab === "repeater") {
       var rep = nodeById("repeater") || {};
       var cur = repeaterFormValues();
@@ -2558,7 +2473,7 @@
   }
   function routeHashFor(page, sub) {
     if (page === "network") return "#/network/" + (sub || "contacts");
-    if (page === "configure") return "#/configure/" + (sub || "radio");
+    if (page === "configure") return "#/configure/" + (sub || "repeater");
     return "#/" + page;
   }
   function applyRoute(force) {
@@ -2572,7 +2487,7 @@
     if (["home", "network", "traffic", "configure"].indexOf(targetPage) < 0) targetPage = "home";
     var targetSub = parts[1] || "";
     if (targetPage === "network") targetSub = networkTabLabel(targetSub) ? targetSub : "contacts";
-    if (targetPage === "configure") targetSub = configTabLabel(targetSub) ? targetSub : "radio";
+    if (targetPage === "configure") targetSub = configTabLabel(targetSub) ? targetSub : "repeater";
     var previousPage = ui.page;
     var destination = routeHashFor(targetPage, targetSub);
     if (!force && S && hasDirtyForm() && destination !== ui.activeHash) {
@@ -2582,11 +2497,10 @@
       confirmDialog({
         eyebrow: "Unsaved changes",
         title: "Discard unsaved changes?",
-        message: "The radio or repeater form has changes that have not been applied.",
+        message: "The repeater form has changes that have not been applied.",
         confirmLabel: "Discard and leave",
         danger: true,
         onConfirm: function () {
-          ui.radioBaseline = null;
           ui.repeaterBaseline = null;
           navigate(discardTarget);
         }
@@ -2602,7 +2516,6 @@
       ui.pendingChatOpen = false;
     }
     if (!S) return;
-    ui.radioBaseline = null;
     ui.repeaterBaseline = null;
     ui.activeHash = destination;
     if (location.hash !== destination) {
@@ -2640,7 +2553,6 @@
     bindViewForms();
   }
   function bindViewForms() {
-    if (ui.page === "configure" && ui.configTab === "radio") radioPreambleHint();
   }
 
   function stopSSE() {
@@ -2902,7 +2814,7 @@
       ui.page = parts[0] || "home";
       ui.sub = parts[1] || "";
       if (ui.page === "network") ui.networkTab = networkTabLabel(ui.sub) ? ui.sub : "contacts";
-      if (ui.page === "configure") ui.configTab = configTabLabel(ui.sub) ? ui.sub : "radio";
+      if (ui.page === "configure") ui.configTab = configTabLabel(ui.sub) ? ui.sub : "repeater";
       if (["home", "network", "traffic", "configure"].indexOf(ui.page) < 0) { ui.page = "home"; location.hash = "#/home"; }
       ui.activeHash = routeHashFor(ui.page, ui.page === "network" ? ui.networkTab : (ui.page === "configure" ? ui.configTab : ""));
       renderCurrent(true);
@@ -3263,7 +3175,7 @@
     toast("Unknown action: " + action, true);
   }
   function submitViewForm(kind, form) {
-    if (kind === "radio" || kind === "repeater") { saveConfig(); return; }
+    if (kind === "repeater") { saveConfig(); return; }
     if (kind === "save-ble") { saveBleSelection($("bleSel")); return; }
     if (kind === "add-channel") { addChannel(form.getAttribute("data-node"), form); return; }
     if (kind === "add-region") { addRegion(form.getAttribute("data-node"), form); return; }
@@ -3457,18 +3369,16 @@
         t.value = "";
         return;
       }
-      if (t.closest && t.closest("#radioForm, #repeaterForm")) {
+      if (t.closest && t.closest("#repeaterForm")) {
         updateChangeBar();
-        if (t.id === "rad_sf") radioPreambleHint();
       }
     });
 
     document.addEventListener("input", function (event) {
       var t = event.target;
       if (!t || !t.id) return;
-      if (t.closest && t.closest("#radioForm, #repeaterForm")) {
+      if (t.closest && t.closest("#repeaterForm")) {
         updateChangeBar();
-        if (t.id === "rad_sf") radioPreambleHint();
         return;
       }
       if (t.id === "traceHops") {

@@ -36,6 +36,10 @@ typedef struct {
     int set_tx_count;
     int duty_count;
     int cad_count;
+    int sleep_count;
+    int standby_rc_count;
+    int calibrate_count;
+    uint8_t cal_image[2];
     uint8_t cad_params[7];
     uint32_t millis;
 } fake_t;
@@ -76,6 +80,23 @@ static void xfer(void *ctx, const uint8_t *tx, uint8_t *rx, size_t len) {
             case 0x94: /* SetRxDutyCycle */
                 f->rx_active = 1;
                 f->duty_count++;
+                break;
+            case 0x80: /* SetStandby */
+                if (len >= 2 && tx[1] == 0) f->standby_rc_count++;
+                f->rx_active = 0;
+                break;
+            case 0x84: /* SetSleep */
+                if (len >= 2 && tx[1] == 0x04) f->sleep_count++;
+                f->rx_active = 0;
+                break;
+            case 0x89: /* Calibrate */
+                if (len >= 2 && tx[1] == 0x7F) f->calibrate_count++;
+                break;
+            case 0x98: /* CalibrateImage */
+                if (len >= 3) {
+                    f->cal_image[0] = tx[1];
+                    f->cal_image[1] = tx[2];
+                }
                 break;
             case 0x88: /* SetCadParams */
                 if (len >= 8) memcpy(f->cad_params, tx + 1, 7);
@@ -190,7 +211,43 @@ static void fake_set_rx(fake_t *f, const uint8_t *data, size_t len, int8_t snr_r
     f->irq = MCMPY_IRQ_RX_DONE;
 }
 
+static void test_radio_only_loop(void) {
+    fake_t f;
+    memset(&f, 0, sizeof(f));
+    f.status = 0xA2;
+    mcmpy_radio_hal_t hal;
+    memset(&hal, 0, sizeof(hal));
+    hal.ctx = &f;
+    hal.spi_xfer = xfer;
+    hal.cs = cs;
+    hal.busy = busy;
+    hal.millis = millis_fn;
+    hal.delay_ms = delay_ms;
+    mcmpy_sx1262_config_t cfg;
+    mcmpy_sx1262_default_config(&cfg);
+    cfg.tcxo_mv = 0;
+    mcmpy_sx1262_t radio;
+    CHECK(mcmpy_sx1262_init(&radio, &hal, &cfg) == MCMPY_RADIO_OK);
+    mcmpy_radio_loop_t loop;
+    CHECK(mcmpy_radio_loop_init(&loop, &mcmpy_sx1262_radio_ops, &radio, NULL) == 0);
+    CHECK(loop.kernel == NULL && loop.kernel_count == 0);
+    mcmpy_radio_loop_poll(&loop, 1000);
+    CHECK(f.rx_active == 1);
+
+    /* A kernel can attach later (manager/radio restart style). */
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    uint8_t pub[32];
+    memset(pub, 0x5A, sizeof(pub));
+    mcmpy_kernel_set_identity(k, pub, "late-kernel");
+    CHECK(mcmpy_radio_loop_add_kernel(&loop, k) == 0);
+    CHECK(loop.kernel_count == 1 && loop.kernel == k);
+    mcmpy_radio_loop_deinit(&loop);
+    mcmpy_kernel_set_tx_cb(k, NULL, NULL);
+    mcmpy_kernel_destroy(k);
+}
+
 int main(void) {
+    test_radio_only_loop();
     fake_t f;
     memset(&f, 0, sizeof(f));
     f.status = 0xA2;
@@ -324,7 +381,7 @@ int main(void) {
     CHECK(loop.tx_in_flight == 0 && loop.tx_count == 0);
 
     /* Low-power RX duty cycle: loop re-arms via 0x94 after RX and TX. */
-    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&radio, 100, 900) == MCMPY_RADIO_OK);
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&radio, 100000, 900000) == MCMPY_RADIO_OK);
     CHECK(radio.rx_active == 1 && f.duty_count == 1);
     int duty_before = f.duty_count;
     fake_set_rx(&f, frame, (size_t)flen, -20, 80);
@@ -371,6 +428,101 @@ int main(void) {
     }
     CHECK(mcmpy_radio_loop_noise_floor(&loop) == -105);
     CHECK(loop.noise_floor_samples == 0);
+
+    /* Global interference threshold (int.thresh): an over-threshold RSSI
+     * defers TX with the same retry timing as CAD, before any CAD scan,
+     * and clears once RSSI drops below noise_floor + threshold. */
+    mcmpy_kernel_set_cad_enabled(k, 0);
+    CHECK(mcmpy_radio_loop_set_int_thresh(&loop, -1) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_radio_loop_set_int_thresh(&loop, 256) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_radio_loop_set_int_thresh(&loop, 10) == MCMPY_RADIO_OK);
+    loop.noise_floor_dbm = -100;
+    loop.noise_floor_sum = 0;
+    loop.noise_floor_samples = 0;
+    loop.noise_floor_next_ms = 80000; /* keep the sampler idle for this block */
+    loop.noise_floor_window_end_ms = 0;
+    f.irq = 0;
+    f.rssi_inst_raw = 160; /* -80 dBm, above -100 + 10 */
+    f.tx_len = 0;
+    f.tx_count = 0;
+    f.set_tx_count = 0;
+    f.cad_count = 0;
+    CHECK(mcmpy_kernel_send_packet(k, 22000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload2, 3, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 22000);
+    mcmpy_radio_loop_poll(&loop, 22000);
+    CHECK(f.set_tx_count == 0 && loop.tx_in_flight == 0 && f.cad_count == 0);
+    CHECK(loop.cad_busy_since_ms == 22000 && loop.cad_next_ms == 22200);
+    mcmpy_radio_loop_poll(&loop, 22100);
+    CHECK(f.set_tx_count == 0);
+    f.rssi_inst_raw = 220; /* -110 dBm, below -100 + 10 */
+    mcmpy_radio_loop_poll(&loop, 22210);
+    CHECK(f.set_tx_count == 1 && loop.tx_in_flight == 1);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 22220);
+    f.irq = 0;
+
+    /* With CAD enabled, int.thresh blocks the CAD scan itself while busy. */
+    mcmpy_kernel_set_cad_enabled(k, 1);
+    f.cad_count = 0;
+    f.set_tx_count = 0;
+    f.rssi_inst_raw = 160;
+    loop.noise_floor_dbm = -100;
+    loop.noise_floor_samples = 0;
+    loop.noise_floor_next_ms = 80000;
+    CHECK(mcmpy_kernel_send_packet(k, 23000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload2, 3, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 23000);
+    mcmpy_radio_loop_poll(&loop, 23000);
+    CHECK(f.set_tx_count == 0 && f.cad_count == 0 && loop.cad_in_flight == 0);
+    f.rssi_inst_raw = 220;
+    mcmpy_radio_loop_poll(&loop, 23210);
+    CHECK(f.cad_count == 1 && loop.cad_in_flight == 1 && f.set_tx_count == 0);
+    f.irq = MCMPY_IRQ_CAD_DONE;
+    mcmpy_radio_loop_poll(&loop, 23220);
+    CHECK(f.set_tx_count == 1 && loop.tx_in_flight == 1);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 23230);
+    f.irq = 0;
+    CHECK(mcmpy_radio_loop_set_int_thresh(&loop, 0) == MCMPY_RADIO_OK);
+    mcmpy_kernel_set_cad_enabled(k, 0);
+
+    /* Global AGC reset interval: immediate first reset, periodic schedule,
+     * noise-floor invalidation and RX restoration; TX completion postpones it. */
+    CHECK(mcmpy_radio_loop_set_agc_reset_interval(&loop, -1) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_radio_loop_set_agc_reset_interval(&loop, 1021) == MCMPY_RADIO_ERR_ARG);
+    CHECK(mcmpy_radio_loop_set_agc_reset_interval(&loop, 5) == MCMPY_RADIO_OK);
+    f.sleep_count = 0;
+    f.standby_rc_count = 0;
+    f.calibrate_count = 0;
+    f.cal_image[0] = 0;
+    f.cal_image[1] = 0;
+    loop.noise_floor_dbm = -100;
+    loop.noise_floor_samples = 4;
+    loop.noise_floor_sum = -400;
+    loop.noise_floor_next_ms = 100000;
+    mcmpy_radio_loop_poll(&loop, 24000);
+    CHECK(f.sleep_count == 1 && f.standby_rc_count == 1 && f.calibrate_count == 1);
+    CHECK(f.cal_image[0] == 0xD7 && f.cal_image[1] == 0xDB);
+    CHECK(loop.agc_reset_count == 1 && loop.agc_reset_next_ms == 29000);
+    CHECK(loop.noise_floor_dbm == 0 && loop.noise_floor_samples == 0 && loop.noise_floor_next_ms == 0);
+    CHECK(radio.rx_active == 1 && f.rx_active == 1);
+    mcmpy_radio_loop_poll(&loop, 24999);
+    CHECK(f.calibrate_count == 1);
+    mcmpy_radio_loop_poll(&loop, 29000);
+    CHECK(f.calibrate_count == 2 && loop.agc_reset_count == 2 && loop.agc_reset_next_ms == 34000);
+    /* TX completion restarts the interval instead of resetting mid-link. */
+    f.set_tx_count = 0;
+    f.irq = 0;
+    loop.noise_floor_next_ms = 200000;
+    CHECK(mcmpy_kernel_send_packet(k, 29500, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload2, 3, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 29500);
+    mcmpy_radio_loop_poll(&loop, 29500);
+    CHECK(f.set_tx_count == 1 && loop.tx_in_flight == 1);
+    f.irq = MCMPY_IRQ_TX_DONE;
+    mcmpy_radio_loop_poll(&loop, 29510);
+    f.irq = 0;
+    CHECK(loop.tx_in_flight == 0 && loop.agc_reset_next_ms == 34510);
+    CHECK(f.calibrate_count == 2);
+    CHECK(mcmpy_radio_loop_set_agc_reset_interval(&loop, 0) == MCMPY_RADIO_OK);
 
     /* Co-located loopback: a second kernel on the same loop cannot hear
      * the shared radio transmit, so queued TX frames are delivered to it

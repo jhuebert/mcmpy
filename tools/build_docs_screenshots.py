@@ -52,9 +52,16 @@ SHOTS = (
         "height": 900,
     },
     {
-        "name": "manager/device-wifi",
+        "name": "manager/wifi",
         "kind": "manager",
-        "query": {"view": "device", "scroll": "wifiCard"},
+        "query": {"view": "wifi"},
+        "width": 1440,
+        "height": 900,
+    },
+    {
+        "name": "manager/lora",
+        "kind": "manager",
+        "query": {"view": "lora"},
         "width": 1440,
         "height": 900,
     },
@@ -118,7 +125,7 @@ SHOTS = (
     },
 )
 
-MANAGER_VIEWS = ("apps", "files", "device")
+MANAGER_VIEWS = ("apps", "files", "device", "wifi", "lora")
 APP_VIEWS = {
     "companions": {
         "home": "#/home",
@@ -128,8 +135,7 @@ APP_VIEWS = {
         "network-regions": "#/network/regions",
         "network-routes": "#/network/routes",
         "messages": "#/messages",
-        "configure": "#/configure/radio",
-        "configure-radio": "#/configure/radio",
+        "configure": "#/configure/companions",
         "configure-companions": "#/configure/companions",
         "configure-console": "#/configure/console",
         "configure-security": "#/configure/security",
@@ -145,8 +151,7 @@ APP_VIEWS = {
         "network-acl": "#/network/acl",
         "network-routes": "#/network/routes",
         "traffic": "#/traffic",
-        "configure": "#/configure/radio",
-        "configure-radio": "#/configure/radio",
+        "configure": "#/configure/repeater",
         "configure-repeater": "#/configure/repeater",
         "configure-filters": "#/configure/filters",
         "configure-console": "#/configure/console",
@@ -173,15 +178,13 @@ def read_text(path):
         return f.read()
 
 
-def _manager_bootstrap(view, scroll):
+def _manager_bootstrap(view):
     if view not in MANAGER_VIEWS:
         view = "apps"
-    scroll_selector = "#wifiCard" if scroll == "wifiCard" else ""
     return """
 <script>
 (function(){
   var view = %s;
-  var scrollSelector = %s;
   var shellSeen = false;
   var timer = setInterval(function(){
     var shell = document.getElementById("appShell");
@@ -192,28 +195,19 @@ def _manager_bootstrap(view, scroll):
       if (nav) nav.click();
       return;
     }
-    if (scrollSelector) {
-      var el = document.querySelector(scrollSelector);
-      if (el) {
-        clearInterval(timer);
-        el.scrollIntoView({block: "start"});
-      }
-    } else {
-      clearInterval(timer);
-    }
+    clearInterval(timer);
   }, 40);
 })();
 </script>
-""" % (json.dumps(view), json.dumps(scroll_selector))
+""" % (json.dumps(view),)
 
 
 def manager_page(index_html, query):
     view = (query.get("view") or ["apps"])[0]
-    scroll = (query.get("scroll") or [""])[0]
     marker = '<script src="app.js"></script>'
     if marker not in index_html:
         raise RuntimeError("manager/index.html is missing app.js script tag")
-    bootstrap = _manager_bootstrap(view, scroll)
+    bootstrap = _manager_bootstrap(view)
     return index_html.replace(marker, bootstrap + marker, 1)
 
 

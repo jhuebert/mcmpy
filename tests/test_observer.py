@@ -109,7 +109,7 @@ class ObserverProtocolTests(unittest.TestCase):
 
     def test_status_reports_companion_and_passive_neighbors(self):
         status = self.proto.status_document(
-            "Ridge", "AABB", "heltec_v4", "0.9", "910.525MHz SF7",
+            "Ridge", "AABB", "heltec_v4", "0.9",
             1800000000, 77,
             {"battery_mv": 4100, "noise_floor": None, "packets_received": 3},
         )
@@ -120,6 +120,7 @@ class ObserverProtocolTests(unittest.TestCase):
         self.assertEqual(status["stats"]["battery_mv"], 4100)
         self.assertEqual(status["stats"]["uptime_secs"], 77)
         self.assertNotIn("noise_floor", status["stats"])
+        self.assertNotIn("radio", status)
         self.assertIn("packets_received", status["stats"])
 
         doc = self.proto.neighbors_document(
@@ -355,14 +356,8 @@ class ObserverAppTests(unittest.TestCase):
         self.assertEqual(state["settings"]["origin"], "Hilltop")
         self.assertIs(state["settings"]["neighbors_enabled"], False)
 
-        radio = self.json_call(
-            "POST", "/api/radio",
-            {"freq_mhz": 910.525, "bw_hz": 62500, "sf": 8, "cr": 5, "tx_power": 17},
-        )
-        self.assertEqual(radio["radio"]["freq_khz"], 910525)
-        self.assertEqual(radio["radio"]["sf"], 8)
-        self.assertIn("910.525MHz", self.json_call("GET", "/api/state")["radio"]["text"])
-        self.json_call("POST", "/api/radio", {"sf": 99}, expect=400)
+        self.assertNotIn("radio", self.json_call("GET", "/api/state"))
+        self.json_call("POST", "/api/radio", {"sf": 9}, expect=404)
 
 
 class _Broker:

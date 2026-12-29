@@ -24,9 +24,12 @@ and files. Manager mode remains standalone and owns device settings.
   date, reset cause, uptime, clock and battery voltage.
 - **Memory**: MicroPython heap used, free and total, plus board PSRAM.
 - **Flash and storage**: LittleFS usage and flash chip capacity.
-- **Radio and link**: shared radio settings, noise floor, CAD busy count, radio
-  loop RX frames and dropped TX, TX queue usage and allocated capacity,
-  attached kernels, last RX SNR/RSSI and TX in flight state.
+- **Radio and link**: shared radio settings, global TX duty cycle, CAD/LBT
+  state, interference threshold, AGC reset interval, RX power saving preset and
+  derived awake/asleep timing, noise floor,
+  CAD busy count, radio loop RX frames and dropped TX, TX queue usage and
+  allocated capacity, attached kernels, last RX SNR/RSSI and TX in flight
+  state.
 - **Network**: shared WiFi mode, station and access point state, IP addresses,
   station SSID, RSSI and fallback state.
 - **Kernel resources**: aggregate memory, table usage, allocated capacity and
@@ -48,7 +51,8 @@ and files. Manager mode remains standalone and owns device settings.
 - The app has no reset actions. Kernel and traffic counters are read-only.
 - Node count is RAM-bounded by the device kernel and radio loop; no fixed node
   slot count is shown.
-- Shared WiFi, firmware updates and the web password belong to manager mode.
+- Shared WiFi and LoRa settings, firmware updates and the web password belong
+  to manager mode.
 - Simulated device services and the unix MicroPython runtime validate the API,
   aggregation and UI behaviour. Live hardware diagnostics and radio loop values
   require validation on the target board.

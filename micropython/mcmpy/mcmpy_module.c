@@ -1106,7 +1106,6 @@ static void radio_shutdown_driver(void) {
 }
 
 static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
-    mcmpy_kernel_t *k = require_kernel();
     enum {
         ARG_spi,
         ARG_cs,
@@ -1154,7 +1153,6 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
         radio_shutdown_driver();
     }
     mcmpy_radio_loop_deinit(&g_radio_loop);
-    (void)k;
     radio_clear_refs();
     MP_STATE_VM(mpy_radio_spi) = args[ARG_spi].u_obj;
     MP_STATE_VM(mpy_radio_cs) = args[ARG_cs].u_obj;
@@ -1202,11 +1200,6 @@ static mp_obj_t mpy_radio_init(size_t n_pos_args, const mp_obj_t *pos_args, mp_m
             first = g_slots[i]->kernel;
             break;
         }
-    }
-    if (!first) {
-        radio_shutdown_driver();
-        radio_clear_refs();
-        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("no mcmpy kernel for radio init"));
     }
     rc = mcmpy_radio_loop_init(&g_radio_loop, g_radio_ops, g_radio_ctx, first);
     if (rc != MCMPY_RADIO_OK && !g_hal_error) {
@@ -1336,6 +1329,23 @@ static mp_obj_t mpy_radio_set_rx_duty_cycle(mp_obj_t rx_obj, mp_obj_t sleep_obj)
     return mp_obj_new_int(rc);
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(mpy_radio_set_rx_duty_cycle_obj, mpy_radio_set_rx_duty_cycle);
+
+static mp_obj_t mpy_radio_set_int_thresh(mp_obj_t db_obj) {
+    if (!g_radio_ready) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
+    }
+    return mp_obj_new_int(mcmpy_radio_loop_set_int_thresh(&g_radio_loop, mp_obj_get_int(db_obj)));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_radio_set_int_thresh_obj, mpy_radio_set_int_thresh);
+
+static mp_obj_t mpy_radio_set_agc_reset_interval(mp_obj_t seconds_obj) {
+    if (!g_radio_ready) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
+    }
+    return mp_obj_new_int(
+        mcmpy_radio_loop_set_agc_reset_interval(&g_radio_loop, mp_obj_get_int(seconds_obj)));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_radio_set_agc_reset_interval_obj, mpy_radio_set_agc_reset_interval);
 
 static mp_obj_t mpy_radio_sleep(mp_obj_t warm_obj) {
     if (!g_radio_ready) {
@@ -1677,6 +1687,8 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_radio_set_preamble), MP_ROM_PTR(&mpy_radio_set_preamble_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_set_tx_power), MP_ROM_PTR(&mpy_radio_set_tx_power_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_set_rx_duty_cycle), MP_ROM_PTR(&mpy_radio_set_rx_duty_cycle_obj) },
+    { MP_ROM_QSTR(MP_QSTR_radio_set_int_thresh), MP_ROM_PTR(&mpy_radio_set_int_thresh_obj) },
+    { MP_ROM_QSTR(MP_QSTR_radio_set_agc_reset_interval), MP_ROM_PTR(&mpy_radio_set_agc_reset_interval_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_sleep), MP_ROM_PTR(&mpy_radio_sleep_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_standby), MP_ROM_PTR(&mpy_radio_standby_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_name), MP_ROM_PTR(&mpy_set_name_obj) },

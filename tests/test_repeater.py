@@ -100,13 +100,13 @@ class RepeaterAppTests(unittest.TestCase):
         for marker in (
             b"mcmpy-repeater:v1:",
             b"/api/filters",
-            b"/api/radio",
             b"/api/session",
             b'credentials: "same-origin"',
             b"/api/manager",
             b"filters",
         ):
             self.assertIn(marker, js)
+        self.assertNotIn(b"/api/radio", js)
         self.assertNotIn(b"X-Mcmpy-Session", js)
         self.assertNotIn(b"sessionStorage", js)
         self.assertNotIn(b"X-Mcmpy-Password", js)
@@ -118,7 +118,7 @@ class RepeaterAppTests(unittest.TestCase):
         self.assertTrue(doc["nodes"][0]["live"])
         self.assertTrue(doc["device"]["needs_setup"])
         self.assertFalse(doc["device"]["reboot_required"])
-        self.assertEqual(doc["radio"]["sf"], 8)
+        self.assertNotIn("radio", doc)
         self.assertTrue(doc["features"]["sse"])
         compact = self.json_call("GET", "/api/state?compact=1")
         self.assertTrue(compact["compact"])
@@ -154,15 +154,9 @@ class RepeaterAppTests(unittest.TestCase):
         self.assertEqual(self.mgr.repeater.name(), "Hilltop")
         self.assertEqual(self.mgr.repeater.advert_interval(), 60)
 
-        status, _ctype, payload = self.dispatch(
-            "POST",
-            "/api/radio",
-            {"freq_mhz": 926.0, "bw_hz": 500000, "sf": 7, "cr": 5, "tx_power": 22, "tx_duty_cycle": 10},
-        )
-        self.assertEqual(status, 200, payload)
-        self.assertEqual(mesh.radio.config().freq_khz.get(), 926000)
-        self.assertEqual(mesh.radio.config().sf.get(), 7)
-        self.assertAlmostEqual(self.mgr.repeater.runtime.airtime_factor, 9.0, places=3)
+        # Radio settings are owned by manager mode, not the app API.
+        self.json_call("POST", "/api/radio", {"sf": 7}, expect=404)
+        self.assertEqual(mesh.radio.config().sf.get(), 8)
 
         # Regions, contacts, neighbours, ACL, trace and command routes.
         self.json_call("POST", "/api/nodes/repeater/regions", {"action": "add", "name": "#ridge"})

@@ -178,7 +178,7 @@ static int radio_ready(const mcmpy_radio_loop_t *loop) {
 
 int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, const mcmpy_radio_ops_t *ops,
                           void *radio, mcmpy_kernel_t *kernel) {
-    if (!loop || !ops || !radio || !kernel) {
+    if (!loop || !ops || !radio) {
         return -1;
     }
     memset(loop, 0, sizeof(*loop));
@@ -188,7 +188,7 @@ int mcmpy_radio_loop_init(mcmpy_radio_loop_t *loop, const mcmpy_radio_ops_t *ops
         memset(loop, 0, sizeof(*loop));
         return -1;
     }
-    if (mcmpy_radio_loop_add_kernel(loop, kernel) != 0) {
+    if (kernel && mcmpy_radio_loop_add_kernel(loop, kernel) != 0) {
         radio_loop_free_storage(loop);
         memset(loop, 0, sizeof(*loop));
         return -1;
@@ -357,6 +357,65 @@ uint32_t mcmpy_radio_loop_cad_busy_count(const mcmpy_radio_loop_t *loop) {
     return loop ? loop->cad_busy_count : 0;
 }
 
+int mcmpy_radio_loop_set_int_thresh(mcmpy_radio_loop_t *loop, int db) {
+    if (!loop || db < 0 || db > 255) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    loop->int_thresh = (uint8_t)db;
+    return MCMPY_RADIO_OK;
+}
+
+int mcmpy_radio_loop_set_agc_reset_interval(mcmpy_radio_loop_t *loop, int seconds) {
+    if (!loop || seconds < 0 || seconds > 1020) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    if (loop->agc_reset_interval != (uint16_t)seconds) {
+        loop->agc_reset_interval = (uint16_t)seconds;
+        /* Schedule the first reset on the next poll; retune while active
+         * restarts the interval from now. */
+        loop->agc_reset_next_ms = 0;
+    }
+    return MCMPY_RADIO_OK;
+}
+
+static int radio_loop_interference_busy(const mcmpy_radio_loop_t *loop) {
+    if (!loop->int_thresh || !loop->ops->get_rssi_inst) {
+        return 0;
+    }
+    int16_t rssi = 0;
+    if (loop->ops->get_rssi_inst(loop->radio, &rssi) != MCMPY_RADIO_OK) {
+        return 0;
+    }
+    return (int32_t)rssi > (int32_t)loop->noise_floor_dbm + (int32_t)loop->int_thresh;
+}
+
+static void radio_loop_maybe_reset_agc(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
+    if (!loop->agc_reset_interval || !loop->ops->reset_agc) {
+        return;
+    }
+    if ((int32_t)(now_ms - loop->agc_reset_next_ms) < 0) {
+        return;
+    }
+    if (loop->tx_in_flight || loop->cad_in_flight) {
+        return;
+    }
+    uint32_t next_ms = now_ms + (uint32_t)loop->agc_reset_interval * 1000u;
+    if (loop->ops->is_receiving && loop->ops->is_receiving(loop->radio)) {
+        loop->agc_reset_next_ms = next_ms;
+        return;
+    }
+    if (loop->ops->reset_agc(loop->radio) == MCMPY_RADIO_OK) {
+        loop->agc_reset_count++;
+        /* The receiver frontend reset invalidates the noise floor estimate
+         * and sample batch, matching upstream resetAGC behavior. */
+        loop->noise_floor_dbm = 0;
+        loop->noise_floor_sum = 0;
+        loop->noise_floor_samples = 0;
+        loop->noise_floor_next_ms = 0;
+    }
+    loop->agc_reset_next_ms = next_ms;
+}
+
 /* CAD/LBT timing mirrors upstream Dispatcher: defer 200 ms after a busy
  * verdict, transmit anyway once the channel has been busy over 4 s. A
  * scan that never completes within 500 ms is treated as clear (OpenHop
@@ -380,6 +439,9 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
     if (irq) {
         if (irq & MCMPY_IRQ_TX_DONE) {
             loop->tx_in_flight = 0;
+            if (loop->agc_reset_interval) {
+                loop->agc_reset_next_ms = now_ms + (uint32_t)loop->agc_reset_interval * 1000u;
+            }
         }
         if (irq & (MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR | MCMPY_IRQ_HEADER_ERR)) {
             if ((irq & MCMPY_IRQ_RX_DONE) && !(irq & (MCMPY_IRQ_CRC_ERR | MCMPY_IRQ_HEADER_ERR))) {
@@ -428,6 +490,7 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
     }
 
     radio_loop_sample_noise_floor(loop, now_ms, irq);
+    radio_loop_maybe_reset_agc(loop, now_ms);
 
     while (!loop->tx_in_flight && loop->tx_count > 0) {
         /* Highest priority first (lowest numeric priority wins), FIFO on ties. */
@@ -457,6 +520,19 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
             }
             if (!expired && (int32_t)(now_ms - loop->cad_next_ms) < 0) {
                 break; /* retry delay running; radio stays in RX */
+            }
+            /* RSSI interference threshold (upstream int.thresh): an
+             * over-threshold reading defers TX with the same retry/force
+             * timing as CAD, before a hardware CAD scan is started. */
+            if (!expired && radio_loop_interference_busy(loop)) {
+                if (loop->cad_busy_since_ms == 0) {
+                    loop->cad_busy_since_ms = now_ms;
+                }
+                if (!cad_busy_expired(loop, now_ms)) {
+                    loop->cad_next_ms = now_ms + CAD_FAIL_RETRY_DELAY_MS;
+                    break;
+                }
+                expired = 1;
             }
             /* Passive guard first (OpenHop modem, upstream isReceiving):
              * a reception in progress is busy without touching the radio,

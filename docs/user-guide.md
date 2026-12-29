@@ -7,12 +7,12 @@ updating the device. No command line is needed for normal use after flashing.
 ## What is manager mode?
 
 mcmpy firmware for ESP32 boards includes a built-in **manager** that runs when
-no app is enabled or when recovery is needed. Manager mode owns files, apps and
-shared WiFi settings while it is running. Several standalone apps can be
-enabled and run together on one device; the manager never runs at the same time
-as enabled apps.
+no app is enabled or when recovery is needed. Manager mode owns files, apps,
+shared WiFi and shared LoRa radio settings while it is running. Several
+standalone apps can be enabled and run together on one device; the manager
+never runs at the same time as enabled apps.
 
-The manager has three sections:
+The manager has five sections in the left navigation:
 
 - **Apps**: install app zips, enable or disable any number of apps, back up and
   restore apps, roll back to a previous version, or uninstall an app.
@@ -20,8 +20,11 @@ The manager has three sections:
   under `/apps/<id>/`, app configs under `/config/apps/<id>/`, and shared
   device settings under `/config/`.
 - **Device**: board, flash and RAM specs, software details, storage and heap
-  usage, firmware OTA install and rollback, manager password, shared WiFi
-  settings and reboot.
+  usage, firmware OTA install and rollback, manager password and reboot.
+- **WiFi**: shared WiFi mode, setup access point and home network settings.
+- **LoRa**: shared radio tuning, TX power, preamble, TX duty cycle, CAD/LBT
+  and RX power saving. Changes apply live to the radio hardware and to every
+  node started by apps.
 
 <p align="center">
   <img src="images/manager/apps.png" alt="mcmpy manager Apps page with installed apps" width="760">
@@ -96,11 +99,10 @@ from the device firmware, not from the internet.
 
 ## Connect to your home WiFi
 
-While connected to the setup AP, open the **Device** tab and scroll to
-**WiFi**.
+While connected to the setup AP, open **WiFi** in the left navigation.
 
 <p align="center">
-  <img src="images/manager/device-wifi.png" alt="mcmpy manager Device page WiFi settings" width="760">
+  <img src="images/manager/wifi.png" alt="mcmpy manager WiFi settings" width="760">
 </p>
 
 1. Under **WiFi mode**, choose **AP only**, **STA only (fallback AP)**, or
@@ -125,12 +127,47 @@ While connected to the setup AP, open the **Device** tab and scroll to
 After reboot, the device applies the selected WiFi mode. Saved station and AP
 credentials are retained when you switch modes, so changing modes does not
 require re-entering them. Find the device IP address in your router's client
-list or on the manager Device page. Open `http://<device-ip>/` from any device
+list or on the manager WiFi page. Open `http://<device-ip>/` from any device
 on the same network. In STA-only mode, if the home network is unavailable
 (including after moving the device to another location), the setup access
 point comes back automatically at `http://192.168.4.1/`. Connect to it to set a
 new home network; the device keeps retrying the saved network in the
 background and turns the fallback AP off again after it joins.
+
+## Configure LoRa radio settings
+
+Open **LoRa** in the left navigation. All nodes share this device-global radio
+configuration; apps do not expose separate radio editors.
+
+<p align="center">
+  <img src="images/manager/lora.png" alt="mcmpy manager LoRa settings" width="760">
+</p>
+
+- **Frequency (MHz)** and **Bandwidth (kHz)** set the shared LoRa channel;
+  **SF** and **CR** set the modem parameters.
+- **TX power** sets dBm (-9 to 22, capped by the board profile).
+- **Preamble** uses `0` for automatic by SF (32 symbols for SF <= 8, 16 for
+  SF > 8) or an explicit symbol count.
+- **TX duty cycle** is the device-wide regional transmit budget (default 50%);
+  lower it for limits such as EU 868 MHz.
+- **CAD/LBT before TX** enables hardware channel activity detection for every
+  node.
+- **Interference threshold (dB)** sets the RSSI margin above the sampled noise
+  floor used for interference detection (`0` disables it).
+- **AGC reset interval (s)** sets the periodic SX1262 AGC reset interval (`0`
+  disables it; the CLI rounds values down to a multiple of 4 seconds).
+- **RX power saving** offers safe guarded presets: `off` (continuous RX),
+  `conservative`, `balanced` and `max`. Their awake/asleep periods are derived
+  from SF, bandwidth and the configured preamble, and the card shows the
+  calculated timing as a hint. The guarded presets are designed to preserve
+  preamble capture geometry; real-hardware and on-air validation remains
+  empirical.
+
+Click **Save LoRa settings**. Manager applies the settings to the SX1262
+immediately; if hardware initialization or apply fails, the card shows a
+warning and the saved config is used at the next boot. Repeater CLI and
+companion radio commands update the same global configuration and affect every
+node on the device.
 
 ## Install and enable apps
 
@@ -182,17 +219,18 @@ Existing WebUI data under `/config/apps/webui/` is not migrated.
 
 The Companions app manages multiple companions, messaging, BLE selection and
 TCP endpoints in `8101-8199`. The Repeater app covers repeater identity,
-forwarding, filters/policies, radio settings and traffic diagnostics. Radio
-settings are device-wide and can be edited from both apps. The Bots app runs
-named local channel bots with ordered regex rules, reply substitutions, pacing
+forwarding, filters/policies and traffic diagnostics. Shared LoRa radio
+settings are managed only in manager mode and apply to nodes from all apps.
+The Bots app runs named local channel bots with ordered regex rules, reply substitutions, pacing
 and a live activity feed. The BBS app answers MeshCore direct messages with
 accounts, rooms, Mail, blocking and moderation commands, and provides an
 operator web console on `:8300/` for accounts, rooms, public messages, policy,
 sessions and activity. Mail contents stay hidden from the console. The
 Observer app captures radio frames without relaying and publishes packets,
 status and passively heard neighbours to up to six custom MQTT or WebSocket
-brokers. Its UI configures brokers, radio, identity, region and intervals. No
-broker is enabled initially, and shared WiFi remains managed in manager mode.
+brokers. Its UI configures brokers, identity, region and intervals. No
+broker is enabled initially, and shared WiFi and LoRa settings remain managed
+in manager mode.
 The Stats app is a read-only diagnostics dashboard for board and firmware
 details, heap, flash and filesystem usage, radio and WiFi state, aggregate
 kernel resource usage and counters, observed device traffic and device errors.
@@ -223,7 +261,7 @@ directory after a warning.
 
 App updates are safe to install over an existing app: app configs are kept,
 and the previous version stays available for rollback. Device-wide settings
-such as WiFi and radio configuration are not part of app backups.
+such as WiFi and LoRa radio configuration are not part of app backups.
 
 Enabled apps and their failure state live in `/config/manager/apps.json`.
 
@@ -250,7 +288,7 @@ You can:
 
 Changing files under `/apps/<id>/` takes effect the next time that app starts.
 Changing `/config/network/config.json` or `/config/radio/config.json` from the
-editor is possible, but the **Device** page and app UIs are safer for normal
+editor is possible, but the **WiFi** and **LoRa** pages are safer for normal
 changes.
 
 ## Update apps and firmware
@@ -293,7 +331,7 @@ the new manager UI.
 In STA-only mode the setup AP returns automatically while the home network
 is unreachable. Connect to the `mcmpy-manager` setup AP, open
 `http://192.168.4.1/`, and check or re-enter the home WiFi settings on the
-Device page. In AP + STA mode the setup AP stays available; in AP-only mode
+WiFi page. In AP + STA mode the setup AP stays available; in AP-only mode
 select STA-only or AP + STA after connecting to the setup AP.
 
 **My app will not start.**
@@ -322,7 +360,7 @@ erasing.
 
 **The device changed IP address.**
 Check your router's client list, or connect to the setup AP when it is active
-and open the Device page. Use the new `http://<device-ip>/` address for the
+and open the WiFi page. Use the new `http://<device-ip>/` address for the
 manager, `http://<device-ip>:8000/` for the Repeater app, `:8100/` for the
 Companions app, `:8200/` for the Bots app, `:8300/` for the BBS app, `:8400/`
 for the Observer app and `:8500/` for the Stats app. Sign in again because

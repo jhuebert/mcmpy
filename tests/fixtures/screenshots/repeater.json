@@ -13,18 +13,6 @@
       "port": 8000,
       "manager_managed_auth": true
     },
-    "radio": {
-      "freq_khz": 869618,
-      "freq_mhz": 869.618,
-      "bw_hz": 62500,
-      "sf": 8,
-      "cr": 5,
-      "tx_power": 22,
-      "preamble": 32,
-      "preamble_auto": true,
-      "initialized": true,
-      "tx_duty_cycle": 50.0
-    },
     "compact": false,
     "nodes": [
       {

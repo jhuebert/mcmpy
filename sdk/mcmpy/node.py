@@ -230,20 +230,15 @@ class BaseNode:
             ("advert_loc_policy", "advert_loc_policy", int),
             ("ble_pin", "ble_pin", int),
             ("tuning_rx_ms", "tuning_rx_ms", int),
-            ("tuning_af_ms", "tuning_af_ms", int),
             ("flood_max", "flood_max", int),
             ("flood_max_unscoped", "flood_max_unscoped", int),
             ("flood_max_advert", "flood_max_advert", int),
             ("loop_detect", "loop_detect", int),
-            ("int_thresh", "int_thresh", int),
-            ("agc_reset_interval", "agc_reset_interval", int),
             ("allow_read_only", "allow_read_only", _flag),
-            ("cad_enabled", "cad_enabled", _flag),
             ("guest_password", "guest_password", str),
             ("read_only_password", "read_only_password", str),
             ("owner_info", "owner_info", str),
             ("default_scope_name", "default_scope_name", str),
-            ("airtime_factor", "airtime_factor", float),
             ("rx_delay_base", "rx_delay_base", float),
             ("tx_delay_factor", "tx_delay_factor", float),
             ("direct_tx_delay_factor", "direct_tx_delay_factor", float),
@@ -260,8 +255,6 @@ class BaseNode:
                 rt.default_scope_key = bytes(val)
         if "tuning_rx_ms" in cfg._fields:
             rt.rx_delay_base = rt.tuning_rx_ms / 1000.0
-        if "tuning_af_ms" in cfg._fields:
-            rt.airtime_factor = rt.tuning_af_ms / 1000.0
 
     def _save_now(self):
         try:
@@ -315,10 +308,6 @@ class BaseNode:
             "tuning_rx_ms",
             int(round(float(getattr(rt, "rx_delay_base", 0.0)) * 1000)) & 0xFFFFFFFF,
         )
-        self._set_cfg(
-            "tuning_af_ms",
-            int(round(float(getattr(rt, "airtime_factor", 1.0)) * 1000)) & 0xFFFFFFFF,
-        )
         self._set_cfg("default_scope_name", str(getattr(rt, "default_scope_name", "") or ""))
         key = bytes(getattr(rt, "default_scope_key", b"") or b"")
         if len(key) == 16:
@@ -331,13 +320,9 @@ class BaseNode:
         self._set_cfg("flood_max_unscoped", int(getattr(rt, "flood_max_unscoped", 64)) & 0xFF)
         self._set_cfg("flood_max_advert", int(getattr(rt, "flood_max_advert", 8)) & 0xFF)
         self._set_cfg("loop_detect", int(getattr(rt, "loop_detect", 1)) & 0xFF)
-        self._set_cfg("airtime_factor", float(getattr(rt, "airtime_factor", 1.0)))
         self._set_cfg("rx_delay_base", float(getattr(rt, "rx_delay_base", 0.0)))
         self._set_cfg("tx_delay_factor", float(getattr(rt, "tx_delay_factor", 0.5)))
         self._set_cfg("direct_tx_delay_factor", float(getattr(rt, "direct_tx_delay_factor", 0.2)))
-        self._set_cfg("int_thresh", int(getattr(rt, "int_thresh", 0)) & 0xFF)
-        self._set_cfg("agc_reset_interval", int(getattr(rt, "agc_reset_interval", 0)) & 0xFFFF)
-        self._set_cfg("cad_enabled", bool(getattr(rt, "cad_enabled", 0)))
         if include_state:
             try:
                 state = rt.snapshot()

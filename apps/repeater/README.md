@@ -46,23 +46,21 @@ the Companions and Bot apps.
   forwarding and login switches, multi-ACK and access passwords; the per-node
   JSON policy editor with relay rules, responder policies, adaptive services
   (`advert_limiter`, `spam`, `dead_pair`), validation before apply and recent
-  decision records; device-wide radio settings (frequency, bandwidth, SF, CR,
-  TX power, preamble 0 = automatic, TX duty cycle); owner console;
-  manager-managed access and sign-in status; backup/restore; and
-  restart/return to manager.
+  decision records; owner console; manager-managed access and sign-in status;
+  backup/restore; and restart/return to manager. Radio settings are managed
+  centrally in manager mode.
 
 The repeater never exposes messaging, channels or channels-based chat. Contact
 entries, regions, neighbours, ACL and traces are available on the repeater
 scope.
 
-## State, radio and policies
+## State and policies
 
 Desired app state lives in `/config/apps/repeater/state.json` and the repeater
-node config lives under `/config/apps/repeater/repeater/`. Radio settings are
-device-wide in `/config/radio/config.json` and are shared with the Companions
-app; both apps can edit them, and changes apply immediately. Filter documents
-are stored under `/config/apps/repeater/filters/<node_id>.json` and apply while
-the app is active even when no browser is connected.
+node config lives under `/config/apps/repeater/repeater/`. Shared radio
+settings live in `/config/radio/config.json` and are managed in manager mode.
+Filter documents are stored under `/config/apps/repeater/filters/<node_id>.json`
+and apply while the app is active even when no browser is connected.
 
 Fresh state creates the repeater node immediately. First-run setup offers
 naming it and setting its identity. Existing WebUI data under

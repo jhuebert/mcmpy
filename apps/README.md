@@ -53,8 +53,8 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 
 | App | Port | Use |
 |---|---:|---|
-| [`companions/`](companions/README.md) | `8100` | Companion manager for multiple companions, messaging, BLE and TCP endpoints, routes and radio settings |
-| [`repeater/`](repeater/README.md) | `8000` | Repeater console for identity, forwarding, policies, filters, radio settings and live traffic diagnostics |
+| [`companions/`](companions/README.md) | `8100` | Companion manager for multiple companions, messaging, BLE and TCP endpoints and routes |
+| [`repeater/`](repeater/README.md) | `8000` | Repeater console for identity, forwarding, policies, filters and live traffic diagnostics |
 | [`bot/`](bot/README.md) | `8200` | Named local channel bots with regex rules, reply substitutions, pacing and a web UI |
 | [`bbs/`](bbs/README.md) | `8300` | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console |
 | [`observer/`](observer/README.md) | `8400` | Receive-only MeshCore observer with six MQTT/WebSocket uplinks, a web UI and passive neighbour publication |
@@ -125,8 +125,12 @@ included unless explicitly listed. Shared screenshots belong under
 Platform services are device-wide and shared safely. `radio`, `clock`,
 `battery` and `auth` are single device services. Shared WiFi credentials
 (`mode`, `sta_ssid`, `sta_password`, `sta_hostname`, `ap_ssid`, `ap_password`)
-live in `/config/network/config.json` and are configured in manager mode.
-Starter apps do not duplicate WiFi provisioning. If an app needs the network,
+live in `/config/network/config.json`; shared LoRa settings (frequency,
+bandwidth, spreading factor, coding rate, TX power, preamble, TX duty cycle,
+CAD/LBT, interference threshold, AGC reset interval and RX power saving) live
+in `/config/radio/config.json`. Both are
+configured in manager mode. Apps do not duplicate WiFi or radio provisioning;
+they may read `radio.status()` for diagnostics. If an app needs the network,
 call `await net.ensure_started(hostname=..., timeout_ms=...)`; the first caller
 starts the saved network mode and supervisor, and concurrent callers receive
 the same result or error. Leave the saved hostname alone unless overridden

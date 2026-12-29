@@ -150,6 +150,26 @@ class Str(_SizedField):
         raise ValueError("expected string")
 
 
+class _Choice(Str):
+    """String field constrained to a closed set of choices."""
+
+    def __init__(self, default, choices, help=""):
+        self.choices = tuple(choices)
+        max_len = max(len(item) for item in self.choices)
+        Str.__init__(self, default, max_len=max_len, help=help)
+
+    def _check(self, value):
+        value = Str._check(self, value)
+        if value not in self.choices:
+            raise ValueError("value must be one of: %s" % ", ".join(self.choices))
+        return value
+
+    def schema(self, name):
+        out = Str.schema(self, name)
+        out["choices"] = list(self.choices)
+        return out
+
+
 class _RangeField(Field):
     def __init__(self, default, min=None, max=None, help="", secret=False):
         self.min = min
@@ -577,7 +597,6 @@ _NODE_FIELDS = {
     "advert_loc_policy": Int(0, min=0, max=2, help="advert location policy"),
     "ble_pin": Int(0, min=0, max=999999, help="BLE pairing PIN"),
     "tuning_rx_ms": Int(0, min=0, help="rx delay tuning in ms"),
-    "tuning_af_ms": Int(1000, min=0, help="airtime factor tuning in ms"),
     "default_scope_name": Str("", max_len=31, help="default flood scope name"),
     "default_scope_key": Bytes(b"", max_len=16, help="default flood scope transport key"),
     "guest_password": Str("", max_len=15, help="guest password"),
@@ -588,13 +607,9 @@ _NODE_FIELDS = {
     "flood_max_unscoped": Int(64, min=0, max=64, help="max unscoped flood hops"),
     "flood_max_advert": Int(8, min=0, max=64, help="max flood hops for adverts"),
     "loop_detect": Int(1, min=0, max=3, help="flood loop detection mode"),
-    "airtime_factor": Float(1.0, min=0.0, max=9.0, help="airtime budget factor"),
     "rx_delay_base": Float(0.0, min=0.0, max=20.0, help="flood rx delay base"),
     "tx_delay_factor": Float(0.5, min=0.0, max=2.0, help="flood tx delay factor"),
     "direct_tx_delay_factor": Float(0.2, min=0.0, max=2.0, help="direct tx delay factor"),
-    "int_thresh": Int(0, min=0, max=255, help="interference threshold"),
-    "agc_reset_interval": Int(0, min=0, max=1020, help="AGC reset interval seconds"),
-    "cad_enabled": Bool(True, help="hardware CAD/LBT before TX (OpenHop default on)"),
     "state": Bytes(b"", secret=True, help="opaque core node state snapshot"),
 }
 
@@ -638,6 +653,30 @@ _RADIO_FIELDS = {
         min=0,
         max=65535,
         help="preamble symbols; 0 = automatic by SF (32 for SF<=8, 16 for SF>8)",
+    ),
+    "tx_duty_cycle": Float(
+        50.0,
+        min=1.0,
+        max=100.0,
+        help="TX duty cycle percent 1..100; lower for regional limits",
+    ),
+    "cad_enabled": Bool(True, help="hardware CAD/LBT before TX (OpenHop default on)"),
+    "int_thresh": Int(
+        0,
+        min=0,
+        max=255,
+        help="RSSI interference threshold above noise floor in dB (0 disables)",
+    ),
+    "agc_reset_interval": Int(
+        0,
+        min=0,
+        max=1020,
+        help="AGC reset interval seconds (0 disables)",
+    ),
+    "rx_power_saving": _Choice(
+        "off",
+        ("off", "conservative", "balanced", "max"),
+        help="SX1262 RX power saving preset (derived from SF/BW/preamble)",
     ),
 }
 

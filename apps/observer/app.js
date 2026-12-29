@@ -113,11 +113,9 @@
     var wifi = data.network || {};
     var wifiOk = Boolean(wifi.mode && wifi.mode !== "off" && wifi.mode !== "unavailable");
     var clock = data.clock || {};
-    var radio = data.radio || {};
     var checks = {
       wifi: wifiOk,
       clock: Boolean(clock.synced),
-      radio: Boolean(radio.freq_khz),
       iata: Boolean(settings.iata),
       broker: enabled.length > 0
     };
@@ -208,14 +206,6 @@
     $("settingStatusInt").value = settings.status_interval_s || 60;
     $("settingNeighInt").value = settings.neighbors_interval_s || 900;
     $("settingNeighbors").checked = settings.neighbors_enabled !== false;
-    var radio = data.radio || {};
-    $("radioFreq").value = radio.freq_khz ? (radio.freq_khz / 1000).toFixed(3) : "";
-    $("radioBw").value = radio.bw_hz ? (radio.bw_hz / 1000).toFixed(1) : "";
-    $("radioSf").value = radio.sf || "";
-    $("radioCr").value = radio.cr || "";
-    $("radioPower").value = radio.tx_power == null ? "" : radio.tx_power;
-    $("radioPreamble").value = radio.preamble == null ? 0 : radio.preamble;
-    $("radioSummary").textContent = radio.text || "";
   }
 
   async function loadState(forceForms) {
@@ -359,26 +349,6 @@
     }
   }
 
-  async function saveRadio(event) {
-    event.preventDefault();
-    try {
-      var doc = {
-        freq_mhz: Number($("radioFreq").value),
-        bw_hz: Math.round(Number($("radioBw").value) * 1000),
-        sf: Number($("radioSf").value),
-        cr: Number($("radioCr").value),
-        tx_power: Number($("radioPower").value),
-        preamble: Number($("radioPreamble").value)
-      };
-      var result = await api("/api/radio", "POST", doc);
-      $("radioSummary").textContent = result.radio ? result.radio.text : "";
-      notice("Radio settings saved and applied.");
-      await loadState(true);
-    } catch (err) {
-      notice(err.message || String(err));
-    }
-  }
-
   async function saveSettings(event) {
     event.preventDefault();
     try {
@@ -454,7 +424,6 @@
     $("bAuth").addEventListener("change", updateAuthFields);
     $("bVerifyTls").addEventListener("change", updateTlsWarning);
     $("bUrl").addEventListener("input", updateTlsWarning);
-    $("radioForm").addEventListener("submit", saveRadio);
     $("settingsForm").addEventListener("submit", saveSettings);
     $("syncTimeBtn").addEventListener("click", syncClock);
     $("refreshBtn").addEventListener("click", function () { loadState(true); });

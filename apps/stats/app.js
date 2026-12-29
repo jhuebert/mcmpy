@@ -203,6 +203,17 @@
     rows += row("Modem", "SF" + (r.sf != null ? r.sf : "-") + " / CR 4/" + (r.cr != null ? r.cr : "-"));
     rows += row("TX power", r.tx_power != null ? r.tx_power + " dBm" : "n/a");
     rows += row("Preamble", r.preamble != null ? r.preamble + " symbols" + (r.preamble_auto ? " (auto)" : "") : "n/a");
+    rows += row("TX duty cycle", r.tx_duty_cycle != null ? fmtNum(r.tx_duty_cycle, 1) + "%" + (r.airtime_factor != null ? " (af " + fmtNum(r.airtime_factor, 2) + ")" : "") : "n/a");
+    rows += row("CAD/LBT", r.cad_enabled ? "on" : "off");
+    rows += row("Interference threshold", r.int_thresh ? r.int_thresh + " dB" : "off");
+    rows += row("AGC reset interval", r.agc_reset_interval ? r.agc_reset_interval + " s" : "off");
+    var rxps = r.rx_power_saving || "off";
+    if (rxps !== "off" && r.rx_power_saving_rx_us) {
+      rxps += " / " + fmtNum(Number(r.rx_power_saving_rx_us) / 1000, 1) + " ms awake / " + fmtNum(Number(r.rx_power_saving_sleep_us) / 1000, 1) + " ms asleep";
+    } else if (r.rx_power_saving_error) {
+      rxps += " / " + r.rx_power_saving_error;
+    }
+    rows += row("RX power saving", rxps);
     rows += row("Noise floor", r.noise_floor_dbm != null ? r.noise_floor_dbm + " dBm" : "n/a");
     rows += row("CAD busy count", r.cad_busy_count != null ? r.cad_busy_count : "n/a");
     rows += row("RX frames (radio loop)", r.rx_frames != null ? r.rx_frames : "n/a");

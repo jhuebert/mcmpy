@@ -295,6 +295,11 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(cfg.cr.get(), 5)
         self.assertEqual(cfg.tx_power.get(), 22)
         self.assertEqual(cfg.preamble.get(), 0)  # 0 = automatic by SF
+        self.assertEqual(cfg.tx_duty_cycle.get(), 50.0)
+        self.assertTrue(cfg.cad_enabled.get())
+        self.assertEqual(cfg.int_thresh.get(), 0)
+        self.assertEqual(cfg.agc_reset_interval.get(), 0)
+        self.assertEqual(cfg.rx_power_saving.get(), "off")
         before = mesh.radio.status()
         self.assertEqual(before["preamble"], 32)
         self.assertTrue(before["preamble_auto"])
@@ -302,6 +307,9 @@ class NodeApiTests(unittest.TestCase):
             "rx_frames", "tx_dropped", "tx_queue_len", "tx_queue_capacity",
             "tx_queue_limit", "kernel_count", "kernel_capacity", "tx_in_flight",
             "last_rx_snr_db", "last_rx_rssi_dbm", "noise_floor_dbm", "cad_busy_count",
+            "tx_duty_cycle", "airtime_factor", "cad_enabled", "int_thresh",
+            "agc_reset_interval", "rx_power_saving", "rx_power_saving_rx_us",
+            "rx_power_saving_sleep_us", "rx_power_saving_error",
         ):
             self.assertIn(key, before)
         self.assertIsNone(before["last_rx_snr_db"])
@@ -311,17 +319,30 @@ class NodeApiTests(unittest.TestCase):
         cfg.sf.set(9)
         cfg.cr.set(6)
         cfg.tx_power.set(17)
+        cfg.tx_duty_cycle.set(10.0)
+        cfg.cad_enabled.set(False)
+        cfg.int_thresh.set(12)
+        cfg.agc_reset_interval.set(32)
         st = mesh.radio.status()
         self.assertEqual(st["freq_khz"], 915000)
         self.assertEqual(st["cr"], 6)
         self.assertEqual(st["preamble"], 16)  # auto: SF>8 -> 16
         self.assertTrue(st["preamble_auto"])
         self.assertEqual(st["tx_power"], 17)
+        self.assertEqual(st["tx_duty_cycle"], 10.0)
+        self.assertEqual(st["airtime_factor"], 9.0)
+        self.assertFalse(st["cad_enabled"])
+        self.assertEqual(st["int_thresh"], 12)
+        self.assertEqual(st["agc_reset_interval"], 32)
         self.assertTrue(os.path.exists(radio_file))
         r = mesh.Repeater("rglob", lib_path=LIB)
         self.assertEqual((r.runtime.freq_khz, r.runtime.sf), (915000, 9))
         self.assertEqual(r.runtime.preamble, 16)
         self.assertTrue(r.runtime.preamble_auto)
+        self.assertAlmostEqual(r.runtime.airtime_factor, 9.0, places=6)
+        self.assertEqual(r.runtime.cad_enabled, 0)
+        for key in ("int_thresh", "agc_reset_interval"):
+            self.assertNotIn(key, r.config().schema())
         cfg.sf.set(7)
         self.assertEqual(mesh.radio.status()["preamble"], 32)
         self.assertEqual(r.runtime.preamble, 32)
@@ -339,12 +360,25 @@ class NodeApiTests(unittest.TestCase):
         self.assertTrue(mesh.radio.status()["preamble_auto"])
         self.assertEqual(r.runtime.preamble, 16)
         self.assertTrue(r.runtime.preamble_auto)
+        cfg.rx_power_saving.set("balanced")
+        st = mesh.radio.status()
+        self.assertEqual(st["rx_power_saving"], "balanced")
+        self.assertGreater(st["rx_power_saving_rx_us"], 0)
+        self.assertGreater(st["rx_power_saving_sleep_us"], 0)
+        self.assertEqual(st["rx_power_saving_error"], "")
+        cfg.rx_power_saving.set("off")
         with self.assertRaises(ValueError):
             cfg.sf.set(20)
+        with self.assertRaises(ValueError):
+            cfg.rx_power_saving.set("overdrive")
         with self.assertRaises(ValueError):
             cfg.tx_power.set(30)
         with self.assertRaises(ValueError):
             cfg.preamble.set(-1)
+        with self.assertRaises(ValueError):
+            cfg.int_thresh.set(256)
+        with self.assertRaises(ValueError):
+            cfg.agc_reset_interval.set(1024)
         # Config persistence across a reload of the config object.
         mesh.radio._radio_config = None
         cfg2 = mesh.radio.config()
@@ -354,9 +388,159 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(cfg2.cr.get(), 6)
         self.assertEqual(cfg2.tx_power.get(), 17)
         self.assertEqual(cfg2.preamble.get(), 0)
+        self.assertEqual(cfg2.tx_duty_cycle.get(), 10.0)
+        self.assertFalse(cfg2.cad_enabled.get())
+        self.assertEqual(cfg2.int_thresh.get(), 12)
+        self.assertEqual(cfg2.agc_reset_interval.get(), 32)
+        self.assertEqual(cfg2.rx_power_saving.get(), "off")
         # Node snapshots no longer carry radio configuration in KV.
         self.assertIsNone(r.runtime.kv_get("sys.freq"))
         self.assertIsNone(r.runtime.kv_get("sys.tx_power"))
+
+    def test_rx_power_saving_and_global_radio_propagation(self):
+        cf = mesh.radio.config()
+        self.assertIsNone(mesh.radio.rx_power_saving_periods(
+            "off", 8, 62500, 32, transition_us=2600))
+        cons = mesh.radio.rx_power_saving_periods(
+            "conservative", 8, 62500, 32, transition_us=2600)
+        bal = mesh.radio.rx_power_saving_periods(
+            "balanced", 8, 62500, 32, transition_us=2600)
+        best = mesh.radio.rx_power_saving_periods(
+            "max", 8, 62500, 32, transition_us=2600)
+        self.assertGreater(cons[0], bal[0])
+        self.assertGreater(bal[0], best[0])
+        self.assertLess(cons[1], bal[1])
+        self.assertLess(bal[1], best[1])
+        self.assertGreater(cons[0], 0)
+        self.assertGreater(cons[1], 0)
+        with self.assertRaises(ValueError):
+            mesh.radio.rx_power_saving_periods("bogus", 8, 62500, 32)
+        with self.assertRaises(ValueError):
+            mesh.radio.rx_power_saving_periods("balanced", 8, 62500, 8)
+        rpt = mesh.Repeater("duty-rpt", lib_path=LIB)
+        comp = mesh.Companion("duty-comp", port=None, ble=False, lib_path=LIB)
+        self.assertEqual(rpt.server.execute_cli("set radio 915,125,9,6"), "OK")
+        self.assertEqual(
+            (comp.runtime.freq_khz, comp.runtime.bw_hz, comp.runtime.sf, comp.runtime.cr),
+            (915000, 125000, 9, 6),
+        )
+        self.assertEqual(rpt.server.execute_cli("set dutycycle 10"), "OK - 10.0%")
+        self.assertAlmostEqual(rpt.runtime.airtime_factor, 9.0, places=3)
+        self.assertAlmostEqual(comp.runtime.airtime_factor, 9.0, places=3)
+        self.assertEqual(rpt.server.execute_cli("get dutycycle"), "> 10.0%")
+        self.assertEqual(comp.runtime.run_command("set cad off", role="admin"), "OK")
+        self.assertEqual(rpt.runtime.cad_enabled, 0)
+        self.assertEqual(comp.runtime.cad_enabled, 0)
+        self.assertEqual(rpt.server.execute_cli("get cad"), "> off; channel busy: 0")
+        self.assertEqual(rpt.server.execute_cli("set int.thresh 12"), "OK")
+        self.assertEqual(
+            comp.runtime.run_command("set agc.reset.interval 30", role="admin"),
+            "OK - interval rounded to 28",
+        )
+        self.assertEqual(comp.runtime.run_command("get int.thresh", role="admin"), "> 12")
+        self.assertEqual(rpt.server.execute_cli("get agc.reset.interval"), "> 28")
+        self.assertEqual(mesh.radio.status()["int_thresh"], 12)
+        self.assertEqual(mesh.radio.status()["agc_reset_interval"], 28)
+        res = mesh.radio.update_config({
+            "freq_khz": 869618,
+            "rx_power_saving": "max",
+            "cad_enabled": True,
+            "tx_duty_cycle": 50.0,
+            "int_thresh": 20,
+            "agc_reset_interval": 40,
+        })
+        self.assertEqual(res["radio"]["rx_power_saving"], "max")
+        self.assertEqual(res["radio"]["int_thresh"], 20)
+        self.assertEqual(res["radio"]["agc_reset_interval"], 40)
+        self.assertGreater(res["radio"]["rx_power_saving_rx_us"], 0)
+        self.assertEqual(rpt.runtime.cad_enabled, 1)
+        self.assertEqual(comp.runtime.cad_enabled, 1)
+        self.assertAlmostEqual(rpt.runtime.airtime_factor, 1.0, places=5)
+        self.assertEqual(comp.runtime.freq_khz, 869618)
+        with self.assertRaises(ValueError):
+            mesh.radio.update_config({"preamble": 8, "rx_power_saving": "balanced"})
+        self.assertEqual(cf.rx_power_saving.get(), "max")
+        self.assertEqual(cf.int_thresh.get(), 20)
+        self.assertEqual(cf.agc_reset_interval.get(), 40)
+
+    def test_live_radio_apply_and_rxps_periods(self):
+        class FakeRadioModule:
+            def __init__(self):
+                self.calls = []
+                self.rx_duty_rc = 0
+
+            def radio_status(self):
+                return (1, 1, 0, 0, 0, 0, -100, 0)
+
+            def radio_set_frequency(self, freq_hz):
+                self.calls.append(("freq", freq_hz))
+                return 0
+
+            def radio_set_modem(self, bw_hz, sf, cr):
+                self.calls.append(("modem", bw_hz, sf, cr))
+                return 0
+
+            def radio_set_preamble(self, preamble):
+                self.calls.append(("preamble", preamble))
+                return 0
+
+            def radio_set_tx_power(self, dbm):
+                self.calls.append(("tx_power", dbm))
+                return 0
+
+            def radio_set_rx_duty_cycle(self, rx_us, sleep_us):
+                self.calls.append(("rx_duty", rx_us, sleep_us))
+                return self.rx_duty_rc
+
+            def radio_set_int_thresh(self, db):
+                self.calls.append(("int_thresh", db))
+                return 0
+
+            def radio_set_agc_reset_interval(self, seconds):
+                self.calls.append(("agc_reset", seconds))
+                return 0
+
+        fake = FakeRadioModule()
+        saved = (mesh.radio._mod, mesh.radio._initialized, mesh.radio._profile)
+        try:
+            mesh.radio._mod = fake
+            mesh.radio._initialized = True
+            mesh.radio._profile = {"radio": {"tcxo_voltage": 1.8, "tcxo_start_us": 5000}}
+            cfg = mesh.radio.config()
+            cfg.freq_khz.set(915000)
+            cfg.bw_hz.set(125000)
+            cfg.sf.set(9)
+            cfg.cr.set(6)
+            cfg.tx_power.set(17)
+            cfg.preamble.set(16)
+            cfg.tx_duty_cycle.set(12.5)
+            cfg.cad_enabled.set(False)
+            res = mesh.radio.update_config(
+                {"rx_power_saving": "balanced", "int_thresh": 9, "agc_reset_interval": 60}
+            )
+            self.assertTrue(res["applied"])
+            self.assertEqual(res["error"], "")
+            rx_us, sleep_us = mesh.radio.rx_power_saving_periods(
+                "balanced", 9, 125000, 16, transition_us=6000
+            )
+            self.assertEqual(res["radio"]["rx_power_saving_rx_us"], rx_us)
+            self.assertEqual(res["radio"]["rx_power_saving_sleep_us"], sleep_us)
+            self.assertIn(("freq", 915000000), fake.calls)
+            self.assertIn(("modem", 125000, 9, 6), fake.calls)
+            self.assertIn(("preamble", 16), fake.calls)
+            self.assertIn(("tx_power", 17), fake.calls)
+            self.assertIn(("rx_duty", rx_us, sleep_us), fake.calls)
+            self.assertIn(("int_thresh", 9), fake.calls)
+            self.assertIn(("agc_reset", 60), fake.calls)
+            self.assertFalse(mesh.radio.status()["cad_enabled"])
+            fake.rx_duty_rc = 1
+            res = mesh.radio.update_config({"rx_power_saving": "max"})
+            self.assertFalse(res["applied"])
+            self.assertIn("RX power saving", res["error"])
+            self.assertEqual(mesh.radio.status()["rx_power_saving"], "max")
+        finally:
+            mesh.radio._mod, mesh.radio._initialized, mesh.radio._profile = saved
+            mesh.radio._last_apply_error = ""
 
     def test_repeater_provisioning_autosave_and_reload(self):
         r = mesh.Repeater("hilltop", lib_path=LIB)

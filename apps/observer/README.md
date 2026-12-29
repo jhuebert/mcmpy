@@ -14,12 +14,13 @@ and `"repeat": false`.
 2. Configure shared WiFi in manager mode. The observer uses that network and
    the same web password as manager and the other apps.
 3. Open `http://<device-ip>:8400/` and sign in with the shared password.
-4. Set the radio, observer name, origin, default region and broker slots.
+4. Set the observer name, origin, default region and broker slots. Configure
+   LoRa radio settings in manager mode.
 5. Add at least one broker. No broker is enabled on a fresh install.
 
-The UI shows whether the clock, radio, region and brokers are ready. Shared
-WiFi credentials are never duplicated or edited here. Use **Return to manager**
-to change networks or switch apps.
+The UI shows whether the clock, region and brokers are ready. Shared WiFi and
+LoRa settings are never duplicated or edited here. Use **Return to manager**
+to change networks, radio settings or switch apps.
 
 ## Broker slots
 
@@ -60,8 +61,8 @@ All timestamps are UTC with an explicit `+00:00` offset.
   token arrays. Duplicate received frames are published, because an observer
   records what the radio heard.
 - `status`: online status with identity, model, firmware and client version,
-  radio summary, role, repeat flag and available statistics. The client version
-  identifies mcmpy rather than claiming to be MeshCore firmware.
+  role, repeat flag and available statistics. The client version identifies
+  mcmpy rather than claiming to be MeshCore firmware.
 - `neighbors`: a passive snapshot of zero-hop repeaters heard through adverts.
   It includes identity, optional name, SNR and age in the established
   `neighbors` array shape. It deliberately omits scope, query and response
@@ -83,9 +84,9 @@ continue.
 
 ## Limits
 
-WiFi provisioning, firmware updates and the shared web password are manager
-features. SNMP, fault alerts, active neighbour scope queries, raw packet
-publication and onboard displays are not part of this app.
+WiFi and LoRa radio provisioning, firmware updates and the shared web
+password are manager features. SNMP, fault alerts, active neighbour scope
+queries, raw packet publication and onboard displays are not part of this app.
 
 Simulated brokers and the unix MicroPython runtime validate protocol, worker
 and UI behaviour. Real radio capture, concurrent TLS/WebSocket heap use and

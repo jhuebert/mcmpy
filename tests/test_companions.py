@@ -120,13 +120,13 @@ class CompanionsAppTests(unittest.TestCase):
             b"mcmpy-companions:v1:",
             b"/api/companions",
             b"/api/messages/send",
-            b"/api/radio",
             b"/api/session",
             b'credentials: "same-origin"',
             b"port_block",
         ):
             self.assertIn(marker, js)
         self.assertNotIn(b"/api/filters", js)
+        self.assertNotIn(b"/api/radio", js)
         self.assertNotIn(b"X-Mcmpy-Session", js)
         self.assertNotIn(b"sessionStorage", js)
 
@@ -136,7 +136,7 @@ class CompanionsAppTests(unittest.TestCase):
         self.assertEqual(doc["nodes"], [])
         self.assertTrue(doc["device"]["needs_setup"])
         self.assertEqual(doc["port_block"], {"min": 8101, "max": 8199, "next_free": 8101})
-        self.assertEqual(doc["radio"]["sf"], 8)
+        self.assertNotIn("radio", doc)
         compact = self.json_call("GET", "/api/state?compact=1")
         self.assertTrue(compact["compact"])
 
@@ -309,7 +309,7 @@ class CompanionsAppTests(unittest.TestCase):
         self.json_call("POST", "/api/nodes/c1/contacts", {"action": "add", "pubkey": "00" * 32}, expect=400)
         self.json_call("POST", "/api/nodes/c1/command", {}, expect=400)
         self.json_call("POST", "/api/security", {"password": "x"}, expect=400)
-        self.json_call("POST", "/api/setup", {"radio": {}})
+        self.json_call("POST", "/api/radio", {"sf": 7}, expect=404)
         self.assertEqual(self.dispatch("GET", "/nope")[0], 404)
 
         asset_dir = os.path.join(self.tmp, "packaged")

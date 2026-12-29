@@ -53,7 +53,6 @@
       <nav class="nav" aria-label="Observer sections">
         <a href="#overview" class="nav-item">Overview</a>
         <a href="#brokers" class="nav-item">Brokers</a>
-        <a href="#radio" class="nav-item">Radio</a>
         <a href="#settings" class="nav-item">Observer settings</a>
         <a href="#activity" class="nav-item">Activity</a>
       </nav>
@@ -122,13 +121,12 @@
           <div class="card-head">
             <div>
               <h2>Setup checklist</h2>
-              <p>Manager mode owns WiFi and the shared web password. Everything observer-specific is configured here.</p>
+              <p>Manager mode owns WiFi, LoRa and the shared web password. Everything observer-specific is configured here.</p>
             </div>
           </div>
           <ul class="checklist" id="setupChecklist">
             <li data-check="wifi">WiFi connection</li>
             <li data-check="clock">Synchronised UTC clock</li>
-            <li data-check="radio">Radio settings</li>
             <li data-check="iata">Region code</li>
             <li data-check="broker">At least one enabled broker</li>
           </ul>
@@ -144,28 +142,6 @@
           </div>
         </div>
         <div id="brokerList" class="broker-grid"></div>
-      </section>
-
-      <section id="radio" class="section">
-        <div class="section-head">
-          <div>
-            <span class="eyebrow">Receiver</span>
-            <h1>Radio settings</h1>
-            <p>Shared device radio configuration. Applying settings retunes the radio and briefly interrupts capture.</p>
-          </div>
-        </div>
-        <form id="radioForm" class="card form-grid">
-          <label class="field"><span>Frequency (MHz)</span><input id="radioFreq" type="number" step="0.001" min="150" max="2500" required></label>
-          <label class="field"><span>Bandwidth (kHz)</span><input id="radioBw" type="number" step="0.1" min="7" max="500" required></label>
-          <label class="field"><span>Spreading factor</span><input id="radioSf" type="number" min="5" max="12" required></label>
-          <label class="field"><span>Coding rate</span><input id="radioCr" type="number" min="5" max="8" required></label>
-          <label class="field"><span>TX power (dBm)</span><input id="radioPower" type="number" min="-9" max="22" required></label>
-          <label class="field"><span>Preamble (0 automatic)</span><input id="radioPreamble" type="number" min="0" max="65535" required></label>
-          <div class="form-actions wide-field">
-            <button type="submit" class="btn primary">Apply radio settings</button>
-            <span class="muted" id="radioSummary"></span>
-          </div>
-        </form>
       </section>
 
       <section id="settings" class="section">

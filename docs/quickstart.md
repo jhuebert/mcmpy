@@ -130,8 +130,9 @@ to use a specific binary. It also rejects imports outside the app package or
 frozen SDK/platform modules. Manager mode validates the manifest, SDK API
 version and entry file before installing. App configs created through
 `app.config()` or app-owned node persistence are scoped under
-`/config/apps/<app-id>/`; device-wide radio, network and manager settings stay
-under `/config/radio/`, `/config/network/` and `/config/manager/`. Apps are
+`/config/apps/<app-id>/`; device-wide LoRa, network and manager settings stay
+under `/config/radio/`, `/config/network/` and `/config/manager/` and are
+managed in manager mode (WiFi and LoRa views). Apps are
 standalone packages: helper modules import within their own package, no app
 depends on another, and several enabled apps run together on one shared device
 loop. Shared WiFi mode and credentials are provisioned in manager mode, and
