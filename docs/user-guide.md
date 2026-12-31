@@ -374,6 +374,7 @@ manager mode, launcher while enabled apps run. Each web app gets its own
 | Observer | `http://<device-ip>:8400/` |
 | Stats | `http://<device-ip>:8500/` |
 | AI Chat | `http://<device-ip>:8600/` |
+| Companion Client | `http://<device-ip>:8700/` |
 
 Apps use the shared manager-owned password and single sign-on cookie. Sign in
 once on the same hostname or IP and manager, the launcher and all enabled apps
@@ -382,7 +383,8 @@ password set, apps open directly. Sessions last 12 hours
 of inactivity, slide on use and end when the password changes. Fresh state
 starts with the single Repeater node in the Repeater app, an empty companion
 list in the Companions app, and no BBS, Bot or AI Chat state beyond each app's
-own defaults. Existing WebUI data under `/config/apps/webui/` is not migrated.
+own defaults. Companion Client keeps no persistent client state. Existing WebUI
+data under `/config/apps/webui/` is not migrated.
 
 The Companions app manages multiple companions, BLE selection, TCP endpoints
 in `8101-8199` and manual adverts. Complete app backup and restore live in
@@ -411,6 +413,13 @@ posts at most one short message per response under the bot name, keeps bounded
 recent context and model-maintained private notes, supports relative wake-ups
 and exposes only configuration, read-only status, pause and forget controls on
 `:8600/`.
+The Companion Client app provides a chat-first browser client for any companion
+on the same device that exposes TCP or BLE. It attaches through an in-process
+session, takes the companion's one client slot, uses the companion's role and
+ACL, and stores messages, drafts, unread marks and settings views only in the
+browser tab. It supports chats, contacts, channels, repeater login and console,
+browser-loaded map tiles, companion settings and CLI, but no room servers. It
+uses the shared navigation, topbar profile menu, sign-in flow and dialogs.
 Repeater and Companions keep only the stats directly related to their own
 operations, and manager mode remains the standalone place for device settings.
 Focused starter example packages live under `examples/`.
@@ -542,8 +551,9 @@ Check your router's client list, or connect to the setup AP when it is active
 and open the WiFi page. Use the new `http://<device-ip>/` address for the
 manager or launcher, `http://<device-ip>:8000/` for the Repeater app, `:8100/`
 for the Companions app, `:8200/` for the Bots app, `:8300/` for the BBS app,
-`:8400/` for the Observer app, `:8500/` for the Stats app and `:8600/` for the
-AI Chat app. Sign in again because cookies are scoped to the host.
+`:8400/` for the Observer app, `:8500/` for the Stats app, `:8600/` for AI Chat
+and `:8700/` for the Companion Client app. Sign in again because cookies are
+scoped to the host.
 
 ## Security notes
 

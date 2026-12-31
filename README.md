@@ -68,10 +68,10 @@ version:
    The device opens the launcher at `http://<device-ip>/` with links to running
    apps. Apps use 100-port blocks: Repeater at `http://<device-ip>:8000/`,
    Companions at `:8100/`, Bots at `:8200/`, BBS at `:8300/`, Observer at
-   `:8400/`, Stats at `:8500/` and AI Chat at `:8600/`. An app manifest
-   declares its optional web UI `port`; headless apps appear without a link.
-   One shared manager-owned password and SSO cookie cover manager, launcher and
-   all apps.
+   `:8400/`, Stats at `:8500/`, AI Chat at `:8600/` and Companion Client at
+   `:8700/`. An app manifest declares its optional web UI `port`; headless apps
+   appear without a link. One shared manager-owned password and SSO cookie cover
+   manager, launcher and all apps.
 
 ## Manager mode
 
@@ -123,6 +123,7 @@ app format, `AppContext`, packaging tool and authoring guidance.
 | [`apps/observer/`](apps/observer/README.md) | Receive-only observer on `8400` with six MQTT/WebSocket uplinks and passive neighbour publication |
 | [`apps/stats/`](apps/stats/README.md) | Read-only device and kernel diagnostics dashboard on `8500` for system, memory, flash, radio, network, traffic and resource usage |
 | [`apps/aichat/`](apps/aichat/README.md) | Headless channel AI companion on `8600` with an OpenAI-compatible model, tool-calling turns, bounded memory and relative wake-ups |
+| [`apps/companion_client/`](apps/companion_client/README.md) | Chat-first browser client on `8700` for local companions, through an in-process session with no client storage |
 
 Focused starter example app packages live under [`examples/`](examples/):
 `repeater`, `companion_ble`, `companion_tcp` and `python_cli`.
@@ -249,6 +250,7 @@ deployments and client connection steps.
 | Learn about the Observer app | [apps/observer/README.md](apps/observer/README.md) |
 | Learn about the Stats app | [apps/stats/README.md](apps/stats/README.md) |
 | Learn about the AI Chat app | [apps/aichat/README.md](apps/aichat/README.md) |
+| Use the web client for local companions | [apps/companion_client/README.md](apps/companion_client/README.md) |
 | Author an app or package a starter | [apps/README.md](apps/README.md) |
 | Use the SDK API and decorators | [docs/api.md](docs/api.md) |
 | Copy focused recipes for bots, filters, MQTT, telemetry and more | [docs/examples.md](docs/examples.md) |

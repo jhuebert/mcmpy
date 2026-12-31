@@ -908,6 +908,25 @@ directory. Shared async HTTP helpers live in `mcmpy.net` (`net.http_request`,
 `tests/mpy_aichat_smoke.py`, and no C kernel changes. The SDK net helper is
 frozen into firmware images, so images must be rebuilt for firmware updates.
 
+## 19. Companion Client app
+
+`apps/companion_client/` (app id `companion_client`) is a standalone chat-first
+browser client on port `8700` for companions already exposed on the same
+device. See
+[apps/companion_client/README.md](../apps/companion_client/README.md) for the
+full guide.
+
+The app owns no mesh node and stores no client state. Its backend subclasses
+`mesh.web.WebApp` to serve the shared offline web UI foundation and manage
+ephemeral in-process bridge sessions, while `mesh.local_companions()` and
+`mesh.open_local_companion(pubkey)` attach through the normal single-slot
+companion session over `MemoryByteTransport`. The bridge relays raw companion
+payloads over SSE without parsing contacts, messages or settings and never
+writes config or node files. Browser state stays in memory for the open tab.
+Companion role and ACL flags apply after the shared web sign-in. The app has
+CPython tests in `tests/test_local_companion.py`, a MicroPython unix-port smoke
+test in `tests/mpy_companion_client_smoke.py`, and no C kernel changes.
+
 ## MicroPython networking notes
 
 - **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use

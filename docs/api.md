@@ -1175,6 +1175,18 @@ manager mode are plain filesystem/app-scoped-config features described above.
 
 ### Companion protocol
 
+Local browser or host clients can attach without a network transport:
+`mesh.local_companions()` returns live companion nodes with TCP and/or BLE
+enabled, including their public key, live name, TCP port, BLE flag and derived
+`MeshCore-<name>` BLE name, and configured role/ACL flags.
+`await mesh.open_local_companion(pubkey)` opens an in-process client
+using the same companion session implementation and configured ACL over an
+in-memory byte transport. The returned client exposes `send(payload)` for one
+companion payload, `await read_frame()` for the next outbound payload and
+`close()`. Headless companions cannot be selected. Local attachments share the
+one connection slot and newest-client-wins rule with TCP and BLE sessions. The
+local transport does not apply TCP TLS or BLE pairing and does not hold WiFi.
+
 Binary MeshCore/OpenHop framing over TCP (`Companion(port=...)`), BLE
 (`ble=True`), or in-memory transports lives in
 `mcmpy.meshcore_companion` / `mcmpy.ble_companion`. One connection slot per

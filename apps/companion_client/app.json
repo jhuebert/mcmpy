@@ -1,0 +1,36 @@
+{
+  "id": "companion_client",
+  "name": "Companion Client",
+  "version": "1.0.0",
+  "description": "Chat-first web client for locally exposed MeshCore companions over an in-process session.",
+  "port": 8700,
+  "api_version": 2,
+  "entry": "main",
+  "files": [
+    {
+      "path": "__init__.py"
+    },
+    {
+      "path": "main.py"
+    },
+    {
+      "path": "index.html",
+      "compress": true
+    },
+    {
+      "path": "style.css",
+      "compress": true
+    },
+    {
+      "path": "client.js",
+      "compress": true
+    },
+    {
+      "path": "app.js",
+      "compress": true
+    },
+    {
+      "path": "favicon.svg"
+    }
+  ]
+}

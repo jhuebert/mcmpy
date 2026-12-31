@@ -246,6 +246,30 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   returns channel secrets as the MeshCore protocol requires, so treat it as
   trusted-LAN only until TLS is enabled.
 
+## Local in-process client
+
+`mesh.local_companions()` lists live `Companion` nodes that expose TCP, BLE or
+both. Headless companions are excluded. Each entry carries the public key,
+live name, port, BLE flag and derived `MeshCore-<name>` BLE name, and effective
+role/ACL flags. Renaming a companion updates the listed name and BLE name
+immediately.
+
+`await mesh.open_local_companion(pubkey)` attaches to one of those companions
+without opening a socket. It evicts the active session if necessary, creates
+`SessionACL(admin=node.admin, read_only=node.read_only,
+allow_secrets=node.allow_secrets)` and runs
+`MeshCoreCompanionSession` over `MemoryByteTransport.pair()`. The returned
+client sends payloads with `send(payload)`, reads payloads with
+`await read_frame()` and releases the slot with `close()`. Frames are the same
+one-byte command or response/push payloads used by the other transports, so
+the stream framing stays inside the SDK.
+
+The single-slot rule is shared across TCP, BLE and local attachments. A new
+session takes the slot from the previous client. Local sessions do not apply
+TCP TLS or BLE pairing, do not hold WiFi and use the endpoint's configured
+idle timeout without the TCP CURR_TIME heartbeat. The Companion Client app uses
+this interface and relays payloads unchanged to its browser client.
+
 ## BLE transport
 
 `sdk/mcmpy/ble_companion.py` exposes the MeshCore companion / Nordic UART GATT
