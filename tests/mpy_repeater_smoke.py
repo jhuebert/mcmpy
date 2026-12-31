@@ -70,6 +70,7 @@ assert status == 200 and ctype == "text/css"
 assert headers["Cache-Control"] == "public, no-cache" and "ETag" in headers
 status, ctype, body, _ = static("/app.js")
 assert status == 200 and b"/api/filters" in body and b"sessionStorage" not in body
+assert b"Access and sign-in" not in body and b"Power and manager" not in body
 
 status, ctype, body = dispatch("GET", "/api/state")[:3]
 assert status == 200, body
@@ -88,6 +89,8 @@ status, ctype, body = dispatch("POST", "/api/setup", {"repeater": {"name": "Hill
 assert status == 200 and json.loads(body)["ok"]
 status, ctype, body = dispatch("GET", "/api/filters")[:3]
 assert status == 200 and json.loads(body)["nodes"][0]["id"] == "repeater"
+assert dispatch("GET", "/api/backup")[0] == 404
+assert dispatch("POST", "/api/backup/import", {})[0] == 404
 
 # Shared manager-owned password and SSO cookie work on MicroPython.
 mesh.auth.set_password("smoke-pass-123")

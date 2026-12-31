@@ -1253,9 +1253,6 @@ table.data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .console-body { padding: 16px 18px 18px; border-top: 1px solid var(--line); }
 .console-output { min-height: 130px; max-height: 300px; margin: 13px 0 0; padding: 12px 13px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--ink-2); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.62; white-space: pre-wrap; overflow-wrap: anywhere; }
 .quick-cmd-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.backup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.file-btn { position: relative; overflow: hidden; }
-.file-btn input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
 /* Dialogs, menus, palette ----------------------------------------------- */
 dialog.dialog {

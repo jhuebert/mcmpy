@@ -58,7 +58,7 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 
 | App | Port | Use |
 |---|---:|---|
-| [`companions/`](companions/README.md) | `8100` | Companion manager for multiple companions, messaging, BLE and TCP endpoints and routes |
+| [`companions/`](companions/README.md) | `8100` | Companion manager for multiple companions, BLE selection, TCP ports and adverts |
 | [`repeater/`](repeater/README.md) | `8000` | Repeater console for identity, forwarding, policies, filters and live traffic diagnostics |
 | [`bot/`](bot/README.md) | `8200` | Named local channel bots with regex rules, reply substitutions, pacing and a web UI |
 | [`bbs/`](bbs/README.md) | `8300` | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console |
@@ -110,7 +110,7 @@ def setup(app):
   by the app
 - `app.create_task(coro)`, `await app.start_server(host, port, handler)` and
   `app.track_server(server)`: async work owned by the app and cleaned up on
-  rollback
+  failed startup
 
 Use package-qualified or relative imports for helper modules inside the app,
 for example `from my_app import helper` or `from . import helper`. Another

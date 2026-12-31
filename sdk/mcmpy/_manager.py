@@ -430,7 +430,7 @@ class ManagerService:
             src, dst, overwrite, "copy"
         )
         if _storage._exists(dst_a):
-            _apps._remove_tree(dst_a)
+            _storage.remove_tree(dst_a)
         _apps._copy_tree(src_a, dst_a)
         self._invalidate_paths_changed([dst_v])
         return {"ok": True, "from": src_v, "to": dst_v}
@@ -442,7 +442,7 @@ class ManagerService:
         for raw in paths:
             vpath = self.virtual_path(raw, allow_root=False)
             actual = self.actual(vpath)
-            if _apps._remove_tree(actual):
+            if _storage.remove_tree(actual):
                 removed.append(vpath)
         if removed:
             self._invalidate_paths_changed(removed)
@@ -456,7 +456,6 @@ class ManagerService:
             for item in _apps.list_apps(self._apps_dir(), registry=self._registry()):
                 meta = {
                     "size": item.get("size", 0),
-                    "has_previous": bool(item.get("has_previous")),
                     "valid": item.get("valid") is not False,
                 }
                 if not meta["valid"]:
@@ -488,7 +487,6 @@ class ManagerService:
                 "failures": int(record.get("failures", 0)),
                 "last_error": record.get("error", ""),
                 "size": meta["size"],
-                "has_previous": bool(meta.get("has_previous")),
             }
             if not meta.get("valid", True):
                 item.update({"valid": False, "error": meta.get("error", "")})
@@ -585,19 +583,6 @@ class ManagerService:
         self._invalidate_app_files()
         self._invalidate_registry_cache()
         return {"ok": True, "enabled": self._enabled_apps()}
-
-    def rollback_app(self, app_id):
-        manifest = _apps.rollback_app(app_id, self._apps_dir())
-        self._invalidate_app_files()
-        self._invalidate_registry_cache()
-        enabled = self._enabled_apps()
-        return {
-            "ok": True,
-            "id": app_id,
-            "manifest": manifest,
-            "enabled": enabled,
-            "reboot_required": bool(app_id in enabled),
-        }
 
     # -- firmware OTA ---------------------------------------------------------
 
@@ -1059,9 +1044,6 @@ class ManagerService:
             if path_only == "/api/apps/uninstall":
                 app_id = _apps.validate_app_id(data.get("id"))
                 return http.json_response(200, self.uninstall_app(app_id, bool(data.get("delete_configs"))))
-            if path_only == "/api/apps/rollback":
-                app_id = _apps.validate_app_id(data.get("id"))
-                return http.json_response(200, self.rollback_app(app_id))
             if path_only == "/api/files/mkdir":
                 return http.json_response(200, self.mkdir(data.get("path")))
             if path_only == "/api/files/rename":

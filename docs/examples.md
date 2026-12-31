@@ -782,16 +782,18 @@ share one radio and one manager-owned web password:
   Repeater node. It provides Home, Network (contacts, neighbours, regions, ACL,
   routes and traces), Traffic (live packet stream, inspector, adverts and RF
   diagnostics), and Configure (identity/position, adverts, forwarding,
-  passwords, per-node filters/policies, console, read-only WiFi status, access
-  status, backup and restart/return to manager).
-- **`apps/companions/`** (app id `companions`, port `8100`) manages multiple
-  Companion nodes. It provides Home, Network per companion (contacts, channels,
-  neighbours, regions, routes/traces/path discovery), Messages (channels and
-  direct chats observed without draining inboxes, browser mirror and
-  notifications), and Configure (companion cards with add/edit/remove, endpoint
-  ports in `8101-8199`, BLE picker and live PIN, console, read-only WiFi
-  status, access status, backup and restart/return to manager).
-  It has no Traffic view and no filter editor.
+  passwords, per-node filters/policies and console). Restart is in the
+  Configure header and top bar; Return to manager is in the sidebar and account
+  menu. App backup and restore live in manager mode.
+- **`apps/companions/`** (app id `companions`, port `8100`) is a focused
+  companion manager for multiple Companion nodes. It provides **Companions**
+  (companion cards with add/edit/remove, endpoint ports in `8101-8199`,
+  role/read-only/secrets flags, public key copy, zero-hop and flood adverts,
+  BLE picker and live PIN). Day-to-day companion use such as contacts, channels, messaging,
+  routes, path discovery and traces belongs in a client connected over TCP or
+  BLE. Removing a companion stops its endpoint immediately and erases its saved
+  node config directory. It has no console, clock sync, access, power, Traffic
+  view or filter editor.
 
 Both apps use the same manager-owned password and `mcmpy_session` SSO cookie.
 Manager mode sets the salted hash in `/config/manager/config.json`; apps call
@@ -812,18 +814,18 @@ LoRa view (`POST /api/radio`) and apply to every node; app snapshots and UIs
 carry no radio configuration.
 
 The JSON APIs are pure request dispatch on `RepeaterManager` and
-`CompanionsManager`. Both expose `GET/POST/DELETE /api/session`,
-`GET /api/state[?compact=1]`, `GET /api/events` (SSE), `GET /api/backup`,
-`POST /api/backup/import`, `/api/clock/sync`, `/api/reboot`, `/api/manager`,
-and per-node actions. The Repeater app adds
-`/api/repeater`, `/api/packets`, `/api/filters`, `/api/filters/nodes/<id>`,
-`/api/setup`, `/api/advert` and node regions/contacts/command/advert/discover/
-trace plus `neighbors/remove` and `acl/remove`. The Companions app adds
-`/api/companions` CRUD, `/api/ble`, `/api/messages`, `/api/messages/send`,
-`/api/setup`, `/api/advert` and node channels/regions/contacts/command/advert/
-path-discovery/trace/ble-pin plus `neighbors/remove`. Covered by
-`tests/test_repeater.py`, `tests/test_companions.py`,
-`tests/mpy_repeater_smoke.py` and `tests/mpy_companions_smoke.py`.
+`CompanionsManager`. The Repeater app exposes
+`GET/POST/DELETE /api/session`, `GET /api/state[?compact=1]`, `GET /api/events`
+(SSE), `/api/clock/sync`, `/api/reboot`, `/api/manager`, `/api/repeater`,
+`/api/packets`, `/api/filters`,
+`/api/filters/nodes/<id>`, `/api/setup`, `/api/advert` and node
+regions/contacts/command/advert/discover/trace plus `neighbors/remove` and
+`acl/remove`. The Companions app exposes `GET/POST/DELETE /api/session`,
+`GET /api/state`, `/api/reboot`, `/api/manager`, `/api/companions` CRUD,
+`/api/ble`, and node advert and ble-pin actions. Complete app and config
+backup/restore is handled in manager mode. Covered by `tests/test_repeater.py`,
+`tests/test_companions.py`, `tests/mpy_repeater_smoke.py` and
+`tests/mpy_companions_smoke.py`.
 
 Install from manager mode with `tools/package_app.py apps/repeater` or
 `apps/companions`, upload the zip, enable it, restart and open

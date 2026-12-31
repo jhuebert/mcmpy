@@ -169,9 +169,9 @@ class SharedBootTests(MultiAppBase):
         self.assertEqual([c.id for c in started], ["good"])
         self.assertEqual([n.name() for n in mesh.get_device().nodes], ["good_bot"])
 
-    def test_boot_hook_failure_rolls_back_app_registrations(self):
+    def test_boot_hook_failure_cleans_up_app_registrations(self):
         self.write_app(
-            "rollback",
+            "failing",
             "import asyncio\n"
             "import mcmpy as mesh\n"
             "from mcmpy import filtering as flt\n"
@@ -202,7 +202,7 @@ class SharedBootTests(MultiAppBase):
             "    async def fail_start():\n"
             "        raise RuntimeError('startup exploded')\n",
         )
-        self.enable("rollback")
+        self.enable("failing")
         decision = _apps.boot_decision(apps_dir=self.apps_dir, check_button=False)
         loaded = _apps.load_boot_apps(decision)
         ctx = loaded[0][0]
@@ -219,7 +219,7 @@ class SharedBootTests(MultiAppBase):
         self.assertEqual(node.runtime.telemetry.entries(), [])
         self.assertIsNone(node.runtime.policy(flt.Stages.ADMIT))
         self.assertEqual(node.runtime._commands, {})
-        state = _apps.app_boot_state("rollback")
+        state = _apps.app_boot_state("failing")
         self.assertEqual(state["failures"], 1)
         self.assertIn("startup exploded", state["error"])
 
@@ -237,7 +237,7 @@ class SharedBootTests(MultiAppBase):
         decision = _apps.boot_decision(apps_dir=self.apps_dir, check_button=False)
         self.assertEqual(decision["mode"], "manager")
         self.assertEqual(decision["reason"], "boot_failures")
-        # Leaving quarantine requires an explicit enable/reinstall/rollback.
+        # Leaving quarantine requires an explicit enable or reinstall.
         _apps.mark_app_healthy("flaky")
         self.assertFalse(_apps.app_boot_state("flaky")["faulted"])
         _apps.set_app_enabled("flaky", True, self.apps_dir)

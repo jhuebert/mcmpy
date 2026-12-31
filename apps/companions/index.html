@@ -52,28 +52,24 @@
     <div class="login-decoration" aria-hidden="true">
       <div class="horizon-line"></div>
       <div class="login-note">
-        <span class="mono">COMPANION CONSOLE</span>
-        <span>Companions, messaging and routes. Served entirely by the device.</span>
+        <span class="mono">COMPANION MANAGER</span>
+        <span>Companion endpoints, BLE and adverts. Day-to-day use belongs in a MeshCore client.</span>
       </div>
     </div>
   </section>
 
   <div id="app" class="app-shell" hidden>
     <aside class="sidebar" aria-label="Primary navigation">
-      <a class="brand" href="#/home" aria-label="mcmpy Companions home">
+      <a class="brand" href="#/companions" aria-label="mcmpy Companions manager">
         <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
         <span class="brand-text">
           <span class="brand-word">mcmpy <b>Companions</b></span>
-          <span class="brand-sub">Companion console</span>
+          <span class="brand-sub">Companion manager</span>
         </span>
       </a>
 
       <nav class="nav" id="sideNav">
-        <a class="nav-item" data-nav="home" href="#/home"><span class="nav-icon" data-icon="home"></span><span>Home</span></a>
-        <a class="nav-item" data-nav="network" href="#/network/contacts"><span class="nav-icon" data-icon="network"></span><span>Network</span></a>
-        <a class="nav-item" data-nav="messages" href="#/messages"><span class="nav-icon" data-icon="message"></span><span>Messages</span><span class="nav-badge" id="msgBadge" hidden>0</span></a>
-        <div class="nav-rule" aria-hidden="true"></div>
-        <a class="nav-item" data-nav="configure" href="#/configure/companions"><span class="nav-icon" data-icon="sliders"></span><span>Configure</span></a>
+        <a class="nav-item" data-nav="companions" href="#/companions"><span class="nav-icon" data-icon="layers"></span><span>Companions</span></a>
       </nav>
 
       <div class="sidebar-foot">
@@ -81,7 +77,7 @@
           <span class="connection-dot" id="sideConnDot"></span>
           <div>
             <strong id="sideConnLabel">Connecting</strong>
-            <span id="sideStationLabel">Companion console</span>
+            <span id="sideStationLabel">Companion manager</span>
           </div>
         </div>
         <button type="button" class="side-link" data-action="manager"><span data-icon="exit"></span><span>Return to manager</span></button>
@@ -92,18 +88,10 @@
       <header class="topbar">
         <div class="topbar-left">
           <span class="topbar-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-          <span class="topbar-crumb" id="topbarCrumb">Overview</span>
+          <span class="topbar-crumb" id="topbarCrumb">Companions</span>
         </div>
         <div class="topbar-actions">
-          <button type="button" class="search-trigger" id="commandBtn" aria-label="Search and run commands">
-            <span data-icon="search"></span>
-            <span class="search-label">Jump to or run</span>
-            <kbd>Ctrl K</kbd>
-          </button>
-          <button type="button" class="restart-chip" id="restartChip" hidden>
-            <span class="restart-dot"></span>
-            <span>Restart needed</span>
-          </button>
+          <button type="button" class="btn sm" id="restartBtn" title="Restart station"><span data-icon="power"></span><span id="restartLabel">Restart</span></button>
           <div class="connection-pill" id="connectionPill" data-state="connecting" title="Live connection status">
             <span class="connection-dot"></span>
             <span id="connectionLabel">Connecting</span>
@@ -118,7 +106,6 @@
                 <button type="button" data-theme-choice="dark">Night</button>
               </div>
               <div class="menu-rule"></div>
-              <a class="menu-item" href="#/configure/security"><span data-icon="shield"></span>Access &amp; sign-in</a>
               <button type="button" class="menu-item" data-action="manager"><span data-icon="exit"></span>Return to manager</button>
               <button type="button" class="menu-item" data-action="logout" id="logoutMenu" hidden><span data-icon="logout"></span>Sign out</button>
             </div>
@@ -126,34 +113,15 @@
         </div>
       </header>
 
-      <div class="scope-wrap" id="scopeWrap" hidden>
-        <div class="context-bar" id="scopeBar"></div>
-      </div>
-
       <main id="view" class="view" tabindex="-1"></main>
 
       <nav class="mobile-nav" id="mobileNav" aria-label="Primary navigation">
-        <a class="mobile-nav-item" data-nav="home" href="#/home"><span data-icon="home"></span><span>Home</span></a>
-        <a class="mobile-nav-item" data-nav="network" href="#/network/contacts"><span data-icon="network"></span><span>Network</span></a>
-        <a class="mobile-nav-item" data-nav="messages" href="#/messages"><span data-icon="message"></span><span>Messages</span><span class="nav-badge" id="msgBadgeMobile" hidden>0</span></a>
-        <a class="mobile-nav-item" data-nav="configure" href="#/configure/companions"><span data-icon="sliders"></span><span>Configure</span></a>
+        <a class="mobile-nav-item" data-nav="companions" href="#/companions"><span data-icon="layers"></span><span>Companions</span></a>
       </nav>
     </div>
   </div>
 
   <dialog id="appDialog" class="dialog"></dialog>
-
-  <dialog id="commandDialog" class="dialog command-dialog" aria-label="Command palette">
-    <div class="command-box">
-      <div class="command-search">
-        <span data-icon="search"></span>
-        <input id="commandInput" type="text" placeholder="Search pages, nodes and actions" autocomplete="off" spellcheck="false" aria-label="Search commands">
-        <kbd>Esc</kbd>
-      </div>
-      <div id="commandResults" class="command-results"></div>
-      <div class="command-foot"><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
-    </div>
-  </dialog>
 
   <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
 

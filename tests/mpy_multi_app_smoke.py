@@ -1,4 +1,4 @@
-# MicroPython unix-port smoke test for standalone multi-app boot and rollback.
+# MicroPython unix-port smoke test for standalone multi-app boot and failure cleanup.
 import asyncio
 import json
 import os
@@ -122,7 +122,7 @@ assert mesh.get_device()._timers and mesh.get_device()._subscriptions == []
 state = _apps.app_boot_state("broken")
 assert state["failures"] == 1 and not state["faulted"]
 assert "broken start" in state["error"]
-# Failed app rollback removes its node and timer-only registrations.
+# Failed app cleanup removes its node and timer-only registrations.
 assert broken._nodes == []
 alpha.dispose()
 beta.dispose()

@@ -152,6 +152,38 @@ def _tree_size_dir(path):
     return total
 
 
+def _remove_tree_dir(path):
+    try:
+        entries = list_entries(path)
+    except OSError:
+        entries = []
+    for name, child_is_dir, _size in entries:
+        child = _join(path, name)
+        if child_is_dir:
+            _remove_tree_dir(child)
+        else:
+            _remove(child)
+    try:
+        os.rmdir(path)
+        invalidate_statvfs()
+        return True
+    except OSError:
+        return False
+
+
+def remove_tree(path):
+    """Remove a file or directory tree. Returns True if anything was removed."""
+    if not path or path == "/":
+        return False
+    try:
+        path_is_dir, _size = stat_info(path)
+    except Exception:
+        return False
+    if not path_is_dir:
+        return _remove(path)
+    return _remove_tree_dir(path)
+
+
 def invalidate_statvfs():
     """Drop the cached filesystem usage snapshot."""
     global _statvfs_cache

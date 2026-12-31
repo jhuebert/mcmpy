@@ -45,7 +45,11 @@ class ScreenshotFixtureTests(unittest.TestCase):
         self.assertEqual(companions["state"]["ble_id"], "c1")
         self.assertEqual(companions["state"]["port_block"]["min"], 8101)
         self.assertFalse(companions["state"]["device"]["reboot_required"])
-        self.assertGreater(len(companions["messages"]), 0)
+        self.assertNotIn("needs_setup", companions["state"]["device"])
+        self.assertNotIn("messages", companions)
+        self.assertNotIn("counts", companions["state"])
+        self.assertNotIn("traces", companions["state"])
+        self.assertNotIn("path_discoveries", companions["state"])
 
         repeater = shots.load_fixture("repeater")
         self.assertEqual(repeater["state"]["app"]["port"], 8000)
@@ -88,8 +92,7 @@ class ScreenshotFixtureTests(unittest.TestCase):
             self.assertNotIn("wifi", state)
             self.assertNotIn("radio", state)
             self.assertEqual(state["app"]["id"], "companions")
-            messages = self._get_json(server.url + "api/messages?limit=128")
-            self.assertGreater(len(messages["messages"]), 0)
+            self.assertNotIn("needs_setup", state["device"])
             with urllib.request.urlopen(server.url + "fonts/instrument-sans.woff2", timeout=5) as resp:
                 self.assertEqual(resp.headers.get_content_type(), "font/woff2")
                 self.assertTrue(resp.read().startswith(b"wOF2"))

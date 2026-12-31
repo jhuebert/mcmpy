@@ -109,6 +109,8 @@ assert status == 200
 entries = json.loads(payload)["entries"]
 assert len(entries) == 1 and entries[0]["name"] == "a.txt"
 assert entries[0]["size"] == len(data)
+assert storage.remove_tree(ROOT + "/notes/a.txt") and not storage.is_dir(ROOT + "/notes/a.txt")
+assert storage.remove_tree(ROOT + "/notes") and not storage.is_dir(ROOT + "/notes")
 
 # Stage and install a small app through the same endpoints the UI uses.
 status, _ = call("POST", "/api/apps/stage", {"id": "smoke"}, auth)

@@ -193,6 +193,10 @@ class BotAppTests(unittest.TestCase):
         self.assertNotIn(b"sessionStorage", body)
         self.assertIn(b"/api/test", body)
         self.assertNotIn(b"event: activity", body)
+        self.assertNotIn(b"Access and sign-in", body)
+        self.assertNotIn(b"settings-logout", body)
+        html = self.static("/")[2]
+        self.assertNotIn(b"Access and sign-in", html)
         status, ctype, body, _ = self.static("/favicon.svg")
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "image/svg+xml")

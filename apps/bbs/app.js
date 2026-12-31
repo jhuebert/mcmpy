@@ -1345,24 +1345,8 @@
     var guest = state.policy.guest_room || "";
     var verify = !!state.policy.require_verify;
     var html = '<div class="page-head"><div><span class="eyebrow">Board preferences</span><h1>Settings</h1>' +
-      '<p class="sub">Access policy, shared sign-in, node identity and read-only network status. WiFi credentials live in manager mode.</p></div></div>';
+      '<p class="sub">BBS access policy, node identity and read-only network status. WiFi credentials live in manager mode.</p></div></div>';
     html += '<div class="settings-layout"><div class="settings-main">';
-
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Access and sign-in</h2>' +
-      '<p class="panel-sub">The shared web password is managed in manager mode and protects every app on this device.</p></div>' +
-      '<span class="badge ' + (state.password_set ? "ok" : "warn") + '">' + (state.password_set ? "Password set" : "Open access") + '</span></div>' +
-      '<div class="panel-body">' +
-      (!state.password_set
-        ? '<div class="banner warn">' + icon("alert") + '<div class="banner-body"><strong>Open access is active.</strong><span>Anyone who can reach port ' + state.app.port + ' on this network can manage accounts, rooms, messages and policy. Set the shared password in manager mode.</span></div></div>'
-        : '') +
-      '<dl class="info-list"><div class="info-row"><dt class="info-label">Sign-in</dt><dd>' + (state.password_set ? "Shared device password required" : "Open access on this network") + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Sessions</dt><dd>Shared single sign-on cookie across manager and enabled apps on this host. Signing out clears it for every app in this browser.</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Failed attempts</dt><dd>Five wrong passwords lock sign-in for 30 seconds.</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Operator authority</dt><dd>Signed-in operators get device Sysop authority for the web console. This is separate from BBS account passwords and DM logins.</dd></div></dl>' +
-      '<div class="settings-actions">' +
-      (state.password_set ? '<button type="button" class="btn secondary" data-action="settings-logout">' + icon("logout") + 'Sign out</button>' : '') +
-      '<button type="button" class="btn primary" data-action="manager">' + icon("shield") + 'Manage password in manager</button>' +
-      '</div></div></section>';
 
     html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">BBS access policy</h2>' +
       '<p class="panel-sub">Applies to new DM accounts and unvalidated guests. Changes affect live sessions immediately.</p></div>' +
@@ -1400,7 +1384,7 @@
       '<div class="info-row"><dt class="info-label">Access point</dt><dd>' + (ap.active ? "Active at " + esc(ap.ip || "?") : "Inactive") + '</dd></div>' +
       '<div class="info-row"><dt class="info-label">Fallback AP</dt><dd>' + (network.fallback ? "Active while station reconnects" : "No") + '</dd></div>' +
       '<div class="info-row"><dt class="info-label">WiFi settings</dt><dd>Shared with other apps and configured in manager mode. This app never changes credentials.</dd></div>' +
-      '</dl><div class="settings-actions"><button type="button" class="btn secondary wide" data-action="manager">' + icon("exit") + 'Return to manager</button></div></div></section>';
+      '</dl></div></section>';
 
     html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">About BBS</h2><p class="panel-sub">Direct-message bulletin board and operator console.</p></div></div>' +
       '<div class="panel-body"><dl class="info-list">' +
@@ -1579,7 +1563,6 @@
       case "copy-pubkey":
         copyPubkey();
         return;
-      case "settings-logout":
       case "logout":
         logout();
         return;

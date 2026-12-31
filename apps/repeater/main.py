@@ -5,7 +5,7 @@
 # REPEATER_PORT (8000). The app always owns the device's single Repeater node
 # while enabled. It covers repeater identity, forwarding and advert settings,
 # network/ACL/regions/routes, live traffic diagnostics, per-node filtering and
-# policies, console, backup and restart/return to manager.
+# policies, console and restart/return to manager.
 #
 # WiFi credentials and mode come from the shared device NetworkConfig at
 # /config/network/config.json, configured in manager mode. The shared web
@@ -694,7 +694,7 @@ class RepeaterManager:
             node.admin_password(admin_pw)
         return {"ok": True, "reboot_required": False}
 
-    # -- backup / setup ----------------------------------------------------------------
+    # -- setup / clock -----------------------------------------------------------------
 
     def sync_clock(self):
         if asyncio is None:
@@ -708,26 +708,6 @@ class RepeaterManager:
                 raise ValueError("no running event loop for NTP sync")
         task = loop.create_task(net.sync_time())
         return {"ok": True, "started": True, "task": str(task)}
-
-    def backup_export(self, include_secrets=False):
-        doc = json.loads(json.dumps(self.state))
-        return {
-            "format": "mcmpy-repeater-state",
-            "version": STATE_VERSION,
-            "exported_at": clock.iso(),
-            "include_secrets": bool(include_secrets),
-            "state": doc,
-        }
-
-    def backup_import(self, data):
-        doc = data.get("state") if isinstance(data.get("state"), dict) else data
-        if not isinstance(doc, dict) or not isinstance(doc.get("repeater"), dict):
-            raise ValueError("backup must be a Repeater app state object")
-        self.state = _normalize_state(doc)
-        self.state["setup_done"] = bool(doc.get("setup_done", True))
-        self.save()
-        self.reboot_required = True
-        return {"ok": True, "reboot_required": True}
 
     def apply_setup(self, data):
         result = {"ok": True, "reboot_required": False}
@@ -911,9 +891,6 @@ class RepeaterManager:
             if method == "GET" and path_only.startswith("/api/filters/nodes/"):
                 node_id = path_only[len("/api/filters/nodes/"):]
                 return http.json_response(200, self.get_filter_node(node_id))
-            if method == "GET" and path_only == "/api/backup":
-                include = query.get("include_secrets") in ("1", "true", "yes")
-                return http.json_response(200, self.backup_export(include))
             if method == "POST" and path_only == "/api/security":
                 return http.json_response(
                     400, {"error": "the shared web password is managed in manager mode"}
@@ -983,7 +960,6 @@ class RepeaterManager:
             "/api/clock/sync": lambda d: self.sync_clock(),
             "/api/setup": self.apply_setup,
             "/api/advert": self.send_advert,
-            "/api/backup/import": self.backup_import,
         }
         if path in routes:
             return http.json_response(200, routes[path](data))

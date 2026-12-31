@@ -17,7 +17,7 @@ MeshCore clients and other nodes can join the same mesh.
 <p align="center">
   <img src="docs/images/manager/apps.png" alt="mcmpy manager showing installed apps" width="360">
   <img src="docs/images/repeater/home.png" alt="mcmpy Repeater home dashboard" width="360">
-  <img src="docs/images/companions/home.png" alt="mcmpy Companions home dashboard" width="360">
+  <img src="docs/images/companions/companions.png" alt="mcmpy Companions companion manager" width="360">
 </p>
 
 ## What you can do
@@ -75,12 +75,12 @@ an app needs recovery. It owns files, apps, shared WiFi and shared LoRa radio
 settings while it is running, and never runs at the same time as enabled apps. Apps are standalone
 packages: enabling any number of them starts them together on the next boot,
 each with its own configs, module namespace and nodes. An app that fails to
-start is rolled back and skipped, and repeated failures quarantine only that
+start is cleaned up and skipped, and repeated failures quarantine only that
 app.
 
 - **Apps**: install bundles, enable or disable apps, back up app files plus
-  configs, restore backups, roll back to the previous version, or uninstall
-  with an option to keep or delete configs.
+  configs, restore backups, or uninstall with an option to keep or delete
+  configs.
 - **Files**: browse one filesystem root, including `/apps` and `/config`.
   Upload files or folders, edit text files, create folders, extract or download
   zips, and copy, move or delete items in bulk.
@@ -108,7 +108,7 @@ app format, `AppContext`, packaging tool and authoring guidance.
 | App | What it does |
 |---|---|
 | [`apps/repeater/`](apps/repeater/README.md) | Repeater console on `8000` with identity, forwarding, filters, traffic and diagnostics |
-| [`apps/companions/`](apps/companions/README.md) | Companion manager on `8100` for multiple companions, messaging, BLE/TCP endpoints and routes |
+| [`apps/companions/`](apps/companions/README.md) | Companion manager on `8100` for multiple companions, TCP/BLE endpoints and adverts |
 | [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, pacing and a web UI on `8200` |
 | [`apps/bbs/`](apps/bbs/README.md) | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console on `8300` |
 | [`apps/observer/`](apps/observer/README.md) | Receive-only observer on `8400` with six MQTT/WebSocket uplinks and passive neighbour publication |
@@ -126,9 +126,10 @@ shared platform services such as WiFi start on demand and are shared safely.
 ## How updates work
 
 - **App updates** use the same **Install app** flow with a newer zip for the
-  same app id. The existing `/config/apps/<id>/` directory is kept, and the
-  replaced version is moved to `/apps/.previous/<id>/` for **Rollback**. If the
-  enabled app changed, reboot when prompted.
+  same app id. The existing `/config/apps/<id>/` directory is kept and the
+  replaced app files are removed. If the enabled app changed, reboot when
+  prompted. Take a manager backup first if you may need to restore the older
+  app files and configs.
 - **Backup and restore** exports app files and configs in one zip. Restoring
   replaces the app and config tree after a secrets warning.
 - **Firmware updates** can be installed from **Device -> Firmware** in manager

@@ -110,6 +110,14 @@ class RepeaterAppTests(unittest.TestCase):
         self.assertNotIn(b"X-Mcmpy-Session", js)
         self.assertNotIn(b"sessionStorage", js)
         self.assertNotIn(b"X-Mcmpy-Password", js)
+        self.assertNotIn(b"Access and sign-in", js)
+        self.assertNotIn(b"Power and manager", js)
+        self.assertNotIn(b"#/configure/security", html)
+        self.assertNotIn(b"#/configure/power", html)
+        self.assertNotIn(b"#/configure/backup", html)
+        self.assertNotIn(b"/api/backup", js)
+        self.assertNotIn(b"download-backup", js)
+        self.assertNotIn(b"backupFile", js)
 
         doc = self.state()
         self.assertEqual(doc["app"]["id"], "repeater")
@@ -221,7 +229,7 @@ class RepeaterAppTests(unittest.TestCase):
         self.assertEqual(self.mgr.repeater.name(), "Fresh Hill")
         self.assertFalse(self.state()["device"]["needs_setup"])
 
-    def test_backup_validation_reboot_and_http(self):
+    def test_validation_reboot_and_http(self):
         # WiFi is device-global; there are no provisioning endpoints in this app.
         cfg = mesh.net.config()
         cfg.sta_ssid.set("TestNet")
@@ -229,12 +237,8 @@ class RepeaterAppTests(unittest.TestCase):
         cfg.save()
         self.assertEqual(self.dispatch("POST", "/api/wifi", {"ssid": "Other"})[0], 404)
         self.assertNotIn(b"secret123", self.dispatch("GET", "/api/state")[2])
-        backup = self.json_call("GET", "/api/backup")
-        self.assertEqual(backup["format"], "mcmpy-repeater-state")
-        self.assertNotIn("wifi", backup["state"])
-        self.json_call("POST", "/api/backup/import", backup)
-        self.assertTrue(self.state()["device"]["reboot_required"])
-        self.json_call("POST", "/api/backup/import", {"state": "nope"}, expect=400)
+        self.json_call("GET", "/api/backup", expect=404)
+        self.json_call("POST", "/api/backup/import", {}, expect=404)
         self.json_call("POST", "/api/repeater", {"latitude": 999.0}, expect=400)
         self.json_call("POST", "/api/messages/send", {"text": "no"}, expect=404)
         self.json_call("POST", "/api/security", {"webui_password": "x"}, expect=400)

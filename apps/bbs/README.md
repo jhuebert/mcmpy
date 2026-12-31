@@ -46,9 +46,8 @@ used by the other premier apps.
   audit feed.
 - **Activity**: live radio sessions and a bounded, RAM-only operator audit feed
   with search, kind filters and clear action. See the privacy notes below.
-- **Settings**: shared access and sign-in status, verification requirement,
-  guest room, node identity, manual chat advert, read-only network state and
-  **Return to manager**.
+- **Settings**: verification requirement, guest room, node identity, manual
+  chat advert and read-only network state.
 
 Signed-in operators have device Sysop authority in the console. This is
 separate from BBS account passwords and DM logins. Five failed sign-ins lock
