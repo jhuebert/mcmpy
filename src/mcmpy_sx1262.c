@@ -714,8 +714,9 @@ int mcmpy_sx1262_start_tx(mcmpy_sx1262_t *dev, const uint8_t *data, size_t len) 
     uint32_t airtime = mcmpy_lora_airtime_ms(dev->cfg.bw_hz, dev->cfg.sf, dev->cfg.cr,
                                              dev->cfg.preamble_len, len);
     uint32_t timeout_ms = 2u * airtime + 100u;
-    uint32_t timeout_ticks = (timeout_ms * 1000u + 15624u) / 15625u;
-    if (timeout_ticks > 0xFFFFFFu) timeout_ticks = 0xFFFFFFu;
+    uint64_t timeout_ticks64 = (uint64_t)timeout_ms * 64u; /* 1 tick = 15.625 us */
+    uint32_t timeout_ticks = timeout_ticks64 > 0xFFFFFFu ? 0xFFFFFFu
+                                                         : (uint32_t)timeout_ticks64;
     uint8_t tx_args[3] = {(uint8_t)(timeout_ticks >> 16), (uint8_t)(timeout_ticks >> 8),
                           (uint8_t)timeout_ticks};
     rc = cmd_write(dev, SX1262_CMD_SET_TX, tx_args, sizeof(tx_args));

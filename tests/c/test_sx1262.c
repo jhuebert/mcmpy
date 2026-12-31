@@ -352,7 +352,7 @@ static void test_tx_rx(void) {
     int tx_i = find_cmd(&f, 0x83, 0);
     CHECK(tx_i >= 0);
     uint32_t airtime = mcmpy_lora_airtime_ms(cfg.bw_hz, cfg.sf, cfg.cr, cfg.preamble_len, 5);
-    uint32_t timeout_ticks = ((2u * airtime + 100u) * 1000u + 15624u) / 15625u;
+    uint32_t timeout_ticks = (2u * airtime + 100u) * 64u;
     CHECK(f.log[tx_i].arglen == 3 && f.log[tx_i].args[0] == (uint8_t)(timeout_ticks >> 16) &&
           f.log[tx_i].args[1] == (uint8_t)(timeout_ticks >> 8) &&
           f.log[tx_i].args[2] == (uint8_t)timeout_ticks);
