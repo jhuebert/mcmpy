@@ -13,6 +13,7 @@ import mcmpy as mesh  # noqa: E402
 from mcmpy import filtering as flt  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy._model import build_packet  # noqa: E402
+from mcmpy.messaging import TXT_TYPE_CLI_DATA, TXT_TYPE_PLAIN  # noqa: E402
 from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_EXPORT_CONTACT,
@@ -154,6 +155,39 @@ class RepeaterProtocolTests(unittest.TestCase):
         replies = [o["data"] for k, o in events if k == "response"]
         self.assertEqual(len(replies), 1)
         self.assertGreaterEqual(len(replies[0]), 9)  # sender_ts + clock + features (+ padding)
+
+    def _raw_text_frame(self, cli, rpt, body, txt_type=TXT_TYPE_PLAIN, ts=1400):
+        secret = cli.runtime.backend.shared_secret(rpt.pubkey)
+        flags = (txt_type << 2) & 0xFF
+        plaintext = struct.pack("<IB", ts, flags) + bytes(body)
+        enc = cli.runtime.backend.encrypt_then_mac(secret, plaintext)
+        payload = bytes((rpt.pubkey[0], cli.pubkey[0])) + enc
+        return build_packet(mesh.ROUTE_DIRECT, mesh.PAYLOAD_TXT_MSG, payload, b"", 1)
+
+    def test_repeater_text_gate_validation_and_echo_guard(self):
+        dev, rpt, cli, session, events = self._pair()
+        # Non-admin plain text is refused before validation and ACK.
+        cli.runtime.send_raw(self._raw_text_frame(cli, rpt, b"guess\x07", ts=1500))
+        dev.run_for(800, step_ms=20)
+        self.assertEqual(cli.runtime.messaging.next_message(), None)
+        self.assertEqual(rpt.runtime.errors(), [])
+        # Login as admin, then malformed text is validated before ACK/reply.
+        session.handle_payload(bytes((CMD_SEND_LOGIN,)) + rpt.pubkey + b"secret")
+        dev.run_for(1500, step_ms=20)
+        for k, _o in events:
+            pass
+        cli.runtime.messaging.clear_inbox()
+        before_errors = len(rpt.runtime.errors())
+        cli.runtime.send_raw(self._raw_text_frame(cli, rpt, b"bad\x07", txt_type=TXT_TYPE_CLI_DATA, ts=1600))
+        dev.run_for(800, step_ms=20)
+        self.assertIsNone(cli.runtime.next_message())
+        self.assertGreater(len(rpt.runtime.errors()), before_errors)
+        # A captured server reply replayed as an admin command is refused.
+        plain = struct.pack("<IB", 1700, (TXT_TYPE_CLI_DATA << 2)) + b"get name"
+        rpt.server._reply_echo.note(plain)
+        cli.runtime.send_raw(self._raw_text_frame(cli, rpt, b"get name", txt_type=TXT_TYPE_CLI_DATA, ts=1700))
+        dev.run_for(1200, step_ms=20)
+        self.assertIsNone(cli.runtime.next_message())
 
     def test_direct_companion_repeater_loopback_no_lora(self):
         dev, rpt, cli, session, events = self._pair()

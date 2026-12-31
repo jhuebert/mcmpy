@@ -17,7 +17,9 @@ from mcmpy.messaging import (  # noqa: E402
     TXT_TYPE_SIGNED_PLAIN,
     Message,
     Messenger,
+    RequestFuture,
     _channel_secret32,
+    is_valid_utf8_text_and_padding,
 )
 from tests.virtual_mesh import VirtualMesh  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
@@ -278,6 +280,68 @@ class MessagingTests(unittest.TestCase):
         acks = [mesh.Packet(frame) for _t, name, frame, _air in self.sim.transmissions[before:] if name == "bob" and mesh.Packet(frame).payload_type == mesh.PAYLOAD_ACK]
         self.assertTrue(acks)
         self.assertEqual(acks[0].route, mesh.ROUTE_FLOOD)
+
+    def _encrypted_text_packet(self, sender, receiver, body, txt_type=TXT_TYPE_PLAIN, ts=3800):
+        secret = sender.backend.shared_secret(receiver.pubkey)
+        flags = (txt_type << 2) & 0xFF
+        plaintext = struct.pack("<IB", ts, flags) + bytes(body)
+        enc = sender.backend.encrypt_then_mac(secret, plaintext)
+        payload = bytes((receiver.pubkey[0], sender.pubkey[0])) + enc
+        raw = mesh.build_packet(mesh.ROUTE_DIRECT, mesh.PAYLOAD_TXT_MSG, payload, b"", 1)
+        return mesh.Packet(raw)
+
+    def test_text_validation_and_response_correlation(self):
+        # Invalid control byte is dropped before delivery or ACK.
+        bad = self._encrypted_text_packet(self.a, self.b, b"bad\x07")
+        self.b.messaging.on_rx_packet(bad)
+        self.assertIsNone(self.b.next_message())
+        self.assertEqual(self.b.messaging.decrypted_messages, 0)
+        self.assertFalse(is_valid_utf8_text_and_padding(b"bad\x07"))
+        self.assertTrue(is_valid_utf8_text_and_padding(b"hello\x00\x05"))
+        # Extended attempt byte after NUL is valid and produces a 6-byte ACK.
+        self.b.set_contact_meta(self.a.pubkey, out_path=b"", out_path_len=0)
+        before = len(self.sim.transmissions)
+        self.b.messaging.on_rx_packet(
+            self._encrypted_text_packet(self.a, self.b, b"hello\x00\x05", ts=3801)
+        )
+        msg = self.b.next_message()
+        self.assertIsNotNone(msg)
+        self.assertEqual(msg.text, "hello")
+        self.sim.run_for(500, step_ms=10)
+        acks = [
+            mesh.Packet(frame)
+            for _t, name, frame, _air in self.sim.transmissions[before:]
+            if name == "bob" and mesh.Packet(frame).payload_type == mesh.PAYLOAD_ACK
+        ]
+        self.assertTrue(acks)
+        self.assertEqual(len(acks[0].payload), 6)
+
+        # A pending login must not swallow a normal request response from the
+        # same peer; peer mismatch and tag matching are both checked.
+        contact_b = self.a.contact_find(self.b.pubkey)
+        req = self.a.messaging._register_request(4242, "status", self.b.pubkey)
+        login = RequestFuture(4243, 0, "login", self.b.pubkey)
+        self.a.messaging._pending_logins[self.b.pubkey] = {"tag": 4243, "fut": login}
+        self.a.messaging._pending_anon[4243] = {
+            "pubkey": self.b.pubkey, "secret": b"\x00" * 32, "fut": login,
+        }
+        self.a.messaging._handle_response(contact_b, struct.pack("<I", 4242) + b"status-ok")
+        self.assertTrue(req.done)
+        self.assertEqual(req.result, b"status-ok")
+        self.assertFalse(login.done)
+        self.assertIn(self.b.pubkey, self.a.messaging._pending_logins)
+        # A response from another peer with the same tag does not resolve it.
+        other = b"\x77" * 32
+        self.a.add_contact(other, "other", 1, 0)
+        wrong = self.a.contact_find(other)
+        req2 = self.a.messaging._register_request(4244, "status", self.b.pubkey)
+        self.a.messaging._handle_response(wrong, struct.pack("<I", 4244) + b"wrong")
+        self.assertFalse(req2.done)
+        # Login replies are matched by peer because they carry server time.
+        self.a.messaging._handle_response(contact_b, struct.pack("<I", 9999) + b"login-ok")
+        self.assertTrue(login.done)
+        self.assertEqual(login.result, b"login-ok")
+        self.assertNotIn(self.b.pubkey, self.a.messaging._pending_logins)
 
     def test_transit_direct_delivered_once_after_relay(self):
         sim = VirtualMesh()

@@ -33,6 +33,7 @@ from .messaging import (
     REQ_TYPE_SUBSCRIBE,
     REQ_TYPE_UNSUBSCRIBE,
     RESP_SERVER_LOGIN_OK,
+    ReplyEchoGuard,
     TXT_TYPE_CLI_COMMAND,
     TXT_TYPE_CLI_DATA,
     TXT_TYPE_PLAIN,
@@ -69,6 +70,7 @@ class RepeaterServer:
         self._discover_window_start = 0
         self._discover_count = 0
         self._acl_path = config_file_path(node.config().path, ACL_FILENAME)
+        self._reply_echo = ReplyEchoGuard()
         self._load_acl()
 
     def _rate_allow(self, attr_prefix, maximum, secs):
@@ -579,6 +581,26 @@ class RepeaterServer:
 
     # -- remote CLI over TXT ----------------------------------------------
 
+    def text_gate(self, peer, txt_type):
+        client = self._client_for(peer)
+        if client is None:
+            return False
+        if (int(client.get("permissions", 0)) & PERM_ACL_ROLE_MASK) != PERM_ACL_ADMIN:
+            return False
+        return txt_type in (TXT_TYPE_PLAIN, TXT_TYPE_CLI_DATA, TXT_TYPE_CLI_COMMAND)
+
+    def echoes_reply(self, plaintext):
+        return self._reply_echo.matches(plaintext)
+
+    def note_invalid_text(self, peer, txt_type):
+        try:
+            self.runtime._log_error(
+                "invalid_text",
+                ValueError("invalid text payload from %s" % bytes(peer)[:2].hex()),
+            )
+        except Exception:
+            pass
+
     def handle_text(self, req):
         if not req:
             return False
@@ -594,16 +616,22 @@ class RepeaterServer:
             return False
         if txt_type not in (TXT_TYPE_PLAIN, TXT_TYPE_CLI_DATA, TXT_TYPE_CLI_COMMAND):
             return False
+        plaintext = req.get("plaintext")
+        if plaintext is not None and self._reply_echo.matches(plaintext):
+            return False
         text = req.get("text", "") or ""
         ts = int(req.get("timestamp", 0)) & 0xFFFFFFFF
         if ts < int(client.get("last_timestamp", 0)):
-            return True
+            return False
         is_retry = ts == int(client.get("last_timestamp", 0))
         client["last_timestamp"] = ts
         client["last_activity"] = int(self.runtime.now_seconds()) & 0xFFFFFFFF
         if is_retry:
             return True
-        self.runtime.messaging.send_cli_data(contact, self.execute_cli(text, ts))
+        reply = self.execute_cli(text, ts)
+        self.runtime.messaging.send_cli_data(
+            contact, reply, avoid_timestamp=ts, echo_guard=self._reply_echo
+        )
         return True
 
     # -- node discovery control -------------------------------------------

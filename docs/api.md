@@ -504,6 +504,12 @@ Common methods on `BaseNode`:
   `TXT_TYPE_PLAIN/CLI_DATA/SIGNED_PLAIN/CLI_COMMAND`,
   `REQ_TYPE_GET_STATUS/KEEP_ALIVE/GET_TELEMETRY_DATA/GET_OWNER_INFO`,
   `RESP_SERVER_LOGIN_OK`.
+  Inbound contact text must be valid UTF-8 with MeshCore zero padding (plus
+  the optional extended-attempt byte); malformed or unsupported text is
+  dropped before ACKs or delivery. A `Repeater` accepts TXT text only from
+  admin ACL clients and refuses its own replayed CLI replies. Request and
+  login responses are correlated by peer and tag so an unrelated reply cannot
+  complete a pending login.
 - Companion/repeater settings: `node.multi_acks(bool)`,
   `node.repeat(bool)`, `node.path_hash_mode(0..2)`,
   `node.autoadd_config(0..255)`, `node.manual_add_contacts(0..255)`,
