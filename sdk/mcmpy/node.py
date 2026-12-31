@@ -804,7 +804,7 @@ class BaseNode:
         """Send a direct TRACE through concatenated hop hash tokens."""
         return self.runtime.send_trace(path, hash_size, tag, auth, delay_ms)
 
-    def send_path_discovery(self, peer, timeout_ms=8000, delay_ms=0):
+    def send_path_discovery(self, peer, timeout_ms=None, delay_ms=0):
         """Send a flood path-discovery request to a contact."""
         return self.runtime.send_path_discovery(peer, timeout_ms, delay_ms)
 

@@ -77,7 +77,6 @@ REQ_TYPE_UNSUBSCRIBE = 0x09
 RESP_SERVER_LOGIN_OK = 0
 
 DEFAULT_FLOOD_TIMEOUT_MS = 8000
-DEFAULT_DIRECT_TIMEOUT_MS = 3000
 ACK_DELAY_MS = 200
 RESPONSE_DELAY_MS = 300
 
@@ -88,11 +87,51 @@ def _packet_path_len(pkt, is_flood):
     return OUT_PATH_UNKNOWN
 
 
-def _direct_timeout(timeout_ms, path_len_enc):
-    return min(
-        timeout_ms,
-        DEFAULT_DIRECT_TIMEOUT_MS + path_byte_len(path_len_enc) * 250,
-    )
+def _lora_airtime_ms(rt, frame_len):
+    bw = int(getattr(rt, "bw_hz", 62500) or 62500)
+    sf = int(getattr(rt, "sf", 8) or 8)
+    cr = int(getattr(rt, "cr", 5) or 5)
+    preamble = int(getattr(rt, "preamble", 0) or 0)
+    if preamble <= 0:
+        preamble = 32 if sf <= 8 else 16
+    if bw <= 0:
+        return 0
+    tsym_ms = ((1 << sf) * 1000.0) / float(bw)
+    de = 1 if tsym_ms > 16.0 else 0
+    num = 8.0 * float(frame_len) - 4.0 * sf + 28.0 + 16.0
+    den = 4.0 * float(sf - 2 * de)
+    payload_syms = 0.0
+    if num > 0.0 and den > 0.0:
+        payload_syms = float(int(num / den) + (1 if num / den > int(num / den) else 0)) * cr
+    total_syms = float(preamble) + 4.25 + 8.0 + payload_syms
+    return int(total_syms * tsym_ms + 0.5)
+
+
+def _flood_scope_key(rt, scope_key=None):
+    if scope_key is not None:
+        sk = bytes(scope_key or b"")
+        return sk[:16] if len(sk) >= 16 and any(sk[:16]) else None
+    if getattr(rt, "send_unscoped", False):
+        return None
+    for attr in ("flood_scope_key", "default_scope_key"):
+        k = bytes(getattr(rt, attr, b"") or b"")
+        if len(k) >= 16 and any(k[:16]):
+            return k[:16]
+    return None
+
+
+def _frame_timeout_ms(rt, payload, path, is_flood, path_len_enc=None, scope_key=None):
+    transport = 4 if (is_flood and _flood_scope_key(rt, scope_key) is not None) else 0
+    frame_len = 1 + transport + 1 + len(path) + len(payload)
+    airtime = _lora_airtime_ms(rt, frame_len)
+    if is_flood:
+        return 500 + int(24.0 * airtime)
+    count = 0
+    if path_len_enc is not None:
+        decoded = decode_path_len(int(path_len_enc))
+        if decoded is not None:
+            count = decoded[1]
+    return 500 + int((airtime * 6.0 + 250) * (count + 1))
 
 
 def _channel_secret32(psk):
@@ -977,8 +1016,9 @@ class Messenger:
             )
         except Exception:
             return SendResult(False)
-        timeout_ms = DEFAULT_FLOOD_TIMEOUT_MS if is_flood else DEFAULT_DIRECT_TIMEOUT_MS + (
-            path_byte_len(contact.out_path_len) * 250
+        timeout_ms = _frame_timeout_ms(
+            rt, payload, path, is_flood,
+            path_len_enc=contact.out_path_len,
         )
         if ack_int and track_ack:
             self._register_ack(ack_int)
@@ -1078,7 +1118,8 @@ class Messenger:
 
     # -- requests / responses --------------------------------------------
 
-    def send_request(self, peer, request, timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS, delay_ms=0, force_flood=False, kind="binary"):
+    def send_request(self, peer, request, timeout_ms=None, delay_ms=0, force_flood=False, kind="binary"):
+        rt = self.runtime
         contact = self._resolve_contact(peer)
         if contact is None:
             return None
@@ -1101,9 +1142,10 @@ class Messenger:
         if rc != 0:
             return None
         fut = self._register_request(tag, kind, contact.pubkey)
-        timeout = timeout_ms if is_flood else _direct_timeout(
-            timeout_ms, contact.out_path_len
+        computed = _frame_timeout_ms(
+            rt, payload, path, is_flood, path_len_enc=contact.out_path_len
         )
+        timeout = computed if timeout_ms is None else int(timeout_ms)
         return SendResult(
             True,
             is_flood=is_flood,
@@ -1160,7 +1202,7 @@ class Messenger:
             timeout_ms=timeout_ms, tag=int(tag) & 0xFFFFFFFF, payload=payload,
         )
 
-    def send_path_discovery(self, peer, timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS, delay_ms=0):
+    def send_path_discovery(self, peer, timeout_ms=None, delay_ms=0):
         """Send a flood path-discovery request to a contact.
 
         The response arrives as a ``response`` event with
@@ -1189,7 +1231,7 @@ class Messenger:
             await _sleep_ms(10)
         return fut
 
-    async def path_discovery(self, peer, timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS):
+    async def path_discovery(self, peer, timeout_ms=None):
         """Send a path-discovery request and await forward/return path data."""
         contact = self._resolve_contact(peer)
         if contact is None:
@@ -1197,7 +1239,10 @@ class Messenger:
         result = self.send_path_discovery(contact, timeout_ms=timeout_ms)
         if result is None:
             return None
-        fut = await self._wait_request(result.tag, timeout_ms)
+        fut = await self._wait_request(
+            result.tag,
+            result.timeout_ms if timeout_ms is None else int(timeout_ms),
+        )
         if fut is None:
             return None
         fresh = self.runtime.contact_find(contact.pubkey) or contact
@@ -1370,7 +1415,10 @@ class Messenger:
         fut = self._register_request(tag, kind, pubkey)
         self._pending_anon[tag] = {"pubkey": pubkey, "secret": secret, "fut": fut}
         path_enc = contact.out_path_len if contact is not None else 0
-        timeout = timeout_ms if is_flood else _direct_timeout(timeout_ms, path_enc)
+        computed = _frame_timeout_ms(
+            rt, payload, path, is_flood, path_len_enc=path_enc
+        )
+        timeout = computed if timeout_ms is None else int(timeout_ms)
         return SendResult(
             True,
             is_flood=is_flood,
@@ -1386,7 +1434,7 @@ class Messenger:
         self,
         peer,
         data=b"",
-        timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS,
+        timeout_ms=None,
         delay_ms=0,
         force_flood=False,
         kind="binary",
@@ -1412,7 +1460,7 @@ class Messenger:
         peer,
         password,
         sync_since=None,
-        timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS,
+        timeout_ms=None,
         delay_ms=0,
         force_flood=False,
     ):
@@ -1595,12 +1643,14 @@ class Messenger:
         except Exception:
             return False
 
-    async def request(self, peer, request, timeout_ms=DEFAULT_FLOOD_TIMEOUT_MS, delay_ms=0):
+    async def request(self, peer, request, timeout_ms=None, delay_ms=0):
         """Send a request and await the response bytes (or None on timeout)."""
         res = self.send_request(peer, request, timeout_ms=timeout_ms, delay_ms=delay_ms)
         if res is None:
             return None
-        fut = await self._wait_request(res.tag, timeout_ms)
+        fut = await self._wait_request(
+            res.tag, res.timeout_ms if timeout_ms is None else int(timeout_ms)
+        )
         return fut.result if fut is not None else None
 
     # -- receiving --------------------------------------------------------

@@ -1266,7 +1266,7 @@ class Runtime(_events._HandlerDispatch):
             kwargs["adv_type"] = getattr(self, "adv_type", 1)
         return self.messaging.send_advert(**kwargs)
 
-    def send_request(self, peer, request, timeout_ms=8000, delay_ms=0, force_flood=False):
+    def send_request(self, peer, request, timeout_ms=None, delay_ms=0, force_flood=False):
         return self.messaging.send_request(peer, request, timeout_ms, delay_ms, force_flood)
 
     async def request(self, peer, request, timeout_ms=8000, delay_ms=0):
@@ -1275,7 +1275,7 @@ class Runtime(_events._HandlerDispatch):
     def send_trace(self, path, hash_size=1, tag=None, auth=0, delay_ms=0):
         return self.messaging.send_trace(path, hash_size, tag, auth, delay_ms)
 
-    def send_path_discovery(self, peer, timeout_ms=8000, delay_ms=0):
+    def send_path_discovery(self, peer, timeout_ms=None, delay_ms=0):
         return self.messaging.send_path_discovery(peer, timeout_ms, delay_ms)
 
     async def path_discovery(self, peer, timeout_ms=8000):

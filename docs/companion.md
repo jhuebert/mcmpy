@@ -166,7 +166,9 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   flood when it is unknown. With `node.multi_acks(True)` (SELF_INFO
   `multi_acks` / `CMD_SET_OTHER_PARAMS`), direct-path DM ACKs send a multipart
   ACK followed 300 ms later by the final ACK; multipart ACKs are accepted on
-  receive.
+  receive. Estimated send timeouts are computed from packet airtime and hop
+  count (`500 + 24 * airtime` for floods and the per-hop direct formula),
+  rather than fixed millisecond constants.
 - `CMD_RUN_CLI_COMMAND` is disabled unless `companion.admin` is true. It
   dispatches `node.run_command` with the session role; `examples/python_cli/main.py`
   registers an admin-only `py` eval/exec command (see docs/examples.md §17).

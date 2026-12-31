@@ -3,6 +3,7 @@ import hashlib
 import os
 import struct
 import sys
+import types
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -19,6 +20,8 @@ from mcmpy.messaging import (  # noqa: E402
     Messenger,
     RequestFuture,
     _channel_secret32,
+    _frame_timeout_ms,
+    _lora_airtime_ms,
     is_valid_utf8_text_and_padding,
 )
 from tests.virtual_mesh import VirtualMesh  # noqa: E402
@@ -488,6 +491,31 @@ class MessagingTests(unittest.TestCase):
         self.assertEqual(contact.last_advert, 5000)
         kinds = [k for k, _ in events]
         self.assertIn("advert", kinds)
+
+    def test_airtime_based_timeout_estimates(self):
+        contact = self.a.contact_find(self.b.pubkey)
+        self.assertGreater(
+            _lora_airtime_ms(types.SimpleNamespace(
+                bw_hz=62500, sf=10, cr=5, preamble=16
+            ), 40),
+            _lora_airtime_ms(types.SimpleNamespace(
+                bw_hz=62500, sf=7, cr=5, preamble=32
+            ), 40),
+        )
+        res = self.a.send_message(contact, "hello", timestamp=3900)
+        self.assertTrue(res.is_flood)
+        expected = _frame_timeout_ms(
+            self.a, res.payload, res.path, True, contact.out_path_len
+        )
+        self.assertEqual(res.timeout_ms, expected)
+        self.assertGreater(res.timeout_ms, 500)
+        # Direct timeout uses the per-hop formula and learned path count.
+        self.a.set_contact_meta(self.b.pubkey, out_path=b"", out_path_len=0)
+        res2 = self.a.send_message(contact, "short", timestamp=3901)
+        self.assertFalse(res2.is_flood)
+        self.assertEqual(res2.timeout_ms, 500 + int((_lora_airtime_ms(
+            self.a, 2 + len(res2.payload)
+        ) * 6.0 + 250)))
 
     def test_request_response_future(self):
         contact = self.a.contact_find(self.b.pubkey)
