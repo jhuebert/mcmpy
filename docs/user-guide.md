@@ -428,6 +428,8 @@ You can:
 - Download individual files, bulk-download selected items as a zip, or extract
   an uploaded zip into the current folder.
 - Edit text files in the built-in editor and save them directly to the device.
+  Use **Wrap** to toggle line wrapping and **Format JSON** to pretty-print a
+  `.json` file before saving.
 - Select multiple items to copy, move or delete in bulk.
 
 Changing files under `/apps/<id>/` takes effect the next time that app starts.

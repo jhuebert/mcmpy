@@ -80,6 +80,7 @@ function isTextPath(path){
   for(const ext of TEXT_EXT){if(lower.endsWith(ext))return true;}
   return false;
 }
+function isJsonPath(path){return path.toLowerCase().endsWith(".json");}
 function toast(message,kind){
   const host=$("#toasts");
   const el=document.createElement("div");
@@ -1201,16 +1202,49 @@ async function openEditor(path){
   let text="";
   try{text=utf8Decode(res.bytes);}catch(e){toast("File is not valid UTF-8 text","err");return;}
   const host=$("#editorHost");
+  const isJson=isJsonPath(path);
   editorState={path:path,original:text,dirty:false};
   host.innerHTML='<div class="editor">'+
     '<div class="editor-head"><button class="icon-btn" id="editorBack" type="button" title="Close editor">'+icon("close")+'</button>'+
     '<div class="title"><h3>'+esc(baseName(path))+'</h3><p>'+esc(path)+'</p></div>'+
+    '<button class="btn ghost small editor-toggle" id="editorWrap" type="button" title="Enable line wrap" aria-pressed="false">'+icon("wrap")+'<span class="btn-label">Wrap</span></button>'+
+    (isJson?'<button class="btn ghost small editor-toggle" id="editorFormat" type="button" title="Pretty-print JSON">'+icon("format")+'<span class="btn-label">Format JSON</span></button>':'')+
     '<span class="badge" id="editorDirty">Saved</span>'+
     '<button class="btn primary" id="editorSave" type="button">'+icon("save")+'Save</button></div>'+
     '<div class="editor-body"><pre class="editor-lines" id="editorLines">1</pre><textarea id="editorText" spellcheck="false" autocomplete="off" wrap="off"></textarea></div></div>';
   const ta=$("#editorText");
   ta.value=text;
   updateEditorLines();
+  function applyWrap(on){
+    ta.setAttribute("wrap",on?"soft":"off");
+    ta.parentNode.classList.toggle("wrap",on);
+    const btn=$("#editorWrap");
+    btn.setAttribute("aria-pressed",on?"true":"false");
+    btn.title=on?"Disable line wrap":"Enable line wrap";
+  }
+  let wrap=false;
+  try{wrap=localStorage.getItem("mcmpy_manager_wrap")==="1";}catch(e){}
+  applyWrap(wrap);
+  $("#editorWrap").onclick=function(){
+    const on=ta.getAttribute("wrap")!=="soft";
+    applyWrap(on);
+    try{localStorage.setItem("mcmpy_manager_wrap",on?"1":"0");}catch(e){}
+  };
+  if(isJson){
+    $("#editorFormat").onclick=function(){
+      let pretty;
+      try{pretty=JSON.stringify(JSON.parse(ta.value),null,2);}
+      catch(err){toast("Invalid JSON: "+err.message,"err");return;}
+      const eol=ta.value.indexOf("\r\n")>=0?"\r\n":"\n";
+      pretty=pretty.replace(/\n/g,eol);
+      if(/\r?\n$/.test(ta.value))pretty+=eol;
+      if(pretty===ta.value)return;
+      ta.value=pretty;
+      updateEditorLines();
+      dirtyChanged();
+      ta.focus();
+    };
+  }
   function dirtyChanged(){
     if(!editorState)return;
     editorState.dirty=ta.value!==editorState.original;

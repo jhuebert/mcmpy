@@ -192,6 +192,7 @@ class ManagerAuthAndFileTests(ManagerBase):
                        b'id="memoryText"', b'id="sideMemoryBar"', b'id="deviceMemoryBar"',
                        b"Storage and memory", b'id="newFileBtn"',
                        b'id="i-rename"', b'id="i-file-plus"',
+                       b'id="i-wrap"', b'id="i-format"',
                        b'id="wifiMode"', b"STA only (fallback AP)",
                        b'data-nav="wifi"', b'data-nav="lora"', b'data-nav="power"',
                        b'id="viewWifi"', b'id="viewLora"', b'id="viewPower"',
@@ -212,6 +213,7 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertEqual(css304_headers["ETag"], css_headers["ETag"])
         self.assertIn(b".file-shell", css)
         self.assertIn(b".editor-body:focus-within::after", css)
+        self.assertIn(b".editor-body.wrap textarea", css)
         self.assertIn(b".file-row:hover .name-rename", css)
         self.assertIn(b".editor textarea:focus", css)
         backdrop_z = int(re.search(rb"\.backdrop\{[^}]*z-index:(\d+)", css).group(1))
@@ -222,6 +224,8 @@ class ManagerAuthAndFileTests(ManagerBase):
         for marker in (b"HttpTransport", b"readZipFile", b"backupApp", b"rebootDevice",
                        b"fmtCapacityKb", b"heapUsage", b"sideVersion",
                        b"async function newFile", b"name-rename", b'icon("rename")',
+                       b"isJsonPath", b"editorWrap", b"editorFormat",
+                       b"mcmpy_manager_wrap", b"Invalid JSON: ",
                        b'value=state.files.path||"/"'):
             self.assertIn(marker, js)
         self.assertNotIn(b"Manager port", js)
