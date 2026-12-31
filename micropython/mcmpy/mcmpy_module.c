@@ -943,7 +943,7 @@ static mp_obj_t mpy_contact_set_meta(size_t n_args, const mp_obj_t *args) {
     if (get_bytes(args[1], &path, &path_len) != 0) {
         mp_raise_TypeError(MP_ERROR_TEXT("out_path must be bytes-like"));
     }
-    int rc = mcmpy_kernel_contact_set_meta(g_kernel, pub, path, (uint8_t)mp_obj_get_int(args[2]),
+    int rc = mcmpy_kernel_contact_set_meta(g_kernel, pub, path, path_len, (uint8_t)mp_obj_get_int(args[2]),
                                            (int32_t)mp_obj_get_int(args[3]), (int32_t)mp_obj_get_int(args[4]),
                                            (uint32_t)mp_obj_get_int(args[5]));
     return mp_obj_new_bool(rc == 0);

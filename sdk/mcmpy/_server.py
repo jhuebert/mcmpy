@@ -13,7 +13,7 @@ import struct
 from . import clock as _clock
 from . import storage as _storage
 from ._config import ACL_FILENAME, config_file_path
-from ._model import Packet, decode_path_len
+from ._model import OUT_PATH_UNKNOWN, Packet, decode_path_len
 from ._constants import (
     PAYLOAD_CONTROL,
     PERM_ACL_ADMIN,
@@ -124,11 +124,20 @@ class RepeaterServer:
                 client = self._new_client(
                     pub, perms, int(item.get("last_activity", 0))
                 )
+                out_path_len = int(item.get("out_path_len", 0xFF)) & 0xFF
+                out_path = bytes.fromhex(item.get("out_path", "") or "")
+                if out_path_len == OUT_PATH_UNKNOWN:
+                    out_path = b""
+                else:
+                    decoded = decode_path_len(out_path_len)
+                    if decoded is None or len(out_path) != decoded[0] * decoded[1]:
+                        out_path_len = OUT_PATH_UNKNOWN
+                        out_path = b""
                 client.update({
                     "last_timestamp": int(item.get("last_timestamp", 0)),
                     "last_req_timestamp": int(item.get("last_req_timestamp", 0)),
-                    "out_path_len": int(item.get("out_path_len", 0xFF)),
-                    "out_path": bytes.fromhex(item.get("out_path", "") or ""),
+                    "out_path_len": out_path_len,
+                    "out_path": out_path,
                     "sync_since": int(item.get("sync_since", 0)),
                 })
                 self.clients[pub] = client

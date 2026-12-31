@@ -1552,15 +1552,20 @@ class Runtime(_events._HandlerDispatch):
         cur = self._contact_from_tuple(current)
         if out_path is None:
             out_path = cur.out_path
+        out_path = bytes(out_path)
         if out_path_len is None:
             out_path_len = cur.out_path_len if cur.out_path_len != OUT_PATH_UNKNOWN else (
                 len(out_path) if out_path else OUT_PATH_UNKNOWN
             )
         if out_path_len == OUT_PATH_UNKNOWN:
             out_path = b""
+        else:
+            decoded = decode_path_len(int(out_path_len))
+            if decoded is None or len(out_path) != decoded[0] * decoded[1]:
+                return False
         ok = self.backend.contact_set_meta(
             pubkey,
-            bytes(out_path),
+            out_path,
             out_path_len,
             cur.latitude if latitude is None else latitude,
             cur.longitude if longitude is None else longitude,

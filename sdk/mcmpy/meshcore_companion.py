@@ -949,11 +949,15 @@ class MeshCoreCompanionSession:
         flags = data[33]
         opl = data[34]
         out_path = b""
-        if opl != OUT_PATH_UNKNOWN and opl < 0xC0:
-            hash_size, count = decode_path_len(opl)
+        if opl != OUT_PATH_UNKNOWN:
+            decoded = decode_path_len(opl)
+            if decoded is None:
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            hash_size, count = decoded
             nbytes = hash_size * count
-            if 35 + 64 <= len(data):
-                out_path = bytes(data[35 : 35 + nbytes])
+            if nbytes > 64 or len(data) < 35 + nbytes:
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            out_path = bytes(data[35 : 35 + nbytes])
         name_start = 35 + 64
         name = _decode_str(data[name_start : name_start + 32]) if len(data) > name_start else ""
         has_extra = len(data) >= name_start + 36
@@ -980,6 +984,9 @@ class MeshCoreCompanionSession:
             else (existing.lastmod if existing is not None else self._device_time()),
         }
         if has_extra:
+            if existing is not None and last_advert <= existing.last_advert:
+                last_advert = existing.last_advert
+                meta_kwargs["last_seen"] = existing.last_seen
             meta_kwargs["last_advert"] = last_advert
         elif existing is not None:
             meta_kwargs["last_advert"] = existing.last_advert

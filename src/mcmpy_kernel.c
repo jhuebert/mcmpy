@@ -1262,8 +1262,8 @@ int mcmpy_kernel_contact_find_prefix(mcmpy_kernel_t *k, const uint8_t *prefix, s
 }
 
 int mcmpy_kernel_contact_set_meta(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],
-                                  const uint8_t *out_path, uint8_t out_path_len, int32_t lat, int32_t lon,
-                                  uint32_t last_advert) {
+                                  const uint8_t *out_path, size_t out_path_cap, uint8_t out_path_len,
+                                  int32_t lat, int32_t lon, uint32_t last_advert) {
     if (!kernel_valid(k) || !pubkey) {
         return -1;
     }
@@ -1287,7 +1287,7 @@ int mcmpy_kernel_contact_set_meta(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_
         size_t hash_size = (size_t)(out_path_len >> 6) + 1;
         size_t count = (size_t)(out_path_len & 0x3F);
         size_t bytes = hash_size * count;
-        if (bytes > MCMPY_MAX_PATH || (bytes && !out_path)) {
+        if (bytes > MCMPY_MAX_PATH || bytes > out_path_cap || (bytes && !out_path)) {
             return -1;
         }
         found->out_path_len = out_path_len;

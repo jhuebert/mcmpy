@@ -223,7 +223,9 @@ class CtypesBackend:
         lib.mcmpy_kernel_contact_find_prefix.restype = c.c_int
         lib.mcmpy_kernel_contact_remove.argtypes = [c.c_void_p, u8p, c.c_size_t]
         lib.mcmpy_kernel_contact_remove.restype = c.c_int
-        lib.mcmpy_kernel_contact_set_meta.argtypes = [c.c_void_p, u8p, u8p, c.c_uint8, c.c_int32, c.c_int32, c.c_uint32]
+        lib.mcmpy_kernel_contact_set_meta.argtypes = [
+            c.c_void_p, u8p, u8p, c.c_size_t, c.c_uint8, c.c_int32, c.c_int32, c.c_uint32
+        ]
         lib.mcmpy_kernel_contact_set_meta.restype = c.c_int
         lib.mcmpy_kernel_contact_set_sync_since.argtypes = [c.c_void_p, u8p, c.c_uint32]
         lib.mcmpy_kernel_contact_set_sync_since.restype = c.c_int
@@ -488,8 +490,10 @@ class CtypesBackend:
         if pub is None:
             return False
         path = self._arr(out_path) if out_path else None
+        path_len = len(out_path) if out_path else 0
         rc = self.lib.mcmpy_kernel_contact_set_meta(
-            self.k, pub, path, out_path_len & 0xFF, int(lat), int(lon), int(last_advert) & 0xFFFFFFFF
+            self.k, pub, path, path_len, out_path_len & 0xFF, int(lat), int(lon),
+            int(last_advert) & 0xFFFFFFFF
         )
         return rc == 0
 

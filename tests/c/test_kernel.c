@@ -610,7 +610,8 @@ static void test_kernel_identity(void) {
     memset(cpub, 0x77, 32);
     CHECK(mcmpy_kernel_contact_add(k, cpub, "meta", 1, 2, 50) == 0);
     uint8_t path[2] = {0xAA, 0xBB};
-    CHECK(mcmpy_kernel_contact_set_meta(k, cpub, path, 0x02, 123456, -654321, 777) == 0);
+    CHECK(mcmpy_kernel_contact_set_meta(k, cpub, path, sizeof(path), 0x02, 123456, -654321, 777) == 0);
+    CHECK(mcmpy_kernel_contact_set_meta(k, cpub, path, 1, 0x02, 123456, -654321, 777) == -1);
     CHECK(mcmpy_kernel_contact_set_sync_since(k, cpub, 888) == 0);
     need = mcmpy_kernel_save(k, NULL, 0);
     CHECK(mcmpy_kernel_save(k, buf, sizeof(buf)) == need);

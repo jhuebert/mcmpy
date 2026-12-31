@@ -321,6 +321,18 @@ class ProtocolUnitTests(unittest.TestCase):
         c = self.cmd(CMD_GET_CONTACT_BY_KEY, pub)[0]
         self.assertEqual(c[0], RESP_CODE_CONTACT)
         self.assertEqual(c[100:132].rstrip(b"\x00"), b"bob")
+        # Invalid path encoding/length is rejected instead of over-reading.
+        bad = bytearray(payload)
+        bad[34] = 0x3F  # 63 one-byte hops, but the frame has too few path bytes
+        short = bytes(bad[:50])
+        self.assertEqual(
+            self.cmd(CMD_ADD_UPDATE_CONTACT, short)[0][0], RESP_CODE_ERR
+        )
+        # A stale app-supplied advert timestamp cannot lower the replay guard.
+        stale = bytearray(payload)
+        struct.pack_into("<I", stale, 35 + 64 + 32, 100)
+        self.assertEqual(self.cmd(CMD_ADD_UPDATE_CONTACT, bytes(stale))[0], b"\x00")
+        self.assertEqual(self.rt.contact_find(pub).last_advert, 555)
         # Contact lastmod round-trips separately from last_seen: a since
         # filter at 554 returns bob (lastmod 555) but not alice (100).
         self.assertEqual(struct.unpack_from("<I", c, 144)[0], 555)
