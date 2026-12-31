@@ -13,13 +13,15 @@ import struct
 from . import clock as _clock
 from . import storage as _storage
 from ._config import ACL_FILENAME, config_file_path
-from ._model import OUT_PATH_UNKNOWN, Packet, decode_path_len
+from ._model import OUT_PATH_UNKNOWN, Packet, decode_path_len, encode_path_len, path_byte_len
 from ._constants import (
     PAYLOAD_CONTROL,
     PERM_ACL_ADMIN,
     PERM_ACL_GUEST,
     PERM_ACL_READ_ONLY,
     PERM_ACL_ROLE_MASK,
+    ROUTE_FLOOD,
+    ROUTE_TRANSPORT_FLOOD,
     VERSION,
 )
 from .messaging import (
@@ -500,8 +502,15 @@ class RepeaterServer:
 
     def _anon_regions(self, sender_ts):
         now = int(self.runtime.now_seconds()) & 0xFFFFFFFF
-        text = ",".join(self._allowed_region_names())[:160].encode("utf-8", "replace")
-        return struct.pack("<II", sender_ts, now) + text
+        out = bytearray()
+        for name in self._allowed_region_names():
+            raw = name.encode("utf-8", "replace")
+            sep = b"," if out else b""
+            if len(out) + len(sep) + len(raw) > 160:
+                break
+            out.extend(sep)
+            out.extend(raw)
+        return struct.pack("<II", sender_ts, now) + bytes(out)
 
     def _anon_owner(self, sender_ts):
         now = int(self.runtime.now_seconds()) & 0xFFFFFFFF
@@ -618,14 +627,27 @@ class RepeaterServer:
                 return None
             if len(req_args) >= 2 and (req_args[0] != 0 or req_args[1] != 0):
                 return None
+            # Leave room for the 4-byte tag, cipher/MAC and, on a flooded
+            # reply, the embedded return path plus PATH header bytes.
+            max_entries_bytes = 172
+            raw = req.get("raw")
+            if raw:
+                try:
+                    rpkt = Packet(raw)
+                    if rpkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD):
+                        max_entries_bytes = max(0, 170 - path_byte_len(
+                            encode_path_len(rpkt.path_hash_size, rpkt.path_hash_count)
+                        ))
+                except Exception:
+                    pass
             out = bytearray()
             for pub, c in self.clients.items():
                 if not c.get("permissions"):
                     continue
+                if len(out) + 7 > max_entries_bytes:
+                    break
                 out.extend(pub[:6])
                 out.append(int(c["permissions"]) & 0xFF)
-                if len(out) > 160:
-                    break
             payload = bytes(out)
         elif req_type == REQ_TYPE_GET_NEIGHBOURS:
             payload = self._neighbours_reply(req_args)

@@ -600,15 +600,19 @@ listeners, responders or policies.
   checks. `Repeater` telemetry uses the inverse request mask for authenticated
   non-guests and gives guests built-in base voltage only.
 - `Repeater` handles `REQ_TYPE_SUBSCRIBE` / `REQ_TYPE_UNSUBSCRIBE` for clients
-  with read-only or higher ACL role. Accepted subscriptions store the push tag,
-  capped timeout (max 3600 s), captured/default flood scope and validated LPP
-  `min_deltas` (max 14 bytes) in RAM. One internal 60 s sampler timer exists
-  only while a subscription is active; app timers cannot remove it. Sampling
-  uses all telemetry categories, compares values with strict upstream deltas
-  against RAM-only previous snapshots (initial previous values are zero), and
-  pushes `RESPONSE` packets carrying push tag, unique timestamp and full LPP
-  directly when a route is known or flooded in the subscribed scope. Expired,
-  unsubscribed and removed-client state is cleared.
+  with read-only or higher ACL role. Accepted subscriptions require a concrete
+  region scope and store the push tag, capped timeout (max 3600 s), captured
+  scope and validated LPP `min_deltas` (max 14 bytes, walked at MeshCore's
+  `getDataSize` widths with zero padding) in RAM. One internal 60 s sampler
+  timer exists only while a subscription is active; app timers cannot remove
+  it. Sampling uses all telemetry categories at the wire widths, compares
+  values with strict upstream deltas against RAM-only previous snapshots
+  (initial previous values are zero, and snapshots survive unsubscribe and
+  resubscribe), and pushes `RESPONSE` packets carrying push tag, unique
+  timestamp and full LPP directly when a route is known or flooded in the
+  subscribed scope. Expired, unsubscribed and removed-client state is cleared.
+  Access-list replies are bounded to the actual direct or flooded path packet
+  budget.
 
 ### Device-level lifecycle, timers and events
 

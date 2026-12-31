@@ -13,7 +13,7 @@ import mcmpy as mesh  # noqa: E402
 from mcmpy import filtering as flt  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy._model import build_packet  # noqa: E402
-from mcmpy.messaging import TXT_TYPE_CLI_DATA, TXT_TYPE_PLAIN  # noqa: E402
+from mcmpy.messaging import REQ_TYPE_GET_ACCESS_LIST, TXT_TYPE_CLI_DATA, TXT_TYPE_PLAIN  # noqa: E402
 from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_EXPORT_CONTACT,
@@ -131,6 +131,21 @@ class RepeaterProtocolTests(unittest.TestCase):
         )
         self.assertIn(new_admin, server.clients)
         self.assertNotIn(bytes((0x41,)) + b"\x00" * 31, server.clients)
+        # Access-list replies respect the flooded path packet budget.
+        raw_req = build_packet(
+            mesh.ROUTE_FLOOD, mesh.PAYLOAD_REQ, b"\x00" * 5,
+            path=b"\x01" * 10, path_hash_size=1,
+        )
+        reply = server.handle_request({
+            "peer": new_admin,
+            "data": bytes((REQ_TYPE_GET_ACCESS_LIST, 0, 0)),
+            "tag": server._replay_floor + 100,
+            "raw": raw_req,
+        })
+        self.assertIsNotNone(reply)
+        acl_payload = reply[4:]
+        self.assertLessEqual(len(acl_payload), 160)
+        self.assertEqual(len(acl_payload) % 7, 0)
         # setperm guest clears a live telemetry subscription.
         sub_pub = bytes((0x41,)) + b"\x00" * 31
         server.clients[sub_pub] = server._new_client(sub_pub, mesh.PERM_ACL_READ_ONLY, 1, server._replay_floor)
