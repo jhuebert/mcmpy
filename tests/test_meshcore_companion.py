@@ -437,8 +437,32 @@ class ProtocolUnitTests(unittest.TestCase):
         old_mod = mesh.radio._mod
         mesh.radio._mod = FakeRadioMod
         try:
-            f = self.cmd(CMD_GET_STATS, bytes((1,)))[0]
-            self.assertEqual(struct.unpack_from("<h", f, 2)[0], -105)
+            with mock.patch.object(
+                self.rt,
+                "stats",
+                return_value={
+                    "rx_total": 10,
+                    "rx_valid": 7,
+                    "rx_flood": 4,
+                    "rx_errors": 2,
+                    "tx_total": 8,
+                    "tx_flood": 3,
+                    "tx_direct": 5,
+                    "tx_airtime_ms": 12345,
+                    "rx_airtime_ms": 67890,
+                    "tx_queue_len": 6,
+                },
+            ):
+                f = self.cmd(CMD_GET_STATS, bytes((1,)))[0]
+                self.assertEqual(struct.unpack_from("<h", f, 2)[0], -105)
+                self.assertEqual(struct.unpack_from("<II", f, 6), (12, 67))
+                f = self.cmd(CMD_GET_STATS, bytes((2,)))[0]
+                self.assertEqual(
+                    struct.unpack_from("<IIIIIII", f, 2),
+                    (10, 8, 3, 5, 4, 3, 2),
+                )
+                f = self.cmd(CMD_GET_STATS, bytes((0,)))[0]
+                self.assertEqual(f[10], 6)
         finally:
             mesh.radio._mod = old_mod
 

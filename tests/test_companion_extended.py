@@ -95,6 +95,20 @@ class ExtendedCompanionTests(unittest.IsolatedAsyncioTestCase):
         # Anonymous request also works when the peer is not a contact.
         self.assertIsNone(b.contact_find(a.pubkey))
 
+    def test_plain_companion_ignores_anon_discovery_types(self):
+        sim = VirtualMesh()
+        a = sim.add_node("anon-discovery-a", lib_path=LIB)
+        b = sim.add_node("anon-discovery-b", lib_path=LIB)
+        a.start(0)
+        b.start(0)
+        for payload in (b"\x01\x00", b"\x02\x00", b"\x03\x00"):
+            res = a.messaging.send_anon_request(b.pubkey, payload, timeout_ms=1000)
+            self.assertIsNotNone(res)
+            fut = a.messaging._pending_requests[res.tag]
+            sim.run_for(800, step_ms=10)
+            self.assertFalse(fut.done, payload)
+            a.messaging._pending_requests.pop(res.tag, None)
+
     def test_status_telemetry_and_path_discovery(self):
         sim, a, b = setup_pair()
         b.battery_mv = 4100
