@@ -104,7 +104,8 @@ filters, handles and (for a repeater) forwards independently.
     read it for status and command replies. `power.status()` returns the
     tuning fields plus live state (`cpu_freq_hz`, `default_cpu_freq_hz`,
     `cpu_limited`, `pm_light_sleep`, `pm_error`, `ble_sleep_applied`,
-    `wifi_boot_window_ms`, `wifi_idle_ms` and `preset`). Manager adds
+    `watchdog_active`, `watchdog_timeout_ms`, `wifi_boot_window_ms`,
+    `wifi_idle_ms` and `preset`). Manager adds
     `network_required` and `presets`.
   - `power.presets()` returns the recommended presets (`plugged_in`,
     `battery`, `min_power`, `fast` and `max_performance`) with all PowerConfig

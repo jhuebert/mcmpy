@@ -2460,6 +2460,8 @@ class Runtime(_events._HandlerDispatch):
                 "pm_light_sleep",
                 "pm_error",
                 "ble_sleep_applied",
+                "watchdog_active",
+                "watchdog_timeout_ms",
             )
             out = ["%s=%s" % (key, st.get(key)) for key in keys]
             return "\n".join(out)

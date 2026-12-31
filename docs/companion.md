@@ -179,7 +179,7 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   through remote LoRa peer CLI. `mcmpy power`,
   `mcmpy manager boot` and `get/set wifi.*` are admin-only and are not part of
   the custom-variables list. `mcmpy power` prints live tuning fields including
-  `wifi_auto_stop`; the stock `powersaving` command is intentionally not
+  `wifi_auto_stop` and `watchdog_active`; the stock `powersaving` command is intentionally not
   exposed because it does not match mcmpy's WiFi-only auto-stop setting.
   WiFi keys edit the persisted `NetworkConfig`: `set wifi.mode`,
   `set wifi.ssid`, `set wifi.pwd`, `set wifi.hostname`, `set wifi.ap.ssid`,

@@ -254,6 +254,8 @@ class PowerConfigTests(unittest.TestCase):
         power._machine_override = FakeMachine()
         self.assertTrue(power.watchdog_begin())
         self.assertEqual(power._watchdog.timeout, power.WATCHDOG_TIMEOUT_MS)
+        self.assertTrue(power.status()["watchdog_active"])
+        self.assertEqual(power.status()["watchdog_timeout_ms"], power.WATCHDOG_TIMEOUT_MS)
         self.assertTrue(power.watchdog_begin())
         self.assertTrue(power.feed_watchdog())
         self.assertEqual(feeds, [power.WATCHDOG_TIMEOUT_MS])
@@ -261,6 +263,7 @@ class PowerConfigTests(unittest.TestCase):
         power._machine_override = NoWdt()
         self.assertFalse(power.watchdog_begin())
         self.assertFalse(power.feed_watchdog())
+        self.assertFalse(power.status()["watchdog_active"])
         power._reset_runtime()
 
     def test_tickless_poller_waits_only_when_idle(self):

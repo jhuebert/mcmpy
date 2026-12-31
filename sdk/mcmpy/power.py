@@ -668,6 +668,8 @@ def status():
         "pm_light_sleep": bool(_pm_enabled),
         "pm_error": _pm_error,
         "ble_sleep_applied": bool(_ble_sleep_applied),
+        "watchdog_active": bool(_watchdog_active),
+        "watchdog_timeout_ms": WATCHDOG_TIMEOUT_MS if _watchdog_active else 0,
         "wifi_boot_window_ms": WIFI_BOOT_WINDOW_MS,
         "wifi_idle_ms": WIFI_IDLE_MS,
     }
