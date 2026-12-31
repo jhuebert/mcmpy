@@ -81,8 +81,10 @@ handles on demand; PSKs are never returned to Python.
    this when `simulate_air` is enabled.
 
 Outbound frames are marked in the dedup ring too, so an echo of our own packet
-is never forwarded back into the mesh. Event descriptors and facts are defined
-in Python; fixed structural checks (deduplication, hop and loop limits,
+is never forwarded back into the mesh. A queued frame older than 60 s expires
+before transmit and clears its dedup entry, and the TX duty budget carries
+fractional refill across short loop ticks. Event descriptors and facts are
+defined in Python; fixed structural checks (deduplication, hop and loop limits,
 regions, airtime, duty cycle) remain in C. Event listeners observe only and
 never decide admission or forwarding.
 

@@ -13,6 +13,7 @@
 typedef struct {
     uint8_t used;
     uint32_t due_ms;
+    uint32_t queued_ms;
     uint8_t priority;
     uint32_t seq;
     uint16_t len;
@@ -74,6 +75,7 @@ struct mcmpy_kernel {
     uint8_t tx_events_enabled;
     float airtime_factor;
     uint32_t tx_budget_ms;
+    double budget_carry;
     uint32_t budget_last_ms;
     uint8_t budget_init;
     uint8_t flood_max;
@@ -614,6 +616,7 @@ static void duty_refill(mcmpy_kernel_t *k, uint32_t now_ms) {
         k->budget_init = 1;
         k->budget_last_ms = now_ms;
         k->tx_budget_ms = max_budget;
+        k->budget_carry = 0.0;
         return;
     }
     uint32_t elapsed = now_ms - k->budget_last_ms;
@@ -621,8 +624,17 @@ static void duty_refill(mcmpy_kernel_t *k, uint32_t now_ms) {
         return;
     }
     k->budget_last_ms = now_ms;
-    double nb = (double)k->tx_budget_ms + (double)elapsed * duty;
-    k->tx_budget_ms = nb >= (double)max_budget ? max_budget : (uint32_t)nb;
+    /* Carry the fractional millisecond across updates. Truncating on every
+     * short loop tick loses up to 100% of the refill at low duty cycles. */
+    double refill = (double)elapsed * duty + k->budget_carry;
+    if (refill >= 1.0) {
+        uint32_t whole = (uint32_t)refill;
+        k->budget_carry = refill - (double)whole;
+        uint32_t nb = k->tx_budget_ms + whole;
+        k->tx_budget_ms = nb >= max_budget ? max_budget : nb;
+    } else {
+        k->budget_carry = refill;
+    }
 }
 
 void mcmpy_kernel_set_event_mask(mcmpy_kernel_t *k, uint32_t rx_type_mask, uint8_t tx_enabled) {
@@ -722,6 +734,18 @@ static void dedup_mark(mcmpy_kernel_t *k, const uint8_t hash[MCMPY_MAX_HASH]) {
     k->dedup_next = (uint16_t)((idx + 1) % k->dedup_cap);
 }
 
+static void dedup_clear(mcmpy_kernel_t *k, const uint8_t hash[MCMPY_MAX_HASH]) {
+    if (!k->dedup) {
+        return;
+    }
+    for (uint16_t i = 0; i < k->dedup_cap; i++) {
+        if (k->dedup[i].used && memcmp(k->dedup[i].hash, hash, MCMPY_MAX_HASH) == 0) {
+            k->dedup[i].used = 0;
+            return;
+        }
+    }
+}
+
 static int queue_outbound(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *frame, size_t len,
                           uint32_t delay_ms, uint8_t priority) {
     if (!kernel_valid(k) || !frame || len == 0 || len > MCMPY_MAX_FRAME) {
@@ -743,6 +767,7 @@ static int queue_outbound(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
                 outbound_t *o = &k->outbound[i];
                 o->used = 1;
                 o->due_ms = now_ms + delay_ms;
+                o->queued_ms = now_ms;
                 o->priority = priority;
                 o->seq = ++k->tx_seq;
                 o->len = (uint16_t)len;
@@ -994,8 +1019,31 @@ static void tick_timers(mcmpy_kernel_t *k, uint32_t now_ms) {
     }
 }
 
+#define MCMPY_MAX_PACKET_QUEUE_AGE_MS 60000u
+
+static int outbound_expired(const outbound_t *o, uint32_t now_ms) {
+    return o->used && (int32_t)(now_ms - o->queued_ms) > (int32_t)MCMPY_MAX_PACKET_QUEUE_AGE_MS;
+}
+
+static void expire_outbound(mcmpy_kernel_t *k, uint32_t now_ms) {
+    for (uint16_t i = 0; i < k->outbound_cap; i++) {
+        outbound_t *o = &k->outbound[i];
+        if (!outbound_expired(o, now_ms)) {
+            continue;
+        }
+        mcmpy_packet_t pkt;
+        if (mcmpy_packet_parse(o->frame, o->len, &pkt) == 0) {
+            uint8_t hash[MCMPY_MAX_HASH];
+            mcmpy_packet_hash(&pkt, hash);
+            dedup_clear(k, hash);
+        }
+        o->used = 0;
+    }
+}
+
 static void tick_outbound(mcmpy_kernel_t *k, uint32_t now_ms) {
     duty_refill(k, now_ms);
+    expire_outbound(k, now_ms);
     for (;;) {
         int best = -1;
         for (int i = 0; i < k->outbound_cap; i++) {
@@ -1079,10 +1127,15 @@ uint32_t mcmpy_kernel_next_due_delay_ms(const mcmpy_kernel_t *k, uint32_t now_ms
         if (!o->used) {
             continue;
         }
-        if (o->due_ms <= now_ms) {
+        if (o->due_ms <= now_ms || outbound_expired(o, now_ms)) {
             return 0;
         }
-        uint32_t delay = o->due_ms - now_ms;
+        uint32_t due = o->due_ms;
+        uint32_t expire_at = o->queued_ms + MCMPY_MAX_PACKET_QUEUE_AGE_MS;
+        if ((int32_t)(expire_at - due) < 0) {
+            due = expire_at;
+        }
+        uint32_t delay = due - now_ms;
         if (delay < best) {
             best = delay;
         }

@@ -305,7 +305,7 @@ static void test_kernel_duty_hops_loop(void) {
     CHECK(held && emitted > 0 && emitted < 30);
     int held_count = cap.count;
     mcmpy_kernel_tick(k, 100000 + 3600000u);
-    CHECK(cap.count == held_count + 1);
+    CHECK(cap.count == held_count); /* stale queued packet expires */
     mcmpy_kernel_set_airtime_factor(k, 0.0f);
 
     mcmpy_kernel_destroy(k);
@@ -782,14 +782,14 @@ static void test_lazy_pools_and_limits(void) {
     for (int i = 0; i < 6; i++) {
         uint8_t payload[2] = {0xF0, (uint8_t)i};
         CHECK(mcmpy_kernel_send_packet(k, 200, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 2,
-                                       NULL, 0, 1, 100000) == 0);
+                                       NULL, 0, 1, 500) == 0);
     }
     mcmpy_kernel_stats(k, &st);
     CHECK(st.tx_queue_len == 6);
     tx_capture_t cap;
     memset(&cap, 0, sizeof(cap));
     mcmpy_kernel_set_tx_cb(k, tx_cb, &cap);
-    mcmpy_kernel_tick(k, 100200);
+    mcmpy_kernel_tick(k, 700);
     CHECK(cap.count == 6);
 
     /* Outbound queue stops at MCMPY_MAX_OUTBOUND and counts drops. */
@@ -797,12 +797,12 @@ static void test_lazy_pools_and_limits(void) {
     for (int i = 0; i < MCMPY_MAX_OUTBOUND + 1; i++) {
         uint8_t payload[2] = {0xF1, (uint8_t)i};
         int rc = mcmpy_kernel_send_packet(k, 2000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 2,
-                                          NULL, 0, 1, 100000);
+                                          NULL, 0, 1, 500);
         CHECK(rc == (i < MCMPY_MAX_OUTBOUND ? 0 : -1));
     }
     mcmpy_kernel_stats(k, &st);
     CHECK(st.tx_queue_len == MCMPY_MAX_OUTBOUND && st.tx_queue_drops == 1);
-    mcmpy_kernel_tick(k, 102000);
+    mcmpy_kernel_tick(k, 2500);
     CHECK(cap.count == MCMPY_MAX_OUTBOUND);
 
     /* Dedup ring grows past its initial 16 slots and keeps old history. */
@@ -928,6 +928,80 @@ static void test_kernel_diag(void) {
     mcmpy_kernel_destroy(k);
 }
 
+
+static void test_duty_fractional_and_queue_expiry(void) {
+    /* Fractional refill at 50% duty with 5 ms ticks (2.5 ms per tick). */
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    tx_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    mcmpy_kernel_set_tx_cb(k, tx_cb, &cap);
+    mcmpy_kernel_set_airtime_factor(k, 1000.0f);
+    mcmpy_kernel_tick(k, 0); /* initialize budget to 3596 ms */
+    mcmpy_kernel_set_airtime_factor(k, 1.0f); /* 50% duty from here on */
+    int sent = 0;
+    for (int i = 0; i < 40; i++) {
+        uint8_t payload[3] = {0xA1, (uint8_t)i, 0};
+        CHECK(mcmpy_kernel_send_packet(k, 10, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 3,
+                                       NULL, 0, 1, 0) == 0);
+        int before = cap.count;
+        mcmpy_kernel_tick(k, 10);
+        if (cap.count == before) {
+            break;
+        }
+        sent++;
+    }
+    CHECK(sent == 16);
+    CHECK(cap.count == 16);
+    for (int i = 0; i < 24; i++) {
+        mcmpy_kernel_tick(k, 10 + (uint32_t)(i + 1) * 5);
+    }
+    CHECK(cap.count == 16);
+    mcmpy_kernel_tick(k, 10 + 25u * 5);
+    CHECK(cap.count == 17); /* carry reaches the 111 ms threshold */
+    mcmpy_kernel_destroy(k);
+
+    /* Queued packets expire after 60 s and their dedup entry is cleared. */
+    k = mcmpy_kernel_create();
+    uint8_t pub[32];
+    memset(pub, 0xBB, sizeof(pub));
+    mcmpy_kernel_set_identity(k, pub, "node-b");
+    memset(&cap, 0, sizeof(cap));
+    mcmpy_kernel_set_tx_cb(k, tx_cb, &cap);
+    mcmpy_kernel_set_event_mask(k, 0xFFFF, 0);
+    mcmpy_kernel_set_airtime_factor(k, 1000.0f);
+    mcmpy_kernel_tick(k, 0);
+    for (int i = 0; i < 16; i++) {
+        uint8_t payload[3] = {0xB1, (uint8_t)i, 0};
+        CHECK(mcmpy_kernel_send_packet(k, 10, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 3,
+                                       NULL, 0, 1, 0) == 0);
+        mcmpy_kernel_tick(k, 10);
+    }
+    CHECK(cap.count == 16);
+    uint8_t raw[MCMPY_MAX_FRAME];
+    uint8_t rx_payload[3] = {0xC2, 0x11, 0x22};
+    size_t len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1,
+                              rx_payload, 3);
+    CHECK(mcmpy_kernel_rx_frame(k, 10, raw, len, 20, -40) == MCMPY_RX_OK);
+    mcmpy_event_t ev;
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && (ev.flags & MCMPY_RX_FLAG_FORWARDED));
+    mcmpy_kernel_tick(k, 10); /* still budget-starved: forward stays queued */
+    mcmpy_stats_t stats;
+    mcmpy_kernel_stats(k, &stats);
+    CHECK(stats.tx_queue_len == 1);
+    CHECK(cap.count == 16);
+    mcmpy_kernel_tick(k, 10 + 60001);
+    mcmpy_kernel_stats(k, &stats);
+    CHECK(stats.tx_queue_len == 0);
+    CHECK(cap.count == 16); /* expired, not transmitted later */
+    /* Same flood copy can be accepted again after expiry cleared dedup. */
+    mcmpy_kernel_set_airtime_factor(k, 0.0f);
+    CHECK(mcmpy_kernel_rx_frame(k, 70000, raw, len, 20, -40) == MCMPY_RX_OK);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && (ev.flags & MCMPY_RX_FLAG_FORWARDED));
+    mcmpy_kernel_tick(k, 70000);
+    CHECK(cap.count == 17);
+    mcmpy_kernel_destroy(k);
+}
+
 int main(void) {
     test_crypto();
     test_kernel_identity();
@@ -945,6 +1019,7 @@ int main(void) {
     test_event_mask();
     test_lazy_pools_and_limits();
     test_kernel_diag();
+    test_duty_fractional_and_queue_expiry();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;
