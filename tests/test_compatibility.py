@@ -153,6 +153,45 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertEqual(server.execute_cli("setperm " + sub_pub.hex() + " 0"), "OK")
         self.assertNotIn(sub_pub, rpt.runtime.telemetry.subscriptions)
 
+    def test_neighbor_ages_survive_clock_steps_and_table_is_bounded(self):
+        dev, rpt, cli, session, events = self._pair()
+        rpt.runtime.neighbors = {}
+        pub = b"\x11" * 32
+        rpt.runtime.put_neighbor(pub, {
+            "pubkey": pub,
+            "advert_timestamp": 1700000000,
+            "heard_timestamp": 1700000000,
+            "heard_uptime_s": 5,
+            "snr_q4": -20,
+        })
+        mesh.clock._set_now_ms(10000)  # uptime 10 s
+        reply = rpt.server._neighbours_reply(bytes((0, 1, 0, 0, 0, 4)))
+        self.assertIsNotNone(reply)
+        self.assertEqual(struct.unpack_from("<I", reply, 8)[0], 5)
+        # Clock sync shifts wall time but not the monotonic neighbour age.
+        mesh.clock.set_unix(1700005000)
+        reply = rpt.server._neighbours_reply(bytes((0, 1, 0, 0, 0, 4)))
+        self.assertEqual(struct.unpack_from("<I", reply, 8)[0], 5)
+        listed = rpt.neighbors()[0]
+        self.assertEqual(
+            (int(rpt.runtime.now_seconds()) - listed["heard_timestamp"]) & 0xFFFFFFFF,
+            5,
+        )
+        # The table is capped at 50 and evicts the oldest entry.
+        rpt.runtime.neighbors = {}
+        for i in range(60):
+            p = bytes((i,)) + b"\x00" * 31
+            rpt.runtime.put_neighbor(p, {
+                "pubkey": p,
+                "heard_timestamp": 1700000000 + i,
+                "heard_uptime_s": i,
+                "advert_timestamp": i,
+                "snr_q4": 0,
+            })
+        self.assertEqual(len(rpt.runtime.neighbors), 50)
+        self.assertNotIn(bytes((0,)) + b"\x00" * 31, rpt.runtime.neighbors)
+        self.assertIn(bytes((59,)) + b"\x00" * 31, rpt.runtime.neighbors)
+
     def test_login_requests_cli_and_discovery(self):
         dev, rpt, cli, session, events = self._pair()
         # Admin login over flood; response is PATH-returned and matched by peer.

@@ -15,6 +15,8 @@ import os
 import struct
 import time
 
+from . import clock as _clock
+
 from ._constants import (
     PAYLOAD_ACK,
     PAYLOAD_ADVERT,
@@ -839,16 +841,16 @@ class Messenger:
             if adv["adv_type"] == ADV_TYPE_REPEATER and pkt.path_hash_count == 0 and not is_share:
                 if bytes(adv["pubkey"]) != bytes(rt.pubkey):
                     try:
-                        neighbors = getattr(rt, "neighbors", None)
-                        if neighbors is None:
-                            neighbors = {}
-                            rt.neighbors = neighbors
-                        neighbors[bytes(adv["pubkey"])] = {
-                            "pubkey": bytes(adv["pubkey"]),
-                            "advert_timestamp": int(adv["timestamp"]) & 0xFFFFFFFF,
-                            "heard_timestamp": int(rt.now_seconds()) & 0xFFFFFFFF,
-                            "snr_q4": int(round(adv["snr"] * 4)),
-                        }
+                        rt.put_neighbor(
+                            bytes(adv["pubkey"]),
+                            {
+                                "pubkey": bytes(adv["pubkey"]),
+                                "advert_timestamp": int(adv["timestamp"]) & 0xFFFFFFFF,
+                                "heard_timestamp": int(rt.now_seconds()) & 0xFFFFFFFF,
+                                "heard_uptime_s": int(_clock.uptime_seconds()),
+                                "snr_q4": int(round(adv["snr"] * 4)),
+                            },
+                        )
                     except Exception:
                         pass
         self._emit("advert", adv)
@@ -1448,6 +1450,8 @@ class Messenger:
         uptime = (rt.now_ms // 1000) & 0xFFFFFFFF
         snr_q4 = max(-32768, min(32767, int(round(self.last_snr * 4))))
         rssi = max(-32768, min(32767, int(self.last_rssi)))
+        if rssi <= -200:
+            rssi = 0
         err_events = min(len(rt.errors()), 0xFFFF)
         try:
             from . import radio as _radio

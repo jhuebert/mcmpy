@@ -669,13 +669,10 @@ class RepeaterServer:
         offset = struct.unpack_from("<H", req_args, 2)[0]
         order_by = req_args[4]
         prefix_len = min(req_args[5], 32)
-        now = int(self.runtime.now_seconds()) & 0xFFFFFFFF
+        now_up = int(_clock.uptime_seconds())
         entries = []
         for info in getattr(self.runtime, "neighbors", {}).values():
-            heard = int(info.get("heard_timestamp", 0))
-            secs_ago = (now - heard) & 0xFFFFFFFF
-            if secs_ago > 0x7FFFFFFF:
-                secs_ago = 0
+            secs_ago = self.runtime.neighbor_age_seconds(info, now_up)
             entries.append(
                 (
                     bytes(info["pubkey"]),
@@ -793,7 +790,10 @@ class RepeaterServer:
             payload = bytes((CTL_TYPE_NODE_DISCOVER_RESP | ADV_TYPE_REPEATER, snr_q4))
             payload += struct.pack("<I", tag)
             payload += pub[:8] if prefix_only else pub
-            delay = (tag % 5) * 80
+            try:
+                delay = int.from_bytes(os.urandom(2), "little") % 2001
+            except Exception:
+                delay = (tag * 73) % 2001
             try:
                 self.runtime.send(
                     payload,
@@ -820,13 +820,16 @@ class RepeaterServer:
                 return
             now = int(self.runtime.now_seconds()) & 0xFFFFFFFF
             try:
-                neighbors = self.runtime.neighbors
-                neighbors[pub] = {
-                    "pubkey": pub,
-                    "advert_timestamp": now,
-                    "heard_timestamp": now,
-                    "snr_q4": int(req.get("snr_q4", 0)),
-                }
+                self.runtime.put_neighbor(
+                    pub,
+                    {
+                        "pubkey": pub,
+                        "advert_timestamp": now,
+                        "heard_timestamp": now,
+                        "heard_uptime_s": int(_clock.uptime_seconds()),
+                        "snr_q4": int(req.get("snr_q4", 0)),
+                    },
+                )
             except Exception:
                 pass
 
@@ -988,15 +991,14 @@ class RepeaterServer:
             return ""
         return "Err - ??"
     def _neighbors_text(self):
-        now = int(self.runtime.now_seconds()) & 0xFFFFFFFF
+        now_up = int(_clock.uptime_seconds())
         entries = []
         for info in getattr(self.runtime, "neighbors", {}).values():
-            secs = (now - int(info.get("heard_timestamp", 0))) & 0xFFFFFFFF
-            entries.append((int(info.get("heard_timestamp", 0)), info))
-        entries.sort(key=lambda e: e[0], reverse=True)
+            secs = self.runtime.neighbor_age_seconds(info, now_up)
+            entries.append((secs, info))
+        entries.sort(key=lambda e: (e[0], bytes(e[1]["pubkey"])))
         lines = []
-        for _heard, info in entries[:8]:
-            secs = (now - int(info.get("heard_timestamp", 0))) & 0xFFFFFFFF
+        for secs, info in entries[:8]:
             lines.append("%s:%d:%d" % (bytes(info["pubkey"])[:4].hex(), secs, int(info.get("snr_q4", 0))))
         return "\n".join(lines) if lines else "-none-"
 

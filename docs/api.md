@@ -477,7 +477,10 @@ Common methods on `BaseNode`:
   persisted ACL clients as `{pubkey, permissions, shared_login,
   last_activity, last_timestamp, out_path_len}` dicts,
   `remove_acl_client(ref)` removes and persists one, and
-  `discover_neighbors()` sends a node-discovery request. The repeater ACL is
+  `discover_neighbors()` sends a node-discovery request. Neighbour ages use
+  monotonic uptime (wall-clock steps do not change them), the table is capped
+  at 50 entries with oldest eviction, and discovery replies use random
+  per-node jitter. The repeater ACL is
   capped at 32 entries; shared guest/read-only logins stay in RAM, unsaved
   entries evict first, and saved grants are never evicted by shared logins.
   Login, request and CLI replay marks start 10 seconds below the boot clock.

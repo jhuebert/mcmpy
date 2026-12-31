@@ -1430,6 +1430,38 @@ class Runtime(_events._HandlerDispatch):
             "resources": resources,
         }
 
+    def neighbor_age_seconds(self, info, now_uptime=None):
+        """Return a neighbour's age from monotonic uptime, with wall fallback."""
+        if "heard_uptime_s" in info:
+            now_up = int(_clock.uptime_seconds()) if now_uptime is None else int(now_uptime)
+            age = now_up - int(info.get("heard_uptime_s", 0) or 0)
+            return age if age > 0 else 0
+        heard = int(info.get("heard_timestamp", 0) or 0)
+        if heard == 0:
+            return 0
+        secs = (int(self.now_seconds()) - heard) & 0xFFFFFFFF
+        if secs & 0x80000000:
+            return 0
+        return secs
+
+    def put_neighbor(self, pubkey, info, limit=50):
+        pub = bytes(pubkey)
+        table = self.neighbors
+        if pub not in table and len(table) >= limit:
+            oldest_key = None
+            oldest_score = None
+            for key, item in table.items():
+                score = int(
+                    item.get("heard_uptime_s", item.get("heard_timestamp", 0)) or 0
+                )
+                if oldest_score is None or score < oldest_score:
+                    oldest_score = score
+                    oldest_key = key
+            if oldest_key is not None:
+                del table[oldest_key]
+        table[pub] = info
+        return info
+
     def snapshot(self):
         return self.backend.snapshot()
 

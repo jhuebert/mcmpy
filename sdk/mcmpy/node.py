@@ -951,19 +951,26 @@ class BaseNode:
         ``advert_timestamp``.
         """
         out = []
+        now_up = int(_clock.uptime_seconds())
+        now_wall = int(self.runtime.now_seconds()) & 0xFFFFFFFF
         for info in getattr(self.runtime, "neighbors", {}).values():
             try:
                 pub = bytes(info["pubkey"])
             except Exception:
                 continue
             contact = self.runtime.contact_find(pub) if hasattr(self.runtime, "contact_find") else None
+            if "heard_uptime_s" in info:
+                age = self.runtime.neighbor_age_seconds(info, now_up)
+                heard_ts = (now_wall - age) & 0xFFFFFFFF
+            else:
+                heard_ts = int(info.get("heard_timestamp", 0) or 0)
             out.append(
                 {
                     "pubkey": pub,
                     "name": contact.name if contact is not None else "",
                     "snr": int(info.get("snr_q4", 0)) / 4.0,
                     "rssi": None,
-                    "heard_timestamp": int(info.get("heard_timestamp", 0) or 0),
+                    "heard_timestamp": heard_ts,
                     "advert_timestamp": int(info.get("advert_timestamp", 0) or 0),
                 }
             )
