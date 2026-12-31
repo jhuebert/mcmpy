@@ -34,6 +34,7 @@ from .messaging import (
     REQ_TYPE_UNSUBSCRIBE,
     RESP_SERVER_LOGIN_OK,
     ReplyEchoGuard,
+    is_valid_utf8_text_and_padding,
     TXT_TYPE_CLI_COMMAND,
     TXT_TYPE_CLI_DATA,
     TXT_TYPE_PLAIN,
@@ -49,6 +50,8 @@ CTL_TYPE_NODE_DISCOVER_REQ = 0x80
 CTL_TYPE_NODE_DISCOVER_RESP = 0x90
 
 MIN_LOCAL_ADVERT_INTERVAL = 60
+MAX_ACL_CLIENTS = 32
+REPLAY_BOOT_SLACK = 10
 
 
 def _rand4():
@@ -63,6 +66,10 @@ class RepeaterServer:
         self.node = node
         self.runtime = node.runtime
         self.clients = {}
+        now = int(self.runtime.now_seconds()) & 0xFFFFFFFF
+        self._replay_floor = now - REPLAY_BOOT_SLACK if now > REPLAY_BOOT_SLACK else 0
+        self._login_fail_start = 0
+        self._login_fail_count = 0
         self._pending_discover_tag = 0
         self._pending_discover_until = 0
         self._anon_window_start = 0
@@ -92,19 +99,66 @@ class RepeaterServer:
         return self._rate_allow("_discover", 4, 120)
 
     @staticmethod
-    def _new_client(pubkey, permissions=0, last_activity=0):
+    def _new_client(pubkey, permissions=0, last_activity=0, replay_floor=0):
+        floor = int(replay_floor or 0) & 0xFFFFFFFF
         return {
             "pubkey": pubkey,
             "permissions": permissions,
             "shared_login": False,
-            "last_timestamp": 0,
-            "last_req_timestamp": 0,
+            "last_timestamp": floor,
+            "last_req_timestamp": floor,
             "last_activity": last_activity,
             "out_path_len": 0xFF,
             "out_path": b"",
             "sync_since": 0,
             "shared_secret": b"",
         }
+
+    def _login_fail_blocked(self):
+        now = int(self.runtime.now_seconds()) & 0xFFFFFFFF
+        return (
+            self._login_fail_count >= 4
+            and now < self._login_fail_start + 180
+        )
+
+    def _login_fail_note(self):
+        now = int(self.runtime.now_seconds()) & 0xFFFFFFFF
+        if now < self._login_fail_start + 180:
+            self._login_fail_count += 1
+        else:
+            self._login_fail_start = now
+            self._login_fail_count = 1
+
+    def _drop_client(self, pub):
+        if pub in self.clients:
+            del self.clients[pub]
+            self.runtime.telemetry.clear_subscriber(pub)
+            return True
+        return False
+
+    def _make_room_for_client(self, shared):
+        if len(self.clients) < MAX_ACL_CLIENTS:
+            return True
+        # Evict the least recently active unsaved/shared entry first. Shared
+        # logins never evict saved grants; an admin grant may evict the oldest
+        # non-admin saved entry when no unsaved entry exists.
+        oldest_unsaved = None
+        oldest_saved = None
+        for pub, client in self.clients.items():
+            perms = int(client.get("permissions", 0))
+            if (perms & PERM_ACL_ROLE_MASK) == PERM_ACL_ADMIN:
+                continue
+            activity = int(client.get("last_activity", 0) or 0)
+            if perms == 0 or client.get("shared_login"):
+                if oldest_unsaved is None or activity < int(oldest_unsaved[1].get("last_activity", 0) or 0):
+                    oldest_unsaved = (pub, client)
+            elif not shared:
+                if oldest_saved is None or activity < int(oldest_saved[1].get("last_activity", 0) or 0):
+                    oldest_saved = (pub, client)
+        victim = oldest_unsaved if oldest_unsaved is not None else (None if shared else oldest_saved)
+        if victim is None:
+            return False
+        return self._drop_client(victim[0])
 
     # -- ACL persistence ---------------------------------------------------
 
@@ -134,8 +188,10 @@ class RepeaterServer:
                         out_path_len = OUT_PATH_UNKNOWN
                         out_path = b""
                 client.update({
-                    "last_timestamp": int(item.get("last_timestamp", 0)),
-                    "last_req_timestamp": int(item.get("last_req_timestamp", 0)),
+                    "last_timestamp": max(int(item.get("last_timestamp", 0)), self._replay_floor),
+                    "last_req_timestamp": max(
+                        int(item.get("last_req_timestamp", 0)), self._replay_floor
+                    ),
                     "out_path_len": out_path_len,
                     "out_path": out_path,
                     "sync_since": int(item.get("sync_since", 0)),
@@ -216,7 +272,7 @@ class RepeaterServer:
             return None
         return client
 
-    def _touch_contact(self, pub, timestamp, reset_path=False):
+    def _touch_contact(self, pub, timestamp, reset_path=False, persist=True):
         contact = self.runtime.contact_find(pub)
         if contact is None:
             self.runtime.add_contact(
@@ -227,12 +283,18 @@ class RepeaterServer:
                 last_seen=timestamp,
                 out_path=b"",
                 out_path_len=0xFF,
+                mark_dirty=persist,
             )
         elif reset_path:
-            self.runtime.set_contact_meta(pub, out_path_len=0xFF, out_path=b"")
+            self.runtime.set_contact_meta(
+                pub, out_path_len=0xFF, out_path=b"", mark_dirty=persist
+            )
         else:
-            self.runtime.set_contact_meta(pub, last_advert=contact.last_advert)
-        self.runtime.mark_dirty()
+            self.runtime.set_contact_meta(
+                pub, last_advert=contact.last_advert, mark_dirty=persist
+            )
+        if persist:
+            self.runtime.mark_dirty()
 
     # -- ANON_REQ handling -------------------------------------------------
 
@@ -277,6 +339,8 @@ class RepeaterServer:
 
     def _handle_login(self, peer, data, sender_ts, is_flood):
         now = int(self.runtime.now_seconds()) & 0xFFFFFFFF
+        if not is_valid_utf8_text_and_padding(data, allow_extended=False):
+            return None
         raw_password = data.split(b"\x00", 1)[0]
         try:
             password = raw_password.decode("utf-8", "replace")
@@ -284,11 +348,18 @@ class RepeaterServer:
             password = ""
         client = self.clients.get(peer)
         blank_acl = password == ""
+        should_save = False
         if blank_acl and client is not None:
+            if sender_ts <= int(client.get("last_timestamp", 0)):
+                return None
             perms = int(client.get("permissions", 0))
             shared = bool(client.get("shared_login", False))
+            client["last_timestamp"] = sender_ts
+            client["last_req_timestamp"] = sender_ts
             client["last_activity"] = now
         else:
+            if client is None and self._login_fail_blocked():
+                return None
             perms = None
             if self.node.check_admin_password(password):
                 perms = PERM_ACL_ADMIN
@@ -300,32 +371,58 @@ class RepeaterServer:
                 # MeshCore repeater treats a blank guest password as guest access.
                 perms = PERM_ACL_GUEST
             if perms is None:
+                self._login_fail_note()
                 return None
             shared = perms != PERM_ACL_ADMIN
             if client is not None:
                 if sender_ts <= int(client.get("last_timestamp", 0)):
                     return None
+            elif sender_ts <= self._replay_floor:
+                return None
+            old_role = int(client.get("permissions", 0)) & PERM_ACL_ROLE_MASK if client else -1
+            old_shared = bool(client.get("shared_login", False)) if client else False
             if client is None:
-                client = self._new_client(peer, 0, now)
+                if not self._make_room_for_client(shared):
+                    return None
+                client = self._new_client(peer, 0, now, self._replay_floor)
                 self.clients[peer] = client
-            if (not shared) or int(client.get("permissions", 0)) == 0 or client.get("shared_login"):
+                should_save = True
+            new_role = perms & PERM_ACL_ROLE_MASK
+            if shared:
+                # Shared logins never overwrite saved grants and never lower a
+                # role already held by a shared session.
+                if old_role < 0 or (
+                    (old_role == 0 and old_shared)
+                    or (old_shared and new_role > old_role)
+                ):
+                    client["permissions"] = perms & 0xFF
+                    client["shared_login"] = True
+                    should_save = False
+                elif old_shared and new_role < old_role:
+                    pass
+            else:
+                if old_role != PERM_ACL_ADMIN or old_shared or client.get("permissions") != perms:
+                    should_save = True
                 client["permissions"] = perms & 0xFF
-                client["shared_login"] = shared
+                client["shared_login"] = False
             client["last_timestamp"] = sender_ts
+            client["last_req_timestamp"] = sender_ts
             client["last_activity"] = now
         if is_flood:
             client["out_path_len"] = 0xFF
             client["out_path"] = b""
-        self._touch_contact(peer, now, reset_path=is_flood)
-        if not shared:
+        transient = bool(client.get("shared_login"))
+        self._touch_contact(peer, now, reset_path=is_flood, persist=not transient)
+        if should_save:
             self._save_acl()
+        effective_perms = int(client.get("permissions", 0)) & 0xFF
         server_ts = int(self.runtime.messaging._timestamp()) & 0xFFFFFFFF
         body = bytes(
             (
                 RESP_SERVER_LOGIN_OK,
                 0,
-                1 if (perms & PERM_ACL_ROLE_MASK) == PERM_ACL_ADMIN else 0,
-                perms & 0xFF,
+                1 if (effective_perms & PERM_ACL_ROLE_MASK) == PERM_ACL_ADMIN else 0,
+                effective_perms,
             )
         ) + _rand4() + bytes((FIRMWARE_VER_LEVEL,))
         return struct.pack("<I", server_ts) + body
@@ -926,15 +1023,17 @@ class RepeaterServer:
                         break
                 if existing is None:
                     return "Err - invalid params"
-                self.clients.pop(existing, None)
+                self._drop_client(existing)
                 self._save_acl()
                 return "OK"
             if len(pub) != 32:
                 return "Err - invalid params"
             client = self.clients.get(pub)
             if client is None:
+                if not self._make_room_for_client(False):
+                    return "Err - table full"
                 client = self._new_client(
-                    pub, perms, int(rt.now_seconds()) & 0xFFFFFFFF
+                    pub, perms, int(rt.now_seconds()) & 0xFFFFFFFF, self._replay_floor
                 )
                 self.clients[pub] = client
             else:

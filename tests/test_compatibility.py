@@ -75,6 +75,69 @@ class RepeaterProtocolTests(unittest.TestCase):
         session = MeshCoreCompanionSession(cli.runtime, None, admin=True)
         return dev, rpt, cli, session, events
 
+    def _login_req(self, peer, password, ts, is_flood=False):
+        data = password.encode() if password else b""
+        if data:
+            data += b"\x00" * (16 - (len(data) % 16))
+        else:
+            data = b"\x00" * 12
+        return {"peer": peer, "data": data, "tag": ts, "is_flood": is_flood}
+
+    def test_acl_cap_eviction_replay_and_login_reply(self):
+        dev, rpt, cli, session, events = self._pair()
+        server = rpt.server
+        # Failed-login limiter blocks a new client, including the right password.
+        now = int(rpt.runtime.now_seconds())
+        bad = b"\x10" * 32
+        for _ in range(4):
+            self.assertIsNone(server.handle_anon_request(self._login_req(bad, "wrong", now + 1)))
+        self.assertIsNone(server.handle_anon_request(self._login_req(bad, "secret", now + 1)))
+        mesh.clock.set_unix(now + 200)
+        self.assertIsNotNone(server.handle_anon_request(self._login_req(bad, "secret", now + 200)))
+        # Blank ACL login must clear the replay watermark and reject old copies.
+        admin_pub = b"\x20" * 32
+        ts = now + 201
+        self.assertIsNotNone(server.handle_anon_request(self._login_req(admin_pub, "secret", ts)))
+        self.assertIsNone(server.handle_anon_request(self._login_req(admin_pub, "", ts)))
+        self.assertIsNotNone(server.handle_anon_request(self._login_req(admin_pub, "", ts + 1)))
+        self.assertIsNone(server.handle_anon_request(self._login_req(admin_pub, "secret", ts)))
+        # A saved admin logging in with the guest password is told it is admin.
+        saved_admin = b"\x21" * 32
+        self.assertIsNotNone(server.handle_anon_request(self._login_req(saved_admin, "secret", ts + 2)))
+        reply = server.handle_anon_request(self._login_req(saved_admin, "guest", ts + 3))
+        self.assertIsNotNone(reply)
+        self.assertEqual(reply[6], 1)
+        self.assertEqual(reply[7] & 3, 3)
+        self.assertEqual(server.clients[saved_admin]["permissions"] & 3, 3)
+        # Shared guest login is RAM-only and does not dirty persisted state.
+        rpt.runtime.clear_dirty()
+        guest = b"\x30" * 32
+        self.assertIsNotNone(server.handle_anon_request(self._login_req(guest, "guest", ts + 4)))
+        self.assertTrue(server.clients[guest]["shared_login"])
+        self.assertFalse(rpt.runtime.is_dirty())
+        # Cap: shared logins never evict saved grants; admin grant may evict a
+        # non-admin saved entry, and active subscriptions follow removals.
+        server.clients = {}
+        for i in range(32):
+            pub = bytes((0x40 + i,)) + b"\x00" * 31
+            client = server._new_client(pub, mesh.PERM_ACL_READ_ONLY if i else mesh.PERM_ACL_ADMIN, i + 1, server._replay_floor)
+            server.clients[pub] = client
+        self.assertIsNone(server.handle_anon_request(self._login_req(b"\x7f" * 32, "guest", ts + 5)))
+        self.assertEqual(len(server.clients), 32)
+        # Admin grant evicts the oldest non-admin saved entry.
+        new_admin = b"\x80" * 32
+        self.assertEqual(
+            server.execute_cli("setperm " + new_admin.hex() + " 3"), "OK"
+        )
+        self.assertIn(new_admin, server.clients)
+        self.assertNotIn(bytes((0x41,)) + b"\x00" * 31, server.clients)
+        # setperm guest clears a live telemetry subscription.
+        sub_pub = bytes((0x41,)) + b"\x00" * 31
+        server.clients[sub_pub] = server._new_client(sub_pub, mesh.PERM_ACL_READ_ONLY, 1, server._replay_floor)
+        rpt.runtime.telemetry.subscriptions[sub_pub] = object()
+        self.assertEqual(server.execute_cli("setperm " + sub_pub.hex() + " 0"), "OK")
+        self.assertNotIn(sub_pub, rpt.runtime.telemetry.subscriptions)
+
     def test_login_requests_cli_and_discovery(self):
         dev, rpt, cli, session, events = self._pair()
         # Admin login over flood; response is PATH-returned and matched by peer.

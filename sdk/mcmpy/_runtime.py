@@ -1509,13 +1509,15 @@ class Runtime(_events._HandlerDispatch):
         last_advert=None,
         sync_since=None,
         lastmod=None,
+        mark_dirty=True,
     ):
         rc = self.backend.contact_add(
             pubkey, name, type, flags,
             int(self.now_seconds()) if last_seen is None else last_seen,
         )
         if rc >= 0:
-            self.mark_dirty()
+            if mark_dirty:
+                self.mark_dirty()
             if any(
                 v is not None
                 for v in (out_path, out_path_len, latitude, longitude, last_advert, sync_since)
@@ -1529,10 +1531,12 @@ class Runtime(_events._HandlerDispatch):
                     last_advert=last_advert,
                     sync_since=sync_since,
                     lastmod=lastmod,
+                    mark_dirty=mark_dirty,
                 )
             elif lastmod is not None:
                 if self.backend.contact_set_lastmod(pubkey, int(lastmod) & 0xFFFFFFFF):
-                    self.mark_dirty()
+                    if mark_dirty:
+                        self.mark_dirty()
         return rc
 
     def set_contact_meta(
@@ -1545,6 +1549,7 @@ class Runtime(_events._HandlerDispatch):
         last_advert=None,
         sync_since=None,
         lastmod=None,
+        mark_dirty=True,
     ):
         current = self.backend.contact_find(pubkey)
         if current is None:
@@ -1575,7 +1580,7 @@ class Runtime(_events._HandlerDispatch):
             ok = self.backend.contact_set_sync_since(pubkey, sync_since)
         if ok and lastmod is not None:
             ok = self.backend.contact_set_lastmod(pubkey, int(lastmod) & 0xFFFFFFFF)
-        if ok:
+        if ok and mark_dirty:
             self.mark_dirty()
         return ok
 

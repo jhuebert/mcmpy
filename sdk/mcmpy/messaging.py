@@ -112,7 +112,7 @@ def _is_utf8_continuation(byte):
     return (byte & 0xC0) == 0x80
 
 
-def is_valid_utf8_text_and_padding(data):
+def is_valid_utf8_text_and_padding(data, allow_extended=True):
     """MeshCore 1.19 text validation, including zero padding and ext attempt."""
     data = bytes(data)
     offset = 0
@@ -124,7 +124,7 @@ def is_valid_utf8_text_and_padding(data):
         if seen_null:
             if first == 0:
                 offset += 1
-            elif offset == null_pos + 1 and first >= 4 and first != 0xFF:
+            elif allow_extended and offset == null_pos + 1 and first >= 4 and first != 0xFF:
                 offset += 1
             else:
                 return False
