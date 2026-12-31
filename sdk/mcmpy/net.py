@@ -583,9 +583,26 @@ def hostname(name):
     return fn(name)
 
 
+def _connect_sta_iface(iface, ssid, password, bssid=None):
+    if bssid is not None:
+        try:
+            if password:
+                iface.connect(ssid, password, bssid=bssid)
+            else:
+                iface.connect(ssid, bssid=bssid)
+            return
+        except TypeError:
+            pass
+    if password:
+        iface.connect(ssid, password)
+    else:
+        iface.connect(ssid)
+
+
 async def start_sta(ssid, password=None, hostname=None, timeout_ms=15000, sync_ntp=True):
     """Connect the station interface and wait until it is associated.
 
+    Picks the strongest scanned BSSID for the SSID where the port supports it.
     Returns the assigned IPv4 address string.  Raises RuntimeError on ports
     without a WiFi ``network`` module and OSError on timeout/failure.
     """
@@ -601,10 +618,8 @@ async def start_sta(ssid, password=None, hostname=None, timeout_ms=15000, sync_n
     if not iface.active():
         iface.active(True)
     if not iface.isconnected():
-        if password:
-            iface.connect(ssid, password)
-        else:
-            iface.connect(ssid)
+        bssid = _strongest_bssid(iface, ssid)
+        _connect_sta_iface(iface, ssid, password, bssid)
         start = _mono_ms()
         while not iface.isconnected():
             if _elapsed(start, _mono_ms()) >= timeout_ms:
@@ -756,6 +771,43 @@ def _scan_text(value):
     return str(value or "")
 
 
+def _parse_scan_row(row):
+    try:
+        ssid = _scan_text(row[0]) if len(row) > 0 else ""
+        bssid = bytes(row[1]) if len(row) > 1 else b""
+        channel = int(row[2]) if len(row) > 2 else None
+        rssi = int(row[3]) if len(row) > 3 else None
+        authmode = int(row[4]) if len(row) > 4 else None
+    except Exception:
+        return None
+    return (ssid, bssid, channel, rssi, authmode)
+
+
+def _strongest_bssid(iface, ssid):
+    """Return the BSSID bytes of the strongest scan result for ssid."""
+    scan = getattr(iface, "scan", None)
+    if scan is None:
+        return None
+    try:
+        rows = scan() or []
+    except Exception:
+        return None
+    best = None
+    best_rssi = None
+    for row in rows:
+        parsed = _parse_scan_row(row)
+        if parsed is None:
+            continue
+        name, bssid, _channel, rssi, _authmode = parsed
+        if name != ssid or len(bssid) != 6:
+            continue
+        score = rssi if rssi is not None else -1000
+        if best is None or score > best_rssi:
+            best = bssid
+            best_rssi = score
+    return best
+
+
 def scan_wifi():
     """Scan for nearby WiFi networks (best effort, STA interface).
 
@@ -777,14 +829,10 @@ def scan_wifi():
     out = []
     try:
         for row in scan() or []:
-            try:
-                ssid = _scan_text(row[0]) if len(row) > 0 else ""
-                bssid_raw = bytes(row[1]) if len(row) > 1 else b""
-                channel = int(row[2]) if len(row) > 2 else None
-                rssi = int(row[3]) if len(row) > 3 else None
-                authmode = int(row[4]) if len(row) > 4 else None
-            except Exception:
+            parsed = _parse_scan_row(row)
+            if parsed is None:
                 continue
+            ssid, bssid_raw, channel, rssi, authmode = parsed
             bssid = ":".join("%02x" % b for b in bssid_raw)
             out.append(
                 {

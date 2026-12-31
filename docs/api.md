@@ -183,7 +183,10 @@ filters, handles and (for a repeater) forwards independently.
     after STA connects; if the link drops or the device moves, the fallback AP
     returns while the supervisor retries the saved network.
   - STA: `await net.start_sta(ssid, password=None, hostname=None,
-    timeout_ms=15000)`, `net.stop_sta()`
+    timeout_ms=15000)`, `net.stop_sta()`. Where the port supports scanning,
+    station connect scans first and targets the strongest BSSID matching the
+    SSID (falling back to an unqualified connect when the port has no scan or
+    rejects the `bssid` keyword).
   - AP: `net.start_ap(ssid, password=None, channel=None)` (open when password
     omitted), `net.stop_ap()`
   - Declarative: `net.configure(..., mode="sta")` applies the mode and starts
