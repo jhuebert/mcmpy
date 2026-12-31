@@ -782,8 +782,9 @@ share one radio and one manager-owned web password:
   Repeater node. It provides Home, Network (contacts, neighbours, regions, ACL,
   routes and traces), Traffic (live packet stream, inspector, adverts and RF
   diagnostics), and Configure (identity/position, adverts, forwarding,
-  passwords, per-node filters/policies, console, read-only WiFi status, access
-  status, backup and restart/return to manager).
+  passwords, per-node filters/policies, console and backup). Restart is in the
+  Configure header and top bar; Return to manager is in the sidebar and account
+  menu.
 - **`apps/companions/`** (app id `companions`, port `8100`) is a focused
   companion manager for multiple Companion nodes. It provides **Companions**
   (companion cards with add/edit/remove, endpoint ports in `8101-8199`,

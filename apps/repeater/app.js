@@ -822,7 +822,7 @@
       items.push({ tone: "warn", icon: "clock", title: "Device clock not synced", text: "Time looks unset. Connect WiFi and sync the clock.", action: '<button type="button" class="btn sm" data-action="sync-clock">Sync clock</button>' });
     }
     if (!dev.webui_auth) {
-      items.push({ tone: "warn", icon: "lock", title: "Open access", text: "Anyone on this network can open the console and change settings.", action: '<a class="btn sm" href="#/configure/security">Manage access</a>' });
+      items.push({ tone: "warn", icon: "lock", title: "Open access", text: "Anyone on this network can open the console and change settings. Set the shared password in manager mode.", action: '<button type="button" class="btn sm" data-action="manager">Open manager</button>' });
     }
     var errors = errorsList();
     if (errors.length) {
@@ -1690,9 +1690,7 @@
     ["repeater", "Repeater", "cpu"],
     ["filters", "Filters", "shield"],
     ["console", "Advanced console", "terminal"],
-    ["security", "Security", "shield"],
-    ["backup", "Backup", "database"],
-    ["power", "Power and manager", "power"]
+    ["backup", "Backup", "database"]
   ];
   function configTabLabel(id) {
     for (var i = 0; i < CONFIG_TABS.length; i++) if (CONFIG_TABS[i][0] === id) return CONFIG_TABS[i][1];
@@ -1883,19 +1881,6 @@
       '<form data-form="terminal"><div class="field-row"><div class="field"><label for="termInput">Command</label><input id="termInput" maxlength="512" placeholder="help" autocomplete="off" spellcheck="false"></div><button type="submit" class="btn primary">' + icon("send") + "Run command</button></div></form>" +
       '<pre class="console-output" id="termOut">' + esc(ui.termOutputs[nodeId] || "Output appears here.") + "</pre></div></details>";
   }
-  function renderSecuritySection() {
-    var auth = !!(S && S.device && S.device.webui_auth);
-    var status = auth
-      ? '<div class="inline-note">' + icon("shield") + "<span><strong>Sign-in is enabled.</strong> One shared device password protects manager and every app. Sessions use a shared cookie on this host; signing out clears it for every app in this browser.</span></div>"
-      : '<div class="inline-note warn">' + icon("alert-triangle") + "<span><strong>Open access.</strong> Anyone on this network can open the console and change settings. Set the shared device password in manager mode.</span></div>";
-    return '<div class="settings-title"><h2>Access and sign-in</h2><p>The shared web password is managed in manager mode and signs you in to manager and every enabled app on this host.</p></div>' +
-      '<div class="settings-stack"><section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Shared device password</h3><p class="panel-sub">Set or change the password in manager mode. Changing it invalidates existing sign-ins.</p></div>' +
-      badge(auth ? "Protected" : "Open access", auth ? "ok" : "warn") + "</div>" + status +
-      '<div class="form-actions" style="margin-top:16px">' +
-      (auth ? '<button type="button" class="btn" data-action="logout">' + icon("logout") + "Sign out of all apps</button>" : "") +
-      '<button type="button" class="btn primary" data-action="manager">' + icon("shield") + "Manage password in manager</button></div></section>" +
-      '<div class="info-panel"><h3>Single sign-on</h3><p>Sessions live in an HttpOnly cookie shared across manager and all apps on this host. Session tokens are signed, expire after 12 hours of inactivity, and become invalid when the password changes.</p></div></div>';
-  }
   function renderBackupSection() {
     return '<div class="settings-title"><h2>Backup</h2><p>Export or restore Repeater app state. Node identities, keys, contacts, channels and node configs stay in their own config directories.</p></div>' +
       '<div class="settings-stack"><section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Repeater state backup</h3><p class="panel-sub">Download a JSON document and import it on the same app after a restart.</p></div>' + icon("database") + "</div>" +
@@ -1904,18 +1889,6 @@
       '<label class="btn file-btn">' + icon("upload") + 'Import backup<input id="backupFile" type="file" accept="application/json,.json"></label>' +
       "</div><p class=\"panel-sub\" id=\"backupHint\" style=\"margin-top:12px\">Backups restore on import after a restart.</p></section>" +
       '<div class="info-panel"><h3>What is not in this backup</h3><p>Node configs, identities, contacts, channels and regions are owned by each node under /config and are preserved separately. The shared web password is managed in manager mode.</p></div></div>';
-  }
-  function renderPowerSection() {
-    var dev = (S && S.device) || {};
-    var pending = dev.reboot_required;
-    return '<div class="settings-title"><h2>Power and manager mode</h2><p>Restart the station to apply saved topology changes, or return to manager mode to switch apps, change WiFi, install updates or back up files.</p></div>' +
-      '<div class="settings-stack">' +
-      (pending ? '<div class="inline-note warn">' + icon("power") + "<span><strong>Restart needed.</strong> " + esc(rebootSummaryText()) + '</span><button type="button" class="btn sm" data-action="reboot" style="margin-left:auto">Review restart</button></div>' : "") +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Station actions</h3><p class="panel-sub">Node identities and configs persist across restarts in /config.</p></div></div>' +
-      '<div class="action-list">' +
-      '<div class="action-row"><div class="action-copy"><strong>Restart station</strong><span>Applies repeater and backup changes. The app reconnects after a sign-in.</span></div><button type="button" class="btn" data-action="reboot">' + icon("refresh") + "Restart station</button></div>" +
-      '<div class="action-row"><div class="action-copy"><strong>Return to manager</strong><span>Restarts into the built-in manager to change WiFi, switch apps or update firmware. This app stops serving.</span></div><button type="button" class="btn danger" data-action="manager">' + icon("exit") + "Return to manager</button></div>" +
-      "</div></section></div>";
   }
   function loadFilters(force) {
     if (FILTER_LOADING) return;
@@ -1970,12 +1943,10 @@
   }
   function renderConfigureSection(section) {
     if (section === "repeater") return renderRepeaterSection();
-    if (section === "companions") return renderCompanionsSection();
     if (section === "filters") return renderFiltersSection();
     if (section === "console") return renderConsoleSection();
-    if (section === "security") return renderSecuritySection();
     if (section === "backup") return renderBackupSection();
-    return renderPowerSection();
+    return renderRepeaterSection();
   }
   function renderConfigure() {
     if (!configTabLabel(ui.configTab)) ui.configTab = "repeater";

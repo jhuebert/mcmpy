@@ -110,6 +110,10 @@ class RepeaterAppTests(unittest.TestCase):
         self.assertNotIn(b"X-Mcmpy-Session", js)
         self.assertNotIn(b"sessionStorage", js)
         self.assertNotIn(b"X-Mcmpy-Password", js)
+        self.assertNotIn(b"Access and sign-in", js)
+        self.assertNotIn(b"Power and manager", js)
+        self.assertNotIn(b"#/configure/security", html)
+        self.assertNotIn(b"#/configure/power", html)
 
         doc = self.state()
         self.assertEqual(doc["app"]["id"], "repeater")

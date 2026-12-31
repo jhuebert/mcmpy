@@ -130,9 +130,7 @@ APP_VIEWS = {
         "configure-repeater": "#/configure/repeater",
         "configure-filters": "#/configure/filters",
         "configure-console": "#/configure/console",
-        "configure-security": "#/configure/security",
         "configure-backup": "#/configure/backup",
-        "configure-power": "#/configure/power",
     },
 }
 CLICK_TARGETS = {

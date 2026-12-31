@@ -64,6 +64,8 @@ assert headers["Cache-Control"] == "public, no-cache" and "ETag" in headers
 assert static("/app.js")[0] == 200
 assert b'credentials: "same-origin"' in static("/app.js")[2]
 assert b"sessionStorage" not in static("/app.js")[2]
+assert b"Access and sign-in" not in static("/app.js")[2]
+assert b"Access and sign-in" not in body
 
 status, ctype, body = dispatch("GET", "/api/state")
 assert status == 200, body

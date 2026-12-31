@@ -46,9 +46,9 @@ the Companions and Bot apps.
   forwarding and login switches, multi-ACK and access passwords; the per-node
   JSON policy editor with relay rules, responder policies, adaptive services
   (`advert_limiter`, `spam`, `dead_pair`), validation before apply and recent
-  decision records; owner console; manager-managed access and sign-in status;
-  backup/restore; and restart/return to manager. Radio settings are managed
-  centrally in manager mode.
+  decision records; owner console; and backup/restore. Restart is available
+  from the Configure header and the top bar; use the sidebar or account menu to
+  return to manager. Radio settings are managed centrally in manager mode.
 
 The repeater never exposes messaging, channels or channels-based chat. Contact
 entries, regions, neighbours, ACL and traces are available on the repeater
@@ -84,8 +84,7 @@ not duplicate provisioning or override the saved hostname.
 
 From manager mode, open **Apps**, choose **Install app** and select
 `mcmpy-app-repeater-1.0.0.zip`. Enable it, restart, then open
-`http://<device-ip>:8000/`. Use **Return to manager** from the sidebar, account
-menu or Configure -> Power and manager.
+`http://<device-ip>:8000/`. Use **Return to manager** from the sidebar or account menu.
 
 Package a local checkout with:
 

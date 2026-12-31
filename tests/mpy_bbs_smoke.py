@@ -85,6 +85,7 @@ assert status == 200 and ctype == "text/css" and b".room-layout" in body
 status, ctype, body, _ = dispatch("GET", "/app.js")
 assert status == 200 and b'credentials: "same-origin"' in body
 assert b"Mail contents are hidden here" in body and b"sessionStorage" not in body
+assert b"Access and sign-in" not in body and b"settings-logout" not in body
 
 # Open access works, then the shared manager password protects every API route.
 dev.start(0)
