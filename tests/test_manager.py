@@ -195,7 +195,8 @@ class ManagerAuthAndFileTests(ManagerBase):
                        b'id="wifiMode"', b"STA only (fallback AP)",
                        b'data-nav="wifi"', b'data-nav="lora"', b'data-nav="power"',
                        b'id="viewWifi"', b'id="viewLora"', b'id="viewPower"',
-                       b'id="loraForm"', b'id="powerForm"', b'id="powerSaving"',
+                       b'id="loraForm"', b'id="powerForm"', b'id="powerWifiAutoStop"',
+                       b'id="powerPreset"',
                        b'id="loraRxps"', b'id="loraCad"'):
             self.assertIn(marker, html)
         self.assertNotIn(b'data-nav="configs"', html)
@@ -384,65 +385,155 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.svc.reboot_now()
         self.assertEqual(self.reset_calls, [1])
 
+    def test_manager_tick_boosts_after_activity(self):
+        from mcmpy import power
+
+        power.config().idle_tick_ms.set(500)
+        with mock.patch.object(manager_mod, "_mono_ms", return_value=1000):
+            self.assertEqual(self.svc.loop_tick_ms(), 200)
+            self.svc.dispatch("GET", "/api/info")
+            self.assertEqual(self.svc._activity_ms, 1000)
+            self.assertEqual(self.svc.loop_tick_ms(), 10)
+        with mock.patch.object(manager_mod, "_mono_ms", return_value=3500):
+            self.assertEqual(self.svc.loop_tick_ms(), 200)
+
 
 class ManagerPowerTests(ManagerBase):
-    def test_power_toggle_and_network_required_app_conflict(self):
+    def test_power_toggle_and_tuning_settings(self):
         self.setup_password()
         state = self.json_call("GET", "/api/state")
-        self.assertFalse(state["power"]["powersaving"])
-        self.assertEqual(state["power"]["conflicts"], [])
-        self.assertEqual(state["power"]["first_sleep_ms"], 120000)
+        self.assertFalse(state["power"]["wifi_auto_stop"])
+        self.assertEqual(state["power"]["network_required"], [])
         self.assertEqual(state["power"]["wifi_boot_window_ms"], 120000)
         self.assertEqual(state["power"]["wifi_idle_ms"], 120000)
+        self.assertEqual(state["power"]["cpu_max_mhz"], 240)
+        self.assertEqual(state["power"]["idle_tick_ms"], 5)
+        self.assertEqual(state["power"]["preset"], "custom")
+        presets = {item["id"]: item for item in state["power"]["presets"]}
+        self.assertEqual(
+            list(presets),
+            ["plugged_in", "battery", "min_power", "fast", "max_performance"],
+        )
+        res = self.json_call("POST", "/api/power", presets["battery"]["values"])
+        self.assertEqual(res["power"]["preset"], "battery")
+        self.assertTrue(res["power"]["wifi_auto_stop"])
+        self.assertEqual(res["power"]["idle_tick_ms"], 500)
+        res = self.json_call("POST", "/api/power", {"ble_lat": 3})
+        self.assertEqual(res["power"]["preset"], "custom")
         info = self.json_call("GET", "/api/info", auth=False)
         self.assertNotIn("power", info)
-        # Network-required app installs and shows its manifest flag.
+        # Network-required app installs, shows its manifest flag, and can run
+        # alongside power saving (the app keeps WiFi up).
         res = self.install_app(
             "netapp", manifest=make_manifest("netapp", api_version=2, network="required")
         )
         self.assertTrue(res["ok"])
         app = self.json_call("GET", "/api/apps")["apps"][0]
         self.assertEqual(app["manifest"]["network"], "required")
-        # Enabling powersaving first is allowed; then the app cannot be enabled.
-        res = self.json_call("POST", "/api/power", {"powersaving": True})
-        self.assertTrue(res["power"]["powersaving"])
+        self.json_call("POST", "/api/apps/enable", {"id": "netapp"})
+        res = self.json_call("POST", "/api/power", {"wifi_auto_stop": True})
+        self.assertTrue(res["power"]["wifi_auto_stop"])
+        self.assertEqual(res["power"]["network_required"], ["netapp"])
         saved = os.path.join(self.root, "config", "power", "config.json")
         with open(saved) as f:
-            self.assertTrue(json.load(f)["powersaving"])
-        self.json_call("POST", "/api/apps/enable", {"id": "netapp"}, expect=400)
-        self.assertEqual(self.json_call("GET", "/api/apps")["enabled"], [])
-        self.json_call("POST", "/api/power", {"powersaving": False})
-        self.json_call("POST", "/api/apps/enable", {"id": "netapp"})
-        state = self.json_call("GET", "/api/state")
-        self.assertEqual(state["power"]["conflicts"], ["netapp"])
-        self.json_call("POST", "/api/power", {"powersaving": True}, expect=400)
+            self.assertTrue(json.load(f)["wifi_auto_stop"])
+        self.json_call("POST", "/api/power", {"wifi_auto_stop": False})
         with open(saved) as f:
-            self.assertFalse(json.load(f)["powersaving"])
-        self.json_call("POST", "/api/power", {"powersaving": "bogus"}, expect=400)
+            self.assertFalse(json.load(f)["wifi_auto_stop"])
+        self.json_call("POST", "/api/power", {"wifi_auto_stop": "bogus"}, expect=400)
+        self.json_call("POST", "/api/power", {"cpu_max_mhz": 80}, expect=200)
+        # Tuning fields persist together; max auto-clamps min.
+        res = self.json_call("POST", "/api/power", {
+            "cpu_max_mhz": 80,
+            "cpu_min_mhz": 80,
+            "idle_tick_ms": 50,
+            "cpu_light_sleep": True,
+            "ble_adv_ms": 1000,
+            "ble_conn_ms": 200,
+            "ble_lat": 4,
+            "ble_sync_ms": 30,
+            "ble_quiet_s": 5,
+            "ble_sleep": True,
+        })
+        power = res["power"]
+        self.assertEqual(power["cpu_max_mhz"], 80)
+        self.assertEqual(power["cpu_min_mhz"], 80)
+        self.assertEqual(power["idle_tick_ms"], 50)
+        self.assertTrue(power["cpu_light_sleep"])
+        self.assertEqual(power["ble_adv_ms"], 1000)
+        self.assertEqual(power["ble_conn_ms"], 200)
+        self.assertEqual(power["ble_lat"], 4)
+        self.assertEqual(power["ble_sync_ms"], 30)
+        self.assertEqual(power["ble_quiet_s"], 5)
+        self.assertTrue(power["ble_sleep"])
+        with open(saved) as f:
+            doc = json.load(f)
+        self.assertEqual(doc["cpu_max_mhz"], 80)
+        self.assertEqual(doc["ble_adv_ms"], 1000)
+        self.json_call("POST", "/api/power", {"cpu_min_mhz": 240}, expect=400)
+        self.json_call("POST", "/api/power", {"cpu_max_mhz": 241}, expect=400)
+        self.json_call("POST", "/api/power", {"idle_tick_ms": 0}, expect=400)
+        self.json_call("POST", "/api/power", {"ble_adv_ms": 10}, expect=400)
 
-    def test_boot_skips_network_required_app_without_failure(self):
+    def test_boot_runs_network_required_app_with_wifi_auto_stop(self):
         self.setup_password()
         self.install_app(
             "netapp", manifest=make_manifest("netapp", api_version=2, network="required")
         )
         self.json_call("POST", "/api/apps/enable", {"id": "netapp"})
-        self.json_call("POST", "/api/power", {"powersaving": False})
         from mcmpy import power as power_mod
 
-        power_mod.save_enabled(True)
-        dec = _apps.boot_decision(
-            apps_dir=self.svc._apps_dir(), check_button=False
-        )
-        self.assertEqual(dec["mode"], "manager")
-        self.assertEqual(dec["reason"], "power_saving")
-        self.assertEqual(dec["skipped"], ["netapp"])
-        self.assertEqual(_apps.app_boot_state("netapp")["failures"], 0)
-        power_mod.save_enabled(False)
+        power_mod.save_wifi_auto_stop(True)
         dec = _apps.boot_decision(
             apps_dir=self.svc._apps_dir(), check_button=False
         )
         self.assertEqual(dec["mode"], "apps")
         self.assertEqual([a["app"] for a in dec["apps"]], ["netapp"])
+        self.assertEqual(_apps.app_boot_state("netapp")["failures"], 1)
+        power_mod.save_wifi_auto_stop(False)
+
+    def test_wifi_pm_and_tx_power_settings(self):
+        self.setup_password()
+        state = self.json_call("GET", "/api/state")
+        self.assertEqual(state["network"]["wifi_pm"], "min_modem")
+        self.assertEqual(state["network"]["wifi_tx_power"], 0.0)
+        res = self.json_call("POST", "/api/wifi", {"wifi_pm": "max_modem", "wifi_tx_power": 12.5})
+        self.assertTrue(res["ok"])
+        self.assertFalse(res["reboot_required"])
+        state = self.json_call("GET", "/api/state")
+        self.assertEqual(state["network"]["wifi_pm"], "max_modem")
+        self.assertEqual(state["network"]["wifi_tx_power"], 12.5)
+        self.json_call("POST", "/api/wifi", {"wifi_pm": "bogus"}, expect=400)
+        self.json_call("POST", "/api/wifi", {"wifi_tx_power": 21}, expect=400)
+
+    def test_radio_rx_gain_setting(self):
+        self.setup_password()
+        res = self.json_call("POST", "/api/radio", {"rx_boosted_gain": False})
+        self.assertIn("rx_boosted_gain", res["radio"])
+        self.assertFalse(res["radio"]["rx_boosted_gain"])
+        state = self.json_call("GET", "/api/state")
+        self.assertFalse(state["radio"]["rx_boosted_gain"])
+
+    def test_save_radio_reinitializes_sleeping_radio(self):
+        self.setup_password()
+        from mcmpy import radio as radio_mod
+
+        old_init = radio_mod.init
+        old_initialized = radio_mod._initialized
+        old_profile = radio_mod._profile
+        calls = []
+        radio_mod._initialized = True
+        radio_mod._profile = {"id": "test-board"}
+        radio_mod.init = lambda *args, **kwargs: calls.append((args, kwargs))
+        try:
+            res = self.json_call("POST", "/api/radio", {"rx_boosted_gain": False})
+            self.assertTrue(res["ok"])
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][1], {"profile": {"id": "test-board"}})
+        finally:
+            radio_mod.init = old_init
+            radio_mod._initialized = old_initialized
+            radio_mod._profile = old_profile
 
     def test_manifest_network_validation(self):
         from mcmpy import _apps as apps_mod

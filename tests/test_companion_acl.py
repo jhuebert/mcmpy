@@ -336,6 +336,46 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(writer.close_called)
         self.assertTrue(sock.closed)
 
+    async def test_idle_writer_waits_for_events_without_polling(self):
+        import mcmpy.meshcore_companion as companion_mod
+
+        class RecordingTransport:
+            def __init__(self):
+                self.frames = []
+                self.closed = False
+
+            async def write(self, data):
+                self.frames.append(bytes(data))
+
+            def close(self):
+                self.closed = True
+
+        transport = RecordingTransport()
+        session = MeshCoreCompanionSession(make_rt("idle-writer"), transport, heartbeat_interval_s=0)
+        session._write_event = asyncio.Event()
+        original = companion_mod._sleep_ms
+        sleeps = [0]
+
+        async def counting_sleep(ms):
+            sleeps[0] += 1
+            await original(ms)
+
+        companion_mod._sleep_ms = counting_sleep
+        task = asyncio.create_task(session._writer_loop())
+        try:
+            await asyncio.sleep(0.05)
+            self.assertEqual(sleeps[0], 0)
+            session._enqueue(b"\x01")
+            await asyncio.sleep(0.01)
+            self.assertEqual(len(transport.frames), 1)
+            self.assertEqual(transport.frames[0][3:], b"\x01")
+            self.assertEqual(sleeps[0], 0)
+        finally:
+            companion_mod._sleep_ms = original
+            session._closing = True
+            session._write_event.set()
+            await asyncio.wait_for(task, timeout=1)
+
     async def test_writer_failure_ends_session(self):
         # A transport write failure must close the transport so the
         # reader blocked on the next frame wakes and the session ends.

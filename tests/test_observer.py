@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
@@ -559,6 +560,48 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     break
                 await asyncio.sleep(0.02)
             self.assertEqual(self.mgr._runtime[0]["check"]["state"], "ok")
+        finally:
+            await self.mgr.stop()
+            await broker.stop()
+
+    async def test_idle_broker_waits_for_packets_without_polling(self):
+        broker = _Broker()
+        await broker.start()
+        self.mgr.update_settings({
+            "iata": "SEA",
+            "status_interval_s": 3600,
+            "neighbors_enabled": False,
+        })
+        self.mgr.update_broker(
+            1,
+            {
+                "enabled": True,
+                "url": "mqtt://127.0.0.1:%d" % broker.port,
+                "auth": "none",
+            },
+        )
+        await self.mgr.start()
+        sleeps = []
+        original = self.mod._sleep_ms
+
+        async def tracking_sleep(ms):
+            sleeps.append(ms)
+            await original(ms)
+
+        try:
+            ok = await broker.wait_for(
+                lambda rows: len([1 for t, _ in rows if t.endswith("/status")]) >= 1
+            )
+            self.assertTrue(ok)
+            with mock.patch.object(self.mod, "_sleep_ms", tracking_sleep):
+                await asyncio.sleep(0.35)
+                self.assertEqual(sleeps, [])
+                self.mgr.capture(_packet(), "rx")
+                ok = await broker.wait_for(
+                    lambda rows: any(t.endswith("/packets") for t, _ in rows)
+                )
+                self.assertTrue(ok, broker.published)
+                self.assertEqual(sleeps, [])
         finally:
             await self.mgr.stop()
             await broker.stop()

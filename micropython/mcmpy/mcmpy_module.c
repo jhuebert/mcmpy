@@ -19,10 +19,23 @@
 #if MICROPY_PY_MACHINE_SPI || MICROPY_PY_MACHINE_SOFTSPI
 #define MCMPY_SPI_FASTPATH 1
 #endif
-#if defined(ESP_PLATFORM) && MICROPY_HW_ESP_USB_SERIAL_JTAG
+#if defined(MCMPY_ESP32) && MICROPY_HW_ESP_USB_SERIAL_JTAG
 #include "driver/usb_serial_jtag.h"
-#elif defined(ESP_PLATFORM) && MICROPY_HW_USB_CDC
+#elif defined(MCMPY_ESP32) && MICROPY_HW_USB_CDC
 #include "tusb.h"
+#endif
+#if defined(MCMPY_ESP32)
+#include "sdkconfig.h"
+#include "esp_pm.h"
+#include "esp_rom_sys.h"
+#if defined(CONFIG_BT_ENABLED)
+#include "esp_bt.h"
+#endif
+#if defined(CONFIG_BT_NIMBLE_ENABLED)
+#include "host/ble_gap.h"
+#endif
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #endif
 
 #include <stdlib.h>
@@ -566,12 +579,17 @@ static mp_obj_t mpy_tick(mp_obj_t now_obj) {
     require_kernel();
     uint32_t now = (uint32_t)mp_obj_get_int(now_obj);
     mcmpy_kernel_tick(g_kernel, now);
-    if (g_radio_ready) {
-        mcmpy_radio_loop_poll(&g_radio_loop, now);
-    }
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_tick_obj, mpy_tick);
+
+static mp_obj_t mpy_radio_poll(mp_obj_t now_obj) {
+    if (g_radio_ready) {
+        mcmpy_radio_loop_poll(&g_radio_loop, (uint32_t)mp_obj_get_int(now_obj));
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_radio_poll_obj, mpy_radio_poll);
 
 static mp_obj_t mpy_next_due_ms(mp_obj_t now_obj) {
     require_kernel();
@@ -585,15 +603,192 @@ static mp_obj_t mpy_next_due_ms(mp_obj_t now_obj) {
 static MP_DEFINE_CONST_FUN_OBJ_1(mpy_next_due_ms_obj, mpy_next_due_ms);
 
 static mp_obj_t mpy_usb_console_connected(void) {
-#if defined(ESP_PLATFORM) && MICROPY_HW_ESP_USB_SERIAL_JTAG
+#if defined(MCMPY_ESP32) && MICROPY_HW_ESP_USB_SERIAL_JTAG
     return mp_obj_new_bool(usb_serial_jtag_is_connected());
-#elif defined(ESP_PLATFORM) && MICROPY_HW_USB_CDC
+#elif defined(MCMPY_ESP32) && MICROPY_HW_USB_CDC
     return mp_obj_new_bool(tud_mounted());
 #else
     return mp_const_false;
 #endif
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_usb_console_connected_obj, mpy_usb_console_connected);
+
+#if defined(MCMPY_ESP32)
+static esp_pm_lock_handle_t g_no_sleep_lock = NULL;
+static int g_no_sleep_held = 0;
+#endif
+
+static mp_obj_t mpy_pm_configure(mp_obj_t max_obj, mp_obj_t min_obj, mp_obj_t light_obj) {
+#if defined(MCMPY_ESP32)
+    int max_mhz = mp_obj_get_int(max_obj);
+    int min_mhz = mp_obj_get_int(min_obj);
+    esp_pm_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.max_freq_mhz = max_mhz;
+    cfg.min_freq_mhz = min_mhz;
+    cfg.light_sleep_enable = mp_obj_is_true(light_obj);
+    esp_err_t err = esp_pm_configure(&cfg);
+    if (err == ESP_OK) {
+        /* Let the clock switch settle before returning to Python. */
+        int guard = 100;
+        while (esp_rom_get_cpu_ticks_per_us() != max_mhz && guard-- > 0) {
+            vTaskDelay(1);
+        }
+    }
+    return mp_obj_new_int((int)err);
+#else
+    (void)max_obj;
+    (void)min_obj;
+    (void)light_obj;
+    return mp_obj_new_int(-1);
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_3(mpy_pm_configure_obj, mpy_pm_configure);
+
+static mp_obj_t mpy_pm_no_sleep(mp_obj_t enable_obj) {
+#if defined(MCMPY_ESP32)
+    int want = mp_obj_is_true(enable_obj) ? 1 : 0;
+    if (g_no_sleep_lock == NULL) {
+        esp_err_t err = esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "mcmpy", &g_no_sleep_lock);
+        if (err != ESP_OK) {
+            return mp_obj_new_int((int)err);
+        }
+    }
+    esp_err_t err = ESP_OK;
+    if (want && !g_no_sleep_held) {
+        err = esp_pm_lock_acquire(g_no_sleep_lock);
+        if (err == ESP_OK) {
+            g_no_sleep_held = 1;
+        }
+    } else if (!want && g_no_sleep_held) {
+        err = esp_pm_lock_release(g_no_sleep_lock);
+        if (err == ESP_OK) {
+            g_no_sleep_held = 0;
+        }
+    }
+    return mp_obj_new_int((int)err);
+#else
+    (void)enable_obj;
+    return mp_obj_new_int(0);
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_pm_no_sleep_obj, mpy_pm_no_sleep);
+
+static mp_obj_t mpy_wait_ms(mp_obj_t ms_obj) {
+#if defined(MCMPY_ESP32)
+    uint32_t ms = (uint32_t)mp_obj_get_int(ms_obj);
+    mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+    if (ms == 0) {
+        return mp_const_false;
+    }
+    TickType_t ticks = pdMS_TO_TICKS(ms);
+    if (ticks == 0) {
+        ticks = 1;
+    }
+    MP_THREAD_GIL_EXIT();
+    BaseType_t notified = ulTaskNotifyTake(pdTRUE, ticks);
+    MP_THREAD_GIL_ENTER();
+    mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+    return mp_obj_new_bool(notified > 0);
+#else
+    (void)ms_obj;
+    return mp_const_none;
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_wait_ms_obj, mpy_wait_ms);
+
+static mp_obj_t mpy_wake_main(void) {
+#if defined(MCMPY_ESP32)
+    mp_hal_wake_main_task();
+    return mp_const_true;
+#else
+    return mp_const_false;
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mpy_wake_main_obj, mpy_wake_main);
+
+static mp_obj_t mpy_bt_sleep(mp_obj_t enable_obj) {
+#if defined(MCMPY_ESP32) && defined(CONFIG_BT_ENABLED)
+    esp_err_t err = mp_obj_is_true(enable_obj) ? esp_bt_sleep_enable() : esp_bt_sleep_disable();
+    return mp_obj_new_int((int)err);
+#else
+    (void)enable_obj;
+    return mp_obj_new_int(-1);
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_bt_sleep_obj, mpy_bt_sleep);
+
+static mp_obj_t mpy_ble_set_conn_params(size_t n_args, const mp_obj_t *args) {
+    mp_arg_check_num(n_args, 0, 4, 4, false);
+#if defined(MCMPY_ESP32) && defined(CONFIG_BT_NIMBLE_ENABLED)
+    uint16_t conn_handle = (uint16_t)mp_obj_get_int(args[0]);
+    int conn_ms = mp_obj_get_int(args[1]);
+    int latency = mp_obj_get_int(args[2]);
+    int timeout_ms = mp_obj_get_int(args[3]);
+    if (conn_ms < 7 || conn_ms > 4000) {
+        return mp_obj_new_int(-2);
+    }
+    uint16_t interval = (uint16_t)((conn_ms * 1000 + 625) / 1250);
+    if (interval < 6) {
+        interval = 6;
+    }
+    uint16_t max_interval = interval + 12u; /* +15 ms: iOS accessory rule */
+    if (max_interval > 3200u) {
+        max_interval = 3200u;
+    }
+    if (latency < 0) {
+        latency = 0;
+    }
+    if (latency > 499) {
+        latency = 499;
+    }
+    uint16_t timeout = (uint16_t)((timeout_ms + 9) / 10);
+    if (timeout < 10) {
+        timeout = 10;
+    }
+    if (timeout > 3200) {
+        timeout = 3200;
+    }
+    struct ble_gap_upd_params params;
+    memset(&params, 0, sizeof(params));
+    params.itvl_min = interval;
+    params.itvl_max = max_interval;
+    params.latency = (uint16_t)latency;
+    params.supervision_timeout = timeout;
+    params.min_ce_len = 0;
+    params.max_ce_len = 0;
+    int rc = ble_gap_update_params(conn_handle, &params);
+    return mp_obj_new_int(rc);
+#else
+    (void)args;
+    return mp_obj_new_int(-1);
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mpy_ble_set_conn_params_obj, 4, 4, mpy_ble_set_conn_params);
+
+static mp_obj_t mpy_ble_set_tx_power(mp_obj_t dbm_obj) {
+#if defined(MCMPY_ESP32) && defined(CONFIG_BT_ENABLED)
+    static const int8_t levels[] = {-12, -9, -6, -3, 0, 3, 6, 9};
+    int dbm = mp_obj_get_int(dbm_obj);
+    int best = 0;
+    int best_diff = 1000;
+    for (int i = 0; i < 8; i++) {
+        int diff = levels[i] > dbm ? levels[i] - dbm : dbm - levels[i];
+        if (diff < best_diff) {
+            best_diff = diff;
+            best = i;
+        }
+    }
+    esp_power_level_t level = (esp_power_level_t)best;
+    esp_err_t a = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, level);
+    esp_err_t b = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, level);
+    return mp_obj_new_int((int)(a != ESP_OK ? a : b));
+#else
+    (void)dbm_obj;
+    return mp_obj_new_int(-1);
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_ble_set_tx_power_obj, mpy_ble_set_tx_power);
 
 static mp_obj_t mpy_pop_event(void) {
     require_kernel();
@@ -1124,9 +1319,6 @@ static void radio_clear_refs(void) {
 }
 
 static void radio_shutdown_driver(void) {
-    if (g_radio_ready && g_radio_ops && g_radio_ctx) {
-        g_radio_ops->sleep(g_radio_ctx, 1);
-    }
     g_radio_ready = 0;
     g_radio_ops = NULL;
     g_radio_ctx = NULL;
@@ -1260,6 +1452,9 @@ static MP_DEFINE_CONST_FUN_OBJ_KW(mpy_radio_init_obj, 2, mpy_radio_init);
 
 static mp_obj_t mpy_radio_deinit(void) {
     if (g_radio_ready) {
+        if (g_radio_ops && g_radio_ctx) {
+            g_radio_ops->sleep(g_radio_ctx, 1);
+        }
         radio_shutdown_driver();
     } else {
         g_radio_ops = NULL;
@@ -1391,6 +1586,15 @@ static mp_obj_t mpy_radio_standby(void) {
     return mp_obj_new_int(g_radio_ops->standby(g_radio_ctx));
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mpy_radio_standby_obj, mpy_radio_standby);
+
+static mp_obj_t mpy_radio_set_rx_boost(mp_obj_t boost_obj) {
+    if (!g_radio_ready) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("radio not initialized"));
+    }
+    g_hal_error = 0;
+    return mp_obj_new_int(mcmpy_sx1262_set_rx_boost(&g_sx_radio, mp_obj_is_true(boost_obj) ? 1 : 0));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_radio_set_rx_boost_obj, mpy_radio_set_rx_boost);
 
 
 static mp_obj_t mpy_set_name(mp_obj_t name_obj) {
@@ -1683,6 +1887,13 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_tick), MP_ROM_PTR(&mpy_tick_obj) },
     { MP_ROM_QSTR(MP_QSTR_next_due_ms), MP_ROM_PTR(&mpy_next_due_ms_obj) },
     { MP_ROM_QSTR(MP_QSTR_usb_console_connected), MP_ROM_PTR(&mpy_usb_console_connected_obj) },
+    { MP_ROM_QSTR(MP_QSTR_pm_configure), MP_ROM_PTR(&mpy_pm_configure_obj) },
+    { MP_ROM_QSTR(MP_QSTR_pm_no_sleep), MP_ROM_PTR(&mpy_pm_no_sleep_obj) },
+    { MP_ROM_QSTR(MP_QSTR_wait_ms), MP_ROM_PTR(&mpy_wait_ms_obj) },
+    { MP_ROM_QSTR(MP_QSTR_wake_main), MP_ROM_PTR(&mpy_wake_main_obj) },
+    { MP_ROM_QSTR(MP_QSTR_bt_sleep), MP_ROM_PTR(&mpy_bt_sleep_obj) },
+    { MP_ROM_QSTR(MP_QSTR_ble_set_conn_params), MP_ROM_PTR(&mpy_ble_set_conn_params_obj) },
+    { MP_ROM_QSTR(MP_QSTR_ble_set_tx_power), MP_ROM_PTR(&mpy_ble_set_tx_power_obj) },
     { MP_ROM_QSTR(MP_QSTR_pop_event), MP_ROM_PTR(&mpy_pop_event_obj) },
     { MP_ROM_QSTR(MP_QSTR_send_raw), MP_ROM_PTR(&mpy_send_raw_obj) },
     { MP_ROM_QSTR(MP_QSTR_send_packet), MP_ROM_PTR(&mpy_send_packet_obj) },
@@ -1720,6 +1931,8 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_radio_set_agc_reset_interval), MP_ROM_PTR(&mpy_radio_set_agc_reset_interval_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_sleep), MP_ROM_PTR(&mpy_radio_sleep_obj) },
     { MP_ROM_QSTR(MP_QSTR_radio_standby), MP_ROM_PTR(&mpy_radio_standby_obj) },
+    { MP_ROM_QSTR(MP_QSTR_radio_set_rx_boost), MP_ROM_PTR(&mpy_radio_set_rx_boost_obj) },
+    { MP_ROM_QSTR(MP_QSTR_radio_poll), MP_ROM_PTR(&mpy_radio_poll_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_name), MP_ROM_PTR(&mpy_set_name_obj) },
     { MP_ROM_QSTR(MP_QSTR_get_name), MP_ROM_PTR(&mpy_get_name_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_radio), MP_ROM_PTR(&mpy_set_radio_obj) },

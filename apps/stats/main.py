@@ -12,7 +12,7 @@ except ImportError:  # pragma: no cover
     asyncio = None
 
 import mcmpy as mesh
-from mcmpy import auth, battery, clock, filtering as flt, http, net, radio, storage
+from mcmpy import auth, battery, clock, filtering as flt, http, net, power, radio, storage
 
 APP_ID = "stats"
 APP_NAME = "Stats"
@@ -168,6 +168,12 @@ def _wifi_info():
         "ap": dict(status.get("ap") or {}),
     }
     try:
+        cfg = net.config()
+        wifi["pm"] = str(cfg.wifi_pm.get())
+        wifi["tx_power"] = float(cfg.wifi_tx_power.get())
+    except Exception:
+        pass
+    try:
         import network
 
         iface = network.WLAN(network.STA_IF)
@@ -271,6 +277,7 @@ class StatsManager:
             "storage": _storage_info(),
             "radio": radio_info,
             "wifi": _wifi_info(),
+            "power": power.status(),
             "diagnostics": diagnostics,
             "traffic": traffic,
             "errors": errors,

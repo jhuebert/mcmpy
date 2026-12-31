@@ -135,9 +135,11 @@ class FakeBLE:
             self.conn_handle = None
             self.irq_fn(self._IRQ_CENTRAL_DISCONNECT, (conn_handle,))
 
-    def connect(self, conn_handle=1):
+    def connect(self, conn_handle=1, secured=True):
         self.conn_handle = conn_handle
         self.irq_fn(self._IRQ_CENTRAL_CONNECT, (conn_handle, 0, 0, 0))
+        if secured:
+            self.irq_fn(self._IRQ_ENCRYPTION_UPDATE, (conn_handle, 1, 1, 1, 16))
 
     def disconnect(self):
         if self.conn_handle is not None:

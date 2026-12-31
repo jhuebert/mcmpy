@@ -13,6 +13,7 @@ class FakeBLE:
     _IRQ_CENTRAL_CONNECT = 1
     _IRQ_CENTRAL_DISCONNECT = 2
     _IRQ_GATTS_WRITE = 3
+    _IRQ_ENCRYPTION_UPDATE = 28
 
     def __init__(self):
         self.irq_fn = None
@@ -59,9 +60,11 @@ class FakeBLE:
             self.conn = None
             self.irq_fn(self._IRQ_CENTRAL_DISCONNECT, (conn,))
 
-    def connect(self, conn=1):
+    def connect(self, conn=1, secured=True):
         self.conn = conn
         self.irq_fn(self._IRQ_CENTRAL_CONNECT, (conn, 0, 0, 0))
+        if secured:
+            self.irq_fn(self._IRQ_ENCRYPTION_UPDATE, (conn, 1, 1, 1, 16))
 
     def disconnect(self):
         ch = self.conn
@@ -114,6 +117,7 @@ async def main():
     except Exception:
         pass
     ble.connect()
+    transport._irq(21, (ble.conn, 179))
     # One raw payload per write, no stream header, like the Android app.
     ble.client_write(b"\x16\x03")
     await wait_for(lambda: len(ble.outbound()) >= 5)
@@ -127,6 +131,7 @@ async def main():
     ble.disconnect()
     await wait_for(lambda: len(ble.adv) >= 2)
     ble.connect()
+    transport._irq(21, (ble.conn, 179))
     await wait_for(lambda: service.sessions >= 2)
     service.stop()
     await task

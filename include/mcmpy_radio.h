@@ -153,6 +153,8 @@ int mcmpy_sx1262_set_frequency(mcmpy_sx1262_t *dev, uint32_t freq_hz);
 int mcmpy_sx1262_set_modem(mcmpy_sx1262_t *dev, uint32_t bw_hz, uint8_t sf, uint8_t cr);
 int mcmpy_sx1262_set_preamble(mcmpy_sx1262_t *dev, uint16_t preamble_len);
 int mcmpy_sx1262_set_tx_power(mcmpy_sx1262_t *dev, int8_t dbm);
+/* Select boosted (1) or power-saving (0) RX gain while preserving RX mode. */
+int mcmpy_sx1262_set_rx_boost(mcmpy_sx1262_t *dev, int boost);
 
 /* timeout_ms == 0 means continuous RX (0xFFFFFF). */
 int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms);

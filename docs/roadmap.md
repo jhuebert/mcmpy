@@ -45,18 +45,28 @@ Done:
   config autosave with `.bak` fallback, embedded `_mcmpy_board` profile.
 - Radio defaults match MeshCore: CR 5, preamble 0 (automatic: 32 symbols for
   SF<=8, 16 for SF>8; explicit override supported), 50% global TX duty cycle,
-  CAD/LBT on, interference threshold 0, AGC reset interval 0 and RX power
-  saving off, persisted in the device-global `RadioConfig`. Safe RXPS presets (`off`, `conservative`, `balanced`, `max`)
-  use the guarded MeshCore level calculator to derive microsecond RX awake/
-  sleep periods from SF, bandwidth and preamble. Manager mode initializes the
-  SX1262 without kernels and applies settings live.
+  CAD/LBT on, interference threshold 0, AGC reset interval 0, RX power saving
+  off and boosted RX gain on, persisted in the device-global `RadioConfig`.
+  Safe RXPS presets (`off`, `conservative`, `balanced`, `max`) use the guarded
+  MeshCore level calculator to derive microsecond RX awake/sleep periods from
+  SF, bandwidth and preamble. Manager mode initializes the SX1262 without
+  kernels, applies settings live and sleeps it until an app starts.
 - ESP32 networking: Wi-Fi STA/AP/STA+AP modes with shared manager config,
-  STA-only fallback AP and reconnect supervision, and NTP helpers (`mcmpy.net`),
-  async MQTT client (`mcmpy.mqtt`), frozen micropython-lib networking bundle.
-- Device-global power saving (`mcmpy.power`, `/config/power/config.json`):
-  `powersaving` CLI and manager Power view, 80 MHz CPU cap, WiFi boot/session
-  window with 120 second idle stop, DIO1-woken light sleep, USB console hold-off
-  and `network: "required"` app conflicts; admin WiFi CLI and `mcmpy manager boot`.
+  STA-only fallback AP and reconnect supervision, WiFi modem-sleep/TX-power
+  tuning, and NTP helpers (`mcmpy.net`), async MQTT client (`mcmpy.mqtt`),
+  frozen micropython-lib networking bundle.
+- Device-global power tuning (`mcmpy.power`, `/config/power/config.json`):
+  `wifi_auto_stop` WiFi-stop switch, CPU frequency and tickless light-sleep
+  controls, idle tick, BLE advertising/connection timing and controller modem
+  sleep, manager Power view with Plugged in/Battery/Minimum power/Fast
+  response/Max performance presets and automatic Custom matching, `mcmpy
+  power` CLI, tickless asyncio scheduler wait with activity boosts, WiFi
+  boot/session window with 120 second idle stop and network-required app holds,
+  USB console hold-off, and event-driven BLE reads/session writer. WiFi
+  modem-sleep/TX-power settings default to `min_modem` and board default; admin
+  WiFi CLI, BLE power tuning and `mcmpy manager boot` are available. Mismatched
+  stock firmware CLI commands (`powersaving`, `poweroff`, placeholder
+  `stats-*`, `log`, `tempradio`) are omitted.
 - Hardware profiles and MicroPython board definitions for `heltec_v3`,
   `heltec_v4`, `heltec_v42`, `heltec_v43`, `heltec_v4_r8` and `xiao_s3_wio`.
 - Apps are standalone owner-installed Python packages under `/apps/<id>/`
@@ -139,14 +149,14 @@ Done:
 
 Remaining validation and follow-ups:
 
-- Real-hardware validation: Wi-Fi STA/AP and TLS on ESP32, SX1262 on Heltec V4
-  family/XIAO, BLE companion over `bluetooth`/`ubluetooth`
-  (connection/advertising/notifications/MTU), and on-air interoperability with
-  MeshCore nodes/apps. Manager mode host tests cover file/app/firmware/radio
-  APIs and boot decisions; hardware still needs manager HTTP serving on ESP32,
-  live manager SX1262 initialization/apply, guarded RXPS presets, interference
-  threshold/AGC reset enforcement and the per-board recovery button gesture
-  validated.
+- Real-hardware validation: XIAO S3 WIO covered manager HTTP/UI/API, OTA
+  upload, live radio/power tuning, SX1262 CAD clear-scan TX, BLE
+  numeric-comparison pairing, connected BLE profiles, Observer MQTT status and
+  neighbor publishing to a local broker, and bench current measurements for
+  the power presets. Still pending: Wi-Fi STA/AP and TLS on ESP32, SX1262 on
+  Heltec V4 family boards, BLE on other boards, on-air interoperability with
+  MeshCore nodes/apps, guarded RXPS presets and interference threshold/AGC
+  reset enforcement on hardware, and the per-board recovery button gesture.
 - App catalog in the manager UI (one-click install from release bundles) and
   optional device-wide backup; manual app bundles are implemented.
 - Verify all firmware build matrix targets in CI (Heltec V3/V4/V4.2/V4.3/V4-R8
@@ -157,20 +167,36 @@ Remaining validation and follow-ups:
 - BBS follow-up: room protocol behavior (room advert, login/permissions/sync,
   signed pushes) and any remaining `room_server` features.
 - Companion extensions still open: optional USB serial transport and hardware
-  validation of BLE pairing/PIN.
-- Observer app hardware validation: real RX capture and passive neighbour
-  tracking while sharing the radio, concurrent MQTT/WebSocket TLS sessions
-  with up to six brokers, heap limits per board, clock/network recovery and
-  unverified TLS behaviour on ESP32.
+  validation of BLE pairing/PIN on non-XIAO boards (numeric comparison pairing
+  succeeded on XIAO S3 WIO).
+- Observer app hardware validation: local-broker MQTT status/neighbor
+  publishing is validated on XIAO S3 WIO; real RX capture and passive
+  neighbour tracking while sharing the radio, concurrent MQTT/WebSocket TLS
+  sessions with up to six brokers, heap limits per board, clock/network
+  recovery and unverified TLS behaviour on ESP32 remain pending.
 - Stats app hardware validation: live heap, flash, radio loop queue, kernel
   resource and observed traffic readings while sharing the radio with other
   apps, plus manual refresh and Return to manager on ESP32.
-- Hardware current measurements and on-air validation of power saving (CPU cap,
-  WiFi boot/idle window and app HTTP servers bound while WiFi is off, DIO1
-  light sleep, USB hold-off), RXPS presets and the XIAO solar repeater power
-  workflow remain empirical. Deep-sleep wake-on-radio and automatic tickless
-  idle remain future work; guarded RXPS presets are simulated-SPI tested, with
-  on-air validation pending.
+- Bench current measurements were taken on XIAO S3 WIO with a jittery meter
+  in STA mode (`wifi_pm=max_modem`, RXPS `max`, `rx_boosted_gain=false`, TX
+  22 dBm, MQTT brokers disabled and no HTTP traffic during readings). Average
+  idle readings with min-max spikes: Observer (WiFi held up plus radio RX) 18
+  mA Plugged in, 8 mA Battery, 8 mA Minimum power, 33 mA Fast, 39 mA Max
+  performance; Companions (BLE companion plus radio) 29 mA Plugged in, 8 mA
+  Battery (WiFi stopped), 6 mA Minimum power (WiFi stopped), 36 mA Fast, 48 mA
+  Max performance; Repeater (radio) 14 mA Plugged in (WiFi up), 4 mA Battery
+  (WiFi stopped), 4 mA Minimum power (WiFi stopped), 33 mA Fast (WiFi up), 44
+  mA Max performance (WiFi up). On Repeater + Max performance, `wifi_pm=none`
+  raised idle draw to about 95-96 mA versus about 44 mA for `min_modem` or
+  `max_modem`; explicit 20 dBm TX power made no measurable idle difference in
+  STA mode, and API latency medians stayed near 120-133 ms across sleep
+  levels; scanned router RSSI was about -58 dBm. NetworkConfig now defaults
+  `wifi_pm` to `min_modem` and TX power to board default. Full min-max ranges
+  and conditions are in the user guide. Other board measurements, manager-mode
+  sweeps, active MQTT traffic, on-air WiFi boot/idle behavior, RXPS presets,
+  USB hold-off and the XIAO solar repeater power workflow remain empirical.
+  Deep-sleep wake-on-radio remains future work; guarded RXPS presets are
+  simulated-SPI tested, with on-air validation pending.
 - Hardware validation of ESP32 A/B OTA on Heltec boards and true power-loss
   safety during partition writes, boot selection, and state updates.
 - Browser/wasm simulator and broader virtual-mesh scenarios.

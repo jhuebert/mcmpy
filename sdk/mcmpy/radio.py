@@ -195,6 +195,7 @@ def _effective():
         "rx_power_saving_rx_us": rx_us,
         "rx_power_saving_sleep_us": sleep_us,
         "rx_power_saving_error": rxps_error,
+        "rx_boosted_gain": bool(cfg.rx_boosted_gain.get()),
     }
 
 
@@ -270,6 +271,11 @@ def _apply_hardware():
             rc = mod.radio_set_agc_reset_interval(st["agc_reset_interval"])
             if rc != 0:
                 _last_apply_error = "radio set AGC reset interval failed (%s)" % rc
+                return False, _last_apply_error
+        if hasattr(mod, "radio_set_rx_boost"):
+            rc = mod.radio_set_rx_boost(1 if st["rx_boosted_gain"] else 0)
+            if rc != 0:
+                _last_apply_error = "radio set RX gain failed (%s)" % rc
                 return False, _last_apply_error
         _last_apply_error = ""
         return True, ""
@@ -466,3 +472,32 @@ def set_rx_duty_cycle(rx_ms, sleep_ms):
         except Exception:
             return False
     return False
+
+
+def sleep(warm=True):
+    """Put the initialized radio into sleep (manager has no listening nodes)."""
+    if _initialized and _mod is not None:
+        fn = getattr(_mod, "radio_sleep", None)
+        if fn is not None:
+            try:
+                return int(fn(1 if warm else 0)) == 0
+            except Exception:
+                return False
+    return False
+
+
+def poll(now_ms):
+    """Poll the shared radio loop once for this device tick."""
+    mod = _mod
+    if mod is None:
+        try:
+            import _mcmpy as mod
+        except ImportError:
+            return
+    fn = getattr(mod, "radio_poll", None)
+    if fn is None:
+        return
+    try:
+        fn(int(now_ms))
+    except Exception:
+        pass

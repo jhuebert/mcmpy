@@ -309,6 +309,15 @@ class ObserverManager:
         self._tasks = {}
         self._helpers = []
         self._runtime = [self._new_runtime() for _ in range(BROKER_SLOTS)]
+        self._events = []
+        for _ in range(BROKER_SLOTS):
+            event = None
+            if asyncio is not None:
+                try:
+                    event = asyncio.Event()
+                except Exception:
+                    event = None
+            self._events.append(event)
         self._time_sync = {"state": "idle", "error": "", "last_ok": 0}
         self.pending_reboot = False
         self.pending_manager = False
@@ -348,6 +357,12 @@ class ObserverManager:
         while len(self.records) > PACKET_RING:
             self.records.pop(0)
             self.queue_drops += 1
+        for event in self._events:
+            if event is not None:
+                try:
+                    event.set()
+                except Exception:
+                    pass
 
     # -- task lifecycle ----------------------------------------------------
 
@@ -453,8 +468,29 @@ class ObserverManager:
         secrets = [cfg.get("password")]
         return secrets
 
+    async def _wait_broker_event(self, event, wait_ms):
+        if event is None:
+            await _sleep_ms(wait_ms)
+            return
+        wait_for_ms = getattr(asyncio, "wait_for_ms", None)
+        if wait_for_ms is not None:
+            try:
+                await wait_for_ms(event.wait(), wait_ms)
+                return
+            except Exception:
+                return
+        wait_for = getattr(asyncio, "wait_for", None)
+        if wait_for is not None:
+            try:
+                await wait_for(event.wait(), wait_ms / 1000.0)
+                return
+            except Exception:
+                return
+        await event.wait()
+
     async def _broker_worker(self, index, cfg):
         rt = self._runtime[index]
+        event = self._events[index]
         cursor = self.seq
         rt["cursor"] = cursor
         backoff = 1
@@ -487,6 +523,8 @@ class ObserverManager:
                     self.state["settings"]["neighbors_interval_s"]
                 ) * 1000
                 while self._running:
+                    if event is not None:
+                        event.clear()
                     wall = int(clock.now_seconds())
                     if cfg["auth"] == "jwt" and refresh_at is not None and wall >= refresh_at:
                         reauth = True
@@ -495,17 +533,34 @@ class ObserverManager:
                     settings = self.state["settings"]
                     if _elapsed_ms(last_status, now) >= int(settings["status_interval_s"]) * 1000:
                         await self._publish_status(client, cfg, index)
-                        last_status = now
+                        last_status = _mono_ms()
                     if settings["neighbors_enabled"] and _elapsed_ms(last_neighbors, now) >= int(
                         settings["neighbors_interval_s"]
                     ) * 1000:
                         await self._publish_neighbors(client, cfg, index)
-                        last_neighbors = now
+                        last_neighbors = _mono_ms()
                     cursor = await self._publish_packets(client, cfg, index, cursor)
+                    now = _mono_ms()
                     if _elapsed_ms(last_ping, now) >= PING_INTERVAL_MS:
                         await client.ping(timeout_ms=PING_TIMEOUT_MS)
                         last_ping = _mono_ms()
-                    await _sleep_ms(150)
+                    now = _mono_ms()
+                    settings = self.state["settings"]
+                    wait_ms = max(1, PING_INTERVAL_MS - _elapsed_ms(last_ping, now))
+                    status_wait = int(settings["status_interval_s"]) * 1000 - _elapsed_ms(
+                        last_status, now
+                    )
+                    if status_wait < wait_ms:
+                        wait_ms = status_wait
+                    if settings["neighbors_enabled"]:
+                        neighbors_wait = int(settings["neighbors_interval_s"]) * 1000 - _elapsed_ms(
+                            last_neighbors, now
+                        )
+                        if neighbors_wait < wait_ms:
+                            wait_ms = neighbors_wait
+                    if wait_ms < 1:
+                        wait_ms = 1
+                    await self._wait_broker_event(event, wait_ms)
             except Exception as exc:
                 if type(exc).__name__ == "CancelledError":
                     break

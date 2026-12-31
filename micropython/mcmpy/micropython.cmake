@@ -23,6 +23,6 @@ target_include_directories(usermod_mcmpy INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/../../src
 )
 
-target_compile_definitions(usermod_mcmpy INTERFACE ED25519_NO_SEED=1)
+target_compile_definitions(usermod_mcmpy INTERFACE ED25519_NO_SEED=1 MCMPY_ESP32=1 ESP_PLATFORM=1)
 
 target_link_libraries(usermod INTERFACE usermod_mcmpy)

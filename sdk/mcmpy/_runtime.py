@@ -761,17 +761,25 @@ class Runtime:
                         pass
                 self._invoke(fn)
 
-    def step(self, now_ms=None):
+    def tick(self, now_ms=None):
         if not self.started:
             self.start(now_ms)
         if now_ms is not None:
             self.now_ms = now_ms
         self.backend.tick(self.now_ms)
+
+    def poll_events(self):
         while True:
             ev = self.backend.pop_event()
             if ev is None:
                 break
             self._dispatch_event(ev)
+
+    def step(self, now_ms=None, poll_radio=True):
+        self.tick(now_ms)
+        if poll_radio:
+            _radio.poll(self.now_ms)
+        self.poll_events()
         return self.now_ms
 
     def next_due_ms(self, now_ms):
@@ -2493,20 +2501,9 @@ class Runtime:
             return "OK"
         return "unknown config: " + key
 
-    def _stats_radio_text(self, noise_floor=None):
-        st = self.stats()
-        if noise_floor is None:
-            noise_floor = _radio.status().get("noise_floor_dbm", 0) or 0
-        return '{"noise_floor":%d,"last_rssi":%d,"last_snr":%.2f,"tx_air_secs":%d,"rx_air_secs":0}' % (
-            int(noise_floor),
-            int(getattr(self.messaging, "last_rssi", 0) or 0),
-            float(getattr(self.messaging, "last_snr", 0.0) or 0.0),
-            (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF,
-        )
-
     def _mcmpy_cli(self, args):
         if not args or args == "help":
-            return "mcmpy commands: manager boot"
+            return "mcmpy commands: manager boot, power"
         if args == "manager boot":
             from . import _apps
 
@@ -2515,41 +2512,39 @@ class Runtime:
             if not _apps.request_manager_boot(reset=False):
                 return "error: could not set manager boot flag"
             return "OK - manager mode on next boot"
+        if args == "power":
+            from . import power
+
+            st = power.status()
+            keys = (
+                "preset",
+                "wifi_auto_stop",
+                "cpu_max_mhz",
+                "cpu_min_mhz",
+                "cpu_light_sleep",
+                "idle_tick_ms",
+                "ble_adv_ms",
+                "ble_tx_dbm",
+                "ble_conn_ms",
+                "ble_lat",
+                "ble_sync_ms",
+                "ble_quiet_s",
+                "ble_sleep",
+                "cpu_freq_hz",
+                "pm_light_sleep",
+                "pm_error",
+                "ble_sleep_applied",
+            )
+            out = ["%s=%s" % (key, st.get(key)) for key in keys]
+            return "\n".join(out)
         return "error: unknown mcmpy command %r" % (args,)
 
-    def _power_cli(self, args):
-        try:
-            from . import power
-        except Exception:
-            return "Error, power unavailable"
-        args = (args or "").strip()
-        if not args:
-            return "on" if power.powersaving() else "off"
-        if args == "on":
-            try:
-                power.set_enabled(True)
-            except (TypeError, ValueError, OSError) as exc:
-                return "Error, %s" % (exc,)
-            return "on - After 2 minutes"
-        if args == "off":
-            try:
-                power.set_enabled(False)
-            except (TypeError, ValueError, OSError) as exc:
-                return "Error, %s" % (exc,)
-            return "off"
-        return "Error, use powersaving on|off"
-
     def _firmware_cli(self, line, allow_secrets=False, admin=False):
-        """Firmware-style CLI commands, as on stock companion/repeater
-        firmware serial consoles. Returns None if not a firmware command."""
+        """Compatible firmware-style CLI commands; mismatched ones are omitted."""
         if line == "mcmpy" or line.startswith("mcmpy "):
             if not admin:
                 return "Error, admin required"
             return self._mcmpy_cli(line[5:].strip())
-        if line == "powersaving" or line.startswith("powersaving "):
-            if not admin:
-                return "Error, admin required"
-            return self._power_cli(line[11:].strip())
         if (line.startswith("get wifi.") or line.startswith("set wifi.")) and not admin:
             return "Error, admin required"
         if line == "ver":
@@ -2559,9 +2554,6 @@ class Runtime:
         if line == "role":
             return "repeater" if getattr(self, "_server", None) is not None else "companion"
         if line == "reboot":
-            self.reboot()
-            return ""
-        if line in ("poweroff", "shutdown"):
             self.reboot()
             return ""
         if line == "clear stats":
@@ -2585,24 +2577,6 @@ class Runtime:
         if line == "advert.zerohop":
             self.after(1.5, lambda: self.send_advert(flood=False))
             return "OK - zerohop advert sent"
-        if line.startswith("stats-core"):
-            return '{"battery_mv":%d,"uptime_secs":%d,"errors":%d,"queue_len":%d}' % (
-                int(getattr(self, "battery_mv", 0) or 0),
-                (self.now_ms // 1000) & 0xFFFFFFFF,
-                min(len(self.errors()), 0xFFFF),
-                0,
-            )
-        if line.startswith("stats-radio"):
-            return self._stats_radio_text()
-        if line.startswith("stats-packets"):
-            st = self.stats()
-            return '{"recv":%d,"sent":%d,"flood_tx":%d,"direct_tx":0,"flood_rx":%d,"direct_rx":%d,"recv_errors":0}' % (
-                st["rx_total"],
-                st["tx_total"],
-                st["tx_total"],
-                st["rx_valid"],
-                st["rx_direct_forwarded"],
-            )
         if line.startswith("get "):
             return self._fw_get(line[4:].strip(), allow_secrets=allow_secrets)
         if line.startswith("set "):
@@ -2643,7 +2617,7 @@ class Runtime:
             caller_roles.add("admin")
 
         if name == "help":
-            cmds = ["help", "apps", "get", "set", "stats", "contacts", "channels", "hooks", "errors", "identity", "inbox", "advert", "mcmpy", "powersaving"]
+            cmds = ["help", "apps", "get", "set", "stats", "contacts", "channels", "hooks", "errors", "identity", "inbox", "advert", "mcmpy"]
             cmds.extend(sorted(self._commands))
             return "commands: " + " ".join(cmds)
         if name in ("apps", "config"):

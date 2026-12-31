@@ -21,11 +21,13 @@ The manager has six sections in the left navigation:
   device settings under `/config/`.
 - **Device**: board, flash and RAM specs, software details, storage and heap
   usage, firmware OTA install and rollback, manager password and reboot.
-- **WiFi**: shared WiFi mode, setup access point and home network settings.
-- **LoRa**: shared radio tuning, TX power, preamble, TX duty cycle, CAD/LBT
-  and RX power saving. Changes apply live to the radio hardware and to every
-  node started by apps.
-- **Power**: device-wide power saving for apps. See Power saving below.
+- **WiFi**: shared WiFi mode, setup access point, home network settings, STA
+  modem sleep and WiFi TX power.
+- **LoRa**: shared radio tuning, TX power, preamble, TX duty cycle, CAD/LBT,
+  RX power saving and RX boosted gain. Changes apply live to the radio
+  hardware and to every node started by apps.
+- **Power**: device-wide CPU, light sleep, idle tick, BLE timing and WiFi-stop
+  settings. See Power tuning and saving below.
 
 <p align="center">
   <img src="images/manager/apps.png" alt="mcmpy manager Apps page with installed apps" width="760">
@@ -122,7 +124,12 @@ While connected to the setup AP, open **WiFi** in the left navigation.
 3. Under **Home network (station)**, enter your network name and password. The
    network name is required in STA-only mode. You can leave the hostname as
    `mcmpy-manager` or choose your own.
-4. Click **Save network settings**, then click **Reboot device now** when the
+4. **STA modem sleep** selects the WiFi station modem-sleep mode; the default
+   is **Min modem sleep** for a good power and latency balance, with `None`
+   (full power), `Max modem sleep` and `Board default` also available. **WiFi
+   TX power (dBm)** sets 0 for the board default or 0..20 dBm. Both apply live
+   when saved.
+5. Click **Save network settings**, then click **Reboot device now** when the
    reboot banner appears.
 
 After reboot, the device applies the selected WiFi mode. Saved station and AP
@@ -163,6 +170,9 @@ configuration; apps do not expose separate radio editors.
   calculated timing as a hint. The guarded presets are designed to preserve
   preamble capture geometry; real-hardware and on-air validation remains
   empirical.
+- **Boosted RX gain** is on by default. Turning it off saves roughly 0.5 mA
+  with 1 to 2 dB less RX sensitivity; keep it on for repeaters where range is
+  more important than idle current.
 
 Click **Save LoRa settings**. Manager applies the settings to the SX1262
 immediately; if hardware initialization or apply fails, the card shows a
@@ -170,29 +180,106 @@ warning and the saved config is used at the next boot. Repeater CLI and
 companion radio commands update the same global configuration and affect every
 node on the device.
 
-## Power saving
+## Power tuning and saving
 
-The **Power** view has one device-wide **Enable power saving in apps** switch.
-It is saved in `/config/power/config.json` and is off by default. Manager mode
-itself never sleeps and keeps its WiFi up; the setting applies when apps run.
+The **Power** view holds device-wide settings saved in
+`/config/power/config.json`. The **Allow WiFi to stop after the idle session
+window** switch (`wifi_auto_stop`) only controls that WiFi behavior; CPU, light
+sleep and BLE settings apply regardless. Manager mode
+keeps its WiFi up, applies the CPU and BLE tuning live, and uses a 200 ms idle
+loop that switches to 10 ms for two seconds after manager requests so UI and
+OTA uploads stay responsive.
 
-When power saving is on:
+The **Preset** dropdown offers recommended profiles covering every field on
+the Power screen:
 
-- The ESP32-S3 CPU is capped at 80 MHz while an app runs.
+| Preset | WiFi-stop switch | CPU | Idle tick | BLE |
+|---|---|---|---|---|
+| **Plugged in** | off (WiFi stays up) | 80/80 MHz, light sleep on | 100 ms | adv 1000, TX 3 dBm, conn 200, lat 4, sync 30, quiet 5, modem sleep on |
+| **Battery** | on | 80/80 MHz, light sleep on | 500 ms | same power-tuned BLE timing |
+| **Minimum power** | on | 80/80 MHz, light sleep on | 1000 ms | adv 2000, same connected timing |
+| **Fast response** | off | 160/80 MHz, light sleep on | 20 ms | adv 200, conn 30, lat 0, sync 15, quiet 2, TX 3 dBm, modem sleep on |
+| **Max performance** | off | 240/240 MHz, light sleep on | 10 ms | adv 200, conn 30, lat 0, sync 15, quiet 2, TX 3 dBm, modem sleep on |
+
+**Plugged in** keeps WiFi up and uses short idle ticks for snappy local UI and
+OTA work with low heat. **Battery** stops WiFi after the 120 second idle
+session and sleeps at 500 ms; the first request can wait up to about half a
+second, then the loop boosts to 10 ms for two seconds after HTTP, companion or
+BLE activity and returns to the slow tick when quiet. **Minimum power** uses a
+1 second idle tick and slower BLE advertising for the lowest idle drain.
+**Fast response** uses a higher CPU ceiling and fast BLE timing for maximum
+responsiveness and higher active power. **Max performance** locks the CPU at
+240 MHz with a 10 ms tick and fast BLE timing for heavy multi-app load, while
+keeping tickless CPU light sleep and Bluetooth modem sleep enabled. Selecting
+any preset fills the fields; changing a field so the values no longer match a
+preset switches the dropdown to **Custom**. Presets cover only the Power screen
+fields: WiFi modem sleep/TX power stay in the WiFi view and RX power saving/RX
+gain stay in the LoRa view.
+
+Bench idle draw on XIAO S3 WIO with a jittery meter, in STA mode with
+`wifi_pm=max_modem`, RX power saving set to `max`, RX boosted gain off, TX
+power 22 dBm, MQTT brokers disabled and no HTTP traffic during the reading.
+Values are average mA with observed min-max in parentheses:
+
+| Preset | Observer (WiFi held up + radio RX) | Companions (BLE + radio) | Repeater (radio) |
+|---|---|---|---|
+| **Plugged in** | 18 (4-57) | 29 (14-69) | 14 (4-46) (WiFi up) |
+| **Battery** | 8 (1-51) | 8 (4-16) (WiFi stopped) | 4 (1-11) (WiFi stopped) |
+| **Minimum power** | 8 (1-51) | 6 (4-21) (WiFi stopped) | 4 (1-11) (WiFi stopped) |
+| **Fast response** | 33 (26-62) | 36 (29-64) | 33 (28-51) (WiFi up) |
+| **Max performance** | 39 (36-62) | 48 (39-74) | 44 (38-61) (WiFi up) |
+
+Observer declares `network: "required"`, so it holds WiFi up for every preset.
+Companions and Repeater have optional network: Plugged in, Fast response and
+Max performance keep WiFi up because `wifi_auto_stop` is off, while Battery and
+Minimum power stop WiFi after the 120 second idle window. Each reading was
+taken after 20 seconds of settle for WiFi-up cases or 130 seconds after app
+boot when WiFi was expected to stop. The meter is jittery: spikes from radio,
+WiFi beacon timing and meter sampling are included in the min-max range, so
+treat the averages as approximate. Battery and Minimum power are similar for
+radio-only and WiFi-held workloads; Minimum power mainly helps BLE companion
+idle, where slower advertising dropped the average from about 8 mA to 6 mA.
+Plugged in keeps its 100 ms tick and WiFi up for responsive local use; Fast
+response adds CPU speed and fast BLE timing for about 33-36 mA; Max
+performance adds the 240 MHz ceiling and 10 ms tick for about 39-48 mA.
+
+On Repeater + Max performance, disabling WiFi modem sleep (`none`) raised
+idle draw from about 44 mA to about 95-96 mA; `min_modem` and `max_modem` both
+averaged about 44 mA. Explicit 20 dBm WiFi TX power made no measurable idle
+difference in STA mode, and median authenticated API latency stayed around
+120-133 ms across sleep modes. The NetworkConfig defaults are now
+`wifi_pm=min_modem` and board-default TX power.
+
+Tunable fields:
+
+- **CPU max/min MHz**: 80, 160 or 240 MHz; min cannot exceed max. Legacy
+  invalid saved values clamp to 80 MHz at boot.
+- **Automatic CPU light sleep (tickless)**: enables ESP-IDF automatic light
+  sleep when FreeRTOS tasks are idle. The asyncio scheduler idle wait uses the
+  native tickless helper on ESP32 instead of polling every millisecond.
+- **Idle tick (ms)**: device loop cadence; 1 to 1000 ms. A BLE link in its
+  fast profile uses a 10 ms cadence while the app is syncing.
+- **BLE advertising interval, TX power, idle interval, idle latency, fast sync
+  interval, quiet timeout and Bluetooth controller modem sleep**: control BLE
+  advertising, connected timing and controller sleep. Connected parameter
+  updates are requested only after an encrypted, bonded link. `0` leaves the
+  idle connection interval to the phone or disables fast/slow switching.
+
+When **Allow WiFi to stop after the idle session window** is on:
+
 - WiFi comes up for 120 seconds after an app boot from the saved mode and
   credentials, and stays up while web pages, SSE streams or companion TCP
   sessions are active. After 120 seconds with no activity it stops.
-- The device enters bounded light sleep once the radio is idle, waking on the
-  SX1262 DIO1 interrupt or for scheduled work. A USB console host, an active
-  BLE companion or WiFi activity holds sleep off.
-- Network-required apps (Observer) cannot be enabled together with power
-  saving. The Apps view marks them **Requires network** and the toggle is
-  refused with the conflicting app named.
-- RX power saving remains a separate setting in the LoRa view and is never
+- Apps whose manifest declares `network: "required"` (Observer) hold WiFi up
+  for as long as they run, including under power saving.
+- Light sleep, CPU frequency, BLE timing and RX gain/power-saving settings keep
+  applying when WiFi is stopped.
+- RX power saving and RX gain remain separate LoRa view settings and are never
   changed by this switch.
 
-To use an app web UI later while power saving is on, start a WiFi session from
-an admin repeater or companion CLI:
+With the WiFi switch off, WiFi stays up after it starts. To use an app web UI
+later while the switch is on, start a WiFi session from an admin repeater or
+companion CLI:
 
 ```
 set wifi.enabled on
@@ -222,7 +309,7 @@ reboot
 ```
 
 Manager comes up with the saved WiFi mode and stays reachable through the OTA
-upload; rebooting back into the app resumes power saving with WiFi off.
+upload; rebooting back into the app resumes the saved power configuration.
 
 ## Install and enable apps
 

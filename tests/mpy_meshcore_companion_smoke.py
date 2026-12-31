@@ -55,7 +55,7 @@ async def test_memory():
 
     await client_t.write(frame(bytes((CMD_DEVICE_QUERY, 3))))
     f = await read_frame(client_t)
-    assert f[0] == 13 and f[1] == 14 and f[2] == 127 and f[3] == 255 and len(f) == 82
+    assert f[0] == 13 and f[1] == 14 and f[2] == 127 and f[3] == 40 and len(f) == 82
 
     secret = bytes(range(16))
     name = b"chan1" + b"\x00" * 27
@@ -67,11 +67,14 @@ async def test_memory():
     assert f[34:50] == secret
     info = rt.channel_at(1)
     assert info[0] == "chan1" and info[2] == secret
-    await client_t.write(frame(bytes((CMD_SET_CHANNEL, 40)) + b"chan40" + b"\x00" * 26 + secret))
+    await client_t.write(frame(bytes((CMD_SET_CHANNEL, 39)) + b"chan39" + b"\x00" * 26 + secret))
     assert await read_frame(client_t) == b"\x00"
+    await client_t.write(frame(bytes((CMD_GET_CHANNEL, 39))))
+    f = await read_frame(client_t)
+    assert f[0] == 18 and f[1] == 39 and f[2:34].rstrip(b"\x00") == b"chan39"
     await client_t.write(frame(bytes((CMD_GET_CHANNEL, 40))))
     f = await read_frame(client_t)
-    assert f[0] == 18 and f[1] == 40 and f[2:34].rstrip(b"\x00") == b"chan40"
+    assert f[0] == 1, f
 
     await client_t.write(frame(bytes((CMD_GET_CONTACTS,)) + b"\x00\x00\x00\x00"))
     start = await read_frame(client_t)

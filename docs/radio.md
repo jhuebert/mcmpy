@@ -206,6 +206,12 @@ snapping and SX1262 timer guard from the MeshCore RXPowerSaving layer. Explicit
 preambles below 16 symbols, or geometries that cannot fit a guarded preset,
 are rejected by `radio.update_config()` and manager mode.
 
+`RadioConfig.rx_boosted_gain` defaults to `True`. Turning it off calls
+`mcmpy_sx1262_set_rx_boost(dev, 0)` which rewrites the SX1262 RX gain while
+preserving the current RX/RXPS mode, saving roughly 0.5 mA with 1 to 2 dB less
+RX sensitivity. A repeater that needs maximum range should keep boosted gain
+on.
+
 `mcmpy_sx1262_set_rx_duty_cycle(dev, rx_us, sleep_us)` issues SX1262
 `SetRxDutyCycle` (opcode 0x94) in microsecond periods, applies the TCXO
 sleep-transition subtraction and the SX1262 timer workaround, and remembers the
@@ -216,16 +222,17 @@ BUSY line marks its sleep phase, the driver skips SPI IRQ probes and
 reception checks so polling cannot wake the chip or break the cycle. The raw
 MicroPython wrapper `radio.set_rx_duty_cycle(rx_ms, sleep_ms)` converts
 milliseconds to microseconds for programmatic overrides; manager and persisted
-config use the safe RXPS presets above. Device `powersaving` light sleep uses
-the same DIO1 interrupt line as its radio wake source in bounded 1 second
-chunks so asyncio tasks run between sleeps; deep sleep wake-on-radio remains
-future work.
+config use the safe RXPS presets above. Device tickless light sleep waits in
+the asyncio scheduler's idle poll through the native helper (waking on task
+notifications such as BLE IRQs and timers) while the radio loop polls the
+SX1262 IRQ on device ticks; deep sleep wake-on-radio remains future work.
 
 Tested against simulated SPI in `tests/c/test_sx1262.c`,
 `tests/c/test_radio_loop.c` and `tests/mpy_radio_smoke.py`, plus the Python
 guard calculator tests. The guarded presets are designed to preserve preamble
-capture geometry, but real-hardware and on-air reliability remain empirical.
-Wake-on-radio / GPIO interrupt wake from deep sleep remains future work.
+capture geometry; bench measurements on XIAO S3 WIO showed lower idle current
+with the `max` preset and non-boosted gain, while on-air reliability and
+sensitivity remain empirical. Deep-sleep wake-on-radio remains future work.
 
 ## CAD/LBT (listen before talk)
 
@@ -283,10 +290,10 @@ Board profiles map to MicroPython board directories under
 
 | Profile | MCU | MicroPython board dir | Artifacts |
 |---|---|---|---|
-| `heltec_v3` | 2,174,624 / 446,816 B of a 2.5 MiB OTA slot (full image 2,240,160 B) | DIRAM 141,707 / 200,053 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v3` | esp32s3 | `boards/micropython/esp32/heltec_v3` | `mcmpy-heltec_v3.bin`, `.ota` |
 | `heltec_v4`, `heltec_v42`, `heltec_v43` | esp32s3 | `boards/micropython/esp32/heltec_v4` | `mcmpy-<board>.bin`, `.ota` |
-| `heltec_v4_r8` | 2,183,760 / 2,010,544 B of a 4 MiB OTA slot (full image 2,249,296 B) | DIRAM 147,723 / 194,037 B of 341,760 B; IRAM 16,383 / 1 B |
-| `xiao_s3_wio` | 2,138,192 / 483,248 B of a 2.5 MiB OTA slot (full image 2,203,728 B) | DIRAM 147,523 / 194,237 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4_r8` | esp32s3 | `boards/micropython/esp32/heltec_v4_r8` | `mcmpy-heltec_v4_r8.bin`, `.ota` |
+| `xiao_s3_wio` | esp32s3 | `boards/micropython/esp32/xiao_s3_wio` | `mcmpy-xiao_s3_wio.bin`, `.ota` |
 
 Heltec V4/V4.2/V4.3 share the `heltec_v4` MicroPython board directory and
 select their FEM wiring via the embedded profile (`heltec_v4.json` /
@@ -328,12 +335,12 @@ include manager mode, the OTA runtime and the frozen boot hook:
 
 | Board | Flash app used / slot free | Static RAM used / free |
 |---|---|---|
-| `heltec_v3` | 2,174,624 / 446,816 B of a 2.5 MiB OTA slot (full image 2,240,160 B) | DIRAM 141,707 / 200,053 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v4` | 2,180,336 / 2,013,968 B of a 4 MiB OTA slot (full image 2,245,872 B) | DIRAM 144,263 / 197,497 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v42` | 2,180,352 / 2,013,952 B of a 4 MiB OTA slot (full image 2,245,888 B) | DIRAM 144,263 / 197,497 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v43` | 2,180,336 / 2,013,968 B of a 4 MiB OTA slot (full image 2,245,872 B) | DIRAM 144,263 / 197,497 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v4_r8` | 2,183,760 / 2,010,544 B of a 4 MiB OTA slot (full image 2,249,296 B) | DIRAM 147,723 / 194,037 B of 341,760 B; IRAM 16,383 / 1 B |
-| `xiao_s3_wio` | 2,138,192 / 483,248 B of a 2.5 MiB OTA slot (full image 2,203,728 B) | DIRAM 147,523 / 194,237 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v3` | 2,192,448 / 428,992 B of a 2.5 MiB OTA slot (full image 2,257,984 B) | DIRAM 143,943 / 197,817 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4` | 2,198,208 / 1,996,096 B of a 4 MiB OTA slot (full image 2,263,744 B) | DIRAM 146,499 / 195,261 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v42` | 2,198,224 / 1,996,080 B of a 4 MiB OTA slot (full image 2,263,760 B) | DIRAM 146,499 / 195,261 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v43` | 2,198,208 / 1,996,096 B of a 4 MiB OTA slot (full image 2,263,744 B) | DIRAM 146,499 / 195,261 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4_r8` | 2,201,600 / 1,992,704 B of a 4 MiB OTA slot (full image 2,267,136 B) | DIRAM 149,943 / 191,817 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,156,224 / 465,216 B of a 2.5 MiB OTA slot (full image 2,221,760 B) | DIRAM 148,407 / 193,353 B of 341,760 B; IRAM 16,383 / 1 B |
 
 On ESP32-S3, "full image" includes bootloader + partition table and the app
 is `micropython.bin`; remaining physical flash is registered as LittleFS at

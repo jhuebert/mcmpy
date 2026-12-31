@@ -19,7 +19,64 @@ MTU-3 are chunked across notifications as a fallback.
 import binascii
 
 from . import storage as _storage
-from .util import _sleep_ms
+from .util import _elapsed, _mono_ms, _sleep_ms
+
+try:
+    import asyncio
+except ImportError:
+    asyncio = None
+
+
+class _WakeFlag:
+    """Cross-thread wake flag for BLE IRQ signalling.
+
+    MicroPython's ThreadSafeFlag can be set from the NimBLE task; CPython
+    tests use a self-clearing asyncio.Event wrapper instead.
+    """
+
+    def __init__(self):
+        self._flag = None
+        self._event = None
+        if asyncio is not None:
+            cls = getattr(asyncio, "ThreadSafeFlag", None)
+            if cls is not None:
+                try:
+                    self._flag = cls()
+                except Exception:
+                    self._flag = None
+            if self._flag is None:
+                cls = getattr(asyncio, "Event", None)
+                if cls is not None:
+                    try:
+                        self._event = cls()
+                    except Exception:
+                        self._event = None
+
+    def available(self):
+        return self._flag is not None or self._event is not None
+
+    def set(self):
+        if self._flag is not None:
+            self._flag.set()
+        elif self._event is not None:
+            self._event.set()
+
+    async def wait(self):
+        if self._flag is not None:
+            await self._flag.wait()
+        elif self._event is not None:
+            await self._event.wait()
+            self._event.clear()
+
+
+def _load_wake_main():
+    try:
+        import _mcmpy
+
+        return getattr(_mcmpy, "wake_main", None)
+    except Exception:
+        return None
+
 
 SERVICE_UUID_STR = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 RX_CHAR_UUID_STR = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -38,6 +95,7 @@ MAX_RX_BUFFER = 1024
 _STREAM_IN_PREFIX = 0x3C
 _STREAM_OUT_PREFIX = 0x3E
 MAX_BLE_PAYLOAD = 176
+NOTIFY_MIN_INTERVAL_MS = 60
 # Secret-store types used by the MicroPython NimBLE port (modbluetooth.h).
 # Type 10 is our own IRK, loaded by the host at sync time; it must never
 # be evicted, or peer identity resolution breaks across reboots.
@@ -97,6 +155,8 @@ class BleByteTransport:
         self._irq_passkey = getattr(self._bt, "_IRQ_PASSKEY_ACTION", 31) if self._bt else 31
         self._irq_get_secret = getattr(self._bt, "_IRQ_GET_SECRET", 29) if self._bt else 29
         self._irq_set_secret = getattr(self._bt, "_IRQ_SET_SECRET", 30) if self._bt else 30
+        self._irq_encryption_update = getattr(self._bt, "_IRQ_ENCRYPTION_UPDATE", 28) if self._bt else 28
+        self._irq_connection_update = getattr(self._bt, "_IRQ_CONNECTION_UPDATE", 27) if self._bt else 27
         self.passkey = int(passkey or 0)
         self._security_configured = False
         self._secrets_path = secrets_path
@@ -117,6 +177,8 @@ class BleByteTransport:
         self._adv_running = False
         self._conn_handle = None
         self._rx = bytearray()
+        self._event = _WakeFlag()
+        self._wake_main = _load_wake_main()
         self._closing = False
         self._stopped = False
         self.mtu = DEFAULT_MTU
@@ -127,9 +189,190 @@ class BleByteTransport:
         self.disconnect_count = 0
         self.rx_bytes = 0
         self.tx_bytes = 0
+        self.last_event = -1
+        self.passkey_actions = 0
+        self.last_passkey_action = -1
+        self.last_passkey = 0
+        self.last_passkey_error = ""
+        self.encrypted = 0
+        self.authenticated = 0
+        self.bonded = 0
+        self.key_size = 0
+        self.conn_interval_ms = 0
+        self.conn_latency = 0
+        self.conn_timeout_ms = 0
         self.on_connect = None
         self.on_disconnect = None
         self.on_write = None
+        self._fast = False
+        self._last_activity_ms = 0
+        self._burst = 0
+        self._profile_pending = False
+        self._last_notify_ms = 0
+        self.rx_frames = 0
+        self.tx_frames = 0
+        self.mtu_splits = 0
+        self.rx_seq = []
+        self.tx_seq = []
+
+    # -- power tuning ------------------------------------------------------
+
+    def _power_value(self, name, default):
+        try:
+            from . import power
+
+            return getattr(power.config(), name).get()
+        except Exception:
+            return default
+
+    def _apply_ble_power(self):
+        try:
+            from . import power
+
+            power.apply_ble_sleep()
+        except Exception:
+            pass
+        try:
+            import _mcmpy
+
+            fn = getattr(_mcmpy, "ble_set_tx_power", None)
+            if fn is not None:
+                fn(int(self._power_value("ble_tx_dbm", 3)))
+        except Exception:
+            pass
+
+    def _apply_conn_profile(self, fast):
+        conn_handle = self._conn_handle
+        if conn_handle is None or not self.encrypted or not self.bonded:
+            return
+        idle_ms = int(self._power_value("ble_conn_ms", 0))
+        if idle_ms <= 0:
+            return
+        sync_ms = int(self._power_value("ble_sync_ms", 0))
+        if fast and sync_ms > 0:
+            interval_ms = sync_ms
+            latency = 0
+        else:
+            interval_ms = idle_ms
+            latency = int(self._power_value("ble_lat", 0))
+        # Mirror the reference branch's iOS-safe window and timeout rules:
+        # max >= min + 15 ms, timeout > 2 * max * (1 + latency), 4..6 s.
+        min_units = max(6, int((interval_ms * 1000 + 625) // 1250))
+        max_units = min(3200, min_units + 12)
+        max_ms = max_units * 1.25
+        timeout_ms = int(max_ms * 2.0 * (latency + 1) * 1.25)
+        if timeout_ms < 4000:
+            timeout_ms = 4000
+        if timeout_ms > 6000:
+            timeout_ms = 6000
+        try:
+            import _mcmpy
+
+            fn = getattr(_mcmpy, "ble_set_conn_params", None)
+            if fn is not None:
+                fn(int(conn_handle), int(interval_ms), int(latency), int(timeout_ms))
+        except Exception:
+            pass
+
+    def is_secured(self):
+        return self._conn_handle is not None and bool(self.encrypted) and bool(self.authenticated)
+
+    def is_link_active(self):
+        return self._conn_handle is not None and self._fast
+
+    def _set_fast_profile(self, fast):
+        self._fast = bool(fast)
+        self._burst = 0
+        self._profile_pending = True
+
+    def _note_activity(self):
+        self._last_activity_ms = _mono_ms()
+        if self._conn_handle is None or not self.encrypted or not self.bonded:
+            return
+        sync_ms = int(self._power_value("ble_sync_ms", 0))
+        idle_ms = int(self._power_value("ble_conn_ms", 0))
+        if self._fast or sync_ms <= 0 or idle_ms <= 0:
+            return
+        if self._burst < 255:
+            self._burst += 1
+        if self._burst >= 3:
+            self._set_fast_profile(True)
+
+    def _maybe_idle_profile(self):
+        if self._conn_handle is None or not self.encrypted or not self.bonded:
+            return
+        if self._profile_pending:
+            self._profile_pending = False
+            self._apply_conn_profile(self._fast)
+        if not self._fast:
+            return
+        quiet_s = int(self._power_value("ble_quiet_s", 5))
+        quiet_ms = _elapsed(self._last_activity_ms, _mono_ms())
+        if quiet_ms >= quiet_s * 1000:
+            self._set_fast_profile(False)
+            self._profile_pending = False
+            self._apply_conn_profile(False)
+        elif self._burst and quiet_ms > 2000:
+            self._burst = 0
+
+    @staticmethod
+    def _record_seq(seq, kind, length):
+        seq.append("%d:%d" % (int(kind) & 0xFF, int(length)))
+        if len(seq) > 12:
+            seq.pop(0)
+
+    def seq_diag(self):
+        return "%s|%s" % (",".join(self.rx_seq), ",".join(self.tx_seq))
+
+    def poll_ms(self):
+        if self._fast:
+            return 5
+        try:
+            from . import power
+
+            tick = int(power.idle_tick_ms())
+        except Exception:
+            tick = 20
+        return tick if tick > 20 else 20
+
+    def _signal(self):
+        try:
+            self._event.set()
+        except Exception:
+            pass
+        fn = self._wake_main
+        if fn is not None:
+            try:
+                fn()
+            except Exception:
+                pass
+
+    async def wait_event(self, timeout_ms=None):
+        """Wait for a BLE IRQ or close signal, optionally with a timeout."""
+        if not self._event.available():
+            await _sleep_ms(timeout_ms if timeout_ms is not None else self.poll_ms())
+            return False
+        if timeout_ms is None:
+            await self._event.wait()
+            return True
+        if timeout_ms <= 0:
+            return False
+        wait_for_ms = getattr(asyncio, "wait_for_ms", None)
+        if wait_for_ms is not None:
+            try:
+                await wait_for_ms(self._event.wait(), timeout_ms)
+                return True
+            except Exception:
+                return False
+        wait_for = getattr(asyncio, "wait_for", None)
+        if wait_for is not None:
+            try:
+                await wait_for(self._event.wait(), timeout_ms / 1000.0)
+                return True
+            except Exception:
+                return False
+        await self._event.wait()
+        return True
 
     # -- setup / lifecycle -------------------------------------------------
 
@@ -192,24 +435,34 @@ class BleByteTransport:
         return bytes((len(name) + 1, 0x09)) + name
 
     def _configure_security(self):
+        # Security settings are applied before the stack becomes active so
+        # NimBLE uses them for the first pairing and bonding exchange.
         # The characteristics require an encrypted, authenticated link,
         # so security must be configured even when the passkey is 0.
         if self._security_configured:
             return
         self._security_configured = True
-        try:
-            self.ble.config(gap_name=self.name.encode("utf-8"))
-        except Exception:
-            pass
         if not self._secure:
             return
         try:
             self.ble.config(
-                io=0,  # _IO_CAPABILITY_DISPLAY_ONLY
+                io=1,  # _IO_CAPABILITY_DISPLAY_YESNO (numeric comparison)
                 mitm=True,
                 le_secure=True,
                 bond=True,
             )
+        except Exception:
+            pass
+
+    def _configure_name(self):
+        try:
+            self.ble.config(gap_name=self.name.encode("utf-8"))
+        except Exception:
+            pass
+        try:
+            # MeshCore sends one protocol frame per notification, so negotiate
+            # room for a full MAX_BLE_PAYLOAD frame (payload + 3 byte ATT).
+            self.ble.config(mtu=MAX_BLE_PAYLOAD + 3)
         except Exception:
             pass
 
@@ -313,11 +566,13 @@ class BleByteTransport:
         # loads our IRK and restores peer bonds through the secret store
         # in its sync callback as soon as the controller syncs.
         self.ble.irq(self._irq)
+        self._configure_security()
         active = getattr(self.ble, "active", None)
         if active is not None and not active():
             active(True)
+        self._configure_name()
+        self._apply_ble_power()
         self._register()
-        self._configure_security()
         self._advertise()
         return self
 
@@ -336,12 +591,16 @@ class BleByteTransport:
     def _advertise(self):
         adv_data = self._adv_payload()
         rsp_data = self._scan_rsp_payload()
+        adv_ms = int(self._power_value("ble_adv_ms", 100))
+        if adv_ms < 20:
+            adv_ms = 20
+        interval_us = adv_ms * 1000
         try:
-            self.ble.gap_advertise(100000, adv_data=adv_data, resp_data=rsp_data)
+            self.ble.gap_advertise(interval_us, adv_data=adv_data, resp_data=rsp_data)
             self._adv_running = True
         except TypeError:
             try:
-                self.ble.gap_advertise(100000, adv_data=adv_data)
+                self.ble.gap_advertise(interval_us, adv_data=adv_data)
                 self._adv_running = True
             except Exception:
                 self._adv_running = False
@@ -360,6 +619,12 @@ class BleByteTransport:
     # -- IRQ ---------------------------------------------------------------
 
     def _irq(self, event, data):
+        result = self._handle_irq(event, data)
+        self._signal()
+        return result
+
+    def _handle_irq(self, event, data):
+        self.last_event = event
         if event == self._irq_connect:
             conn_handle = data[0]
             self._conn_handle = conn_handle
@@ -368,6 +633,14 @@ class BleByteTransport:
             self.connect_count += 1
             # Advertising stops automatically on connect; track it.
             self._adv_running = False
+            self._last_activity_ms = _mono_ms()
+            self.encrypted = 0
+            self.authenticated = 0
+            self.bonded = 0
+            self._fast = int(self._power_value("ble_sync_ms", 0)) > 0
+            self._burst = 0
+            self._profile_pending = False
+            self._last_notify_ms = 0
             if self.on_connect is not None:
                 try:
                     self.on_connect(conn_handle)
@@ -378,6 +651,11 @@ class BleByteTransport:
             self._conn_handle = None
             self.disconnect_count += 1
             self._closing = True
+            self.encrypted = 0
+            self.authenticated = 0
+            self.bonded = 0
+            self._profile_pending = False
+            self._burst = 0
             if self.on_disconnect is not None:
                 try:
                     self.on_disconnect()
@@ -388,6 +666,7 @@ class BleByteTransport:
             conn_handle, attr_handle = data[0], data[1]
             if attr_handle != self._rx_handle:
                 return
+            self._note_activity()
             try:
                 chunk = self.ble.gatts_read(attr_handle)
             except Exception:
@@ -414,6 +693,8 @@ class BleByteTransport:
                 return
             self._rx.extend(incoming)
             self.rx_bytes += len(chunk)
+            self.rx_frames += 1
+            self._record_seq(self.rx_seq, chunk[0], len(chunk))
             if self.on_write is not None:
                 try:
                     self.on_write(chunk)
@@ -427,14 +708,41 @@ class BleByteTransport:
                 pass
             return
         if event == self._irq_passkey:
+            self.passkey_actions += 1
             try:
                 conn_handle, action = data[0], data[1]
+                self.last_passkey_action = action
                 if action == 3:  # display
+                    self.last_passkey = self.passkey
                     self.ble.gap_passkey(conn_handle, action, self.passkey)
                 elif action == 4:  # numeric comparison
+                    self.last_passkey = 1
                     self.ble.gap_passkey(conn_handle, action, 1)
                 elif action == 2:  # input
+                    self.last_passkey = self.passkey
                     self.ble.gap_passkey(conn_handle, action, self.passkey)
+            except Exception as exc:
+                self.last_passkey_error = repr(exc)
+            return
+        if event == self._irq_encryption_update:
+            try:
+                self.encrypted = int(data[1])
+                self.authenticated = int(data[2])
+                self.bonded = int(data[3])
+                self.key_size = int(data[4])
+            except Exception:
+                pass
+            self._last_activity_ms = _mono_ms()
+            self._burst = 0
+            if self.encrypted and self.bonded:
+                self._fast = int(self._power_value("ble_sync_ms", 0)) > 0
+                self._profile_pending = True
+            return
+        if event == self._irq_connection_update:
+            try:
+                self.conn_interval_ms = int(data[1])
+                self.conn_latency = int(data[2])
+                self.conn_timeout_ms = int(data[3])
             except Exception:
                 pass
             return
@@ -471,7 +779,19 @@ class BleByteTransport:
         while len(self._rx) < n:
             if self._closing or self._stopped:
                 return None
-            await _sleep_ms(5)
+            self._maybe_idle_profile()
+            timeout_ms = None
+            if self._fast:
+                quiet_s = int(self._power_value("ble_quiet_s", 5))
+                elapsed = _elapsed(self._last_activity_ms, _mono_ms())
+                remaining = quiet_s * 1000 - elapsed
+                if remaining <= 0:
+                    self._maybe_idle_profile()
+                    if not self._fast:
+                        continue
+                    remaining = 1
+                timeout_ms = remaining
+            await self.wait_event(timeout_ms)
         out = bytes(self._rx[:n])
         self._rx = self._rx[n:]
         return out
@@ -483,16 +803,26 @@ class BleByteTransport:
             raise OSError("BLE not connected")
         # The session layer hands us framed stream bytes (0x3E + u16 LE
         # length + payload); BLE notifications carry the raw payload only,
-        # one frame per notification when it fits the negotiated MTU.
+        # one frame per notification.
         payload = data
         if self._framing and len(data) >= 3 and data[0] == _STREAM_OUT_PREFIX:
             if (data[1] | (data[2] << 8)) == len(data) - 3:
                 payload = data[3:]
-        chunk_size = self.mtu - 3
-        if chunk_size < 1:
-            chunk_size = 20
-        for i in range(0, len(payload), chunk_size):
-            chunk = payload[i : i + chunk_size]
+        limit = self.mtu - 3
+        if limit < 1:
+            limit = 20
+        if len(payload) <= limit:
+            chunks = (payload,)
+        else:
+            # Fallback for clients that never negotiate a MeshCore MTU.
+            self.mtu_splits += 1
+            chunks = [payload[i : i + limit] for i in range(0, len(payload), limit)]
+        self._record_seq(self.tx_seq, payload[0] if payload else 0, len(payload))
+        for chunk in chunks:
+            if self._last_notify_ms:
+                wait = NOTIFY_MIN_INTERVAL_MS - _elapsed(self._last_notify_ms, _mono_ms())
+                if wait > 0:
+                    await _sleep_ms(wait)
             # A write can be delivered by the host while SMP key
             # distribution is still finishing, before the encryption
             # change event; retry briefly instead of dropping the
@@ -509,7 +839,9 @@ class BleByteTransport:
                         self._closing = True
                         raise
                     await _sleep_ms(20)
+            self._last_notify_ms = _mono_ms()
             self.tx_bytes += len(chunk)
+            self.tx_frames += 1
 
     def close(self):
         self._closing = True
@@ -520,6 +852,7 @@ class BleByteTransport:
         if self._conn_handle is not None and not self._stopped:
             self._disconnect(self._conn_handle)
         self._stopped = True
+        self._signal()
 
 
 class BleCompanionService:
@@ -541,11 +874,12 @@ class BleCompanionService:
 
         self._stopped = False
         while not self._stopped:
-            if self.runtime.has_companion() or not self.transport.is_connected():
+            if self.runtime.has_companion() or not self.transport.is_secured():
                 # Always advertise while no BLE client is connected (even
                 # when another transport holds the slot, so a connecting
                 # central can evict it); claim the slot only once a BLE
                 # client actually connects.
+                evicted = False
                 if self.runtime.has_companion() and self.transport.is_connected():
                     # Newest client wins across transports (OpenHop-style
                     # eviction): a connected BLE central evicts the active
@@ -556,9 +890,14 @@ class BleCompanionService:
                             active.transport.close()
                         except Exception:
                             pass
+                        evicted = True
+                if evicted:
+                    await _sleep_ms(5)
+                    continue
                 if not self.transport.is_connected() and not self.transport.is_advertising():
                     self.transport.reset()
-                await _sleep_ms(20)
+                self.transport._maybe_idle_profile()
+                await self.transport.wait_event()
                 continue
             session = MeshCoreCompanionSession(
                 self.runtime,
@@ -583,7 +922,7 @@ class BleCompanionService:
                     pass
             if self._stopped:
                 break
-            await _sleep_ms(20)
+            await _sleep_ms(self.transport.poll_ms())
 
     def stop(self):
         self._stopped = True

@@ -140,10 +140,10 @@ Measured from the current build:
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
   hook:
-  - `xiao_s3_wio`: app 2,138,192 B of a 2.5 MiB OTA slot (483,248 B free);
-    DIRAM 147,523 B used / 194,237 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 2,180,352 B of a 4 MiB OTA slot (2,013,952 B free);
-    DIRAM 144,263 B used / 197,497 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `xiao_s3_wio`: app 2,156,224 B of a 2.5 MiB OTA slot (465,216 B free);
+    DIRAM 148,407 B used / 193,353 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `heltec_v42`: app 2,198,224 B of a 4 MiB OTA slot (1,996,080 B free);
+    DIRAM 146,499 B used / 195,261 B free of 341,760 B; IRAM 16,383 / 1 B.
   See [docs/radio.md](radio.md#measured-image-footprints) for the full board
   table.
 - Frozen modules execute from flash and use little heap; images store the
@@ -168,15 +168,22 @@ Measured from the current build:
 - Shared platform services stay device-global: `radio`, `clock`, `battery`,
   `auth`, `power` and a single on-demand network startup
   (`net.ensure_started`) shared by concurrent callers. `power` owns
-  `/config/power/config.json` (`powersaving`) and coordinates the 80 MHz CPU
-  cap, WiFi boot/idle sessions, DIO1 light sleep and USB/BLE/radio gates;
-  manager mode ignores its sleep and CPU policy while running. Apps whose
-  manifest declares `network: "required"` are blocked from coexisting with
-  power saving and skipped at boot without counting a failure. Manager mode owns the global radio configuration
-  (`/config/radio/config.json`: radio tuning, TX duty cycle, CAD/LBT,
-  interference threshold, AGC reset interval and safe RX power saving presets)
-  and initializes the SX1262 at startup so changes apply live. Apps do not expose radio editors; diagnostics remain read-only in
-  Stats. `auth` owns the manager-set salted password hash in
+  `/config/power/config.json` (`wifi_auto_stop`, CPU frequency limits and
+  tickless light sleep, idle tick and BLE timing, TX power and controller modem
+  sleep), providing Plugged in, Battery, Minimum power, Fast response and Max
+  performance presets with automatic Custom matching. Power wraps the ESP32 asyncio poller
+  so idle waits use the native tickless helper, boosts the app loop to 10 ms
+  for two seconds after HTTP/companion/BLE activity, and coordinates WiFi
+  boot/idle sessions, USB/BLE/radio sleep gates. Manager mode
+  keeps WiFi up, applies tuning live, and sleeps its loop at a 200 ms idle
+  cadence with a 10 ms burst for two seconds after HTTP requests.
+  Apps with manifest `network: "required"` hold a WiFi session while they run,
+  including when `wifi_auto_stop` is enabled. Manager mode owns the global radio
+  configuration (`/config/radio/config.json`: radio tuning, TX duty cycle,
+  CAD/LBT, interference threshold, AGC reset interval, safe RX power saving
+  presets and RX boosted gain) and initializes the SX1262 at startup so
+  changes apply live, sleeping it until an app starts. Apps do not expose radio
+  editors; diagnostics remain read-only in Stats. `auth` owns the manager-set salted password hash in
   `/config/manager/config.json` and issues stateless HMAC-signed session tokens;
   apps read it through the frozen SDK rather than reading manager files, and
   the shared host-scoped `mcmpy_session` cookie provides SSO across app ports.

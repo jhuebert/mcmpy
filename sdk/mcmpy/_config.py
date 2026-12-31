@@ -678,6 +678,10 @@ _RADIO_FIELDS = {
         ("off", "conservative", "balanced", "max"),
         help="SX1262 RX power saving preset (derived from SF/BW/preamble)",
     ),
+    "rx_boosted_gain": Bool(
+        True,
+        help="SX1262 boosted RX gain (off saves ~0.5 mA with 1-2 dB less sensitivity)",
+    ),
 }
 
 
@@ -694,7 +698,18 @@ _NETWORK_FIELDS = {
     "sta_password": Str("", max_len=64, secret=True, help="saved WiFi station password"),
     "sta_hostname": Str("mcmpy-manager", max_len=63, help="DHCP/mDNS hostname"),
     "ap_ssid": Str("mcmpy-manager", max_len=31, help="manager setup AP SSID"),
-    "ap_password": Str("mcmpy-setup", max_len=64, secret=True, help="manager setup AP password"),
+    "ap_password": Str("mcmpy-setup", max_len=64, secret=True, help="manager setup AP passphrase"),
+    "wifi_pm": _Choice(
+        "min_modem",
+        ("default", "none", "min_modem", "max_modem"),
+        help="WiFi station power save mode (default min_modem)",
+    ),
+    "wifi_tx_power": Float(
+        0.0,
+        min=0.0,
+        max=20.0,
+        help="WiFi TX power in dBm (0 keeps the board default)",
+    ),
 }
 
 
@@ -706,15 +721,32 @@ class NetworkConfig(Config):
 
 
 _POWER_FIELDS = {
-    "powersaving": Bool(
+    "wifi_auto_stop": Bool(
         False,
-        help="device power saving: 80 MHz CPU, idle light sleep and WiFi on demand",
+        help="allow WiFi to stop after the idle session window (CPU and BLE settings are independent)",
+    ),
+    "cpu_max_mhz": Int(240, min=80, max=240, help="maximum CPU frequency in MHz (80, 160 or 240)"),
+    "cpu_min_mhz": Int(240, min=80, max=240, help="minimum CPU frequency in MHz (80, 160 or 240)"),
+    "cpu_light_sleep": Bool(
+        False,
+        help="enable ESP-IDF automatic tickless light sleep between events",
+    ),
+    "idle_tick_ms": Int(5, min=1, max=1000, help="device loop idle tick in ms"),
+    "ble_adv_ms": Int(100, min=20, max=10240, help="BLE advertising interval in ms"),
+    "ble_tx_dbm": Int(3, min=-12, max=9, help="BLE advertising/default TX power in dBm"),
+    "ble_conn_ms": Int(0, min=0, max=2000, help="BLE idle connection interval in ms (0 = phone decides)"),
+    "ble_lat": Int(0, min=0, max=9, help="BLE idle connection latency"),
+    "ble_sync_ms": Int(0, min=0, max=1000, help="BLE fast sync connection interval in ms (0 = never switch)"),
+    "ble_quiet_s": Int(2, min=1, max=3600, help="BLE idle seconds before dropping sync params"),
+    "ble_sleep": Bool(
+        False,
+        help="enable Bluetooth controller modem sleep",
     ),
 }
 
 
 class PowerConfig(Config):
-    """Fixed-schema device-global power saving settings."""
+    """Fixed-schema device-global power tuning settings."""
 
     _GLOBAL = True
     _FIXED_FIELDS = _POWER_FIELDS

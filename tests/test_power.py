@@ -2,7 +2,6 @@ import os
 import shutil
 import sys
 import tempfile
-import types
 import unittest
 from unittest import mock
 
@@ -10,53 +9,14 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
-from mcmpy import _apps  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy import power  # noqa: E402
-from mcmpy import util  # noqa: E402
 
-
-class FakeMachine:
-    def __init__(self, hz=240000000):
-        self.hz = hz
-        self.calls = []
-        self.sleeps = []
-
-    def freq(self, value=None):
-        if value is None:
-            return self.hz
-        self.calls.append(int(value))
-        self.hz = int(value)
-
-    def lightsleep(self, ms):
-        self.sleeps.append(int(ms))
-
-
-class FakeEsp32:
-    WAKEUP_ANY_HIGH = True
-
-    def __init__(self):
-        self.pins = []
-
-    def wake_on_gpio(self, pins, level):
-        self.pins.append((list(pins), level))
-
-
-class FakePin:
-    def __init__(self, value=0):
-        self.val = value
-
-    def value(self):
-        return self.val
-
-
-class FakeDevice:
-    def __init__(self, nodes=None, due=None):
-        self.nodes = nodes or []
-        self.due = due
-
-    def _next_due_ms(self, now):
-        return self.due
+try:
+    import _mcmpy  # noqa: F401
+    HAS_MPY = True
+except ImportError:
+    HAS_MPY = False
 
 
 class PowerConfigTests(unittest.TestCase):
@@ -67,138 +27,253 @@ class PowerConfigTests(unittest.TestCase):
         config_mod._CONFIG_ROOT = self.tmp
         power._power_config = None
         power._reset_runtime()
+        self.calls = []
+        self._orig_configure = power._configure_pm
+        power._configure_pm = lambda max_mhz, min_mhz, light: (
+            self.calls.append((int(max_mhz), int(min_mhz), bool(light))) or 0
+        )
 
     def tearDown(self):
+        power._configure_pm = self._orig_configure
         mesh.reset()
         power._power_config = None
         power._reset_runtime()
         config_mod._CONFIG_ROOT = self._old_root
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_global_config_path_and_persistence(self):
+    def test_global_config_path_and_defaults(self):
         cfg = power.config()
         self.assertEqual(cfg.path, os.path.join(self.tmp, "power") + "/")
-        self.assertFalse(cfg.powersaving.get())
-        cfg.powersaving.set(True)
+        self.assertFalse(cfg.wifi_auto_stop.get())
+        self.assertEqual(cfg.cpu_max_mhz.get(), 240)
+        self.assertEqual(cfg.cpu_min_mhz.get(), 240)
+        self.assertFalse(cfg.cpu_light_sleep.get())
+        self.assertEqual(cfg.idle_tick_ms.get(), 5)
+        self.assertEqual(cfg.ble_adv_ms.get(), 100)
+        self.assertEqual(cfg.ble_conn_ms.get(), 0)
+        self.assertFalse(cfg.ble_sleep.get())
+        cfg.wifi_auto_stop.set(True)
         saved = os.path.join(self.tmp, "power", "config.json")
         self.assertTrue(os.path.exists(saved))
         power._power_config = None
-        self.assertTrue(power.powersaving())
+        self.assertTrue(power.wifi_auto_stop())
 
-    def test_cpu_cap_and_restore(self):
-        fake = FakeMachine(240000000)
-        power._machine_override = fake
-        power.config().powersaving.set(True)
-        power.boot(manager=False)
-        self.assertEqual(fake.hz, 80000000)
-        self.assertEqual(fake.calls, [80000000])
-        st = power.status()
-        self.assertTrue(st["cpu_limited"])
-        self.assertEqual(st["cpu_freq_hz"], 80000000)
-        self.assertEqual(st["default_cpu_freq_hz"], 240000000)
-        power.set_enabled(False)
-        self.assertEqual(fake.hz, 240000000)
-        self.assertFalse(power.status()["cpu_limited"])
-        # Enabling again caps the CPU live.
-        power.set_enabled(True)
-        self.assertEqual(fake.hz, 80000000)
-
-    def test_manager_boot_keeps_default_cpu(self):
-        fake = FakeMachine(160000000)
-        power._machine_override = fake
-        power.config().powersaving.set(True)
+    def test_pm_settings_apply_and_status(self):
+        with mock.patch.object(power, "_read_cpu_freq", lambda: 240000000):
+            power.save_config(
+                {
+                    "cpu_max_mhz": 160,
+                    "cpu_min_mhz": 80,
+                    "cpu_light_sleep": True,
+                    "idle_tick_ms": 100,
+                },
+                apply=False,
+            )
+            power.boot(manager=False)
+            self.assertEqual(self.calls[-1], (160, 80, True))
+            st = power.status()
+            self.assertTrue(st["cpu_limited"])
+            self.assertTrue(st["pm_light_sleep"])
+            self.assertEqual(st["pm_error"], "")
+            self.assertEqual(st["idle_tick_ms"], 100)
+            self.assertEqual(st["cpu_max_mhz"], 160)
+            self.assertEqual(st["cpu_min_mhz"], 80)
+        # Manager boot also applies the live PM policy.
+        power._reset_runtime()
+        self.calls[:] = []
         power.boot(manager=True)
-        self.assertEqual(fake.hz, 160000000)
-        self.assertEqual(fake.calls, [])
-        self.assertFalse(power.status()["cpu_limited"])
+        self.assertEqual(self.calls, [(160, 80, True)])
+        # Changing live updates PM again.
+        self.calls[:] = []
+        power.set_wifi_auto_stop(False)
+        self.assertEqual(self.calls, [(160, 80, True)])
+        self.assertFalse(power.wifi_auto_stop())
 
-    def test_powersaving_refuses_network_required_app(self):
-        power._machine_override = FakeMachine()
-        with mock.patch.object(
-            _apps, "network_required_apps", return_value=["observer"]
-        ):
-            with self.assertRaises(ValueError):
-                power.set_enabled(True)
-        self.assertFalse(power.powersaving())
+    def test_pm_failure_and_light_sleep_unavailable(self):
+        power._configure_pm = lambda max_mhz, min_mhz, light: -2
+        power.boot(manager=False)
+        st = power.status()
+        self.assertFalse(st["pm_light_sleep"])
+        self.assertIn("automatic light sleep unavailable", st["pm_error"])
+
+    def test_save_power_validation_and_min_clamp(self):
+        st = power.save_config({"cpu_max_mhz": 80}, apply=False)
+        self.assertEqual(st["cpu_max_mhz"], 80)
+        self.assertEqual(st["cpu_min_mhz"], 80)
+        with self.assertRaises(ValueError):
+            power.save_config({"cpu_max_mhz": 40}, apply=False)
+        with self.assertRaises(ValueError):
+            power.save_config({"cpu_min_mhz": 160}, apply=False)
+        with self.assertRaises(ValueError):
+            power.save_config({"cpu_max_mhz": 100}, apply=False)
+        with self.assertRaises(KeyError):
+            power.save_config({"bogus": 1}, apply=False)
+        with self.assertRaises(ValueError):
+            power.save_config({"idle_tick_ms": 0}, apply=False)
+
+    def test_wifi_auto_stop_does_not_conflict_with_network_required_app(self):
+        st = power.set_wifi_auto_stop(True, apply_live_now=False)
+        self.assertTrue(st["wifi_auto_stop"])
+        self.assertTrue(power.wifi_auto_stop())
 
     def test_usb_hold_off_debounces_unplug(self):
         present = [True]
         power._usb_probe_override = lambda: present[0]
         self.assertTrue(power.usb_hold(1000))
         self.assertTrue(power.usb_hold(1999))
-        # Attached host continuously restamps the hold-off deadline.
         self.assertTrue(power.usb_hold(2000))
         present[0] = False
         self.assertTrue(power.usb_hold(6999))
         self.assertFalse(power.usb_hold(7000))
 
-    def test_idle_sleep_gating(self):
-        fake_machine = FakeMachine()
-        fake_esp32 = FakeEsp32()
-        pin = FakePin(0)
-        power._machine_override = fake_machine
-        power._usb_probe_override = lambda: False
-        power.config().powersaving.set(True)
-        power.boot(manager=False)
-        power._boot_ms = util._mono_ms() - power.POWERSAVING_FIRST_SLEEP_MS - 1
-        device = FakeDevice(due=5000)
-        with mock.patch.object(power, "_radio_pending", return_value=False), \
-                mock.patch.object(power, "_dio1_pin", return_value=pin), \
-                mock.patch.object(power, "_wifi_active", return_value=False), \
-                mock.patch.object(
-                    power, "_sleep_api", return_value=(fake_machine, fake_esp32)
-                ):
-            slept = power.idle_sleep(device)
-            self.assertGreater(slept, 0)
-            self.assertEqual(fake_machine.sleeps, [power.SLEEP_CHUNK_MS])
-            self.assertEqual(fake_esp32.pins[-1], ([pin], True))
-            # Due sooner shortens the timer.
-            device.due = 150
-            power.idle_sleep(device)
-            self.assertEqual(fake_machine.sleeps[-1], 150)
-            # Pending immediate work blocks sleep.
-            device.due = 0
-            self.assertEqual(power.idle_sleep(device), 0)
-            # Boot grace window blocks sleep.
-            device.due = 5000
-            power._boot_ms = util._mono_ms()
-            self.assertEqual(power.idle_sleep(device), 0)
-            power._boot_ms = util._mono_ms() - power.POWERSAVING_FIRST_SLEEP_MS - 1
-            # WiFi active, pending radio work, BLE, and DIO1 high block sleep.
-            with mock.patch.object(power, "_wifi_active", return_value=True):
-                self.assertEqual(power.idle_sleep(device), 0)
-            with mock.patch.object(power, "_radio_pending", return_value=True):
-                self.assertEqual(power.idle_sleep(device), 0)
-            ble_node = types.SimpleNamespace(ble=True)
-            self.assertEqual(power.idle_sleep(FakeDevice(nodes=[ble_node])), 0)
-            pin.val = 1
-            self.assertEqual(power.idle_sleep(device), 0)
-            pin.val = 0
-            with mock.patch.object(power, "_dio1_pin", return_value=None):
-                self.assertEqual(power.idle_sleep(device), 0)
-            # USB host attached holds sleep off.
-            power._usb_probe_override = lambda: True
-            self.assertEqual(power.idle_sleep(device), 0)
-            # powersaving off blocks sleep.
-            power._usb_probe_override = lambda: False
-            power.config().powersaving.set(False)
-            self.assertEqual(power.idle_sleep(device), 0)
+    def test_update_idle_guards_acquires_usb_pm_lock(self):
+        calls = []
 
-    def test_idle_sleep_disabled_in_manager_or_without_radio(self):
-        fake_machine = FakeMachine()
-        fake_esp32 = FakeEsp32()
-        power._machine_override = fake_machine
-        power._usb_probe_override = lambda: False
-        power.config().powersaving.set(True)
-        power.boot(manager=True)
-        power._boot_ms = util._mono_ms() - power.POWERSAVING_FIRST_SLEEP_MS - 1
-        with mock.patch.object(power, "_radio_pending", return_value=False), \
-                mock.patch.object(power, "_dio1_pin", return_value=FakePin(0)), \
-                mock.patch.object(power, "_wifi_active", return_value=False), \
-                mock.patch.object(
-                    power, "_sleep_api", return_value=(fake_machine, fake_esp32)
-                ):
-            self.assertEqual(power.idle_sleep(FakeDevice()), 0)
+        class FakeModule:
+            def pm_no_sleep(self, enabled):
+                calls.append(bool(enabled))
+                return 0
+
+        now = [1000]
+        present = [True]
+        power._usb_probe_override = lambda: present[0]
+        with mock.patch.object(power, "_mono_ms", lambda: now[0]), mock.patch.dict(
+            sys.modules, {"_mcmpy": FakeModule()}
+        ):
+            power.update_idle_guards()
+            power.update_idle_guards()
+            self.assertEqual(calls, [True])
+            present[0] = False
+            now[0] += power.USB_HOLD_MS + 1
+            power.update_idle_guards()
+            self.assertEqual(calls, [True, False])
+
+    def test_idle_tick_clamped(self):
+        self.assertEqual(power.idle_tick_ms(), 5)
+        power.config().idle_tick_ms.set(50)
+        self.assertEqual(power.idle_tick_ms(), 50)
+        self.assertEqual(power.manager_tick_ms(), 50)
+        power.config().idle_tick_ms.set(500)
+        self.assertEqual(power.manager_tick_ms(), 200)
+
+    def test_presets_cover_all_power_fields_and_report_custom(self):
+        presets = {item["id"]: item for item in power.presets()}
+        self.assertEqual(
+            list(presets),
+            ["plugged_in", "battery", "min_power", "fast", "max_performance"],
+        )
+        expected_keys = set(power.config()._fields)
+        for item in presets.values():
+            self.assertEqual(set(item["values"]), expected_keys)
+        self.assertEqual(power.preset_id(), "custom")
+        for preset_id, item in presets.items():
+            st = power.save_config(item["values"], apply=False)
+            self.assertEqual(st["preset"], preset_id)
+            st = power.save_config({"ble_lat": 3}, apply=False)
+            self.assertEqual(st["preset"], "custom")
+
+    def test_activity_boosts_device_tick_then_expires(self):
+        power.config().idle_tick_ms.set(500)
+        with mock.patch.object(power, "_mono_ms", return_value=1000):
+            self.assertEqual(power.device_tick_ms(), 500)
+            power.touch_activity()
+            self.assertEqual(power.device_tick_ms(), 10)
+        with mock.patch.object(power, "_mono_ms", return_value=2999):
+            self.assertEqual(power.device_tick_ms(), 10)
+        with mock.patch.object(power, "_mono_ms", return_value=3000):
+            self.assertEqual(power.device_tick_ms(), 500)
+        power.config().idle_tick_ms.set(5)
+        power.touch_activity(now_ms=4000)
+        with mock.patch.object(power, "_mono_ms", return_value=4000):
+            self.assertEqual(power.device_tick_ms(), 5)
+
+    def test_tickless_poller_waits_only_when_idle(self):
+        class FakePoller:
+            def __init__(self, batches):
+                self.batches = list(batches)
+                self.calls = []
+
+            def ipoll(self, timeout=-1, flags=0):
+                self.calls.append(timeout)
+                return self.batches.pop(0) if self.batches else []
+
+            def register(self, obj, eventmask=None):
+                self.registered = (obj, eventmask)
+
+            def modify(self, obj, eventmask):
+                self.modified = (obj, eventmask)
+
+            def unregister(self, obj):
+                self.unregistered = obj
+
+        waits = []
+        fake = FakePoller([[], [("sock", 1)]])
+        poller = power._TicklessPoller(
+            fake, lambda ms: waits.append(ms) or False
+        )
+        self.assertEqual(poller.ipoll(250), [("sock", 1)])
+        self.assertEqual(fake.calls, [0, 0])
+        self.assertEqual(waits, [250])
+
+        # MicroPython's ipoll returns a truthy iterator even when empty.
+        class PollIterator:
+            def __bool__(self):
+                return True
+
+            def __iter__(self):
+                return iter(())
+
+        waits[:] = []
+        fake = FakePoller([PollIterator(), [("sock", 1)]])
+        poller = power._TicklessPoller(
+            fake, lambda ms: waits.append(ms) or False
+        )
+        self.assertEqual(poller.ipoll(250), [("sock", 1)])
+        self.assertEqual(fake.calls, [0, 0])
+        self.assertEqual(waits, [250])
+
+        # MicroPython reuses one tuple object while iterating poll results.
+        class ReusedEvent:
+            def __init__(self):
+                self.value = ("sock", 1)
+
+            def __getitem__(self, index):
+                return self.value[index]
+
+        class ReusedIterator:
+            def __bool__(self):
+                return True
+
+            def __iter__(self):
+                event = ReusedEvent()
+                yield event
+                event.value = ("sock", 2)
+                yield event
+
+        waits[:] = []
+        fake = FakePoller([ReusedIterator()])
+        poller = power._TicklessPoller(fake, lambda ms: waits.append(ms))
+        self.assertEqual(poller.ipoll(250), [("sock", 1), ("sock", 2)])
+        self.assertEqual(fake.calls, [0])
+        self.assertEqual(waits, [])
+
+        waits[:] = []
+        fake = FakePoller([[("sock", 1)]])
+        poller = power._TicklessPoller(fake, lambda ms: waits.append(ms))
+        self.assertEqual(poller.ipoll(250), [("sock", 1)])
+        self.assertEqual(fake.calls, [0])
+        self.assertEqual(waits, [])
+        poller.register("sock", 1)
+        poller.modify("sock", 3)
+        poller.unregister("sock")
+
+        # Without a native wait helper the original timeout is preserved.
+        waits[:] = []
+        fake = FakePoller([[], []])
+        poller = power._TicklessPoller(fake, lambda ms: waits.append(ms))
+        self.assertEqual(poller.ipoll(250), [])
+        self.assertEqual(fake.calls, [0, 250])
+        self.assertEqual(waits, [250])
 
 
 if __name__ == "__main__":

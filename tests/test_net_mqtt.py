@@ -503,7 +503,7 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
                 sys.modules["network"] = old_network
             await asyncio.sleep(0)
 
-    async def test_powersaving_wifi_boot_window_session_and_idle(self):
+    async def test_wifi_auto_stop_wifi_boot_window_session_and_idle(self):
         class FakeWLAN:
             def __init__(self, iface):
                 self.iface = iface
@@ -560,7 +560,7 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
 
         power_mod._power_config = None
         power_mod._reset_runtime()
-        power_mod.config().powersaving.set(True)
+        power_mod.config().wifi_auto_stop.set(True)
         cfg = types.SimpleNamespace(
             mode=Field("sta"),
             sta_ssid=Field("home-ssid"),
@@ -681,6 +681,7 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
         config_mod._CONFIG_ROOT = tmp
         net._net_config = None
         try:
+            self.assertEqual(net.config().wifi_pm.get(), "min_modem")
             net.update_config({
                 "mode": "sta",
                 "sta_ssid": "FieldNet",

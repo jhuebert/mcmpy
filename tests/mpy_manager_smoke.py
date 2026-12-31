@@ -142,26 +142,26 @@ from mcmpy import net
 
 assert net.config().path == ROOT + "/config/network/"
 assert power.config().path == ROOT + "/config/power/"
-assert power.powersaving() is False
+assert power.wifi_auto_stop() is False
 assert power.status()["wifi_boot_window_ms"] == 120000
 
-# Manager power toggle persists globally; network field is accepted in a
-# second app and conflicts with power saving.
-status, payload = call("POST", "/api/power", {"powersaving": True}, auth)
-assert status == 200 and json.loads(payload)["power"]["powersaving"] is True, payload
+# Manager WiFi auto-stop setting persists globally; the CLI reports the live
+# power status and tuning fields.
+status, payload = call("POST", "/api/power", {"wifi_auto_stop": True}, auth)
+assert status == 200 and json.loads(payload)["power"]["wifi_auto_stop"] is True, payload
 with open(ROOT + "/config/power/config.json") as _f:
-    assert json.load(_f)["powersaving"] is True
-status, payload = call("POST", "/api/power", {"powersaving": False}, auth)
-assert status == 200 and json.loads(payload)["power"]["powersaving"] is False
+    assert json.load(_f)["wifi_auto_stop"] is True
+status, payload = call("POST", "/api/power", {"wifi_auto_stop": False}, auth)
+assert status == 200 and json.loads(payload)["power"]["wifi_auto_stop"] is False
 
-# Admin CLI exposes powersaving, persisted WiFi settings and mcmpy manager boot.
+# Admin CLI exposes mcmpy commands and persisted WiFi settings; mismatch
+# firmware commands such as powersaving, poweroff and stats-* are omitted.
 rt = Runtime()
-assert "powersaving" in rt.run_command("help")
-assert rt.run_command("powersaving", role="client") == "Error, admin required"
-assert rt.run_command("powersaving", role="admin") == "off"
-assert rt.run_command("powersaving on", role="admin") == "on - After 2 minutes"
-assert rt.run_command("powersaving on") == "Error, admin required"
-assert rt.run_command("powersaving off", role="admin") == "off"
+assert "wifi_auto_stop" not in rt.run_command("help")
+assert rt.run_command("powersaving", role="admin") == "error: unknown command 'powersaving'"
+assert rt.run_command("poweroff", role="admin") == "error: unknown command 'poweroff'"
+assert rt.run_command("shutdown", role="admin") == "error: unknown command 'shutdown'"
+assert rt.run_command("stats-core", role="admin") == "error: unknown command 'stats-core'"
 assert rt.run_command("set wifi.ssid SolarNet", role="admin") == "OK"
 assert rt.run_command("set wifi.pwd solar-secret", role="admin") == "OK"
 assert rt.run_command("set wifi.mode sta", role="admin") == "OK"
@@ -169,7 +169,9 @@ assert rt.run_command("get wifi.ssid", role="admin") == "> SolarNet"
 assert rt.run_command("get wifi.pwd", role="admin") == "> ***"
 assert rt.run_command("get wifi.pwd", role="admin", allow_secrets=True) == "> solar-secret"
 assert rt.run_command("set wifi.mode bogus", role="admin") == "Error, mode must be ap, sta or sta_ap"
-assert rt.run_command("mcmpy", role="admin") == "mcmpy commands: manager boot"
+assert rt.run_command("mcmpy", role="admin") == "mcmpy commands: manager boot, power"
+assert "cpu_freq_hz=" in rt.run_command("mcmpy power", role="admin")
+assert "wifi_auto_stop=" in rt.run_command("mcmpy power", role="admin")
 assert rt.run_command("mcmpy manager boot", role="admin") == "OK - manager mode on next boot"
 assert storage.exists(ROOT + "/config/manager/manager.flag")
 

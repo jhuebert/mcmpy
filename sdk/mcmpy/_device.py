@@ -587,7 +587,16 @@ class Device:
             rt = node.runtime
             rt.now_ms = now
             try:
-                rt.step(now)
+                if not rt.started:
+                    rt.start(now)
+                rt.tick(now)
+            except Exception as exc:
+                self._log_error("node_step", exc)
+        _radio.poll(now)
+        for node in list(self.nodes):
+            rt = node.runtime
+            try:
+                rt.poll_events()
             except Exception as exc:
                 self._log_error("node_step", exc)
             try:
@@ -634,20 +643,39 @@ class Device:
         return best
 
     async def _loop_after_started(self, step_ms):
+        try:
+            tickless = _power.install_tickless()
+        except Exception:
+            tickless = False
         while self._running:
             self.step()
             self._drain_pending()
             for node in list(self.nodes):
                 node.runtime._drain_pending()
-            slept = 0
             try:
-                slept = _power.idle_sleep(self)
+                _power.update_idle_guards()
             except Exception:
-                slept = 0
-            if slept:
-                await _sleep_ms(0)
+                pass
+            tick_ms = step_ms
+            try:
+                tick_ms = _power.device_tick_ms(self)
+            except Exception:
+                pass
+            if tick_ms <= 0:
+                tick_ms = step_ms
+            if tickless:
+                await _sleep_ms(tick_ms)
+                continue
+            try:
+                woke = _power.wait_ms(tick_ms)
+            except Exception:
+                woke = None
+            if woke is None:
+                await _sleep_ms(tick_ms)
+            elif woke:
+                await _sleep_ms(1)
             else:
-                await _sleep_ms(step_ms)
+                await _sleep_ms(0)
 
     async def _main_forever(self, step_ms):
         self.start()

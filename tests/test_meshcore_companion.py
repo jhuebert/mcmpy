@@ -116,7 +116,7 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(f[0], RESP_CODE_DEVICE_INFO)
         self.assertEqual(f[1], 14)
         self.assertEqual(f[2], 127)
-        self.assertEqual(f[3], 255)
+        self.assertEqual(f[3], 40)
         self.assertEqual(len(f), 82)
         self.assertEqual(f[8:20].rstrip(b"\x00"), b"2026-12-18")
         self.assertEqual(f[20:60].rstrip(b"\x00"), b"mcmpy")
@@ -178,22 +178,18 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"set gps_interval 60")[0][1:], b"OK")
         self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"get gps_interval")[0][1:], b"> 60")
 
-    def test_cli_powersaving_wifi_and_mcmpy_manager_boot(self):
-        from mcmpy import power as power_mod
-
-        power_mod._reset_runtime()
-        power_mod._power_config = None
-        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"powersaving")[0][1:], b"off")
-        f = self.cmd(CMD_RUN_CLI_COMMAND, b"powersaving on")[0]
-        self.assertEqual(f[0], RESP_CODE_CLI_REPLY)
-        self.assertEqual(f[1:], b"on - After 2 minutes")
-        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"powersaving")[0][1:], b"on")
-        saved = os.path.join(self.tmp, "power", "config.json")
-        with open(saved) as fh:
-            self.assertTrue(json.load(fh)["powersaving"])
-        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"powersaving off")[0][1:], b"off")
+    def test_cli_wifi_and_mcmpy_manager_boot(self):
         self.assertEqual(
-            self.rt.run_command("powersaving", role="client"), "Error, admin required"
+            self.cmd(CMD_RUN_CLI_COMMAND, b"powersaving")[0][1:],
+            b"error: unknown command 'powersaving'",
+        )
+        self.assertEqual(
+            self.cmd(CMD_RUN_CLI_COMMAND, b"poweroff")[0][1:],
+            b"error: unknown command 'poweroff'",
+        )
+        self.assertEqual(
+            self.cmd(CMD_RUN_CLI_COMMAND, b"stats-core")[0][1:],
+            b"error: unknown command 'stats-core'",
         )
         self.assertEqual(
             self.rt.run_command("set wifi.ssid x", role="client"), "Error, admin required"
@@ -244,7 +240,10 @@ class ProtocolUnitTests(unittest.TestCase):
             )
 
         # mcmpy manager boot sets the flag without resetting.
-        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"mcmpy")[0][1:], b"mcmpy commands: manager boot")
+        self.assertEqual(self.cmd(CMD_RUN_CLI_COMMAND, b"mcmpy")[0][1:], b"mcmpy commands: manager boot, power")
+        power_out = self.rt.run_command("mcmpy power", role="owner")
+        self.assertIn("cpu_freq_hz=", power_out)
+        self.assertIn("pm_light_sleep=", power_out)
         self.assertTrue(
             self.cmd(CMD_RUN_CLI_COMMAND, b"mcmpy manager bogus")[0][1:].startswith(
                 b"error: unknown mcmpy command"
@@ -273,8 +272,6 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(
             self.rt.run_command("mcmpy manager boot", role="client"), "Error, admin required"
         )
-        power_mod._reset_runtime()
-        power_mod._power_config = None
 
     def test_time_name_latlon(self):
         f = self.cmd(CMD_GET_DEVICE_TIME)[0]
@@ -353,22 +350,23 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(info[1], hashlib.sha256(secret).digest()[0])
         self.assertEqual(info[2], secret)
 
-        # GET_CHANNEL with no argument returns all 255 slots.
+        # GET_CHANNEL with no argument returns all 40 MeshCore slots.
         frames = self.cmd(CMD_GET_CHANNEL)
-        self.assertEqual(len(frames), 255)
+        self.assertEqual(len(frames), 40)
         self.assertEqual(frames[0][2:34].rstrip(b"\x00"), b"home")
         self.assertEqual(frames[2][2:34].rstrip(b"\x00"), b"")
 
-        # Channel indices follow the kernel ceiling, not a fixed 8-slot table.
+        # Channel indices cover the MeshCore 40-slot protocol range.
         high_secret = bytes(range(16, 32))
-        high_name = b"chan40".ljust(32, b"\x00")
-        self.assertEqual(self.cmd(CMD_SET_CHANNEL, bytes((40,)) + high_name + high_secret)[0], b"\x00")
-        f = self.cmd(CMD_GET_CHANNEL, b"\x28")[0]
+        high_name = b"chan39".ljust(32, b"\x00")
+        self.assertEqual(self.cmd(CMD_SET_CHANNEL, bytes((39,)) + high_name + high_secret)[0], b"\x00")
+        f = self.cmd(CMD_GET_CHANNEL, b"\x27")[0]
         self.assertEqual(f[0], RESP_CODE_CHANNEL_INFO)
-        self.assertEqual(f[1], 40)
-        self.assertEqual(f[2:34].rstrip(b"\x00"), b"chan40")
+        self.assertEqual(f[1], 39)
+        self.assertEqual(f[2:34].rstrip(b"\x00"), b"chan39")
         self.assertEqual(f[34:50], high_secret)
-        self.assertEqual(self.rt.channel_at(40)[0], "chan40")
+        self.assertEqual(self.rt.channel_at(39)[0], "chan39")
+        self.assertEqual(self.cmd(CMD_GET_CHANNEL, b"\x28")[0][0], RESP_CODE_ERR)
 
         # Empty name clears the slot.
         self.assertEqual(self.cmd(CMD_SET_CHANNEL, bytes((1,)) + b"\x00" * 32 + b"\x00" * 16)[0], b"\x00")

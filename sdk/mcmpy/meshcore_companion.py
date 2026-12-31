@@ -190,8 +190,10 @@ FIRMWARE_VER_CODE = 14
 ADV_TYPE_CHAT = 1
 # Kernel ceilings (MCMPY_MAX_CHANNELS and contact table cap in src/mcmpy_kernel.c).
 # DEVICE_INFO encodes max contacts as a half count byte, so 255 rounds down to 254.
+# Upstream MeshCore companion builds expose at most MAX_GROUP_CHANNELS = 40
+# channel slots through this protocol, and the phone app expects 1..40.
 MAX_CONTACTS = 255
-MAX_CHANNELS = 255
+MAX_CHANNELS = 40
 MAX_TX_POWER = 22
 MAX_CHANNEL_DATA_LENGTH = 167
 MAX_GROUP_DATA_LENGTH = 165
@@ -413,6 +415,7 @@ class MeshCoreCompanionSession:
         self.max_queue = max_queue
         self._outbox = []
         self._closing = False
+        self._write_event = None
         self._writer_task = None
         self._time_offset = 0
         self.app_target_ver = 0
@@ -434,21 +437,32 @@ class MeshCoreCompanionSession:
                 return False
             self.dropped_frames += 1
         self._outbox.append(payload)
+        event = self._write_event
+        if event is not None:
+            event.set()
         return True
 
     async def _writer_loop(self):
         last_write_ms = _mono_ms()
+        event = self._write_event
         while not self._closing:
+            if event is not None:
+                event.clear()
             payload = None
+            wait_ms = None
             if self._outbox:
                 payload = self._outbox.pop(0)
             elif self.heartbeat_interval_s:
                 # OpenHop heartbeat: CURR_TIME frame when the outbound
                 # queue has been idle for the heartbeat interval.
-                if _elapsed(last_write_ms, _mono_ms()) >= int(self.heartbeat_interval_s * 1000):
+                interval_ms = int(self.heartbeat_interval_s * 1000)
+                elapsed = _elapsed(last_write_ms, _mono_ms())
+                if elapsed >= interval_ms:
                     payload = bytes((RESP_CODE_CURR_TIME,)) + struct.pack(
                         "<I", self._device_time()
                     )
+                else:
+                    wait_ms = interval_ms - elapsed
             if payload is not None:
                 if len(payload) > MAX_PAYLOAD_SIZE:
                     payload = payload[:MAX_PAYLOAD_SIZE]
@@ -465,8 +479,23 @@ class MeshCoreCompanionSession:
                     except Exception:
                         pass
                     break
+                continue
+            # Block until new output is queued, the heartbeat is due, or the
+            # session closes. Polling the outbox here wakes the CPU constantly
+            # and prevents automatic light sleep while a client is connected.
+            if event is None:
+                await _sleep_ms(wait_ms if wait_ms is not None and wait_ms < 100 else 100)
+            elif wait_ms is None:
+                await event.wait()
             else:
-                await _sleep_ms(2)
+                try:
+                    wait_for_ms = getattr(asyncio, "wait_for_ms", None)
+                    if wait_for_ms is not None:
+                        await wait_for_ms(event.wait(), wait_ms)
+                    else:
+                        await asyncio.wait_for(event.wait(), wait_ms / 1000.0)
+                except Exception:
+                    pass
 
     def _on_runtime_event(self, kind, pkt):
         if kind == "rx":
@@ -1911,12 +1940,20 @@ class MeshCoreCompanionSession:
                 net.session_begin()
             except Exception:
                 pass
+        if asyncio is not None:
+            self._write_event = asyncio.Event()
         self._writer_task = _spawn(self._writer_loop())
         try:
             while True:
                 prefix = await self._read_exact(1)
                 if prefix is None:
                     break
+                try:
+                    from . import net
+
+                    net.touch_activity()
+                except Exception:
+                    pass
                 if prefix[0] != FRAME_INBOUND_PREFIX:
                     continue  # discard junk until frame start
                 len_bytes = await self._read_exact(2)
@@ -1934,6 +1971,8 @@ class MeshCoreCompanionSession:
             self.runtime.remove_event_listener(self._on_runtime_event)
             self.runtime.remove_message_listener(self._on_message_event)
             self._closing = True
+            if self._write_event is not None:
+                self._write_event.set()
             if self._writer_task is not None:
                 try:
                     await self._writer_task

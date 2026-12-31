@@ -3,11 +3,13 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh
+import mcmpy.ble_companion as ble_companion  # noqa: E402
 from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy.ble_companion import (  # noqa: E402
     RX_CHAR_UUID_STR,
@@ -110,6 +112,51 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         ble.disconnect()
         self.assertIsNone(await asyncio.wait_for(transport.read_exact(4), timeout=1))
 
+    async def test_idle_read_waits_for_events_without_polling(self):
+        ble = FakeBLE()
+        transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
+        transport.start()
+        ble.connect(1)
+        transport._fast = False
+        sleeps = []
+        original = ble_companion._sleep_ms
+
+        async def tracking_sleep(ms):
+            sleeps.append(ms)
+            await original(ms)
+
+        with mock.patch.object(ble_companion, "_sleep_ms", tracking_sleep):
+            task = asyncio.create_task(transport.read_exact(5))
+            await asyncio.sleep(0.05)
+            self.assertEqual(sleeps, [])
+            ble.client_write(b"hi")
+            self.assertEqual(
+                await asyncio.wait_for(task, timeout=1), b"<\x02\x00hi"
+            )
+
+    async def test_advertising_service_waits_for_events_without_polling(self):
+        rt = Runtime(name="ble-idle-wait", lib_path=LIB)
+        rt.start(0)
+        ble = FakeBLE()
+        transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
+        service = BleCompanionService(rt, transport)
+        sleeps = []
+        original = ble_companion._sleep_ms
+
+        async def tracking_sleep(ms):
+            sleeps.append(ms)
+            await original(ms)
+
+        with mock.patch.object(ble_companion, "_sleep_ms", tracking_sleep):
+            task = asyncio.create_task(service.run())
+            try:
+                await wait_for(lambda: len(ble.adv_calls) >= 1)
+                await asyncio.sleep(0.05)
+                self.assertEqual(sleeps, [])
+            finally:
+                service.stop()
+                await asyncio.wait_for(task, timeout=2)
+
     async def test_write_uses_negotiated_mtu_and_retries_notify(self):
         ble = FakeBLE()
         transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
@@ -131,12 +178,30 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(transport._closing)
 
     async def test_start_activates_ble_radio(self):
-        ble = FakeBLE()
+        class OrderedBLE(FakeBLE):
+            def __init__(self):
+                FakeBLE.__init__(self)
+                self.order = []
+
+            def config(self, **kwargs):
+                self.order.append(("config", sorted(kwargs)))
+                return FakeBLE.config(self, **kwargs)
+
+            def active(self, enabled=None):
+                if enabled is not None:
+                    self.order.append(("active", bool(enabled)))
+                return FakeBLE.active(self, enabled)
+
+        ble = OrderedBLE()
         transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
         self.assertFalse(ble.active())
         transport.start()
         self.assertTrue(ble.active())
         self.assertEqual(ble.active_calls, [True])
+        # Security must be configured before NimBLE starts so the first
+        # pairing exchange uses it.
+        names = [item[0] for item in ble.order]
+        self.assertLess(names.index("config"), names.index("active"))
         transport.start()
         self.assertEqual(ble.active_calls, [True])
 
@@ -148,11 +213,20 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         transport.start()
         self.assertIn({"gap_name": b"mcmpy-test"}, ble.config_calls)
         self.assertIn(
-            {"io": 0, "mitm": True, "le_secure": True, "bond": True},
+            {"io": 1, "mitm": True, "le_secure": True, "bond": True},
             ble.config_calls,
         )
         transport._irq(FakeBLE._IRQ_PASSKEY_ACTION, (5, 3, 0))
         self.assertEqual(ble.passkeys, [(5, 3, 123456)])
+        self.assertEqual(transport.passkey_actions, 1)
+        self.assertEqual(transport.last_passkey_action, 3)
+        self.assertEqual(transport.last_passkey, 123456)
+        self.assertEqual(transport.last_passkey_error, "")
+        ble.gap_passkey = lambda *args: (_ for _ in ()).throw(OSError("inject failed"))
+        transport._irq(FakeBLE._IRQ_PASSKEY_ACTION, (5, 4, 123456))
+        self.assertEqual(transport.passkey_actions, 2)
+        self.assertEqual(transport.last_passkey_action, 4)
+        self.assertEqual(transport.last_passkey_error, "OSError('inject failed')")
         key = b"\x01" * 7
         value = b"\x02" * 32
         self.assertTrue(transport._irq(FakeBLE._IRQ_SET_SECRET, (1, key, value)))
@@ -173,7 +247,7 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             # Security is configured even with the default passkey of 0,
             # because the characteristics require an authenticated link.
             self.assertIn(
-                {"io": 0, "mitm": True, "le_secure": True, "bond": True},
+                {"io": 1, "mitm": True, "le_secure": True, "bond": True},
                 ble1.config_calls,
             )
             t1._irq(FakeBLE._IRQ_PASSKEY_ACTION, (5, 3, 999999))

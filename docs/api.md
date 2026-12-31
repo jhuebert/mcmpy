@@ -26,8 +26,10 @@ filters, handles and (for a repeater) forwards independently.
     an explicit length), `tx_duty_cycle` (50.0 percent, 1..100),
     `cad_enabled` (True), `int_thresh` (0, RSSI interference threshold in dB
     above the noise floor; 0 disables), `agc_reset_interval` (0..1020 seconds;
-    0 disables), and `rx_power_saving` (`off`, `conservative`, `balanced`,
-    `max`). Field changes validate, autosave, and propagate to every node;
+    0 disables), `rx_power_saving` (`off`, `conservative`, `balanced`,
+    `max`), and `rx_boosted_gain` (default True; False uses non-boosted RX gain
+    for lower current with 1-2 dB less sensitivity). Field changes validate,
+    autosave, and propagate to every node;
     enforced radio fields apply immediately to hardware and the radio loop
     (`int_thresh` interference deferral and `agc_reset_interval` timer).
     Construction and reads do not write flash. All LoRa settings are device-wide and owned only
@@ -50,7 +52,7 @@ filters, handles and (for a repeater) forwards independently.
     `config().preamble == 0`, plus `tx_duty_cycle`, `airtime_factor`,
     `cad_enabled`, `int_thresh`, `agc_reset_interval`, `rx_power_saving`,
     `rx_power_saving_rx_us`, `rx_power_saving_sleep_us`,
-    `rx_power_saving_error`), `noise_floor_dbm`,
+    `rx_power_saving_error`, `rx_boosted_gain`), `noise_floor_dbm`,
     `cad_busy_count`, `rx_frames`, `tx_dropped`, `tx_queue_len`,
     `tx_queue_capacity`, `tx_queue_limit`, `kernel_count`, `kernel_capacity`,
     `tx_in_flight`, `last_rx_snr_db` and `last_rx_rssi_dbm`. Queue and
@@ -62,7 +64,8 @@ filters, handles and (for a repeater) forwards independently.
     single `/boards/*.json` profile, or the board profile embedded in the
     firmware image (`_mcmpy_board`) when no `/boards/` profile is present.
     Manager mode initializes the radio at startup without a kernel so radio
-    settings apply live; `mcmpy_radio_loop_init()` also accepts a NULL kernel.
+    settings apply live, then puts the radio to sleep until an app starts;
+    `mcmpy_radio_loop_init()` also accepts a NULL kernel.
     Supported profiles include Heltec V3/V4/V4.2/V4.3/V4-R8 and Seeed XIAO
     S3 WIO; see [radio.md](radio.md).
   - `radio.set_rx_duty_cycle(rx_ms, sleep_ms)` raw non-persisted duty-cycle
@@ -73,36 +76,66 @@ filters, handles and (for a repeater) forwards independently.
     `RadioConfig` immediately for every node on the device.
     `SET_TUNING_PARAMS`/`GET_TUNING_PARAMS` keep `rxdelay` per node while the
     airtime/duty-cycle component updates the global radio config.
-- **`power`**: device-global power saving policy and idle sleep:
+- **`power`**: device-global power tuning and idle sleep:
   - `power.config()` -> fixed-schema `PowerConfig` at
-    `/config/power/config.json` with a single persisted boolean
-    `powersaving` (default `False`). It is device-wide and shared by every
-    app, not stored in node or app configs.
-  - `power.powersaving()` returns the saved mode; apps may read it for status
-    and command replies. `power.status()` returns `powersaving`,
-    `cpu_freq_hz`, `default_cpu_freq_hz`, `cpu_limited`, `first_sleep_ms`,
-    `wifi_boot_window_ms`, `wifi_idle_ms`, `sleep_count` and
-    `last_sleep_ms`.
-  - `power.set_enabled(enabled, apply_live=True)` persists the switch and
-    applies it to a running app; `power.save_enabled(enabled)` is the manager
-    save path used by `POST /api/power`. Enabling is refused while a
-    network-required app is enabled.
-  - With `powersaving` off, behavior is unchanged: board CPU clock, no
-    automatic light sleep, WiFi follows saved network settings and RXPS is
-    untouched. With it on in an app boot, the ESP32-S3 CPU is capped at
-    80 MHz, WiFi starts on demand from the saved network for a 120 second app
-    boot window and while HTTP/SSE or companion TCP clients are active, stops
-    after 120 seconds with no activity, and the device enters bounded light
-    sleep after the 120 second boot grace when the radio is idle. DIO1 is the
-    radio wake source and timers wake for pending kernel or device work; each
-    sleep is bounded to 1 second so asyncio tasks run between sleeps.
-    USB console hosts hold sleep off for 5 seconds after unplug; active BLE
-    nodes, pending TX/CAD work and active WiFi also hold it off. Manager mode
-    ignores the CPU cap, WiFi idling and sleep while it runs.
-  - RX power saving remains a separate `RadioConfig` setting configured in
-    the LoRa view; `powersaving` never changes it. Enabled apps whose manifest
-    declares `network: "required"` are refused while power saving is on (and
-    boot selection skips them defensively without recording a boot failure).
+    `/config/power/config.json`, device-wide and shared by every app:
+    - `wifi_auto_stop` (bool, default `False`): allow WiFi to stop after the
+      120 second idle session. CPU frequency, CPU light sleep, idle tick, BLE
+      settings and Bluetooth modem sleep apply in both modes and are
+      independent of this switch.
+    - `cpu_max_mhz`, `cpu_min_mhz` (defaults 240; valid values 80, 160 or 240,
+      min <= max): ESP32-S3 CPU frequency limits. Boot clamps legacy invalid
+      values to 80 MHz; manager and CLI reject unsupported values.
+    - `cpu_light_sleep` (bool, default `False`): ESP-IDF automatic tickless
+      light sleep when FreeRTOS tasks are idle.
+    - `idle_tick_ms` (default 5, 1..1000): application device loop idle tick.
+      On ESP32 the asyncio scheduler's idle poll uses the native tickless wait,
+      and a BLE link in its fast profile keeps a 10 ms cadence.
+    - `ble_adv_ms` (default 100, 20..10240), `ble_tx_dbm` (default 3, -12..9),
+      `ble_conn_ms` (default 0, 0..2000; 0 lets the phone choose),
+      `ble_lat` (default 0, 0..9), `ble_sync_ms` (default 0, 0..1000; 0
+      disables fast-profile switching), `ble_quiet_s` (default 2, 1..3600) and
+      `ble_sleep` (bool, default `False`) control BLE advertising, TX power,
+      connected timing and controller modem sleep. Connected parameter updates
+      are requested only after an encrypted, bonded link using an iOS-safe
+      interval window and 4..6 second supervision timeout.
+  - `power.wifi_auto_stop()` returns the saved WiFi auto-stop flag; apps may
+    read it for status and command replies. `power.status()` returns the
+    tuning fields plus live state (`cpu_freq_hz`, `default_cpu_freq_hz`,
+    `cpu_limited`, `pm_light_sleep`, `pm_error`, `ble_sleep_applied`,
+    `wifi_boot_window_ms`, `wifi_idle_ms` and `preset`). Manager adds
+    `network_required` and `presets`.
+  - `power.presets()` returns the recommended presets (`plugged_in`,
+    `battery`, `min_power`, `fast` and `max_performance`) with all PowerConfig
+    values, a description and measured XIAO bench idle-current guidance.
+    `power.preset_id(values=None)` returns the matching preset id or
+    `custom` when any field differs. Manager exposes the list as
+    `state.power.presets` and the current id as `state.power.preset`.
+  - `power.save_config(values, apply=True)` validates a partial update, saves
+    it and applies it live. `power.set_wifi_auto_stop(enabled, apply_live_now=True)`
+    and `power.save_wifi_auto_stop(enabled)` update the WiFi auto-stop switch.
+    Preset values can be submitted through the same API; changing any field
+    that no longer matches a preset reports `custom`.
+  - `power.touch_activity()` records recent HTTP, companion or BLE activity;
+    the app device loop runs at a 10 ms cadence for two seconds after activity
+    before returning to `idle_tick_ms`.
+  - With `wifi_auto_stop` on, WiFi starts on demand from the saved network for
+    a 120 second app boot window and while HTTP/SSE or companion TCP sessions
+    are active, then stops after 120 seconds idle. Apps with manifest
+    `network: "required"` (Observer) hold a WiFi session for as long as the app
+    runs. With `wifi_auto_stop` off, started WiFi stays up.
+  - Light sleep is independent of the switch: it is used when CPU light sleep
+    is enabled and the asyncio scheduler has no ready work. The native
+    tickless wait lets FreeRTOS idle enter automatic sleep instead of polling
+    every millisecond. USB console hosts hold sleep off for 5 seconds after
+    unplug; active BLE events, radio TX/CAD work and WiFi constrain sleep as
+    required. Manager mode keeps WiFi up, applies CPU/BLE/radio tuning live,
+    and sleeps its loop at a 200 ms idle cadence, dropping to 10 ms for two
+    seconds after manager HTTP requests so UI and OTA traffic stays
+    responsive.
+  - RX power saving and RX gain remain separate `RadioConfig` settings;
+    `wifi_auto_stop` never changes them. The admin `mcmpy power` CLI prints the
+    live power status and tuning fields.
 - **`clock`** — shared device clock:
   - `clock.now_ms()`, `clock.now_seconds()`, `clock.set_unix(epoch)`,
     `clock.adjust(seconds)`, `clock.uptime_seconds()`
@@ -161,8 +194,12 @@ filters, handles and (for a repeater) forwards independently.
     support).
   - Shared device config: `net.config()` returns the global fixed-schema
     `NetworkConfig` stored at `/config/network/config.json` (`mode`,
-    `sta_ssid`, `sta_password`, `sta_hostname`, `ap_ssid`, `ap_password`);
-    manager mode and apps share it. `net.saved_config()` returns the keyword
+    `sta_ssid`, `sta_password`, `sta_hostname`, `ap_ssid`, `ap_password`,
+    `wifi_pm` = `default`/`none`/`min_modem`/`max_modem` (default
+    `min_modem`), and `wifi_tx_power` in dBm with 0 keeping the board default);
+    manager mode and apps share it. `net.apply_wifi_settings()` applies power-save and TX power
+    live; `start_sta()`/`start_ap()` apply them on connection, and
+    `wifi_status()` reports the active STA power-save mode. `net.saved_config()` returns the keyword
     dict for `net.configure(**net.saved_config())`. `await
     net.start_saved(hostname=None, timeout_ms=15000, sync_ntp=True)` starts the
     saved mode immediately, including STA-only fallback AP and background
@@ -183,9 +220,9 @@ filters, handles and (for a repeater) forwards independently.
     `net.wifi_enable()` starts the saved network on demand and
     `net.wifi_disable()` stops it; `net.touch_activity()` refreshes the WiFi
     session idle timer, and `net.session_begin()` / `net.session_end()` hold
-    WiFi on for a non-HTTP session such as companion TCP. Under
-    `powersaving`, apps call `net.ensure_started()` during the boot window;
-    unconfigured default AP settings are not auto-started in apps.
+    WiFi on for a non-HTTP session such as companion TCP or a network-required
+    app. With `wifi_auto_stop` on, apps call `net.ensure_started()` during the boot
+    window; unconfigured default AP settings are not auto-started in apps.
   - `await net.sync_time(host=..., port=123)` (SNTP -> shared clock);
     `net.hostname(name)`. Raises RuntimeError for WiFi on ports without
     `network`. NTP sync starts automatically in the background when STA
@@ -852,9 +889,8 @@ enters manager mode. An app manifest has `id`, `name`, `version`,
 `description` (optional), `api_version`, `entry`, `files` and optional
 `network` (`"optional"` default or `"required"`). Unknown fields are rejected.
 `network: "required"` marks an internet/WiFi-dependent app such as Observer;
-manager and CLI refuse enabling it while `powersaving` is on, refuse
-`powersaving on` while it is enabled, and boot selection skips it defensively
-without recording a boot failure. `id` must be a valid lowercase Python package identifier (`a-z`,
+it holds WiFi up through a network session while the app runs instead of
+conflicting with `wifi_auto_stop`. `id` must be a valid lowercase Python package identifier (`a-z`,
 `0-9`, `_`, starting with a letter). `entry` is a required extensionless
 Python module path such as `main` for `main.py`; mcmpy imports the app as
 `<id>.<entry>` and resolves the installed source or compiled file, preferring
@@ -938,9 +974,10 @@ should provide a clear **Return to manager** action that confirms and calls
 `mesh.reboot_to_manager()`; the Repeater, Companions and Bots apps do this
 from their sidebar, account menu and power/settings views. That call
 only sets the boot flag and resets: manager mode is not an app and never starts
-in-process. Connected firmware also exposes the admin `mcmpy manager boot` CLI
-command on companions and repeaters; it sets the same boot flag without
-resetting, so a later `reboot` enters manager mode. Headless apps should
+in-process. Connected firmware also exposes the admin `mcmpy manager boot` and
+`mcmpy power` CLI commands on companions and repeaters; `mcmpy manager boot`
+sets the same boot flag without resetting, so a later `reboot` enters manager
+mode. Headless apps should
 document the recovery button gesture during boot, the boot flag path, or the
 CLI command. Ordinary restarts of healthy apps stay with the enabled apps. See `apps/README.md` for app authoring guidance.
 

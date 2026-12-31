@@ -416,6 +416,14 @@ int mcmpy_sx1262_set_tx_power(mcmpy_sx1262_t *dev, int8_t dbm) {
     return set_tx_params(dev);
 }
 
+int mcmpy_sx1262_set_rx_boost(mcmpy_sx1262_t *dev, int boost) {
+    if (!dev || !dev->initialized) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    dev->cfg.rx_boost = boost ? 1 : 0;
+    return set_rx_gain(dev);
+}
+
 int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
     if (!dev || !dev->initialized) {
         return MCMPY_RADIO_ERR_ARG;

@@ -383,18 +383,7 @@ def set_app_enabled(app_id, enabled, apps_dir=APPS_DIR):
     if enabled:
         if not _is_dir(app_dir):
             raise ValueError("app %r is not installed" % (app_id,))
-        manifest = validate_manifest(load_manifest(app_dir), app_id)
-        if manifest.get("network") == "required":
-            try:
-                from . import power
-
-                saving = power.powersaving()
-            except Exception:
-                saving = False
-            if saving:
-                raise ValueError(
-                    "app %s requires network; disable power saving first" % app_id
-                )
+        validate_manifest(load_manifest(app_dir), app_id)
     registry = read_registry()
     if enabled:
         if app_id not in registry["enabled"]:
@@ -725,14 +714,7 @@ def boot_decision(apps_dir=APPS_DIR, check_button=True):
     if not enabled:
         return {"mode": "manager", "reason": "no_app"}
     root = _apps_root(apps_dir)
-    try:
-        from . import power
-
-        saving = power.powersaving()
-    except Exception:
-        saving = False
     candidates = []
-    skipped_power = []
     for app_id in enabled:
         record = registry["apps"].get(app_id) or {}
         if record.get("faulted"):
@@ -758,9 +740,6 @@ def boot_decision(apps_dir=APPS_DIR, check_button=True):
             except Exception:
                 print("mcmpy app error: %r" % (exc,))
             continue
-        if saving and manifest.get("network") == "required":
-            skipped_power.append(app_id)
-            continue
         begin_app_attempt(app_id)
         candidates.append({
             "app": app_id,
@@ -768,12 +747,6 @@ def boot_decision(apps_dir=APPS_DIR, check_button=True):
             "app_dir": app_dir,
         })
     if not candidates:
-        if skipped_power:
-            return {
-                "mode": "manager",
-                "reason": "power_saving",
-                "skipped": skipped_power,
-            }
         return {"mode": "manager", "reason": "boot_failures"}
     return {
         "mode": "apps",

@@ -237,7 +237,7 @@ function switchView(name){
   else if(name==="files")setViewTitle("Files","Browse, upload, download and edit device files.");
   else if(name==="wifi")setViewTitle("WiFi","Shared device network settings.");
   else if(name==="lora")setViewTitle("LoRa","Shared device radio settings.");
-  else if(name==="power")setViewTitle("Power","Shared device power saving policy.");
+  else if(name==="power")setViewTitle("Power","Shared device power tuning and WiFi auto-stop.");
   else setViewTitle("Device","Board, flash, RAM, storage and device settings.");
   if(name==="apps")loadApps().catch(fail);
   else if(name==="files")goFiles(state.files.path||"/",{push:false}).catch(fail);
@@ -1414,6 +1414,8 @@ function populateWifi(){
   const info=state.info||{};
   const net=info.network||{};
   $("#wifiMode").value=net.mode||"sta_ap";
+  if($("#wifiPm")) $("#wifiPm").value=net.wifi_pm||"min_modem";
+  if($("#wifiTxPower")) $("#wifiTxPower").value=String(Number(net.wifi_tx_power||0));
   syncWifiModeHelp();
   $("#apSsid").value=net.ap_ssid||"mcmpy-manager";
   $("#staSsid").value=net.sta_ssid||"";
@@ -1457,6 +1459,7 @@ function populateLora(){
   if($("#loraIntThresh") && r.int_thresh != null) $("#loraIntThresh").value=String(parseInt(r.int_thresh,10));
   if($("#loraAgcReset") && r.agc_reset_interval != null) $("#loraAgcReset").value=String(parseInt(r.agc_reset_interval,10));
   if($("#loraRxps") && r.rx_power_saving) $("#loraRxps").value=r.rx_power_saving;
+  if($("#loraRxBoost")) $("#loraRxBoost").checked=r.rx_boosted_gain!==false;
   const configErr=r.rx_power_saving_error||r.error||"";
   const applyErr=r.apply_error||"";
   const badge=$("#loraBadge");
@@ -1491,7 +1494,8 @@ $("#loraForm").addEventListener("submit",async function(ev){
     cad_enabled:$("#loraCad").checked,
     int_thresh:parseInt($("#loraIntThresh").value,10),
     agc_reset_interval:parseInt($("#loraAgcReset").value,10),
-    rx_power_saving:$("#loraRxps").value
+    rx_power_saving:$("#loraRxps").value,
+    rx_boosted_gain:$("#loraRxBoost").checked
   };
   if(!isFinite(body.freq_mhz)||!isFinite(body.bw_khz)||!isFinite(body.sf)||!isFinite(body.cr)||!isFinite(body.tx_power)||!isFinite(body.tx_duty_cycle)||!isFinite(body.int_thresh)||!isFinite(body.agc_reset_interval)){
     toast("Enter valid LoRa values","err");return;
@@ -1509,45 +1513,189 @@ $("#loraForm").addEventListener("submit",async function(ev){
     await refreshInfo();
   }catch(err){fail(err);}
 });
+const POWER_FIELD_IDS={
+  wifi_auto_stop:"powerWifiAutoStop",
+  cpu_max_mhz:"powerCpuMax",
+  cpu_min_mhz:"powerCpuMin",
+  cpu_light_sleep:"powerLightSleep",
+  idle_tick_ms:"powerIdleTick",
+  ble_adv_ms:"powerBleAdv",
+  ble_tx_dbm:"powerBleTx",
+  ble_conn_ms:"powerBleConn",
+  ble_lat:"powerBleLat",
+  ble_sync_ms:"powerBleSync",
+  ble_quiet_s:"powerBleQuiet",
+  ble_sleep:"powerBleSleep"
+};
+function powerPresets(){
+  const p=(state.info||{}).power||{};
+  return Array.isArray(p.presets)?p.presets:[];
+}
+function powerPresetById(id){
+  return powerPresets().find(function(p){return p.id===id;})||null;
+}
+function powerFormValues(){
+  const values={};
+  Object.keys(POWER_FIELD_IDS).forEach(function(key){
+    const el=$("#"+POWER_FIELD_IDS[key]);
+    if(!el){values[key]=null;return;}
+    if(el.type==="checkbox"){
+      values[key]=!!el.checked;
+    }else{
+      const n=parseInt(el.value,10);
+      values[key]=isFinite(n)?n:null;
+    }
+  });
+  return values;
+}
+function matchingPowerPresetId(values){
+  const presets=powerPresets();
+  for(let i=0;i<presets.length;i++){
+    const expected=presets[i].values||{};
+    let ok=true;
+    Object.keys(expected).forEach(function(key){
+      if(values[key]!==expected[key])ok=false;
+    });
+    if(ok)return presets[i].id;
+  }
+  return "custom";
+}
+function updatePowerPresetHelp(id){
+  const help=$("#powerPresetHelp");
+  if(!help)return;
+  const preset=powerPresetById(id);
+  if(preset){
+    help.textContent=preset.description||"Recommended preset.";
+  }else{
+    help.textContent="Custom tuning; select a preset above to reset to recommended values.";
+  }
+}
+function syncPowerPresetOptions(){
+  const sel=$("#powerPreset");
+  if(!sel)return;
+  const presets=powerPresets();
+  const current=sel.value||"custom";
+  sel.innerHTML="";
+  presets.forEach(function(p){
+    const opt=document.createElement("option");
+    opt.value=p.id;opt.textContent=p.name;
+    sel.appendChild(opt);
+  });
+  const custom=document.createElement("option");
+  custom.value="custom";custom.textContent="Custom";
+  sel.appendChild(custom);
+  if(current==="custom"||presets.some(function(p){return p.id===current;}))sel.value=current;
+}
+function fillPowerPreset(preset){
+  if(!preset)return;
+  const values=preset.values||{};
+  Object.keys(values).forEach(function(key){
+    const el=$("#"+(POWER_FIELD_IDS[key]||""));
+    if(!el)return;
+    if(el.type==="checkbox")el.checked=!!values[key];
+    else el.value=String(values[key]);
+  });
+  const sel=$("#powerPreset");
+  if(sel)sel.value=preset.id;
+  updatePowerPresetHelp(preset.id);
+}
+function updatePowerPresetFromForm(){
+  const id=matchingPowerPresetId(powerFormValues());
+  const sel=$("#powerPreset");
+  if(sel)sel.value=id;
+  updatePowerPresetHelp(id);
+}
 function populatePower(){
   const p=(state.info||{}).power||{};
-  const saving=!!p.powersaving;
-  const checkbox=$("#powerSaving");
+  const autoStop=!!p.wifi_auto_stop;
+  const checkbox=$("#powerWifiAutoStop");
   if(!checkbox)return;
-  checkbox.checked=saving;
+  checkbox.checked=autoStop;
+  if($("#powerCpuMax")) $("#powerCpuMax").value=String(p.cpu_max_mhz||240);
+  if($("#powerCpuMin")) $("#powerCpuMin").value=String(p.cpu_min_mhz||240);
+  if($("#powerIdleTick")) $("#powerIdleTick").value=String(p.idle_tick_ms||5);
+  if($("#powerLightSleep")) $("#powerLightSleep").checked=!!p.cpu_light_sleep;
+  if($("#powerBleAdv")) $("#powerBleAdv").value=String(p.ble_adv_ms||100);
+  if($("#powerBleTx")) $("#powerBleTx").value=String(p.ble_tx_dbm!=null?p.ble_tx_dbm:3);
+  if($("#powerBleConn")) $("#powerBleConn").value=String(p.ble_conn_ms||0);
+  if($("#powerBleLat")) $("#powerBleLat").value=String(p.ble_lat||0);
+  if($("#powerBleSync")) $("#powerBleSync").value=String(p.ble_sync_ms||0);
+  if($("#powerBleQuiet")) $("#powerBleQuiet").value=String(p.ble_quiet_s||2);
+  if($("#powerBleSleep")) $("#powerBleSleep").checked=!!p.ble_sleep;
+  syncPowerPresetOptions();
+  const presetId=p.preset||matchingPowerPresetId(powerFormValues());
+  if($("#powerPreset")) $("#powerPreset").value=presetId;
+  updatePowerPresetHelp(presetId);
   const badge=$("#powerBadge");
   if(badge){
-    badge.textContent=saving?"On":"Off";
-    badge.className="badge "+(saving?"ok":"");
+    badge.textContent=autoStop?"Auto-stop on":"Auto-stop off";
+    badge.className="badge "+(autoStop?"ok":"");
   }
   const notice=$("#powerNotice");
-  const conflicts=p.conflicts||[];
+  const required=p.network_required||[];
   if(notice){
-    if(conflicts.length){
-      notice.hidden=false;notice.className="msg warn";
-      notice.textContent="Network-required apps are enabled: "+conflicts.join(", ")+". Disable them before turning power saving on.";
-    }else if(p.error){
+    if(p.error){
       notice.hidden=false;notice.className="msg err";notice.textContent=p.error;
+    }else if(required.length){
+      notice.hidden=false;notice.className="msg warn";
+      notice.textContent="Network-required apps active: "+required.join(", ")+". They keep WiFi up even when WiFi auto-stop is on.";
     }else{
       notice.hidden=true;notice.textContent="";
     }
+  }
+  const status=$("#powerStatus");
+  if(status){
+    const bits=[];
+    if(p.cpu_freq_hz)bits.push("CPU "+(Number(p.cpu_freq_hz)/1000000).toFixed(0)+" MHz");
+    bits.push("light sleep "+(p.pm_light_sleep?"on":"off"));
+    if(p.pm_error)bits.push("PM error: "+p.pm_error);
+    bits.push("BLE sleep "+(p.ble_sleep_applied?"on":"off"));
+    status.textContent=bits.join(" | ");
   }
   const help=$("#powerSummary");
   if(help){
     const boot=Math.round(Number(p.wifi_boot_window_ms||120000)/60000);
     const idle=Math.round(Number(p.wifi_idle_ms||120000)/1000);
-    help.textContent="Caps the CPU at 80 MHz, keeps WiFi up for a "+boot+" minute app boot window and while web clients are active, then stops WiFi after "+idle+" seconds idle and allows light sleep when the radio is idle.";
+    help.textContent="In apps: keeps WiFi up for a "+boot+" minute boot window and while web clients are active, then stops WiFi after "+idle+" seconds idle. Network-required apps keep WiFi up. CPU, light sleep and BLE settings apply regardless; WiFi modem sleep/TX power are in the WiFi view and RX power saving/gain are in the LoRa view.";
   }
+}
+const powerFormEl=$("#powerForm");
+if(powerFormEl){
+  powerFormEl.addEventListener("input",function(ev){
+    if(ev.target&&ev.target.id==="powerPreset")return;
+    updatePowerPresetFromForm();
+  });
+  powerFormEl.addEventListener("change",function(ev){
+    if(ev.target&&ev.target.id==="powerPreset"){
+      const id=$("#powerPreset").value;
+      if(id==="custom")updatePowerPresetFromForm();
+      else fillPowerPreset(powerPresetById(id));
+      return;
+    }
+    updatePowerPresetFromForm();
+  });
 }
 $("#powerForm").addEventListener("submit",async function(ev){
   ev.preventDefault();
-  const p=(state.info||{}).power||{};
-  const wanted=$("#powerSaving").checked;
-  if(wanted&&(p.conflicts||[]).length){
-    toast("Disable network-required apps first: "+(p.conflicts||[]).join(", "),"err");return;
+  const body={
+    wifi_auto_stop:$("#powerWifiAutoStop").checked,
+    cpu_max_mhz:parseInt($("#powerCpuMax").value,10),
+    cpu_min_mhz:parseInt($("#powerCpuMin").value,10),
+    idle_tick_ms:parseInt($("#powerIdleTick").value,10),
+    cpu_light_sleep:$("#powerLightSleep").checked,
+    ble_adv_ms:parseInt($("#powerBleAdv").value,10),
+    ble_tx_dbm:parseInt($("#powerBleTx").value,10),
+    ble_conn_ms:parseInt($("#powerBleConn").value,10),
+    ble_lat:parseInt($("#powerBleLat").value,10),
+    ble_sync_ms:parseInt($("#powerBleSync").value,10),
+    ble_quiet_s:parseInt($("#powerBleQuiet").value,10),
+    ble_sleep:$("#powerBleSleep").checked
+  };
+  if(!isFinite(body.cpu_max_mhz)||!isFinite(body.cpu_min_mhz)||!isFinite(body.idle_tick_ms)||!isFinite(body.ble_adv_ms)||!isFinite(body.ble_tx_dbm)||!isFinite(body.ble_conn_ms)||!isFinite(body.ble_lat)||!isFinite(body.ble_sync_ms)||!isFinite(body.ble_quiet_s)){
+    toast("Enter valid power values","err");return;
   }
   try{
-    const res=await api("POST","/api/power",{powersaving:wanted});
+    const res=await api("POST","/api/power",body);
     if(res.power)state.info.power=res.power;
     populatePower();
     toast("Power settings saved","ok");
@@ -1568,13 +1716,15 @@ $("#passwordForm").addEventListener("submit",async function(ev){
 $("#wifiForm").addEventListener("submit",async function(ev){
   ev.preventDefault();
   const body={mode:$("#wifiMode").value,sta_ssid:$("#staSsid").value||"",sta_hostname:$("#staHostname").value||"mcmpy-manager",ap_ssid:$("#apSsid").value||"mcmpy-manager"};
+  if($("#wifiPm"))body.wifi_pm=$("#wifiPm").value;
+  if($("#wifiTxPower"))body.wifi_tx_power=Number($("#wifiTxPower").value||0);
   const apPw=$("#apPassword").value,staPw=$("#staPassword").value;
   if(apPw)body.ap_password=apPw;
   if(staPw)body.sta_password=staPw;
   try{
-    await api("POST","/api/wifi",body);
+    const res=await api("POST","/api/wifi",body);
     $("#apPassword").value="";$("#staPassword").value="";
-    showRebootBar();
+    if(!res||res.reboot_required!==false)showRebootBar();
     toast("Network settings saved","ok");
     await refreshInfo();
   }catch(err){fail(err);}

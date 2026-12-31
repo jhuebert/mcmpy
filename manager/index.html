@@ -187,6 +187,8 @@
               <h3 class="small muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">WiFi mode</h3>
               <div class="form-grid">
                 <div class="field"><label for="wifiMode">Mode</label><select id="wifiMode"><option value="ap">AP only</option><option value="sta">STA only (fallback AP)</option><option value="sta_ap">AP + STA</option></select><div class="help" id="wifiModeHelp">Runs the setup AP and joins the home network at the same time.</div></div>
+                <div class="field"><label for="wifiPm">STA modem sleep</label><select id="wifiPm"><option value="min_modem">Min modem sleep</option><option value="none">None (full power)</option><option value="max_modem">Max modem sleep</option><option value="default">Board default</option></select><div class="help">Station modem sleep mode, defaulting to Min modem sleep (good power and latency balance). Applied live to the STA interface; Board default leaves the port value unchanged.</div></div>
+                <div class="field"><label for="wifiTxPower">WiFi TX power (dBm)</label><input id="wifiTxPower" type="number" min="0" max="20" step="0.5" value="0"><div class="help">0 keeps the board default; applied live when saved.</div></div>
               </div>
               <div class="divider"></div>
               <h3 class="small muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">Setup access point</h3>
@@ -224,6 +226,7 @@
               <div class="field"><label for="loraIntThresh">Interference threshold (dB)</label><input id="loraIntThresh" type="number" min="0" max="255" step="1" required><div class="help">RSSI threshold above noise floor for interference detection; 0 disables.</div></div>
               <div class="field"><label for="loraAgcReset">AGC reset interval (s)</label><input id="loraAgcReset" type="number" min="0" max="1020" step="4" required><div class="help">Periodic SX1262 AGC reset interval; 0 disables.</div></div>
               <div class="field"><label for="loraRxps">RX power saving</label><select id="loraRxps"><option value="off">Off (continuous RX)</option><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="max">Max safe saving</option></select><div class="help" id="loraRxpsHint"></div></div>
+              <div class="field"><label class="check"><input id="loraRxBoost" type="checkbox"><span>Boosted RX gain</span></label><div class="help">Off saves roughly 0.5 mA with 1 to 2 dB less RX sensitivity.</div></div>
             </div>
             <div class="msg" id="loraNotice" hidden></div>
             <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Save LoRa settings</button></div>
@@ -232,16 +235,40 @@
       </section>
       <section class="view" data-view="power" id="viewPower">
         <div class="card" id="powerCard">
-          <div class="section-head"><div><h2>Power saving</h2><p>Device-wide power policy for apps. Manager mode stays awake and reachable while it runs.</p></div><span class="badge" id="powerBadge">Off</span></div>
+          <div class="section-head"><div><h2>Power tuning</h2><p>Device-wide power settings. Manager mode keeps WiFi up but applies CPU, sleep and BLE tuning live.</p></div><span class="badge" id="powerBadge">Off</span></div>
           <form id="powerForm" autocomplete="off">
             <div class="field">
-              <label class="check"><input id="powerSaving" type="checkbox"><span>Enable power saving in apps</span></label>
-              <div class="help" id="powerSummary">Caps the CPU at 80 MHz, keeps WiFi up for a 2 minute app boot window and while web clients are active, then stops WiFi after 2 minutes idle and allows light sleep when the radio is idle.</div>
+              <label for="powerPreset">Preset</label>
+              <select id="powerPreset"><option value="custom">Custom</option></select>
+              <div class="help" id="powerPresetHelp">Choose a recommended profile, or tune any field below to create a custom profile.</div>
             </div>
+            <div class="divider"></div>
+            <div class="field">
+              <label class="check"><input id="powerWifiAutoStop" type="checkbox"><span>Allow WiFi to stop after the idle session window</span></label>
+              <div class="help" id="powerSummary">In apps: keeps WiFi up for a 2 minute boot window and while web clients are active, then stops WiFi after 2 minutes idle. Network-required apps keep WiFi up. CPU, light sleep and BLE settings apply regardless; WiFi modem sleep/TX power are in the WiFi view and RX power saving/gain are in the LoRa view.</div>
+            </div>
+            <div class="divider"></div>
+            <div class="form-grid">
+              <div class="field"><label for="powerCpuMax">CPU max MHz</label><select id="powerCpuMax"><option value="240">240</option><option value="160">160</option><option value="80">80</option></select></div>
+              <div class="field"><label for="powerCpuMin">CPU min MHz</label><select id="powerCpuMin"><option value="240">240</option><option value="160">160</option><option value="80">80</option></select></div>
+              <div class="field"><label for="powerIdleTick">Idle tick (ms)</label><input id="powerIdleTick" type="number" min="1" max="1000" step="1" required></div>
+              <div class="field"><label class="check"><input id="powerLightSleep" type="checkbox"><span>Automatic CPU light sleep (tickless)</span></label></div>
+            </div>
+            <div class="divider"></div>
+            <div class="form-grid">
+              <div class="field"><label for="powerBleAdv">BLE adv interval (ms)</label><input id="powerBleAdv" type="number" min="20" max="10240" step="10" required></div>
+              <div class="field"><label for="powerBleTx">BLE TX power (dBm)</label><input id="powerBleTx" type="number" min="-12" max="9" step="1" required></div>
+              <div class="field"><label for="powerBleConn">BLE idle interval (ms)</label><input id="powerBleConn" type="number" min="0" max="2000" step="10" required><div class="help">0 leaves connection timing to the phone.</div></div>
+              <div class="field"><label for="powerBleLat">BLE idle latency</label><input id="powerBleLat" type="number" min="0" max="9" step="1" required></div>
+              <div class="field"><label for="powerBleSync">BLE fast sync interval (ms)</label><input id="powerBleSync" type="number" min="0" max="1000" step="5" required><div class="help">0 disables the fast/slow switch.</div></div>
+              <div class="field"><label for="powerBleQuiet">BLE quiet timeout (s)</label><input id="powerBleQuiet" type="number" min="1" max="3600" step="1" required></div>
+              <div class="field"><label class="check"><input id="powerBleSleep" type="checkbox"><span>Bluetooth controller modem sleep</span></label></div>
+            </div>
+            <div class="help" id="powerStatus"></div>
             <div class="msg" id="powerNotice" hidden></div>
             <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Save power settings</button></div>
           </form>
-          <p class="small muted" style="margin-top:12px">RX power saving is configured separately in the LoRa view. Network-required apps cannot run while power saving is enabled.</p>
+          <p class="small muted" style="margin-top:12px">Presets set every field on this screen. WiFi modem sleep and TX power are configured in the WiFi view; RX power saving and RX gain are configured in the LoRa view. Network-required apps keep WiFi up while reaching the network.</p>
         </div>
       </section>
     </main>

@@ -36,11 +36,12 @@ MeshCore clients and other nodes can join the same mesh.
   radio config (frequency, bandwidth, SF, CR, TX power, preamble, TX duty
   cycle, CAD/LBT, interference threshold, AGC reset interval and safe RX power
   saving presets), and apps reuse them.
-- **Turn power saving on for solar and battery nodes.** Device-wide
-  `powersaving` caps the CPU at 80 MHz, starts WiFi on demand while web clients
-  are active, lets WiFi stop after 120 seconds idle, and enters light sleep
-  waking on the radio interrupt. Network-required apps are blocked while it is
-  on; admin CLI can toggle WiFi and configure STA/AP modes remotely.
+- **Tune power for solar and battery nodes.** Device-wide power settings
+  control CPU frequency and tickless light sleep, idle loop cadence, BLE
+  timing and modem sleep, WiFi power-save/TX power, and RX power saving/gain.
+  The `wifi_auto_stop` switch lets WiFi stop after 120 seconds idle while
+  network-required apps keep WiFi up. Admin CLI can toggle WiFi and configure
+  STA/AP modes remotely.
 - **Build your own app.** Write Python with the mcmpy SDK, package it as a zip,
   and install it from the manager.
 - **Share one radio across nodes.** Run a repeater next to a companion, keep a
@@ -86,12 +87,15 @@ app.
   zips, and copy, move or delete items in bulk.
 - **Device**: board and software details, storage usage, firmware OTA upload
   and rollback, manager password and reboot.
-- **WiFi**: shared WiFi mode, setup access point and home network settings.
+- **WiFi**: shared WiFi mode, setup access point, home network settings,
+  station modem sleep (default Min modem sleep) and WiFi TX power.
 - **LoRa**: shared radio tuning, TX duty cycle, CAD/LBT, interference
-  threshold, AGC reset interval and RX power saving, applied live to the radio
-  hardware and to every node.
-- **Power**: device-wide power saving for apps, with conflict checks against
-  network-required apps and separate RX power saving in LoRa.
+  threshold, AGC reset interval, RX power saving and RX boosted gain, applied
+  live to the radio hardware and to every node.
+- **Power**: device-wide CPU, tickless light sleep, idle tick, BLE timing/TX
+  power/modem sleep and WiFi-stop settings with Plugged in, Battery, Minimum
+  power, Fast response and Max performance presets plus automatic Custom
+  matching, and network-required apps holding WiFi up while they run.
 - **Recovery and return**: apps with a UI should offer a **Return to manager**
   action. Manager mode also wins when no enabled app can start, startup with
   no enabled app, or the board recovery button gesture.

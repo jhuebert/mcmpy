@@ -929,14 +929,8 @@ class RepeaterServer:
         if command == "discover.neighbors":
             self.send_discover_request()
             return "OK - Discover sent"
-        if command.startswith("stats-radio"):
-            return rt._stats_radio_text(noise_floor=0)
-        if command.startswith("log "):
-            return "   ok"
-        if command.startswith("tempradio "):
-            return "Error, invalid params"
         if command in ("help", "?"):
-            return "get/set/region/neighbors/advert/password/ver/board/role/clock/reboot/powersaving/mcmpy"
+            return "get/set/region/neighbors/advert/password/ver/board/role/clock/reboot/mcmpy"
         out = rt._firmware_cli(command, admin=True)
         if out is not None:
             return out

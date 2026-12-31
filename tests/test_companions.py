@@ -104,6 +104,13 @@ class CompanionsAppTests(unittest.TestCase):
         self.assertIn("Set-Cookie", result[3])
         return {"cookie": "mcmpy_session=" + json.loads(result[2])["token"]}
 
+    def test_state_normalizes_zero_port_to_headless(self):
+        doc = self.mod._normalize_state({
+            "companions": [{"id": "c1", "name": "Zero", "port": 0}],
+            "ble_id": "c1",
+        })
+        self.assertIsNone(doc["companions"][0]["port"])
+
     def test_assets_initial_state_and_shared_auth(self):
         status, ctype, html, headers = self.static("/")
         self.assertEqual((status, ctype), (200, "text/html"))

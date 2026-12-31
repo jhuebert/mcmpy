@@ -75,13 +75,16 @@ counts them without delaying capture or another broker. Packets and activity
 are never written to flash. Configuration, identity and broker credentials are
 persisted under the app's private config directory.
 
-Status and neighbour intervals are configurable. A broker reconnects with
+Status and neighbour intervals are configurable. Broker workers wake when a
+packet is captured and otherwise sleep until the next status, neighbour or
+keepalive deadline, so idle uplinks do not poll. A broker reconnects with
 capped exponential backoff, sends a keepalive ping, refreshes expired JWTs and
 waits for a valid UTC clock before connecting. Six enabled secure brokers may
 exceed available heap on smaller boards. The app does not silently disable a
 slot: connection or memory failures remain visible on that broker while others
 continue. Observer declares `"network": "required"` because its MQTT uplinks
-need WiFi; it cannot be enabled while device power saving is on.
+need WiFi; while it runs it holds WiFi up, including when device power saving
+is enabled.
 
 ## Limits
 

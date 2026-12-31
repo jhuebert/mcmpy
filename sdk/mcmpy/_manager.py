@@ -19,7 +19,7 @@ from . import http
 from . import storage as _storage
 from ._config import ManagerConfig
 from ._constants import API_VERSION, VERSION
-from .util import _b64e, _run_until_complete, _sleep_ms
+from .util import _b64e, _elapsed, _mono_ms, _run_until_complete, _sleep_ms
 
 MANAGER_PORT = 80
 MAX_CHUNK = 16384
@@ -209,6 +209,7 @@ def _radio_view():
             "rx_power_saving_rx_us": int(st.get("rx_power_saving_rx_us", 0) or 0),
             "rx_power_saving_sleep_us": int(st.get("rx_power_saving_sleep_us", 0) or 0),
             "rx_power_saving_error": str(st.get("rx_power_saving_error", "") or ""),
+            "rx_boosted_gain": bool(cfg.rx_boosted_gain.get()),
             "initialized": bool(st.get("initialized", False)),
             "apply_error": str(st.get("apply_error", "") or ""),
             "board": str(st.get("board", "") or ""),
@@ -240,6 +241,7 @@ class ManagerService:
         self._firmware_ota = ota
         self._auth_failures = 0
         self._auth_blocked_until = 0
+        self._activity_ms = 0
 
     # -- config ---------------------------------------------------------------
 
@@ -598,6 +600,8 @@ class ManagerService:
             ap_ssid = cfg.ap_ssid.get()
             sta_set = bool(cfg.sta_password.get())
             ap_set = bool(cfg.ap_password.get())
+            wifi_pm = str(cfg.wifi_pm.get())
+            wifi_tx_power = float(cfg.wifi_tx_power.get())
             net_error = ""
         except Exception as exc:
             sta_ssid = ""
@@ -605,6 +609,8 @@ class ManagerService:
             ap_ssid = ""
             sta_set = False
             ap_set = False
+            wifi_pm = "default"
+            wifi_tx_power = 0.0
             net_error = str(exc)
         doc = {
             "ok": True,
@@ -625,6 +631,8 @@ class ManagerService:
                 "sta_hostname": sta_hostname,
                 "sta_password_set": sta_set,
                 "ap_password_set": ap_set,
+                "wifi_pm": wifi_pm,
+                "wifi_tx_power": wifi_tx_power,
                 "error": net_error,
             })
             doc["enabled_apps"] = _apps.enabled_app_ids(self._apps_dir())
@@ -637,37 +645,53 @@ class ManagerService:
         try:
             from . import power
 
-            st = power.status()
+            st = dict(power.status())
         except Exception as exc:
             return {
                 "error": str(exc) or type(exc).__name__,
-                "powersaving": False,
-                "conflicts": [],
+                "wifi_auto_stop": False,
+                "network_required": [],
             }
-        return {
-            "powersaving": bool(st.get("powersaving", False)),
-            "first_sleep_ms": int(st.get("first_sleep_ms", 0) or 0),
-            "wifi_boot_window_ms": int(st.get("wifi_boot_window_ms", 0) or 0),
-            "wifi_idle_ms": int(st.get("wifi_idle_ms", 0) or 0),
-            "conflicts": _apps.network_required_apps(self._apps_dir()),
-        }
+        st["network_required"] = _apps.network_required_apps(self._apps_dir())
+        try:
+            from . import power
+
+            st["presets"] = power.presets()
+        except Exception:
+            st["presets"] = []
+        return st
 
     def save_power(self, data):
         if not isinstance(data, dict):
             raise ValueError("request body must be a JSON object")
-        saving = http.want_bool(data, "powersaving")
-        if saving is None:
-            raise ValueError("powersaving is required")
-        if saving:
-            conflicts = _apps.network_required_apps(self._apps_dir())
-            if conflicts:
-                raise ValueError(
-                    "app %s requires network; disable it first" % conflicts[0]
-                )
         try:
             from . import power
-
-            power.save_enabled(bool(saving))
+        except Exception as exc:
+            raise ValueError(str(exc) or "power support unavailable")
+        updates = {}
+        for key in ("wifi_auto_stop", "cpu_light_sleep", "ble_sleep"):
+            if key in data:
+                updates[key] = http.want_bool(data, key)
+        for key, lo, hi in (
+            ("cpu_max_mhz", 80, 240),
+            ("cpu_min_mhz", 80, 240),
+            ("idle_tick_ms", 1, 1000),
+            ("ble_adv_ms", 20, 10240),
+            ("ble_tx_dbm", -12, 9),
+            ("ble_conn_ms", 0, 2000),
+            ("ble_lat", 0, 9),
+            ("ble_sync_ms", 0, 1000),
+            ("ble_quiet_s", 1, 3600),
+        ):
+            value = http.want_int(data, key, min=lo, max=hi)
+            if value is not None:
+                updates[key] = value
+        if not updates and data:
+            raise ValueError("no recognized power settings")
+        if not updates:
+            return {"ok": True, "power": self._power_view()}
+        try:
+            power.save_config(updates, apply=True)
         except ValueError:
             raise
         except Exception as exc:
@@ -707,6 +731,13 @@ class ManagerService:
                 if len(value) < 8:
                     raise ValueError("ap_password must be at least 8 characters")
                 updates["ap_password"] = value
+        if "wifi_pm" in data:
+            updates["wifi_pm"] = http.want_str(
+                data, "wifi_pm", max_len=16, allow_empty=False
+            )
+        txp = http.want_float(data, "wifi_tx_power", min=0.0, max=20.0)
+        if txp is not None:
+            updates["wifi_tx_power"] = txp
         final_mode = updates.get("mode", cfg.mode.get())
         try:
             final_mode = net.normalize_mode(final_mode)
@@ -721,7 +752,14 @@ class ManagerService:
                 net.update_config(updates)
             except (TypeError, ValueError, OSError) as exc:
                 raise ValueError(str(exc) or "invalid network settings")
-        return {"ok": True, "reboot_required": True}
+            try:
+                net.apply_wifi_settings()
+            except Exception:
+                pass
+        reboot_required = any(
+            key not in ("wifi_pm", "wifi_tx_power") for key in updates
+        )
+        return {"ok": True, "reboot_required": reboot_required}
 
     def scan_wifi(self):
         try:
@@ -776,10 +814,25 @@ class ManagerService:
         rxps = http.want_str(data, "rx_power_saving", max_len=16, allow_empty=False)
         if rxps is not None:
             updates["rx_power_saving"] = rxps
+        rx_boost = http.want_bool(data, "rx_boosted_gain")
+        if rx_boost is not None:
+            updates["rx_boosted_gain"] = rx_boost
+        try:
+            # Manager mode parks the radio in sleep; reinitialize it from the
+            # active profile before applying live tuning changes.
+            if getattr(radio, "_initialized", False) and getattr(radio, "_profile", None) is not None:
+                radio.init(profile=radio._profile)
+        except Exception:
+            pass
         try:
             result = radio.update_config(updates, strict_save=True)
         except (TypeError, ValueError, OSError) as exc:
             raise ValueError(str(exc) or "invalid radio settings")
+        try:
+            if result.get("applied"):
+                radio.sleep(True)
+        except Exception:
+            pass
         return {
             "ok": True,
             "applied": bool(result.get("applied")),
@@ -1014,7 +1067,17 @@ class ManagerService:
         except Exception as exc:
             return http.json_response(500, {"error": "internal error: %s" % (exc,)})
 
+    def loop_tick_ms(self):
+        """Return manager loop tick, staying fast briefly after a request."""
+        from . import power
+
+        tick = power.manager_tick_ms()
+        if self._activity_ms and _elapsed(self._activity_ms, _mono_ms()) < 2000:
+            return 10 if tick > 10 else tick
+        return tick
+
     def dispatch(self, method, path, body=b"", headers=None):
+        self._activity_ms = _mono_ms()
         result = self._dispatch(method, path, body, headers)
         token = http.cookie(headers or {}, _auth.cookie_name)
         fresh = _auth.refresh_session(token) if self.initialized() and token else None
@@ -1067,8 +1130,9 @@ async def run_manager(service=None):
         from . import power
 
         power.boot(manager=True)
+        tickless = power.install_tickless()
     except Exception:
-        pass
+        tickless = False
     try:
         from . import net
 
@@ -1080,6 +1144,8 @@ async def run_manager(service=None):
 
         if not radio._ensure_init():
             print("mcmpy manager: radio hardware unavailable")
+        else:
+            radio.sleep(True)
     except Exception as exc:
         print("mcmpy manager: radio init failed (%s)" % (exc,))
     try:
@@ -1088,7 +1154,26 @@ async def run_manager(service=None):
     except Exception as exc:
         print("mcmpy manager: HTTP server failed (%s)" % (exc,))
     while True:
-        await _sleep_ms(1000)
+        try:
+            from . import power
+
+            power.update_idle_guards()
+            wait_ms = max(5, service.loop_tick_ms())
+        except Exception:
+            wait_ms = 200
+        if tickless:
+            await _sleep_ms(wait_ms)
+            continue
+        try:
+            woke = power.wait_ms(wait_ms)
+        except Exception:
+            woke = None
+        if woke is None:
+            await _sleep_ms(wait_ms)
+        elif woke:
+            await _sleep_ms(1)
+        else:
+            await _sleep_ms(0)
 
 
 def run_manager_blocking(service=None):

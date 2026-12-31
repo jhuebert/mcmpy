@@ -61,6 +61,7 @@ _session_task = None
 _session_gen = 0
 _session_holds = 0
 _app_power_mode = True
+_required_hold = False
 
 
 def _reset_ensure():
@@ -168,14 +169,20 @@ def _wifi_active_status():
 
 
 def _power_saving():
-    return bool(_app_power_mode and _power.powersaving())
+    return bool(_app_power_mode and _power.wifi_auto_stop())
 
 
 def touch_activity():
-    """Refresh the current WiFi session idle timer."""
+    """Refresh the WiFi session idle timer and temporary fast loop tick."""
     global _session_last_ms
     if _session_active:
         _session_last_ms = _mono_ms()
+    try:
+        from . import power as _power
+
+        _power.touch_activity()
+    except Exception:
+        pass
 
 
 def session_begin():
@@ -318,12 +325,79 @@ async def _disable_after(delay_ms):
     stop_wifi()
 
 
+def _hold_required_network():
+    """Keep WiFi up for a network-required app while WiFi auto-stop is enabled."""
+    global _required_hold
+    if _required_hold:
+        return
+    try:
+        from . import _apps
+
+        required = _apps.network_required_apps()
+    except Exception:
+        required = []
+    if required:
+        _required_hold = True
+        session_begin()
+
+
+def _apply_wifi_power(iface, sta=False):
+    if iface is None:
+        return
+    try:
+        network = _import_network()
+    except Exception:
+        return
+    cfg = config()
+    try:
+        pm_name = cfg.wifi_pm.get()
+    except Exception:
+        pm_name = "default"
+    if sta and pm_name != "default":
+        cls = getattr(network, "WLAN", None) or type(iface)
+        mapping = {
+            "none": getattr(cls, "PM_NONE", None),
+            "min_modem": getattr(cls, "PM_PERFORMANCE", None),
+            "max_modem": getattr(cls, "PM_POWERSAVE", None),
+        }
+        pm = mapping.get(pm_name)
+        if pm is not None:
+            try:
+                iface.config(pm=pm)
+            except Exception:
+                pass
+    try:
+        tx = float(cfg.wifi_tx_power.get() or 0.0)
+    except Exception:
+        tx = 0.0
+    if tx > 0:
+        try:
+            iface.config(txpower=tx)
+        except Exception:
+            pass
+
+
+def apply_wifi_settings():
+    """Apply the saved WiFi power-save and TX power settings live."""
+    for iface in (_sta_iface, _ap_iface):
+        if iface is None:
+            continue
+        try:
+            active = bool(iface.active())
+        except Exception:
+            active = False
+        if active:
+            _apply_wifi_power(iface, sta=iface is _sta_iface)
+    return True
+
+
 def _power_boot(manager):
-    global _app_power_mode, _session_active, _session_holds
+    global _app_power_mode, _session_active, _session_holds, _required_hold
     _app_power_mode = not manager
     _cancel_session_watch()
     _session_active = False
     _session_holds = 0
+    _required_hold = False
     _reset_ensure()
 
 
@@ -380,6 +454,7 @@ async def ensure_started(hostname=None, timeout_ms=15000, sync_ntp=True):
     this, so WiFi stays off.
     """
     global _ensure_state, _ensure_error
+    _hold_required_network()
     if _power_saving():
         if _ensure_state == "ready":
             if _wifi_active_status():
@@ -536,6 +611,7 @@ async def start_sta(ssid, password=None, hostname=None, timeout_ms=15000, sync_n
                 raise OSError("WiFi connection timed out")
             await _sleep_ms(100)
     cfg = iface.ifconfig()
+    _apply_wifi_power(iface, sta=True)
     if sync_ntp:
         _start_ntp_sync()
     return cfg[0] if cfg else ""
@@ -597,6 +673,7 @@ def start_ap(ssid, password=None, channel=None):
             except TypeError:
                 ap.config(essid=ssid)
     cfg = ap.ifconfig()
+    _apply_wifi_power(ap, sta=False)
     return cfg[0] if cfg else ""
 
 
@@ -642,13 +719,14 @@ def stop_ap():
 
 def stop_wifi():
     """Cancel supervised WiFi and deactivate both STA and AP interfaces."""
-    global _session_active, _session_holds
+    global _session_active, _session_holds, _required_hold
     _reset_ensure()
     _stop_supervisor()
     _cancel_session_watch()
     _stop_ntp_sync()
     _session_active = False
     _session_holds = 0
+    _required_hold = False
     stop_sta()
     stop_ap()
     return True
@@ -761,6 +839,21 @@ def wifi_status():
         }
     sta = _iface_status(_get_sta(network) if hasattr(network, "STA_IF") else None, sta=True)
     ap = _iface_status(_get_ap(network) if hasattr(network, "AP_IF") else None)
+    if hasattr(network, "STA_IF"):
+        try:
+            iface = _get_sta(network)
+            cls = getattr(network, "WLAN", None) or type(iface)
+            value = int(iface.config("pm"))
+            if value == getattr(cls, "PM_NONE", -999):
+                sta["pm"] = "none"
+            elif value == getattr(cls, "PM_PERFORMANCE", -999):
+                sta["pm"] = "min_modem"
+            elif value == getattr(cls, "PM_POWERSAVE", -999):
+                sta["pm"] = "max_modem"
+            else:
+                sta["pm"] = value
+        except Exception:
+            pass
     if sta["active"] and ap["active"]:
         mode = "sta+ap"
     elif sta["active"]:

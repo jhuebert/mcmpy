@@ -321,17 +321,25 @@ class RepeaterProtocolTests(unittest.TestCase):
         )
         self.assertEqual(rpt2.runtime.preamble, 16)
 
-    def test_repeater_cli_powersaving_wifi_and_mcmpy_manager_boot(self):
+    def test_repeater_cli_wifi_and_mcmpy_manager_boot(self):
         rpt = mesh.Repeater("power-cli", lib_path=LIB)
-        self.assertIn("mcmpy", rpt.server.execute_cli("help"))
-        self.assertIn("powersaving", rpt.server.execute_cli("help"))
-        self.assertEqual(rpt.server.execute_cli("powersaving"), "off")
-        self.assertEqual(
-            rpt.server.execute_cli("powersaving on"), "on - After 2 minutes"
-        )
-        self.assertEqual(rpt.server.execute_cli("powersaving"), "on")
-        self.assertEqual(rpt.server.execute_cli("powersaving off"), "off")
-        self.assertEqual(rpt.server.execute_cli("mcmpy"), "mcmpy commands: manager boot")
+        help_text = rpt.server.execute_cli("help")
+        self.assertIn("mcmpy", help_text)
+        self.assertNotIn("powersaving", help_text)
+        self.assertNotIn("wifi_auto_stop", help_text)
+        for removed in (
+            "powersaving",
+            "wifi_auto_stop",
+            "poweroff",
+            "shutdown",
+            "stats-core",
+            "stats-radio",
+            "stats-packets",
+            "log test",
+            "tempradio 915,125,9,6",
+        ):
+            self.assertEqual(rpt.server.execute_cli(removed), "Unknown command")
+        self.assertEqual(rpt.server.execute_cli("mcmpy"), "mcmpy commands: manager boot, power")
         self.assertEqual(
             rpt.server.execute_cli("mcmpy manager boot"),
             "OK - manager mode on next boot",
