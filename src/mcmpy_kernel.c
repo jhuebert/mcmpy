@@ -1818,8 +1818,8 @@ static int snap_walk(snap_cursor_t *c, const mcmpy_kernel_t *k, mcmpy_kernel_t *
         snap_get_u8(c, &cc) != 0 || snap_get_u8(c, &hc) != 0 || snap_get_u8(c, &kc) != 0) {
         return -1;
     }
-    if (kc > MCMPY_MAX_KV || bw == 0 || sf < 5 ||
-        sf > 12 || cr < 5 || cr > 8 || preamble == 0) {
+    if (cc > MCMPY_MAX_CONTACTS || kc > MCMPY_MAX_KV ||
+        bw == 0 || sf < 5 || sf > 12 || cr < 5 || cr > 8 || preamble == 0) {
         return -1;
     }
     if (has_priv) {

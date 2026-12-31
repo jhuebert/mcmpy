@@ -61,13 +61,13 @@ assert len(raw_diag) == 25
 d = rt.diagnostics()
 assert d["memory"]["kernel_bytes"] > 0
 assert d["resources"]["contacts"]["used"] == 1
-assert d["resources"]["contacts"]["limit"] == 255
+assert d["resources"]["contacts"]["limit"] == 100
 assert d["resources"]["channels"]["used"] >= 1
 state = json.loads(mgr.dispatch("GET", "/api/state", b"", {})[2])
 diag = state["diagnostics"]
 assert diag["active_nodes"] == 1
 assert diag["resources"]["contacts"]["used"] == 1
-assert diag["resources"]["contacts"]["combined_limit"] == 255
+assert diag["resources"]["contacts"]["combined_limit"] == 100
 assert diag["resources"]["channels"]["limit_per_node"] == 255
 assert "stats-smoke" not in json.dumps(diag)
 

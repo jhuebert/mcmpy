@@ -524,6 +524,66 @@ static void test_snapshot(void) {
 }
 
 
+static void test_contact_limit(void) {
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    CHECK(k != NULL);
+    uint8_t seed[32], pub[MCMPY_PUBKEY_SIZE], priv[64];
+    char name[16];
+    for (int i = 0; i < MCMPY_MAX_CONTACTS; i++) {
+        memset(seed, 0, sizeof(seed));
+        seed[0] = (uint8_t)(i + 1);
+        mcmpy_crypto_ed25519_keypair(seed, pub, priv);
+        snprintf(name, sizeof(name), "c%03d", i);
+        CHECK(mcmpy_kernel_contact_add(k, pub, name, 1, 0, (uint32_t)i) == i);
+    }
+    CHECK(mcmpy_kernel_contact_count(k) == MCMPY_MAX_CONTACTS);
+    memset(seed, 0, sizeof(seed));
+    seed[0] = 0xFF;
+    mcmpy_crypto_ed25519_keypair(seed, pub, priv);
+    CHECK(mcmpy_kernel_contact_add(k, pub, "overflow", 1, 0, 1) == -1);
+    CHECK(mcmpy_kernel_contact_count(k) == MCMPY_MAX_CONTACTS);
+
+    int need = mcmpy_kernel_save(k, NULL, 0);
+    /* Snapshot v5 header size and contact record size. */
+    const size_t header_len = 181;
+    const size_t record_len = 155;
+    size_t expected = header_len + (size_t)MCMPY_MAX_CONTACTS * record_len;
+    CHECK(need == (int)expected);
+    uint8_t *buf = (uint8_t *)malloc(expected);
+    CHECK(buf != NULL);
+    if (buf) {
+        CHECK(mcmpy_kernel_save(k, buf, expected) == need);
+        mcmpy_kernel_t *k2 = mcmpy_kernel_create();
+        CHECK(k2 != NULL);
+        CHECK(mcmpy_kernel_load(k2, buf, (size_t)need) == 0);
+        CHECK(mcmpy_kernel_contact_count(k2) == MCMPY_MAX_CONTACTS);
+        mcmpy_contact_t last;
+        snprintf(name, sizeof(name), "c%03d", MCMPY_MAX_CONTACTS - 1);
+        CHECK(mcmpy_kernel_contact_get(k2, MCMPY_MAX_CONTACTS - 1, &last) == 0 &&
+              strcmp(last.name, name) == 0);
+        /* A snapshot carrying more contacts than the cap is rejected during
+         * validation without touching the destination kernel. */
+        size_t over_len = expected + record_len;
+        uint8_t *over = (uint8_t *)malloc(over_len);
+        CHECK(over != NULL);
+        if (over) {
+            memcpy(over, buf, expected);
+            /* Contact count byte precedes the contact records in snapshot v5. */
+            over[header_len - 3] = (uint8_t)(MCMPY_MAX_CONTACTS + 1);
+            memcpy(over + expected, buf + expected - record_len, record_len);
+            CHECK(mcmpy_kernel_load(k2, over, over_len) == -1);
+            CHECK(mcmpy_kernel_contact_count(k2) == MCMPY_MAX_CONTACTS);
+            mcmpy_contact_t kept;
+            CHECK(mcmpy_kernel_contact_get(k2, MCMPY_MAX_CONTACTS - 1, &kept) == 0 &&
+                  strcmp(kept.name, name) == 0);
+            free(over);
+        }
+        mcmpy_kernel_destroy(k2);
+        free(buf);
+    }
+    mcmpy_kernel_destroy(k);
+}
+
 static int hex_eq(const uint8_t *buf, const char *hex, size_t n) {
     static const char *digits = "0123456789abcdef";
     for (size_t i = 0; i < n; i++) {
@@ -1082,6 +1142,7 @@ int main(void) {
     test_crypto();
     test_kernel_identity();
     test_snapshot();
+    test_contact_limit();
     test_sha256();
     test_packet();
     test_path_ops();
