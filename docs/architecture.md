@@ -113,8 +113,8 @@ Measured from the current build:
 
 - C kernel state: base struct is 464 B plus lazy heap tables for events
   (initial 4, ceiling 32), outbound (initial 2, ceiling 16), dedup (initial 16,
-  ceiling 160), contacts and channels (ceiling 255 each), KV (initial 4,
-  ceiling 48) and timers (initial 4, ceiling 32). Initial capacities are
+  ceiling 160), contacts (ceiling 100) and channels (ceiling 255), KV (initial
+  4, ceiling 48) and timers (initial 4, ceiling 32). Initial capacities are
   independent of the ceilings, so raising a limit later does not grow static
   or per-node initial memory. `_mcmpy` creates per-node kernel handles
   dynamically and releases them when a node is disposed; a radio loop fans RX
@@ -142,9 +142,9 @@ Measured from the current build:
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
   hook:
-  - `xiao_s3_wio`: app 2,168,272 B of a 2.5 MiB OTA slot (453,168 B free);
+  - `xiao_s3_wio`: app 2,168,304 B of a 2.5 MiB OTA slot (453,136 B free);
     DIRAM 148,695 B used / 193,065 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 2,210,272 B of a 4 MiB OTA slot (1,984,032 B free);
+  - `heltec_v42`: app 2,210,304 B of a 4 MiB OTA slot (1,984,000 B free);
     DIRAM 146,787 B used / 194,973 B free of 341,760 B; IRAM 16,383 / 1 B.
   See [docs/radio.md](radio.md#measured-image-footprints) for the full board
   table.

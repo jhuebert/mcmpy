@@ -242,7 +242,7 @@ for example `H N`, `H BAN` or `H .PW`.
   API. A temporary password from `.PW` or the console's password reset is shown
   once and must be changed at the next DM login.
 - The BBS node is configured to auto-add chat adverts so senders enter its
-  contact table. If the kernel contact table reaches its 255-contact limit, the
+  contact table. If the kernel contact table reaches its 100-contact limit, the
   app removes the oldest contact not bound to a registered account before
   adding a new chat node. There are no automatic adverts; use **Send chat
   advert now** in the console or call `send_advert()` on the BBS node when you

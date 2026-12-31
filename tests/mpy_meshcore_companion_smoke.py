@@ -55,7 +55,7 @@ async def test_memory():
 
     await client_t.write(frame(bytes((CMD_DEVICE_QUERY, 3))))
     f = await read_frame(client_t)
-    assert f[0] == 13 and f[1] == 14 and f[2] == 127 and f[3] == 40 and len(f) == 82
+    assert f[0] == 13 and f[1] == 14 and f[2] == 50 and f[3] == 40 and len(f) == 82
 
     secret = bytes(range(16))
     name = b"chan1" + b"\x00" * 27

@@ -190,10 +190,11 @@ ERR_CODE_ILLEGAL_ARG = 6
 FIRMWARE_VER_CODE = 14
 ADV_TYPE_CHAT = 1
 # Kernel ceilings (MCMPY_MAX_CHANNELS and contact table cap in src/mcmpy_kernel.c).
-# DEVICE_INFO encodes max contacts as a half count byte, so 255 rounds down to 254.
+# Upstream MeshCore's companion_radio default is MAX_CONTACTS = 100; DEVICE_INFO
+# encodes it as the half-count byte 50.
 # Upstream MeshCore companion builds expose at most MAX_GROUP_CHANNELS = 40
 # channel slots through this protocol, and the phone app expects 1..40.
-MAX_CONTACTS = 255
+MAX_CONTACTS = 100
 MAX_CHANNELS = 40
 MAX_TX_POWER = 22
 MAX_CHANNEL_DATA_LENGTH = 167

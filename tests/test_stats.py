@@ -118,8 +118,8 @@ class StatsAppTests(unittest.TestCase):
         self.assertGreater(diag["memory"]["table_bytes"], 0)
         contacts = diag["resources"]["contacts"]
         self.assertEqual(contacts["used"], 1)
-        self.assertEqual(contacts["limit_per_node"], 255)
-        self.assertEqual(contacts["combined_limit"], 510)
+        self.assertEqual(contacts["limit_per_node"], 100)
+        self.assertEqual(contacts["combined_limit"], 200)
         channels = diag["resources"]["channels"]
         self.assertGreaterEqual(channels["used"], 1)
         self.assertEqual(channels["limit_per_node"], 255)
@@ -136,7 +136,7 @@ class StatsAppTests(unittest.TestCase):
         state = self.json_call("GET", "/api/state")
         diag = state["diagnostics"]
         self.assertEqual(diag["active_nodes"], 1)
-        self.assertEqual(diag["resources"]["contacts"]["combined_limit"], 255)
+        self.assertEqual(diag["resources"]["contacts"]["combined_limit"], 100)
         self.assertEqual(diag["resources"]["channels"]["combined_limit"], 255)
 
     def test_app_setup_observes_traffic_without_creating_a_node(self):
