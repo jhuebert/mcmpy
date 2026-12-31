@@ -606,10 +606,6 @@ class RepeaterTelemetryTests(unittest.TestCase):
         for i, (bad_data, declared) in enumerate((
             (b"\x02\x67", None),
             (b"\x00" * 15, None),
-            (b"\x02\x67\x00", None),
-            (b"\x02\x67\x00\x00", 5),
-            (b"\x02\x67\x00\x00", 3),
-            (b"\x02\x7f\x00\x00", None),
             (b"\x00\x67\x00\x00", None),
         )):
             bad_tag = 2 + i
@@ -622,6 +618,29 @@ class RepeaterTelemetryTests(unittest.TestCase):
                 reply, struct.pack("<I", bad_tag) + b"\x00" * 4
             )
         self.assertIn(pub, self.rpt.runtime.telemetry.subscriptions)
+        self.assertEqual(
+            self.rpt.runtime.telemetry.subscriptions[pub].min_deltas, md
+        )
+        # Firmware-sized records, declared-length zero padding and unknown
+        # types are accepted by the subscription parser.
+        for i, (edge_data, declared) in enumerate((
+            (b"\x02\x67\x00", None),
+            (b"\x02\x67\x00\x00", 5),
+            (b"\x02\x67\x00\x00", 3),
+            (b"\x02\x7f\x00\x00", None),
+        )):
+            edge_tag = 9 + i
+            reply = self.rpt.server.handle_request({
+                "peer": pub,
+                "data": subscribe_req(tag, 10, 0, edge_data, declared=declared),
+                "tag": edge_tag,
+            })
+            self.assertEqual(reply[4:8], struct.pack("<H", 10) + b"\x00\x00")
+        # Restore the canonical subscription before unsubscribe checks.
+        reply = self.rpt.server.handle_request({
+            "peer": pub, "data": subscribe_req(tag, 10, 0, md), "tag": 19,
+        })
+        self.assertEqual(reply[8:], b"#oma")
         self.assertEqual(
             self.rpt.runtime.telemetry.subscriptions[pub].min_deltas, md
         )
@@ -644,6 +663,53 @@ class RepeaterTelemetryTests(unittest.TestCase):
         self.assertIsNone(self.rpt.server.handle_request({
             "peer": guest, "data": bytes((REQ_TYPE_UNSUBSCRIBE,)), "tag": 5,
         }))
+
+    def test_subscription_firmware_widths_and_scope_required(self):
+        self.rpt.runtime.start(0)
+        pub = self._client(b"\x67" * 32, mesh.PERM_ACL_READ_ONLY)
+        delivered = []
+
+        def capture(identity, push_tag, timestamp, payload, scope_key):
+            delivered.append((identity, push_tag, timestamp, payload, scope_key))
+            return True
+
+        # Relative humidity subscription threshold is encoded at firmware's
+        # 2-byte width (20 -> 2.0 %) while telemetry carries 1-byte humidity.
+        md = bytes((6, mesh.LPP_RELATIVE_HUMIDITY, 0x00, 0x14))
+        body = struct.pack("<IHBB", 0x22334455, 600, 0, len(md)) + md
+        outcome = self.rpt.runtime.telemetry.handle_request(
+            bytes((REQ_TYPE_SUBSCRIBE,)) + body,
+            tag=22,
+            repeater=True,
+            identity=pub,
+            permissions=mesh.PERM_ACL_READ_ONLY,
+            scope=("#oma", self.rpt.runtime.default_scope_key),
+            deliver=capture,
+        )
+        self.assertTrue(outcome.is_reply and outcome.payload[8:] == b"#oma")
+        # No telemetry has humidity on channel1 yet; zero baseline is not a change.
+        self.rpt.runtime.step(60000)
+        self.assertEqual(delivered, [])
+        self.rpt.runtime.telemetry.add_typed(
+            lambda: 50.0, channel=6, kind=mesh.LPP_RELATIVE_HUMIDITY,
+            permission=mesh.TELEM_PERM_ENVIRONMENT,
+        )
+        self.rpt.runtime.step(120000)
+        self.assertEqual(len(delivered), 1)  # 50.0 > 2.0 against zero baseline
+        self.rpt.runtime.step(180000)
+        self.assertEqual(len(delivered), 1)
+        # No concrete region scope rejects SUBSCRIBE instead of subscribing
+        # and pushing unscoped.
+        self.rpt.remove_region("#oma")
+        pub2 = self._client(b"\x68" * 32, mesh.PERM_ACL_READ_ONLY)
+        body = struct.pack("<IHBB", 1, 60, 0, len(md)) + md
+        reply = self.rpt.server.handle_request({
+            "peer": pub2,
+            "data": bytes((REQ_TYPE_SUBSCRIBE,)) + body,
+            "tag": 23,
+        })
+        self.assertEqual(reply[4:8], b"\x00" * 4)
+        self.assertNotIn(pub2, self.rpt.runtime.telemetry.subscriptions)
 
     def test_subscription_sampling_deltas_and_expiry(self):
         mesh.battery.set_voltage_mv(4000)

@@ -5,7 +5,27 @@ import struct
 
 from . import telemetry as _codec
 from ._constants import (
+    LPP_ACCELEROMETER,
+    LPP_ALTITUDE,
+    LPP_ANALOG_INPUT,
+    LPP_ANALOG_OUTPUT,
+    LPP_BAROMETRIC_PRESSURE,
+    LPP_COLOUR,
+    LPP_CONCENTRATION,
+    LPP_CURRENT,
+    LPP_DIRECTION,
+    LPP_DISTANCE,
+    LPP_ENERGY,
+    LPP_FREQUENCY,
+    LPP_GENERIC_SENSOR,
+    LPP_GPS,
+    LPP_GYROMETER,
+    LPP_LUMINOSITY,
     LPP_POLYLINE,
+    LPP_POWER,
+    LPP_RELATIVE_HUMIDITY,
+    LPP_TEMPERATURE,
+    LPP_UNIXTIME,
     LPP_VOLTAGE,
     PERM_ACL_GUEST,
     PERM_ACL_READ_ONLY,
@@ -44,6 +64,118 @@ TELEMETRY_HANDLED = 1
 TELEMETRY_REPLY = 2
 
 _ALL_PERMISSIONS = TELEM_PERM_BASE | TELEM_PERM_LOCATION | TELEM_PERM_ENVIRONMENT
+
+# MeshCore LPPData::getDataSize and multiplier/signed tables used to walk the
+# SUBSCRIBE min_deltas buffer. Relative humidity is 2 bytes here even though
+# the telemetry payload encoder writes 1 byte; current values are read at the
+# wire widths in the payload itself.
+_SUB_SIZES = {
+    LPP_GPS: 9,
+    LPP_POLYLINE: 8,
+    LPP_GYROMETER: 6,
+    LPP_ACCELEROMETER: 6,
+    LPP_GENERIC_SENSOR: 4,
+    LPP_FREQUENCY: 4,
+    LPP_DISTANCE: 4,
+    LPP_ENERGY: 4,
+    LPP_UNIXTIME: 4,
+    LPP_COLOUR: 3,
+    LPP_ANALOG_INPUT: 2,
+    LPP_ANALOG_OUTPUT: 2,
+    LPP_LUMINOSITY: 2,
+    LPP_TEMPERATURE: 2,
+    LPP_CONCENTRATION: 2,
+    LPP_BAROMETRIC_PRESSURE: 2,
+    LPP_RELATIVE_HUMIDITY: 2,
+    LPP_ALTITUDE: 2,
+    LPP_VOLTAGE: 2,
+    LPP_CURRENT: 2,
+    LPP_DIRECTION: 2,
+    LPP_POWER: 2,
+}
+_SUB_MULT = {
+    LPP_CURRENT: 1000,
+    LPP_DISTANCE: 1000,
+    LPP_ENERGY: 1000,
+    LPP_VOLTAGE: 100,
+    LPP_ANALOG_INPUT: 100,
+    LPP_ANALOG_OUTPUT: 100,
+    LPP_TEMPERATURE: 10,
+    LPP_BAROMETRIC_PRESSURE: 10,
+    LPP_RELATIVE_HUMIDITY: 10,
+}
+_SUB_SIGNED = {
+    LPP_ALTITUDE,
+    LPP_TEMPERATURE,
+    LPP_GYROMETER,
+    LPP_ANALOG_INPUT,
+    LPP_ANALOG_OUTPUT,
+    LPP_GPS,
+    LPP_ACCELEROMETER,
+}
+
+
+def _read_float(buf, offset, size, mult, signed):
+    raw = bytes(buf[offset : offset + size])
+    if len(raw) < size:
+        raw += b"\x00" * (size - len(raw))
+    value = int.from_bytes(raw, "big")
+    if signed and value & (1 << (size * 8 - 1)):
+        value -= 1 << (size * 8)
+    return float(value) / float(mult or 1)
+
+
+def _sub_float(buf, offset, kind):
+    return _read_float(
+        buf,
+        offset,
+        _SUB_SIZES.get(kind, 1),
+        _SUB_MULT.get(kind, 1),
+        kind in _SUB_SIGNED,
+    )
+
+
+def _parse_subscription_deltas(data):
+    data = bytes(data)
+    out = []
+    i = 0
+    n = len(data)
+    while i + 2 <= n:
+        channel = data[i]
+        kind = data[i + 1]
+        if channel == 0:
+            if any(data[i:]):
+                raise ValueError("invalid LPP channel 0")
+            break
+        out.append((channel, kind, _sub_float(data, i + 2, kind)))
+        i += 2 + _SUB_SIZES.get(kind, 1)
+    return out
+
+
+def _wire_value(buf, channel, kind):
+    i = 0
+    n = len(buf)
+    while i + 2 < n:
+        ch = buf[i]
+        t = buf[i + 1]
+        i += 2
+        if ch == 0:
+            break
+        if t == LPP_POLYLINE:
+            break
+        info = _codec.LPP_TYPES.get(t)
+        if info is None:
+            if ch == channel and t == kind:
+                return 0.0
+            i += 1
+            continue
+        size, mult, signed = info[1], info[2], info[3]
+        if ch == channel and t == kind:
+            return _read_float(buf, i, size, mult, signed)
+        i += size
+        if i > n:
+            break
+    return 0.0
 
 
 class TelemetryOutcome:
@@ -186,6 +318,7 @@ class TelemetryService:
         self.runtime = runtime
         self._entries = []
         self.subscriptions = {}
+        self._baselines = {}
         self._sampler_timer = None
 
     # -- provider registration -------------------------------------------
@@ -539,11 +672,11 @@ class TelemetryService:
         prefix = struct.pack("<I", int(tag) & 0xFFFFFFFF)
         if min_deltas_len < 3 or min_deltas_len > TELEM_MIN_DELTAS_MAX:
             return TelemetryOutcome.reply(prefix + b"\x00" * 4)
-        if len(args) < 8 + min_deltas_len:
-            return TelemetryOutcome.reply(prefix + b"\x00" * 4)
-        min_deltas = bytes(args[8 : 8 + min_deltas_len])
+        min_deltas = bytes(args[8 : 8 + min_deltas_len]).ljust(
+            min_deltas_len, b"\x00"
+        )
         try:
-            parsed = _codec.parse_entries(min_deltas)
+            parsed = _parse_subscription_deltas(min_deltas)
         except Exception:
             return TelemetryOutcome.reply(prefix + b"\x00" * 4)
         if not parsed:
@@ -551,10 +684,20 @@ class TelemetryService:
         if timeout > TELEM_SUBSCRIBE_MAX_SECS:
             timeout = TELEM_SUBSCRIBE_MAX_SECS
         scope_name, scope_key = self._normalize_scope(scope)
+        if not scope_name or scope_name == "*" or not scope_key:
+            return TelemetryOutcome.reply(prefix + b"\x00" * 4)
         if deliver is None:
             deliver = self._default_deliver
         expiry = (int(self.runtime.now_seconds()) + timeout) & 0xFFFFFFFF
-        self.subscriptions[bytes(identity)] = _Subscription(
+        identity = bytes(identity)
+        old = self.subscriptions.get(identity)
+        baseline = {}
+        if old is not None:
+            for entry in old.entries:
+                baseline[(entry[0], entry[1])] = entry[3]
+        for entry in self._baselines.get(identity, {}).items():
+            baseline.setdefault(entry[0], entry[1])
+        sub = _Subscription(
             identity,
             push_tag,
             expiry,
@@ -564,6 +707,12 @@ class TelemetryService:
             parsed,
             deliver,
         )
+        for entry in sub.entries:
+            key = (entry[0], entry[1])
+            if key in baseline:
+                entry[3] = baseline[key]
+        self._baselines.pop(identity, None)
+        self.subscriptions[identity] = sub
         self._ensure_sampler()
         scope_bytes = scope_name.encode("utf-8", "replace")
         return TelemetryOutcome.reply(
@@ -575,7 +724,12 @@ class TelemetryService:
         if role < PERM_ACL_READ_ONLY:
             return _HANDLED_NO_REPLY
         if identity is not None:
-            self.subscriptions.pop(bytes(identity), None)
+            ident = bytes(identity)
+            old = self.subscriptions.pop(ident, None)
+            if old is not None:
+                self._baselines[ident] = {
+                    (entry[0], entry[1]): entry[3] for entry in old.entries
+                }
             if not self.subscriptions:
                 self._cancel_sampler()
         try:
@@ -589,7 +743,9 @@ class TelemetryService:
         )
 
     def clear_subscriber(self, identity):
-        removed = self.subscriptions.pop(bytes(identity), None) is not None
+        ident = bytes(identity)
+        removed = self.subscriptions.pop(ident, None) is not None
+        self._baselines.pop(ident, None)
         if not self.subscriptions:
             self._cancel_sampler()
         return removed
@@ -671,6 +827,18 @@ class TelemetryService:
                 entry[3] = current
         return changed
 
+    def _scope_available(self, sub):
+        if not sub.scope_name or sub.scope_name == "*" or not sub.scope_key:
+            return False
+        regions = getattr(self.runtime, "_regions", {}) or {}
+        key = regions.get(sub.scope_name)
+        if key is None:
+            if getattr(self.runtime, "default_scope_name", "") == sub.scope_name:
+                key = getattr(self.runtime, "default_scope_key", b"")
+        if key is None or len(key) < 16:
+            return False
+        return bytes(key[:16]) == bytes(sub.scope_key[:16]) and any(key[:16])
+
     def _sample_tick(self):
         runtime = self.runtime
         now = int(runtime.now_seconds()) & 0xFFFFFFFF
@@ -679,15 +847,14 @@ class TelemetryService:
             self._cancel_sampler()
             return
         lpp = self.build_payload(_ALL_PERMISSIONS, LPP_BUDGET_PUSH)
-        values = {}
-        try:
-            for item in _codec.decode(lpp):
-                key = (item["channel"], item["type"])
-                if key not in values:
-                    values[key] = item["value"]
-        except Exception as exc:
-            runtime._log_error("telemetry_sample", exc)
         for identity, sub in list(self.subscriptions.items()):
+            if not self._scope_available(sub):
+                continue
+            values = {}
+            for entry in sub.entries:
+                key = (entry[0], entry[1])
+                if key not in values:
+                    values[key] = _wire_value(lpp, key[0], key[1])
             if not self._subscription_changed(sub, values):
                 continue
             timestamp = runtime.messaging._timestamp()

@@ -213,6 +213,8 @@ class CtypesBackend:
         lib.mcmpy_kernel_timer_add.restype = c.c_uint32
         lib.mcmpy_kernel_timer_cancel.argtypes = [c.c_void_p, c.c_uint32]
         lib.mcmpy_kernel_timer_cancel.restype = None
+        lib.mcmpy_kernel_next_due_delay_ms.argtypes = [c.c_void_p, c.c_uint32]
+        lib.mcmpy_kernel_next_due_delay_ms.restype = c.c_uint32
         lib.mcmpy_kernel_contact_add.argtypes = [c.c_void_p, u8p, c.c_char_p, c.c_uint8, c.c_uint8, c.c_uint32]
         lib.mcmpy_kernel_contact_add.restype = c.c_int
         lib.mcmpy_kernel_contact_count.argtypes = [c.c_void_p]
@@ -223,7 +225,9 @@ class CtypesBackend:
         lib.mcmpy_kernel_contact_find_prefix.restype = c.c_int
         lib.mcmpy_kernel_contact_remove.argtypes = [c.c_void_p, u8p, c.c_size_t]
         lib.mcmpy_kernel_contact_remove.restype = c.c_int
-        lib.mcmpy_kernel_contact_set_meta.argtypes = [c.c_void_p, u8p, u8p, c.c_uint8, c.c_int32, c.c_int32, c.c_uint32]
+        lib.mcmpy_kernel_contact_set_meta.argtypes = [
+            c.c_void_p, u8p, u8p, c.c_size_t, c.c_uint8, c.c_int32, c.c_int32, c.c_uint32
+        ]
         lib.mcmpy_kernel_contact_set_meta.restype = c.c_int
         lib.mcmpy_kernel_contact_set_sync_since.argtypes = [c.c_void_p, u8p, c.c_uint32]
         lib.mcmpy_kernel_contact_set_sync_since.restype = c.c_int
@@ -276,7 +280,9 @@ class CtypesBackend:
         lib.mcmpy_crypto_ed25519_sign.argtypes = [u8p, u8p, u8p, c.c_size_t, u8p]
         lib.mcmpy_crypto_ed25519_sign.restype = None
         lib.mcmpy_crypto_ed25519_shared_secret.argtypes = [u8p, u8p, u8p]
-        lib.mcmpy_crypto_ed25519_shared_secret.restype = None
+        lib.mcmpy_crypto_ed25519_shared_secret.restype = c.c_int
+        lib.mcmpy_crypto_ed25519_is_small_order.argtypes = [u8p]
+        lib.mcmpy_crypto_ed25519_is_small_order.restype = c.c_int
 
         self.k = lib.mcmpy_kernel_create()
         if not self.k:
@@ -437,6 +443,10 @@ class CtypesBackend:
     def timer_cancel(self, timer_id):
         self.lib.mcmpy_kernel_timer_cancel(self.k, timer_id)
 
+    def next_due_ms(self, now_ms):
+        delay = int(self.lib.mcmpy_kernel_next_due_delay_ms(self.k, int(now_ms)))
+        return None if delay == 0xFFFFFFFF else delay
+
     def _contact_tuple(self, c):
         return (
             bytes(c.pubkey),
@@ -488,8 +498,10 @@ class CtypesBackend:
         if pub is None:
             return False
         path = self._arr(out_path) if out_path else None
+        path_len = len(out_path) if out_path else 0
         rc = self.lib.mcmpy_kernel_contact_set_meta(
-            self.k, pub, path, out_path_len & 0xFF, int(lat), int(lon), int(last_advert) & 0xFFFFFFFF
+            self.k, pub, path, path_len, out_path_len & 0xFF, int(lat), int(lon),
+            int(last_advert) & 0xFFFFFFFF
         )
         return rc == 0
 
@@ -564,6 +576,12 @@ class CtypesBackend:
         sig = (self._ctypes.c_uint8 * 64)()
         rc = self.lib.mcmpy_kernel_sign(self.k, arr, len(msg), sig)
         return bytes(sig) if rc == 0 else None
+
+    def is_small_order(self, pub):
+        pub = bytes(pub)
+        if len(pub) != 32:
+            return False
+        return self.lib.mcmpy_crypto_ed25519_is_small_order(self._arr(pub)) == 1
 
     def shared_secret(self, peer_pub):
         pub = self._arr(peer_pub)
@@ -641,10 +659,10 @@ class CtypesBackend:
         if len(priv) != 64 or len(peer_pub) != 32:
             return None
         out = (self._ctypes.c_uint8 * 32)()
-        self.lib.mcmpy_crypto_ed25519_shared_secret(
+        rc = self.lib.mcmpy_crypto_ed25519_shared_secret(
             self._arr(priv), self._arr(peer_pub), out
         )
-        return bytes(out)
+        return bytes(out) if rc == 0 else None
 
     def ed25519_sign(self, seed, msg):
         seed = bytes(seed)

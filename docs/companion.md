@@ -37,7 +37,10 @@ pairing on MCU ports.
 
 There is no legacy app/Supervisor layer; use the `Companion` node API above.
 The protocol matches the frame format and payload layouts documented in
-MeshCore's `companion_protocol.md` and implemented by OpenHop.
+MeshCore's `companion_protocol.md` and implemented by OpenHop. Outbound
+payloads over 176 bytes are dropped rather than truncated, and advertised
+names, contact names and custom-var replies are bounded by UTF-8 byte length
+without splitting a codepoint.
 
 ### Supported commands
 
@@ -159,10 +162,13 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   `set flood.max*`, `set loop.detect`) and `CMD_SET_TUNING_PARAMS`; global
   duty/CAD changes apply to every node.
 - Direct-message ACKs follow MeshCore: matched ACKs push
-  `PUSH_CODE_SEND_CONFIRMED`. With `node.multi_acks(True)` (SELF_INFO
+  `PUSH_CODE_SEND_CONFIRMED`. ACKs use the contact's learned `out_path` and
+  flood when it is unknown. With `node.multi_acks(True)` (SELF_INFO
   `multi_acks` / `CMD_SET_OTHER_PARAMS`), direct-path DM ACKs send a multipart
   ACK followed 300 ms later by the final ACK; multipart ACKs are accepted on
-  receive.
+  receive. Estimated send timeouts are computed from packet airtime and hop
+  count (`500 + 24 * airtime` for floods and the per-hop direct formula),
+  rather than fixed millisecond constants.
 - `CMD_RUN_CLI_COMMAND` is disabled unless `companion.admin` is true. It
   dispatches `node.run_command` with the session role; `examples/python_cli/main.py`
   registers an admin-only `py` eval/exec command (see docs/examples.md §17).
@@ -173,7 +179,7 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   through remote LoRa peer CLI. `mcmpy power`,
   `mcmpy manager boot` and `get/set wifi.*` are admin-only and are not part of
   the custom-variables list. `mcmpy power` prints live tuning fields including
-  `wifi_auto_stop`; the stock `powersaving` command is intentionally not
+  `wifi_auto_stop` and `watchdog_active`; the stock `powersaving` command is intentionally not
   exposed because it does not match mcmpy's WiFi-only auto-stop setting.
   WiFi keys edit the persisted `NetworkConfig`: `set wifi.mode`,
   `set wifi.ssid`, `set wifi.pwd`, `set wifi.hostname`, `set wifi.ap.ssid`,

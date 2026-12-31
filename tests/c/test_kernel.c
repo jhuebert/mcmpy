@@ -122,6 +122,10 @@ static void test_packet(void) {
     p1.path_len = 1; /* path does not affect packet hash for non-TRACE */
     mcmpy_packet_hash(&p1, h2);
     CHECK(memcmp(h1, h2, MCMPY_MAX_HASH) == 0);
+    /* Reserved payload versions are rejected. */
+    uint8_t ver_raw[4] = {0x40, 0x00, 0x01, 0x02};
+    mcmpy_packet_t ver_pkt;
+    CHECK(mcmpy_packet_parse(ver_raw, sizeof(ver_raw), &ver_pkt) != 0);
 }
 
 static void test_path_ops(void) {
@@ -305,7 +309,7 @@ static void test_kernel_duty_hops_loop(void) {
     CHECK(held && emitted > 0 && emitted < 30);
     int held_count = cap.count;
     mcmpy_kernel_tick(k, 100000 + 3600000u);
-    CHECK(cap.count == held_count + 1);
+    CHECK(cap.count == held_count); /* stale queued packet expires */
     mcmpy_kernel_set_airtime_factor(k, 0.0f);
 
     mcmpy_kernel_destroy(k);
@@ -337,23 +341,42 @@ static void test_kernel_direct_and_limits(void) {
     CHECK(mcmpy_packet_parse(cap.last, cap.last_len, &fwd) == 0);
     CHECK(mcmpy_packet_path_hash_count(&fwd) == 1 && fwd.path[0] == 0xCC);
 
-    /* direct not addressed to us */
+    /* Transit direct not addressed to us: seen by raw observers, not local. */
     uint8_t path_other[2] = {0xDD, 0xEE};
     uint8_t payload_other[3] = {6, 5, 4};
     len = build_packet(raw, MCMPY_ROUTE_DIRECT, MCMPY_PAYLOAD_TXT_MSG, path_other, 2, 1, payload_other, 3);
     status = mcmpy_kernel_rx_frame(k, 200, raw, len, 0, -40);
-    CHECK(status == MCMPY_RX_LOCAL);
+    CHECK(status == MCMPY_RX_TRANSIT);
     CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
-    CHECK(ev.flags == MCMPY_RX_FLAG_LOCAL);
+    CHECK(ev.flags == MCMPY_RX_FLAG_TRANSIT);
     mcmpy_kernel_tick(k, 300);
     CHECK(cap.count == 1);
+
+    /* Overhearing a longer route variant must not poison dedup for the
+     * self-stripped copy this node is the next hop for. */
+    uint8_t path_overheard[3] = {0xEE, 0xBB, 0xCC};
+    len = build_packet(raw, MCMPY_ROUTE_DIRECT, MCMPY_PAYLOAD_TXT_MSG, path_overheard, 3, 1,
+                       payload_other, 3);
+    CHECK(mcmpy_kernel_rx_frame(k, 310, raw, len, 0, -40) == MCMPY_RX_TRANSIT);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.flags == MCMPY_RX_FLAG_TRANSIT);
+    uint8_t path_owned[2] = {0xBB, 0xCC};
+    len = build_packet(raw, MCMPY_ROUTE_DIRECT, MCMPY_PAYLOAD_TXT_MSG, path_owned, 2, 1,
+                       payload_other, 3);
+    CHECK(mcmpy_kernel_rx_frame(k, 311, raw, len, 0, -40) == MCMPY_RX_OK);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && (ev.flags & MCMPY_RX_FLAG_DIRECT_FORWARDED));
+    mcmpy_kernel_tick(k, 311);
+    CHECK(cap.count == 2);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.type == MCMPY_EVENT_TX);
+    /* A genuine duplicate of the copy we own is still suppressed. */
+    CHECK(mcmpy_kernel_rx_frame(k, 312, raw, len, 0, -40) == MCMPY_RX_DUPLICATE);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.flags == MCMPY_RX_FLAG_DUPLICATE);
 
     /* send_packet queues and transmits */
     CHECK(mcmpy_kernel_send_packet(k, 400, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 3, NULL, 0, 1, 10) == 0);
     mcmpy_kernel_tick(k, 405);
-    CHECK(cap.count == 1);
-    mcmpy_kernel_tick(k, 410);
     CHECK(cap.count == 2);
+    mcmpy_kernel_tick(k, 410);
+    CHECK(cap.count == 3);
     CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
     CHECK(ev.type == MCMPY_EVENT_TX);
 
@@ -389,6 +412,27 @@ static void test_timers_and_state(void) {
     mcmpy_kernel_tick(k, 1500);
     CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
     CHECK(mcmpy_kernel_next_due_delay_ms(k, 1500) == 0xFFFFFFFFu);
+
+    /* Timers and outbound scheduling stay valid across 32-bit wrap. */
+    uint32_t tw = mcmpy_kernel_timer_add(k, 0xFFFFFFF0u, 0x40u, 200u);
+    CHECK(tw != 0);
+    CHECK(mcmpy_kernel_next_due_delay_ms(k, 0xFFFFFFF0u) == 0x40);
+    mcmpy_kernel_tick(k, 0x2Fu);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+    CHECK(mcmpy_kernel_next_due_delay_ms(k, 0x2Fu) == 1);
+    mcmpy_kernel_tick(k, 0x30u);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.detail == tw);
+    CHECK(mcmpy_kernel_next_due_delay_ms(k, 0x30u) == 200);
+    mcmpy_kernel_timer_cancel(k, tw);
+    uint8_t wrap_payload[1] = {1};
+    CHECK(mcmpy_kernel_send_packet(k, 0xFFFFFFF0u, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM,
+                                   wrap_payload, 1, NULL, 0, 1, 0x40) == 0);
+    CHECK(mcmpy_kernel_next_due_delay_ms(k, 0xFFFFFFF0u) == 0x40);
+    mcmpy_kernel_tick(k, 0x2Fu);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+    CHECK(mcmpy_kernel_next_due_delay_ms(k, 0x2Fu) == 1);
+    mcmpy_kernel_tick(k, 0x30u);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.type == MCMPY_EVENT_TX);
 
     /* contacts */
     uint8_t cpub[32];
@@ -549,10 +593,41 @@ static void test_crypto(void) {
     mcmpy_crypto_ed25519_keypair(seed2, pub2, priv2);
     CHECK(hex_eq(pub1, "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", 32));
     CHECK(hex_eq(pub2, "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394", 32));
-    mcmpy_crypto_ed25519_shared_secret(priv1, pub2, ss1);
-    mcmpy_crypto_ed25519_shared_secret(priv2, pub1, ss2);
+    CHECK(mcmpy_crypto_ed25519_shared_secret(priv1, pub2, ss1) == 0);
+    CHECK(mcmpy_crypto_ed25519_shared_secret(priv2, pub1, ss2) == 0);
     CHECK(hex_eq(ss1, "4181d7302557342bdb6d061c4b1eebea828ecb625c3368b7111680793307220b", 32));
     CHECK(memcmp(ss1, ss2, 32) == 0);
+    CHECK(mcmpy_crypto_ed25519_is_small_order(pub1) == 0);
+
+    /* Small-order Ed25519/ZephCore blacklist: signatures and ECDH refuse them. */
+    static const char *small_hex[] = {
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    };
+    uint8_t zero_sig[64];
+    memset(zero_sig, 0, sizeof(zero_sig));
+    for (size_t si = 0; si < sizeof(small_hex) / sizeof(small_hex[0]); si++) {
+        uint8_t bad_pub[32];
+        for (int i = 0; i < 32; i++) {
+            unsigned int b;
+            sscanf(small_hex[si] + i * 2, "%2x", &b);
+            bad_pub[i] = (uint8_t)b;
+        }
+        for (int sign = 0; sign < 2; sign++) {
+            uint8_t enc[32];
+            memcpy(enc, bad_pub, sizeof(enc));
+            if (sign) enc[31] |= 0x80;
+            CHECK(mcmpy_crypto_ed25519_is_small_order(enc) == 1);
+            CHECK(mcmpy_crypto_ed25519_verify(enc, NULL, 0, zero_sig) == 0);
+            memset(ss1, 0xAA, sizeof(ss1));
+            CHECK(mcmpy_crypto_ed25519_shared_secret(priv1, enc, ss1) == -1);
+        }
+    }
 }
 
 static void test_kernel_identity(void) {
@@ -571,7 +646,7 @@ static void test_kernel_identity(void) {
     CHECK(mcmpy_kernel_sign(k, (const uint8_t *)"hello", 5, sig) == 0);
     CHECK(mcmpy_crypto_ed25519_verify(pub, (const uint8_t *)"hello", 5, sig) == 1);
     CHECK(mcmpy_kernel_shared_secret(k, peer_pub, ss1) == 0);
-    mcmpy_crypto_ed25519_shared_secret(peer_priv, expected_pub, ss2);
+    CHECK(mcmpy_crypto_ed25519_shared_secret(peer_priv, expected_pub, ss2) == 0);
     CHECK(memcmp(ss1, ss2, 32) == 0);
 
     /* Snapshot preserves the seed so restored nodes can still sign. */
@@ -591,7 +666,8 @@ static void test_kernel_identity(void) {
     memset(cpub, 0x77, 32);
     CHECK(mcmpy_kernel_contact_add(k, cpub, "meta", 1, 2, 50) == 0);
     uint8_t path[2] = {0xAA, 0xBB};
-    CHECK(mcmpy_kernel_contact_set_meta(k, cpub, path, 0x02, 123456, -654321, 777) == 0);
+    CHECK(mcmpy_kernel_contact_set_meta(k, cpub, path, sizeof(path), 0x02, 123456, -654321, 777) == 0);
+    CHECK(mcmpy_kernel_contact_set_meta(k, cpub, path, 1, 0x02, 123456, -654321, 777) == -1);
     CHECK(mcmpy_kernel_contact_set_sync_since(k, cpub, 888) == 0);
     need = mcmpy_kernel_save(k, NULL, 0);
     CHECK(mcmpy_kernel_save(k, buf, sizeof(buf)) == need);
@@ -782,14 +858,14 @@ static void test_lazy_pools_and_limits(void) {
     for (int i = 0; i < 6; i++) {
         uint8_t payload[2] = {0xF0, (uint8_t)i};
         CHECK(mcmpy_kernel_send_packet(k, 200, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 2,
-                                       NULL, 0, 1, 100000) == 0);
+                                       NULL, 0, 1, 500) == 0);
     }
     mcmpy_kernel_stats(k, &st);
     CHECK(st.tx_queue_len == 6);
     tx_capture_t cap;
     memset(&cap, 0, sizeof(cap));
     mcmpy_kernel_set_tx_cb(k, tx_cb, &cap);
-    mcmpy_kernel_tick(k, 100200);
+    mcmpy_kernel_tick(k, 700);
     CHECK(cap.count == 6);
 
     /* Outbound queue stops at MCMPY_MAX_OUTBOUND and counts drops. */
@@ -797,12 +873,12 @@ static void test_lazy_pools_and_limits(void) {
     for (int i = 0; i < MCMPY_MAX_OUTBOUND + 1; i++) {
         uint8_t payload[2] = {0xF1, (uint8_t)i};
         int rc = mcmpy_kernel_send_packet(k, 2000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 2,
-                                          NULL, 0, 1, 100000);
+                                          NULL, 0, 1, 500);
         CHECK(rc == (i < MCMPY_MAX_OUTBOUND ? 0 : -1));
     }
     mcmpy_kernel_stats(k, &st);
     CHECK(st.tx_queue_len == MCMPY_MAX_OUTBOUND && st.tx_queue_drops == 1);
-    mcmpy_kernel_tick(k, 102000);
+    mcmpy_kernel_tick(k, 2500);
     CHECK(cap.count == MCMPY_MAX_OUTBOUND);
 
     /* Dedup ring grows past its initial 16 slots and keeps old history. */
@@ -928,6 +1004,80 @@ static void test_kernel_diag(void) {
     mcmpy_kernel_destroy(k);
 }
 
+
+static void test_duty_fractional_and_queue_expiry(void) {
+    /* Fractional refill at 50% duty with 5 ms ticks (2.5 ms per tick). */
+    mcmpy_kernel_t *k = mcmpy_kernel_create();
+    tx_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    mcmpy_kernel_set_tx_cb(k, tx_cb, &cap);
+    mcmpy_kernel_set_airtime_factor(k, 1000.0f);
+    mcmpy_kernel_tick(k, 0); /* initialize budget to 3596 ms */
+    mcmpy_kernel_set_airtime_factor(k, 1.0f); /* 50% duty from here on */
+    int sent = 0;
+    for (int i = 0; i < 40; i++) {
+        uint8_t payload[3] = {0xA1, (uint8_t)i, 0};
+        CHECK(mcmpy_kernel_send_packet(k, 10, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 3,
+                                       NULL, 0, 1, 0) == 0);
+        int before = cap.count;
+        mcmpy_kernel_tick(k, 10);
+        if (cap.count == before) {
+            break;
+        }
+        sent++;
+    }
+    CHECK(sent == 16);
+    CHECK(cap.count == 16);
+    for (int i = 0; i < 24; i++) {
+        mcmpy_kernel_tick(k, 10 + (uint32_t)(i + 1) * 5);
+    }
+    CHECK(cap.count == 16);
+    mcmpy_kernel_tick(k, 10 + 25u * 5);
+    CHECK(cap.count == 17); /* carry reaches the 111 ms threshold */
+    mcmpy_kernel_destroy(k);
+
+    /* Queued packets expire after 60 s and their dedup entry is cleared. */
+    k = mcmpy_kernel_create();
+    uint8_t pub[32];
+    memset(pub, 0xBB, sizeof(pub));
+    mcmpy_kernel_set_identity(k, pub, "node-b");
+    memset(&cap, 0, sizeof(cap));
+    mcmpy_kernel_set_tx_cb(k, tx_cb, &cap);
+    mcmpy_kernel_set_event_mask(k, 0xFFFF, 0);
+    mcmpy_kernel_set_airtime_factor(k, 1000.0f);
+    mcmpy_kernel_tick(k, 0);
+    for (int i = 0; i < 16; i++) {
+        uint8_t payload[3] = {0xB1, (uint8_t)i, 0};
+        CHECK(mcmpy_kernel_send_packet(k, 10, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 3,
+                                       NULL, 0, 1, 0) == 0);
+        mcmpy_kernel_tick(k, 10);
+    }
+    CHECK(cap.count == 16);
+    uint8_t raw[MCMPY_MAX_FRAME];
+    uint8_t rx_payload[3] = {0xC2, 0x11, 0x22};
+    size_t len = build_packet(raw, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, NULL, 0, 1,
+                              rx_payload, 3);
+    CHECK(mcmpy_kernel_rx_frame(k, 10, raw, len, 20, -40) == MCMPY_RX_OK);
+    mcmpy_event_t ev;
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && (ev.flags & MCMPY_RX_FLAG_FORWARDED));
+    mcmpy_kernel_tick(k, 10); /* still budget-starved: forward stays queued */
+    mcmpy_stats_t stats;
+    mcmpy_kernel_stats(k, &stats);
+    CHECK(stats.tx_queue_len == 1);
+    CHECK(cap.count == 16);
+    mcmpy_kernel_tick(k, 10 + 60001);
+    mcmpy_kernel_stats(k, &stats);
+    CHECK(stats.tx_queue_len == 0);
+    CHECK(cap.count == 16); /* expired, not transmitted later */
+    /* Same flood copy can be accepted again after expiry cleared dedup. */
+    mcmpy_kernel_set_airtime_factor(k, 0.0f);
+    CHECK(mcmpy_kernel_rx_frame(k, 70000, raw, len, 20, -40) == MCMPY_RX_OK);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && (ev.flags & MCMPY_RX_FLAG_FORWARDED));
+    mcmpy_kernel_tick(k, 70000);
+    CHECK(cap.count == 17);
+    mcmpy_kernel_destroy(k);
+}
+
 int main(void) {
     test_crypto();
     test_kernel_identity();
@@ -945,6 +1095,7 @@ int main(void) {
     test_event_mask();
     test_lazy_pools_and_limits();
     test_kernel_diag();
+    test_duty_fractional_and_queue_expiry();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

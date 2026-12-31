@@ -13,6 +13,7 @@ import mcmpy as mesh  # noqa: E402
 from mcmpy import filtering as flt  # noqa: E402
 from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy._model import build_packet  # noqa: E402
+from mcmpy.messaging import REQ_TYPE_GET_ACCESS_LIST, TXT_TYPE_CLI_DATA, TXT_TYPE_PLAIN  # noqa: E402
 from mcmpy._runtime import Runtime  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
     CMD_EXPORT_CONTACT,
@@ -73,6 +74,127 @@ class RepeaterProtocolTests(unittest.TestCase):
         cli.runtime.messaging.add_listener(lambda k, o: events.append((k, o)))
         session = MeshCoreCompanionSession(cli.runtime, None, admin=True)
         return dev, rpt, cli, session, events
+
+    def _login_req(self, peer, password, ts, is_flood=False):
+        data = password.encode() if password else b""
+        if data:
+            data += b"\x00" * (16 - (len(data) % 16))
+        else:
+            data = b"\x00" * 12
+        return {"peer": peer, "data": data, "tag": ts, "is_flood": is_flood}
+
+    def test_acl_cap_eviction_replay_and_login_reply(self):
+        dev, rpt, cli, session, events = self._pair()
+        server = rpt.server
+        # Failed-login limiter blocks a new client, including the right password.
+        now = int(rpt.runtime.now_seconds())
+        bad = b"\x10" * 32
+        for _ in range(4):
+            self.assertIsNone(server.handle_anon_request(self._login_req(bad, "wrong", now + 1)))
+        self.assertIsNone(server.handle_anon_request(self._login_req(bad, "secret", now + 1)))
+        mesh.clock.set_unix(now + 200)
+        self.assertIsNotNone(server.handle_anon_request(self._login_req(bad, "secret", now + 200)))
+        # Blank ACL login must clear the replay watermark and reject old copies.
+        admin_pub = b"\x20" * 32
+        ts = now + 201
+        self.assertIsNotNone(server.handle_anon_request(self._login_req(admin_pub, "secret", ts)))
+        self.assertIsNone(server.handle_anon_request(self._login_req(admin_pub, "", ts)))
+        self.assertIsNotNone(server.handle_anon_request(self._login_req(admin_pub, "", ts + 1)))
+        self.assertIsNone(server.handle_anon_request(self._login_req(admin_pub, "secret", ts)))
+        # A saved admin logging in with the guest password is told it is admin.
+        saved_admin = b"\x21" * 32
+        self.assertIsNotNone(server.handle_anon_request(self._login_req(saved_admin, "secret", ts + 2)))
+        reply = server.handle_anon_request(self._login_req(saved_admin, "guest", ts + 3))
+        self.assertIsNotNone(reply)
+        self.assertEqual(reply[6], 1)
+        self.assertEqual(reply[7] & 3, 3)
+        self.assertEqual(server.clients[saved_admin]["permissions"] & 3, 3)
+        # Shared guest login is RAM-only and does not dirty persisted state.
+        rpt.runtime.clear_dirty()
+        guest = b"\x30" * 32
+        self.assertIsNotNone(server.handle_anon_request(self._login_req(guest, "guest", ts + 4)))
+        self.assertTrue(server.clients[guest]["shared_login"])
+        self.assertFalse(rpt.runtime.is_dirty())
+        # Cap: shared logins never evict saved grants; admin grant may evict a
+        # non-admin saved entry, and active subscriptions follow removals.
+        server.clients = {}
+        for i in range(32):
+            pub = bytes((0x40 + i,)) + b"\x00" * 31
+            client = server._new_client(pub, mesh.PERM_ACL_READ_ONLY if i else mesh.PERM_ACL_ADMIN, i + 1, server._replay_floor)
+            server.clients[pub] = client
+        self.assertIsNone(server.handle_anon_request(self._login_req(b"\x7f" * 32, "guest", ts + 5)))
+        self.assertEqual(len(server.clients), 32)
+        self.assertEqual(
+            server.execute_cli("setperm " + (b"\x00" * 32).hex() + " 3"),
+            "Err - invalid params",
+        )
+        # Admin grant evicts the oldest non-admin saved entry.
+        new_admin = b"\x80" * 32
+        self.assertEqual(
+            server.execute_cli("setperm " + new_admin.hex() + " 3"), "OK"
+        )
+        self.assertIn(new_admin, server.clients)
+        self.assertNotIn(bytes((0x41,)) + b"\x00" * 31, server.clients)
+        # Access-list replies respect the flooded path packet budget.
+        raw_req = build_packet(
+            mesh.ROUTE_FLOOD, mesh.PAYLOAD_REQ, b"\x00" * 5,
+            path=b"\x01" * 10, path_hash_size=1,
+        )
+        reply = server.handle_request({
+            "peer": new_admin,
+            "data": bytes((REQ_TYPE_GET_ACCESS_LIST, 0, 0)),
+            "tag": server._replay_floor + 100,
+            "raw": raw_req,
+        })
+        self.assertIsNotNone(reply)
+        acl_payload = reply[4:]
+        self.assertLessEqual(len(acl_payload), 160)
+        self.assertEqual(len(acl_payload) % 7, 0)
+        # setperm guest clears a live telemetry subscription.
+        sub_pub = bytes((0x41,)) + b"\x00" * 31
+        server.clients[sub_pub] = server._new_client(sub_pub, mesh.PERM_ACL_READ_ONLY, 1, server._replay_floor)
+        rpt.runtime.telemetry.subscriptions[sub_pub] = object()
+        self.assertEqual(server.execute_cli("setperm " + sub_pub.hex() + " 0"), "OK")
+        self.assertNotIn(sub_pub, rpt.runtime.telemetry.subscriptions)
+
+    def test_neighbor_ages_survive_clock_steps_and_table_is_bounded(self):
+        dev, rpt, cli, session, events = self._pair()
+        rpt.runtime.neighbors = {}
+        pub = b"\x11" * 32
+        rpt.runtime.put_neighbor(pub, {
+            "pubkey": pub,
+            "advert_timestamp": 1700000000,
+            "heard_timestamp": 1700000000,
+            "heard_uptime_s": 5,
+            "snr_q4": -20,
+        })
+        mesh.clock._set_now_ms(10000)  # uptime 10 s
+        reply = rpt.server._neighbours_reply(bytes((0, 1, 0, 0, 0, 4)))
+        self.assertIsNotNone(reply)
+        self.assertEqual(struct.unpack_from("<I", reply, 8)[0], 5)
+        # Clock sync shifts wall time but not the monotonic neighbour age.
+        mesh.clock.set_unix(1700005000)
+        reply = rpt.server._neighbours_reply(bytes((0, 1, 0, 0, 0, 4)))
+        self.assertEqual(struct.unpack_from("<I", reply, 8)[0], 5)
+        listed = rpt.neighbors()[0]
+        self.assertEqual(
+            (int(rpt.runtime.now_seconds()) - listed["heard_timestamp"]) & 0xFFFFFFFF,
+            5,
+        )
+        # The table is capped at 50 and evicts the oldest entry.
+        rpt.runtime.neighbors = {}
+        for i in range(60):
+            p = bytes((i,)) + b"\x00" * 31
+            rpt.runtime.put_neighbor(p, {
+                "pubkey": p,
+                "heard_timestamp": 1700000000 + i,
+                "heard_uptime_s": i,
+                "advert_timestamp": i,
+                "snr_q4": 0,
+            })
+        self.assertEqual(len(rpt.runtime.neighbors), 50)
+        self.assertNotIn(bytes((0,)) + b"\x00" * 31, rpt.runtime.neighbors)
+        self.assertIn(bytes((59,)) + b"\x00" * 31, rpt.runtime.neighbors)
 
     def test_login_requests_cli_and_discovery(self):
         dev, rpt, cli, session, events = self._pair()
@@ -154,6 +276,39 @@ class RepeaterProtocolTests(unittest.TestCase):
         replies = [o["data"] for k, o in events if k == "response"]
         self.assertEqual(len(replies), 1)
         self.assertGreaterEqual(len(replies[0]), 9)  # sender_ts + clock + features (+ padding)
+
+    def _raw_text_frame(self, cli, rpt, body, txt_type=TXT_TYPE_PLAIN, ts=1400):
+        secret = cli.runtime.backend.shared_secret(rpt.pubkey)
+        flags = (txt_type << 2) & 0xFF
+        plaintext = struct.pack("<IB", ts, flags) + bytes(body)
+        enc = cli.runtime.backend.encrypt_then_mac(secret, plaintext)
+        payload = bytes((rpt.pubkey[0], cli.pubkey[0])) + enc
+        return build_packet(mesh.ROUTE_DIRECT, mesh.PAYLOAD_TXT_MSG, payload, b"", 1)
+
+    def test_repeater_text_gate_validation_and_echo_guard(self):
+        dev, rpt, cli, session, events = self._pair()
+        # Non-admin plain text is refused before validation and ACK.
+        cli.runtime.send_raw(self._raw_text_frame(cli, rpt, b"guess\x07", ts=1500))
+        dev.run_for(800, step_ms=20)
+        self.assertEqual(cli.runtime.messaging.next_message(), None)
+        self.assertEqual(rpt.runtime.errors(), [])
+        # Login as admin, then malformed text is validated before ACK/reply.
+        session.handle_payload(bytes((CMD_SEND_LOGIN,)) + rpt.pubkey + b"secret")
+        dev.run_for(1500, step_ms=20)
+        for k, _o in events:
+            pass
+        cli.runtime.messaging.clear_inbox()
+        before_errors = len(rpt.runtime.errors())
+        cli.runtime.send_raw(self._raw_text_frame(cli, rpt, b"bad\x07", txt_type=TXT_TYPE_CLI_DATA, ts=1600))
+        dev.run_for(800, step_ms=20)
+        self.assertIsNone(cli.runtime.next_message())
+        self.assertGreater(len(rpt.runtime.errors()), before_errors)
+        # A captured server reply replayed as an admin command is refused.
+        plain = struct.pack("<IB", 1700, (TXT_TYPE_CLI_DATA << 2)) + b"get name"
+        rpt.server._reply_echo.note(plain)
+        cli.runtime.send_raw(self._raw_text_frame(cli, rpt, b"get name", txt_type=TXT_TYPE_CLI_DATA, ts=1700))
+        dev.run_for(1200, step_ms=20)
+        self.assertIsNone(cli.runtime.next_message())
 
     def test_direct_companion_repeater_loopback_no_lora(self):
         dev, rpt, cli, session, events = self._pair()

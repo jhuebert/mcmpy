@@ -71,8 +71,10 @@ typedef struct {
     uint8_t rx_active;
     uint8_t initialized;
     uint8_t cad_active;
-    uint32_t rx_duty_rx_us;    /* 0 = continuous RX */
+    uint32_t rx_duty_rx_us;    /* configured periods; 0 = continuous RX */
     uint32_t rx_duty_sleep_us;
+    uint8_t rx_duty_armed;     /* duty cycle is currently armed */
+    uint8_t rx_duty_failures;  /* consecutive arm failures (cap 3) */
     /* Reception-in-progress tracking for is_receiving() (upstream
      * CustomSX1262::isReceiving state). */
     uint32_t rx_activity_at;
@@ -114,6 +116,9 @@ typedef struct {
     int (*set_preamble)(void *ctx, uint16_t preamble_len);
     int (*set_tx_power)(void *ctx, int8_t dbm);
     int (*set_rx_duty_cycle)(void *ctx, uint32_t rx_us, uint32_t sleep_us);
+    /* Report armed duty-cycle periods; returns 1 when duty cycling is armed.
+     * Optional: NULL means the driver has no RXPS state to query. */
+    int (*get_rx_duty_cycle)(void *ctx, uint32_t *rx_us, uint32_t *sleep_us);
     int (*start_tx)(void *ctx, const uint8_t *data, size_t len);
     uint16_t (*poll_irq)(void *ctx);
     int (*read_rx)(void *ctx, uint8_t *buf, size_t cap, size_t *out_len, int16_t *snr_q4,

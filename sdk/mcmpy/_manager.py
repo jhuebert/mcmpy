@@ -1184,10 +1184,17 @@ async def run_manager(service=None):
         print("mcmpy manager: HTTP UI on port %d" % service.manager_port)
     except Exception as exc:
         print("mcmpy manager: HTTP server failed (%s)" % (exc,))
+    try:
+        from . import power
+
+        power.watchdog_begin()
+    except Exception:
+        pass
     while True:
         try:
             from . import power
 
+            power.feed_watchdog()
             power.update_idle_guards()
             wait_ms = max(5, service.loop_tick_ms())
         except Exception:

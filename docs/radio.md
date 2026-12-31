@@ -31,7 +31,8 @@ operation such as manager mode, and kernels can attach later with
 
 ## SX1262 configuration
 
-`mcmpy_sx1262_config_t` covers frequency, bandwidth (7.8–500 kHz), SF 5–12,
+`mcmpy_sx1262_config_t` covers frequency, bandwidth (SX1262 discrete values:
+7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250 or 500 kHz), SF 5–12,
 coding rate 5–8 (4/5–4/8), preamble, TX power (-9..22 dBm), sync word
 (default `0x1424` private LoRa), CRC, IQ inversion, RX boosted gain, TCXO
 voltage/start time, and DIO2 RF switch control. The driver applies the
@@ -39,7 +40,17 @@ datasheet PA optimal settings for 22/20/17/14 dBm and nominal settings
 otherwise, plus the SX1262 LDRO rule when symbol time exceeds 16 ms. Init also
 applies the upstream SX1262 AGC lockup fix: read-modify-write register `0x8B5`,
 setting bit 0, so strong off-channel interference does not leave the receiver
-deaf.
+deaf. When a TCXO is configured the driver runs `Calibrate(0x7F)` after
+`SetDIO3AsTCXOCtrl`, matching upstream CustomSX1262.
+
+`SetTx` uses a completion timeout of twice the packet airtime plus 100 ms, and
+`GetIrqStatus` reads validate the awake mode status nibble and reject reserved
+IRQ bits. A TX finishes only on an exact `TX_DONE`; mixed or garbage bits do
+not complete it. The radio loop tracks the in-flight deadline, retries a frame
+once if completion never arrives (chip timeout, invalid IRQ or deadline), then
+counts it in `tx_dropped`. RX gain changes drop to standby before writing
+`0x08AC` and resume the configured RX mode afterward; failed frequency/modem/
+preamble/power/gain setters restore the cached configuration.
 
 The HAL is deliberately testable without hardware: `tests/c/test_sx1262.c`
 emulates the chip's SPI command set and verifies the init sequence,
@@ -211,12 +222,18 @@ on.
 
 `mcmpy_sx1262_set_rx_duty_cycle(dev, rx_us, sleep_us)` issues SX1262
 `SetRxDutyCycle` (opcode 0x94) in microsecond periods, applies the TCXO
-sleep-transition subtraction and the SX1262 timer workaround, and remembers the
-configured periods so frequency/modem changes, `RX_DONE`/timeout handling and
-TX completion re-enter the duty cycle via `mcmpy_sx1262_resume_rx()`. Passing
-`(0, 0)` restores continuous RX. While RX duty cycling is armed and the SX1262
-BUSY line marks its sleep phase, the driver skips SPI IRQ probes and
-reception checks so polling cannot wake the chip or break the cycle. The
+sleep-transition subtraction and the SX1262 timer workaround, sets
+`SetLoRaSymbNumTimeout` (96 symbols when the RX window leaves room, cleared on
+continuous RX), and remembers the configured periods so frequency/modem
+changes, `RX_DONE`/timeout handling and TX completion re-enter the duty cycle
+via `mcmpy_sx1262_resume_rx()`. A failed arm falls back to continuous RX and
+stops retrying after three consecutive failures until the config is applied
+again; passing `(0, 0)` restores continuous RX. While RX duty cycling is armed
+and the SX1262 BUSY line marks its sleep phase, the driver skips SPI IRQ
+probes and reception checks so polling cannot wake the chip or break the cycle.
+The radio loop skips noise-floor samples while RXPS is armed, then every 60 s
+temporarily switches to continuous RX for a settle delay and up to 64 samples
+before restoring the duty cycle. The
 `_mcmpy.radio_set_rx_duty_cycle(rx_us, sleep_us)` hook remains the low-level
 MicroPython binding for this primitive; manager mode and `RadioConfig` use the
 guarded RXPS presets above. Device tickless light sleep waits in
@@ -322,12 +339,12 @@ include manager mode, the OTA runtime and the frozen boot hook:
 
 | Board | Flash app used / slot free | Static RAM used / free |
 |---|---|---|
-| `heltec_v3` | 2,190,112 / 431,328 B of a 2.5 MiB OTA slot (full image 2,255,648 B) | DIRAM 143,935 / 197,825 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v4` | 2,195,872 / 1,998,432 B of a 4 MiB OTA slot (full image 2,261,408 B) | DIRAM 146,491 / 195,269 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v42` | 2,195,888 / 1,998,416 B of a 4 MiB OTA slot (full image 2,261,424 B) | DIRAM 146,491 / 195,269 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v43` | 2,195,872 / 1,998,432 B of a 4 MiB OTA slot (full image 2,261,408 B) | DIRAM 146,491 / 195,269 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v4_r8` | 2,199,280 / 1,995,024 B of a 4 MiB OTA slot (full image 2,264,816 B) | DIRAM 149,935 / 191,825 B of 341,760 B; IRAM 16,383 / 1 B |
-| `xiao_s3_wio` | 2,153,904 / 467,536 B of a 2.5 MiB OTA slot (full image 2,219,440 B) | DIRAM 148,399 / 193,361 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v3` | 2,204,512 / 416,928 B of a 2.5 MiB OTA slot (full image 2,270,048 B) | DIRAM 144,231 / 197,529 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4` | 2,210,256 / 1,984,048 B of a 4 MiB OTA slot (full image 2,275,792 B) | DIRAM 146,787 / 194,973 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v42` | 2,210,272 / 1,984,032 B of a 4 MiB OTA slot (full image 2,275,808 B) | DIRAM 146,787 / 194,973 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v43` | 2,210,272 / 1,984,032 B of a 4 MiB OTA slot (full image 2,275,808 B) | DIRAM 146,787 / 194,973 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4_r8` | 2,213,664 / 1,980,640 B of a 4 MiB OTA slot (full image 2,279,200 B) | DIRAM 150,231 / 191,529 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,168,272 / 453,168 B of a 2.5 MiB OTA slot (full image 2,233,808 B) | DIRAM 148,695 / 193,065 B of 341,760 B; IRAM 16,383 / 1 B |
 
 On ESP32-S3, "full image" includes bootloader + partition table and the app
 is `micropython.bin`; remaining physical flash is registered as LittleFS at

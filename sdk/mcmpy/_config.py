@@ -23,6 +23,7 @@ except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
 from . import storage as _storage
+from .boards import SUPPORTED_BANDWIDTHS_HZ
 from .util import _add_listener, _remove_listener
 
 _UNSET = object()
@@ -209,6 +210,25 @@ class Int(_RangeField):
         except ValueError:
             value = int(text)
         return self.validate(value)
+
+
+class _DiscreteInt(Int):
+    """Integer field constrained to an explicit set of values."""
+
+    def __init__(self, default=0, choices=(), help=""):
+        self.choices = tuple(choices)
+        Int.__init__(self, default, min=min(self.choices), max=max(self.choices), help=help)
+
+    def _check(self, value):
+        value = Int._check(self, value)
+        if value not in self.choices:
+            raise ValueError("value must be one of: %s" % ", ".join(str(v) for v in self.choices))
+        return value
+
+    def schema(self, name):
+        out = Int.schema(self, name)
+        out["choices"] = list(self.choices)
+        return out
 
 
 class Float(_RangeField):
@@ -644,7 +664,11 @@ class CompanionConfig(_NodeConfig):
 
 _RADIO_FIELDS = {
     "freq_khz": Int(869618, min=150000, max=2500000, help="center frequency in kHz"),
-    "bw_hz": Int(62500, min=7000, max=500000, help="LoRa bandwidth in Hz"),
+    "bw_hz": _DiscreteInt(
+        62500,
+        SUPPORTED_BANDWIDTHS_HZ,
+        help="LoRa bandwidth in Hz (SX1262 discrete: 7800, 10400, 15600, 20800, 31250, 41700, 62500, 125000, 250000, 500000)",
+    ),
     "sf": Int(8, min=5, max=12, help="spreading factor 5..12"),
     "cr": Int(5, min=5, max=8, help="coding rate 5..8 (4/5..4/8)"),
     "tx_power": Int(22, min=-9, max=22, help="TX power in dBm"),

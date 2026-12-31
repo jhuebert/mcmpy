@@ -151,6 +151,66 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
             else:
                 sys.modules["network"] = old
 
+    async def test_start_sta_prefers_strongest_matching_bssid(self):
+        class FakeWLAN:
+            def __init__(self, iface):
+                self.iface = iface
+                self._active = False
+                self._connected = False
+                self.connect_calls = []
+
+            def active(self, value=None):
+                if value is None:
+                    return self._active
+                self._active = bool(value)
+                return True
+
+            def scan(self):
+                return [
+                    ("other", b"\x01" * 6, 1, -20, 3),
+                    ("home", b"\xaa" * 6, 1, -70, 3),
+                    ("home", b"\xbb" * 6, 6, -35, 3),
+                    ("home", b"\xcc" * 6, 11, -55, 3),
+                ]
+
+            def connect(self, ssid, password=None, bssid=None):
+                self.connect_calls.append((ssid, password, bssid))
+                self._connected = True
+
+            def isconnected(self):
+                return self._connected
+
+            def ifconfig(self):
+                return ("192.0.2.10", "255.255.255.0", "192.0.2.1", "192.0.2.1")
+
+        class OldWLAN(FakeWLAN):
+            def connect(self, *args):
+                self.connect_calls.append(args)
+                self._connected = True
+
+        old = sys.modules.get("network")
+        old_iface = net._sta_iface
+        try:
+            fake = types.SimpleNamespace(STA_IF=0, WLAN=FakeWLAN)
+            sys.modules["network"] = fake
+            net._sta_iface = None
+            ip = await net.start_sta("home", "pw", timeout_ms=1000, sync_ntp=False)
+            self.assertEqual(ip, "192.0.2.10")
+            iface = net._sta_iface
+            self.assertEqual(iface.connect_calls, [("home", "pw", b"\xbb" * 6)])
+
+            # Port without bssid keyword support falls back to plain connect.
+            fake.WLAN = OldWLAN
+            net._sta_iface = None
+            await net.start_sta("home", "pw", timeout_ms=1000, sync_ntp=False)
+            self.assertEqual(net._sta_iface.connect_calls, [("home", "pw")])
+        finally:
+            net._sta_iface = old_iface
+            if old is None:
+                sys.modules.pop("network", None)
+            else:
+                sys.modules["network"] = old
+
     async def test_wifi_sta_ap_individually_and_simultaneously(self):
         class FakeWLAN:
             def __init__(self, iface):

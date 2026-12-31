@@ -43,8 +43,9 @@ void mcmpy_crypto_ed25519_sign(const uint8_t priv[64], const uint8_t pub[32], co
                                size_t len, uint8_t sig[64]);
 int mcmpy_crypto_ed25519_verify(const uint8_t pub[32], const uint8_t *msg, size_t len,
                                 const uint8_t sig[64]);
-void mcmpy_crypto_ed25519_shared_secret(const uint8_t priv[64], const uint8_t peer_pub[32],
-                                        uint8_t out[32]);
+int mcmpy_crypto_ed25519_is_small_order(const uint8_t pub[32]);
+int mcmpy_crypto_ed25519_shared_secret(const uint8_t priv[64], const uint8_t peer_pub[32],
+                                       uint8_t out[32]);
 
 #ifdef __cplusplus
 }

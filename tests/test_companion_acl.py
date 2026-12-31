@@ -376,6 +376,34 @@ class TcpLimitsTests(unittest.IsolatedAsyncioTestCase):
             session._write_event.set()
             await asyncio.wait_for(task, timeout=1)
 
+    async def test_writer_drops_oversize_frame_instead_of_truncating(self):
+        class RecordingTransport:
+            def __init__(self):
+                self.frames = []
+
+            async def write(self, data):
+                self.frames.append(bytes(data))
+
+            def close(self):
+                pass
+
+        transport = RecordingTransport()
+        session = MeshCoreCompanionSession(make_rt("oversize"), transport, heartbeat_interval_s=0)
+        session._write_event = asyncio.Event()
+        task = asyncio.create_task(session._writer_loop())
+        try:
+            session._enqueue(b"x" * 177)
+            session._enqueue(b"y" * 176)
+            await asyncio.sleep(0.02)
+            self.assertEqual(len(transport.frames), 1)
+            self.assertEqual(len(transport.frames[0]), 3 + 176)
+            self.assertEqual(transport.frames[0][3:], b"y" * 176)
+            self.assertEqual(session.dropped_frames, 1)
+        finally:
+            session._closing = True
+            session._write_event.set()
+            await asyncio.wait_for(task, timeout=1)
+
     async def test_writer_failure_ends_session(self):
         # A transport write failure must close the transport so the
         # reader blocked on the next frame wakes and the session ends.

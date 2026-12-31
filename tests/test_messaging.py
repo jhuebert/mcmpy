@@ -3,6 +3,7 @@ import hashlib
 import os
 import struct
 import sys
+import types
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -17,7 +18,11 @@ from mcmpy.messaging import (  # noqa: E402
     TXT_TYPE_SIGNED_PLAIN,
     Message,
     Messenger,
+    RequestFuture,
     _channel_secret32,
+    _frame_timeout_ms,
+    _lora_airtime_ms,
+    is_valid_utf8_text_and_padding,
 )
 from tests.virtual_mesh import VirtualMesh  # noqa: E402
 from mcmpy.meshcore_companion import (  # noqa: E402
@@ -108,6 +113,17 @@ class CryptoAndIdentityTests(unittest.TestCase):
         legacy = Runtime(name="legacy", pubkey=a.pubkey, lib_path=LIB)
         self.assertEqual(legacy.pubkey, a.pubkey)
         self.assertFalse(legacy.backend.can_sign())
+        # Small-order peer keys are refused for calculations and contacts.
+        zero = bytes(32)
+        self.assertFalse(a.backend.is_small_order(a.pubkey))
+        self.assertTrue(a.backend.is_small_order(zero))
+        self.assertIsNone(a.backend.shared_secret(zero))
+        self.assertFalse(a.backend.verify(zero, b"x", bytes(64)))
+        self.assertEqual(a.add_contact(zero, "zero", 1, 0), -1)
+        with self.assertRaises(ValueError):
+            mesh.Companion("small-contact", port=None, ble=False, lib_path=LIB).add_contact(
+                "zero", zero
+            )
 
 
 class TelemetryAndPeerCliPermissionTests(unittest.TestCase):
@@ -223,6 +239,8 @@ class MessagingTests(unittest.TestCase):
         self.sim.run_for(1000, step_ms=10)
         self.b.next_message()
         self.assertEqual(self.a.messaging.acks_received, 1)
+        # Bob learns Alice's direct route (zero-hop) before direct replies.
+        self.b.set_contact_meta(self.a.pubkey, out_path=b"", out_path_len=0)
         self.b.multi_acks = 1
         before = len(self.sim.transmissions)
         res2 = self.a.send_message(contact, "two acks", timestamp=3501)
@@ -238,12 +256,172 @@ class MessagingTests(unittest.TestCase):
             if pkt.payload_type in (mesh.PacketType.MULTIPART, mesh.PacketType.ACK):
                 tx.append((t, pkt))
         self.assertEqual([p.payload_type for _t, p in tx], [mesh.PacketType.MULTIPART, mesh.PacketType.ACK])
+        self.assertEqual(tx[0][1].route, mesh.ROUTE_DIRECT)
+        self.assertEqual(tx[1][1].route, mesh.ROUTE_DIRECT)
+        self.assertEqual(len(tx[0][1].payload), 7)
+        self.assertEqual(len(tx[1][1].payload), 6)
         self.assertEqual(tx[0][1].payload[0], (1 << 4) | mesh.PAYLOAD_ACK)
         self.assertEqual(tx[0][1].payload[1:5], tx[1][1].payload[:4])
         self.assertEqual(res2.ack, struct.unpack("<I", tx[1][1].payload[:4])[0])
         self.assertGreaterEqual(tx[1][0] - tx[0][0], 290)
         self.assertNotIn(res2.ack, self.a.messaging._pending_acks)
         self.assertEqual(self.a.messaging.acks_received, 3)
+
+    def test_direct_ack_uses_contact_path_or_flood(self):
+        b = self.b
+        a = self.a
+        # Bob holds a one-hop route to Alice. An inbound direct packet may
+        # carry a different path; the ACK must use Bob's contact route.
+        b.set_contact_meta(a.pubkey, out_path=b"\x66", out_path_len=1)
+        pkt = mesh.Packet(mesh.build_packet(
+            mesh.ROUTE_DIRECT, mesh.PAYLOAD_TXT_MSG, b"payload",
+            path=b"\xaa\xbb", path_hash_size=1,
+        ))
+        before = len(self.sim.transmissions)
+        ok = b.messaging._send_ack(pkt, b.contact_find(a.pubkey), b"\x11" * 32, b"\x01\x02\x03\x04\x05\x06")
+        self.assertTrue(ok)
+        self.sim.run_for(500, step_ms=10)
+        acks = [mesh.Packet(frame) for _t, name, frame, _air in self.sim.transmissions[before:] if name == "bob" and mesh.Packet(frame).payload_type == mesh.PAYLOAD_ACK]
+        self.assertTrue(acks)
+        self.assertEqual(acks[0].route, mesh.ROUTE_DIRECT)
+        self.assertEqual(acks[0].path, b"\x66")
+        # Unknown contact route falls back to a flooded ACK.
+        b.set_contact_meta(a.pubkey, out_path=b"", out_path_len=0xFF)
+        before = len(self.sim.transmissions)
+        ok = b.messaging._send_ack(pkt, b.contact_find(a.pubkey), b"\x11" * 32, b"\x01\x02\x03\x04\x05\x06")
+        self.assertTrue(ok)
+        self.sim.run_for(500, step_ms=10)
+        acks = [mesh.Packet(frame) for _t, name, frame, _air in self.sim.transmissions[before:] if name == "bob" and mesh.Packet(frame).payload_type == mesh.PAYLOAD_ACK]
+        self.assertTrue(acks)
+        self.assertEqual(acks[0].route, mesh.ROUTE_FLOOD)
+
+    def _encrypted_text_packet(self, sender, receiver, body, txt_type=TXT_TYPE_PLAIN, ts=3800):
+        secret = sender.backend.shared_secret(receiver.pubkey)
+        flags = (txt_type << 2) & 0xFF
+        plaintext = struct.pack("<IB", ts, flags) + bytes(body)
+        enc = sender.backend.encrypt_then_mac(secret, plaintext)
+        payload = bytes((receiver.pubkey[0], sender.pubkey[0])) + enc
+        raw = mesh.build_packet(mesh.ROUTE_DIRECT, mesh.PAYLOAD_TXT_MSG, payload, b"", 1)
+        return mesh.Packet(raw)
+
+    def test_text_validation_and_response_correlation(self):
+        # Invalid control byte is dropped before delivery or ACK.
+        bad = self._encrypted_text_packet(self.a, self.b, b"bad\x07")
+        self.b.messaging.on_rx_packet(bad)
+        self.assertIsNone(self.b.next_message())
+        self.assertEqual(self.b.messaging.decrypted_messages, 0)
+        self.assertFalse(is_valid_utf8_text_and_padding(b"bad\x07"))
+        self.assertTrue(is_valid_utf8_text_and_padding(b"hello\x00\x05"))
+        # Extended attempt byte after NUL is valid and produces a 6-byte ACK.
+        self.b.set_contact_meta(self.a.pubkey, out_path=b"", out_path_len=0)
+        before = len(self.sim.transmissions)
+        self.b.messaging.on_rx_packet(
+            self._encrypted_text_packet(self.a, self.b, b"hello\x00\x05", ts=3801)
+        )
+        msg = self.b.next_message()
+        self.assertIsNotNone(msg)
+        self.assertEqual(msg.text, "hello")
+        self.sim.run_for(500, step_ms=10)
+        acks = [
+            mesh.Packet(frame)
+            for _t, name, frame, _air in self.sim.transmissions[before:]
+            if name == "bob" and mesh.Packet(frame).payload_type == mesh.PAYLOAD_ACK
+        ]
+        self.assertTrue(acks)
+        self.assertEqual(len(acks[0].payload), 6)
+
+        # A pending login must not swallow a normal request response from the
+        # same peer; peer mismatch and tag matching are both checked.
+        contact_b = self.a.contact_find(self.b.pubkey)
+        req = self.a.messaging._register_request(4242, "status", self.b.pubkey)
+        login = RequestFuture(4243, 0, "login", self.b.pubkey)
+        self.a.messaging._pending_logins[self.b.pubkey] = {"tag": 4243, "fut": login}
+        self.a.messaging._pending_anon[4243] = {
+            "pubkey": self.b.pubkey, "secret": b"\x00" * 32, "fut": login,
+        }
+        self.a.messaging._handle_response(contact_b, struct.pack("<I", 4242) + b"status-ok")
+        self.assertTrue(req.done)
+        self.assertEqual(req.result, b"status-ok")
+        self.assertFalse(login.done)
+        self.assertIn(self.b.pubkey, self.a.messaging._pending_logins)
+        # A response from another peer with the same tag does not resolve it.
+        other = b"\x77" * 32
+        self.a.add_contact(other, "other", 1, 0)
+        wrong = self.a.contact_find(other)
+        req2 = self.a.messaging._register_request(4244, "status", self.b.pubkey)
+        self.a.messaging._handle_response(wrong, struct.pack("<I", 4244) + b"wrong")
+        self.assertFalse(req2.done)
+        # Login replies are matched by peer because they carry server time.
+        self.a.messaging._handle_response(contact_b, struct.pack("<I", 9999) + b"login-ok")
+        self.assertTrue(login.done)
+        self.assertEqual(login.result, b"login-ok")
+        self.assertNotIn(self.b.pubkey, self.a.messaging._pending_logins)
+
+    def test_inbound_channel_scan_covers_companion_slots(self):
+        from mcmpy._runtime import Runtime as _Runtime
+        rt = _Runtime(name="channels-scan", lib_path=LIB)
+        for i in range(8):
+            rt.add_channel("empty%d" % i, psk=b"0" * 16)
+        rt.add_channel("high", psk=b"1" * 16)
+        pairs = list(rt.messaging._iter_channels())
+        self.assertIn((8, "high"), [(idx, name) for idx, name, _h, _psk in pairs])
+
+    def test_transit_direct_delivered_once_after_relay(self):
+        sim = VirtualMesh()
+        a = make_node(sim, "a")
+        relay = make_node(sim, "relay")
+        b = make_node(sim, "b")
+        a.start(0)
+        relay.start(0)
+        b.start(0)
+        a.add_contact(b.pubkey, "b", 1, 0)
+        b.add_contact(a.pubkey, "a", 1, 0)
+        a.set_contact_meta(b.pubkey, out_path=relay.pubkey[:1], out_path_len=1)
+        res = a.send_message(a.contact_find(b.pubkey), "via relay", timestamp=3700)
+        self.assertTrue(res.success)
+        self.assertFalse(res.is_flood)
+        sim.run_for(1000, step_ms=10)
+        msg = b.next_message()
+        self.assertIsNotNone(msg)
+        self.assertEqual(msg.text, "via relay")
+        self.assertIsNone(b.next_message())
+        self.assertEqual(b.messaging.decrypted_messages, 1)
+
+    def test_reciprocal_and_flood_response_return_paths(self):
+        # A flood message makes Bob send a PATH return; Alice teaches Bob her
+        # route back when she receives that PATH.
+        contact = self.a.contact_find(self.b.pubkey)
+        self.a.send_message(contact, "flood hello", timestamp=3600)
+        self.sim.run_for(2000, step_ms=10)
+        alice_paths = [
+            mesh.Packet(frame)
+            for _t, name, frame, _air in self.sim.transmissions
+            if name == "alice" and mesh.Packet(frame).payload_type == mesh.PAYLOAD_PATH
+        ]
+        self.assertTrue(alice_paths)
+        self.assertTrue(any(p.route == mesh.ROUTE_DIRECT for p in alice_paths))
+
+        # A direct request whose reply comes back flooded teaches the peer
+        # a direct return path as well.
+        sim = VirtualMesh()
+        a = make_node(sim, "alice2")
+        b = make_node(sim, "bob2")
+        a.start(0)
+        b.start(0)
+        a.add_contact(b.pubkey, "bob2", 1, 0)
+        b.add_contact(a.pubkey, "alice2", 1, 0)
+        a.set_contact_meta(b.pubkey, out_path=b"", out_path_len=0)
+        before = len(sim.transmissions)
+        res = a.send_request(b.pubkey, bytes((0x07,)), timeout_ms=2000)
+        self.assertIsNotNone(res)
+        sim.run_for(4200, step_ms=10)
+        paths = [
+            mesh.Packet(frame)
+            for _t, name, frame, _air in sim.transmissions[before:]
+            if name == "alice2" and mesh.Packet(frame).payload_type == mesh.PAYLOAD_PATH
+        ]
+        self.assertTrue(paths)
+        self.assertTrue(any(p.route == mesh.ROUTE_DIRECT for p in paths))
 
     def test_signed_text(self):
         contact = self.a.contact_find(self.b.pubkey)
@@ -313,6 +491,31 @@ class MessagingTests(unittest.TestCase):
         self.assertEqual(contact.last_advert, 5000)
         kinds = [k for k, _ in events]
         self.assertIn("advert", kinds)
+
+    def test_airtime_based_timeout_estimates(self):
+        contact = self.a.contact_find(self.b.pubkey)
+        self.assertGreater(
+            _lora_airtime_ms(types.SimpleNamespace(
+                bw_hz=62500, sf=10, cr=5, preamble=16
+            ), 40),
+            _lora_airtime_ms(types.SimpleNamespace(
+                bw_hz=62500, sf=7, cr=5, preamble=32
+            ), 40),
+        )
+        res = self.a.send_message(contact, "hello", timestamp=3900)
+        self.assertTrue(res.is_flood)
+        expected = _frame_timeout_ms(
+            self.a, res.payload, res.path, True, contact.out_path_len
+        )
+        self.assertEqual(res.timeout_ms, expected)
+        self.assertGreater(res.timeout_ms, 500)
+        # Direct timeout uses the per-hop formula and learned path count.
+        self.a.set_contact_meta(self.b.pubkey, out_path=b"", out_path_len=0)
+        res2 = self.a.send_message(contact, "short", timestamp=3901)
+        self.assertFalse(res2.is_flood)
+        self.assertEqual(res2.timeout_ms, 500 + int((_lora_airtime_ms(
+            self.a, 2 + len(res2.payload)
+        ) * 6.0 + 250)))
 
     def test_request_response_future(self):
         contact = self.a.contact_find(self.b.pubkey)

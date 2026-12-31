@@ -75,6 +75,7 @@ extern "C" {
 #define MCMPY_RX_FLAG_LOCAL 0x04
 #define MCMPY_RX_FLAG_DIRECT_FORWARDED 0x08
 #define MCMPY_RX_FLAG_DUPLICATE 0x10
+#define MCMPY_RX_FLAG_TRANSIT 0x20
 
 /* Gate actions. */
 #define MCMPY_ACTION_DROP 0
@@ -86,6 +87,7 @@ extern "C" {
 #define MCMPY_RX_DROPPED_GATE 0
 #define MCMPY_RX_OK 1
 #define MCMPY_RX_LOCAL 2
+#define MCMPY_RX_TRANSIT 3
 #define MCMPY_RX_QUEUE_FULL -3
 
 typedef struct {
@@ -267,8 +269,8 @@ int mcmpy_kernel_contact_find_prefix(mcmpy_kernel_t *k, const uint8_t *prefix, s
                                      mcmpy_contact_t *out);
 int mcmpy_kernel_contact_remove(mcmpy_kernel_t *k, const uint8_t *prefix, size_t prefix_len);
 int mcmpy_kernel_contact_set_meta(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],
-                                  const uint8_t *out_path, uint8_t out_path_len, int32_t lat, int32_t lon,
-                                  uint32_t last_advert);
+                                  const uint8_t *out_path, size_t out_path_cap, uint8_t out_path_len,
+                                  int32_t lat, int32_t lon, uint32_t last_advert);
 int mcmpy_kernel_contact_set_sync_since(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],
                                         uint32_t sync_since);
 int mcmpy_kernel_contact_set_lastmod(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],

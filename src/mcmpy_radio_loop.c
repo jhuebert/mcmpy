@@ -133,7 +133,6 @@ static void radio_loop_free_storage(mcmpy_radio_loop_t *loop) {
 
 static void radio_loop_tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32_t airtime_ms,
                              uint8_t priority) {
-    (void)airtime_ms;
     const mcmpy_radio_loop_tx_ctx_t *tctx = (const mcmpy_radio_loop_tx_ctx_t *)ctx;
     if (!tctx || !tctx->loop || !tctx->kernel || !frame || len == 0 || len > MCMPY_MAX_FRAME) {
         return;
@@ -169,6 +168,8 @@ static void radio_loop_tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32
     entry->len = (uint16_t)len;
     entry->priority = priority;
     entry->cad = mcmpy_kernel_cad_enabled(tctx->kernel);
+    entry->retries = 0;
+    entry->airtime_ms = airtime_ms;
     entry->source = tctx->kernel;
 }
 
@@ -303,29 +304,39 @@ void mcmpy_radio_loop_deinit(mcmpy_radio_loop_t *loop) {
 /* Noise floor calibration constants mirror upstream MeshCore
  * RadioLibWrapper: 64 accepted samples per batch, samples at or above
  * floor+14 dBm are interference and skipped, publish the average
- * clamped at -120 dBm, recalibrate every 60 s with a 5 s window. */
+ * clamped at -120 dBm, recalibrate every 60 s with a 5 s window. RSSI read
+ * right after RX entry needs a short settle, and while RXPS is armed the
+ * sampler is skipped except for a periodic continuous-RX calibration. */
 #define NOISE_FLOOR_SAMPLES 64
 #define NOISE_FLOOR_MIN_SAMPLES 16
 #define NOISE_FLOOR_THRESHOLD_DB 14
 #define NOISE_FLOOR_MIN_DBM (-120)
 #define NOISE_FLOOR_INTERVAL_MS 60000u
 #define NOISE_FLOOR_WINDOW_MS 5000u
+#define NOISE_FLOOR_SETTLE_MS 20u
 
-static void radio_loop_sample_noise_floor(mcmpy_radio_loop_t *loop, uint32_t now_ms,
-                                          uint16_t irq) {
-    const mcmpy_radio_ops_t *ops = loop->ops;
-    if (!ops->get_rssi_inst || loop->tx_in_flight || loop->tx_count > 0 || irq != 0) {
-        return;
+static int radio_loop_rx_activity(const mcmpy_radio_ops_t *ops, void *radio,
+                                  uint16_t irq) {
+    /* Terminal IRQ bits are a live event; latched preamble/header bits are
+     * stale-checked through is_receiving so a stuck flag cannot block the
+     * sampler forever. */
+    if (irq & (MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR |
+               MCMPY_IRQ_HEADER_ERR)) {
+        return 1;
     }
-    if (!ops->rx_active(loop->radio)) {
-        return;
+    uint16_t latched = (uint16_t)(MCMPY_IRQ_PREAMBLE_DETECTED | MCMPY_IRQ_SYNC_DETECTED |
+                                  MCMPY_IRQ_HEADER_VALID);
+    if (irq & (uint16_t)~latched) {
+        return 1;
     }
-    if (loop->noise_floor_samples == 0 && (int32_t)(now_ms - loop->noise_floor_next_ms) < 0) {
-        return;
+    if (irq && ops->is_receiving && ops->is_receiving(radio)) {
+        return 1;
     }
-    if (loop->noise_floor_samples == 0) {
-        loop->noise_floor_window_end_ms = now_ms + NOISE_FLOOR_WINDOW_MS;
-    }
+    return 0;
+}
+
+static void radio_loop_noise_floor_sample(mcmpy_radio_loop_t *loop,
+                                          const mcmpy_radio_ops_t *ops) {
     int16_t rssi = 0;
     if (ops->get_rssi_inst(loop->radio, &rssi) != MCMPY_RADIO_OK) {
         return;
@@ -334,15 +345,112 @@ static void radio_loop_sample_noise_floor(mcmpy_radio_loop_t *loop, uint32_t now
         loop->noise_floor_sum += rssi;
         loop->noise_floor_samples++;
     }
+}
+
+static void radio_loop_noise_floor_publish(mcmpy_radio_loop_t *loop) {
+    if (loop->noise_floor_samples >= NOISE_FLOOR_MIN_SAMPLES) {
+        int32_t avg = loop->noise_floor_sum / loop->noise_floor_samples;
+        if (avg < NOISE_FLOOR_MIN_DBM) {
+            avg = NOISE_FLOOR_MIN_DBM;
+        }
+        loop->noise_floor_dbm = (int16_t)avg;
+    }
+}
+
+static void radio_loop_noise_floor_end_calib(mcmpy_radio_loop_t *loop, uint32_t now_ms,
+                                             int publish) {
+    if (publish) {
+        radio_loop_noise_floor_publish(loop);
+    }
+    uint32_t rx_us = loop->noise_floor_saved_rx_us;
+    uint32_t sleep_us = loop->noise_floor_saved_sleep_us;
+    loop->noise_floor_calibrating = 0;
+    loop->noise_floor_saved_rx_us = 0;
+    loop->noise_floor_saved_sleep_us = 0;
+    loop->noise_floor_samples = 0;
+    loop->noise_floor_sum = 0;
+    loop->noise_floor_next_ms = now_ms + NOISE_FLOOR_INTERVAL_MS;
+    if (rx_us && sleep_us && loop->ops->set_rx_duty_cycle) {
+        (void)loop->ops->set_rx_duty_cycle(loop->radio, rx_us, sleep_us);
+    }
+}
+
+static void radio_loop_sample_noise_floor(mcmpy_radio_loop_t *loop, uint32_t now_ms,
+                                          uint16_t irq) {
+    const mcmpy_radio_ops_t *ops = loop->ops;
+    if (!ops->get_rssi_inst) {
+        return;
+    }
+    if (loop->noise_floor_calibrating) {
+        /* Activity or an RX exit aborts calibration; restore the configured
+         * duty cycle before the radio loop handles TX or resumes RX. */
+        if (radio_loop_rx_activity(ops, loop->radio, irq) || loop->tx_in_flight ||
+            loop->tx_count > 0 || !ops->rx_active(loop->radio)) {
+            radio_loop_noise_floor_end_calib(loop, now_ms, 0);
+            return;
+        }
+        if ((int32_t)(now_ms - loop->noise_floor_settle_until_ms) < 0) {
+            return;
+        }
+        radio_loop_noise_floor_sample(loop, ops);
+        if (loop->noise_floor_samples >= NOISE_FLOOR_SAMPLES ||
+            (int32_t)(now_ms - loop->noise_floor_calib_deadline_ms) >= 0) {
+            radio_loop_noise_floor_end_calib(loop, now_ms, 1);
+        }
+        return;
+    }
+    if (loop->tx_in_flight || loop->tx_count > 0 ||
+        radio_loop_rx_activity(ops, loop->radio, irq)) {
+        return;
+    }
+    if (!ops->rx_active(loop->radio)) {
+        loop->noise_floor_rx_seen = 0;
+        return;
+    }
+    if (!loop->noise_floor_rx_seen) {
+        loop->noise_floor_rx_seen = 1;
+        loop->noise_floor_settle_until_ms = now_ms + NOISE_FLOOR_SETTLE_MS;
+    }
+    uint32_t rx_us = 0, sleep_us = 0;
+    int rxps = ops->get_rx_duty_cycle &&
+               ops->get_rx_duty_cycle(loop->radio, &rx_us, &sleep_us);
+    if (rxps) {
+        if (loop->noise_floor_samples > 0) {
+            loop->noise_floor_samples = 0;
+            loop->noise_floor_sum = 0;
+            loop->noise_floor_next_ms = now_ms + NOISE_FLOOR_INTERVAL_MS;
+            return;
+        }
+        if ((int32_t)(now_ms - loop->noise_floor_next_ms) < 0) {
+            return;
+        }
+        if (!ops->set_rx_duty_cycle ||
+            ops->set_rx_duty_cycle(loop->radio, 0, 0) != MCMPY_RADIO_OK) {
+            return;
+        }
+        loop->noise_floor_saved_rx_us = rx_us;
+        loop->noise_floor_saved_sleep_us = sleep_us;
+        loop->noise_floor_calibrating = 1;
+        loop->noise_floor_settle_until_ms = now_ms + NOISE_FLOOR_SETTLE_MS;
+        loop->noise_floor_calib_deadline_ms = now_ms + NOISE_FLOOR_WINDOW_MS;
+        loop->noise_floor_samples = 0;
+        loop->noise_floor_sum = 0;
+        return;
+    }
+    if (loop->noise_floor_samples == 0 &&
+        (int32_t)(now_ms - loop->noise_floor_next_ms) < 0) {
+        return;
+    }
+    if (loop->noise_floor_samples == 0) {
+        loop->noise_floor_window_end_ms = now_ms + NOISE_FLOOR_WINDOW_MS;
+    }
+    if ((int32_t)(now_ms - loop->noise_floor_settle_until_ms) < 0) {
+        return;
+    }
+    radio_loop_noise_floor_sample(loop, ops);
     if (loop->noise_floor_samples >= NOISE_FLOOR_SAMPLES ||
         (int32_t)(now_ms - loop->noise_floor_window_end_ms) >= 0) {
-        if (loop->noise_floor_samples >= NOISE_FLOOR_MIN_SAMPLES) {
-            int32_t avg = loop->noise_floor_sum / loop->noise_floor_samples;
-            if (avg < NOISE_FLOOR_MIN_DBM) {
-                avg = NOISE_FLOOR_MIN_DBM;
-            }
-            loop->noise_floor_dbm = (int16_t)avg;
-        }
+        radio_loop_noise_floor_publish(loop);
         loop->noise_floor_samples = 0;
         loop->noise_floor_sum = 0;
         loop->noise_floor_next_ms = now_ms + NOISE_FLOOR_INTERVAL_MS;
@@ -377,23 +485,78 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
     const mcmpy_radio_ops_t *ops = loop->ops;
     void *radio = loop->radio;
     uint16_t irq = ops->poll_irq(radio);
-    if (irq) {
-        if (irq & MCMPY_IRQ_TX_DONE) {
+    int was_tx = loop->tx_in_flight;
+    int tx_failed = 0;
+    if (was_tx) {
+        if (irq == MCMPY_IRQ_TX_DONE) {
+            loop->tx_in_flight = 0;
+            loop->tx_retried = 0;
+            loop->tx_inflight_len = 0;
+        } else if (irq != 0) {
+            /* Anything other than an exact, valid TX_DONE (including a chip
+             * timeout or mixed IRQ bits) does not complete the frame. */
+            tx_failed = 1;
             loop->tx_in_flight = 0;
         }
-        if (irq & (MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR | MCMPY_IRQ_HEADER_ERR)) {
-            if ((irq & MCMPY_IRQ_RX_DONE) && !(irq & (MCMPY_IRQ_CRC_ERR | MCMPY_IRQ_HEADER_ERR))) {
+    }
+    if (loop->tx_in_flight && loop->tx_timeout_ms &&
+        (uint32_t)(now_ms - loop->tx_started_ms) >= loop->tx_timeout_ms) {
+        tx_failed = 1;
+        loop->tx_in_flight = 0;
+    }
+    if (tx_failed) {
+        int requeued = 0;
+        if (!loop->tx_retried && loop->tx_inflight_len > 0) {
+            if (loop->tx_count >= loop->tx_cap &&
+                loop->tx_cap < MCMPY_RADIO_LOOP_TX_QUEUE_MAX) {
+                (void)radio_loop_tx_reserve(loop, (uint16_t)(loop->tx_count + 1));
+            }
+            if (loop->tx_count < loop->tx_cap && loop->tx_entries && loop->tx_cap > 0) {
+                if (loop->tx_count == loop->tx_cap) {
+                    loop->tx_count--;
+                    loop->tx_dropped++;
+                }
+                if (loop->tx_count > 0) {
+                    memmove(&loop->tx_entries[1], &loop->tx_entries[0],
+                            (size_t)loop->tx_count * sizeof(*loop->tx_entries));
+                }
+                mcmpy_radio_loop_tx_entry_t *entry = &loop->tx_entries[0];
+                memcpy(entry->frame, loop->tx_inflight_frame, loop->tx_inflight_len);
+                entry->len = loop->tx_inflight_len;
+                entry->priority = loop->tx_inflight_priority;
+                entry->cad = loop->tx_inflight_cad;
+                entry->retries = 1;
+                entry->airtime_ms = loop->tx_inflight_airtime_ms;
+                entry->source = loop->tx_inflight_source;
+                loop->tx_count++;
+                requeued = 1;
+            }
+        }
+        if (!requeued) {
+            loop->tx_dropped++;
+        }
+        loop->tx_retried = 0;
+        loop->tx_inflight_len = 0;
+    }
+
+    if (!was_tx && irq) {
+        if (irq & (MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR |
+                   MCMPY_IRQ_HEADER_ERR)) {
+            if ((irq & MCMPY_IRQ_RX_DONE) &&
+                !(irq & (MCMPY_IRQ_CRC_ERR | MCMPY_IRQ_HEADER_ERR))) {
                 uint8_t buf[MCMPY_SX1262_MAX_PACKET];
                 size_t len = 0;
                 int16_t snr_q4 = 0;
                 int16_t rssi = 0;
-                if (ops->read_rx(radio, buf, sizeof(buf), &len, &snr_q4, &rssi) == MCMPY_RADIO_OK) {
+                if (ops->read_rx(radio, buf, sizeof(buf), &len, &snr_q4, &rssi) ==
+                    MCMPY_RADIO_OK) {
                     loop->rx_frames++;
                     loop->last_rx_snr_q4 = snr_q4;
                     loop->last_rx_rssi = rssi;
                     for (uint16_t i = 0; i < loop->kernel_count; i++) {
                         if (loop->kernels[i]) {
-                            mcmpy_kernel_rx_frame(loop->kernels[i], now_ms, buf, len, snr_q4, rssi);
+                            mcmpy_kernel_rx_frame(loop->kernels[i], now_ms, buf, len,
+                                                  snr_q4, rssi);
                         }
                     }
                 }
@@ -404,10 +567,12 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
     /* CAD scan completion: a busy verdict goes back to RX at once (the
      * modem must not sit deaf in standby between LBT probes) and defers
      * TX by the retry delay; a clear verdict falls through to TX below.
-     * A scan with no completion inside the timeout counts as clear. */
+     * Only a clean CAD_DONE(+DETECTED) result counts; a scan with no
+     * completion inside the timeout counts as clear. */
     int cad_cleared = 0;
     if (loop->cad_in_flight) {
-        if (irq & MCMPY_IRQ_CAD_DONE) {
+        if ((irq & MCMPY_IRQ_CAD_DONE) &&
+            !(irq & (uint16_t)~(MCMPY_IRQ_CAD_DONE | MCMPY_IRQ_CAD_DETECTED))) {
             loop->cad_in_flight = 0;
             if (irq & MCMPY_IRQ_CAD_DETECTED) {
                 loop->cad_busy_count++;
@@ -483,23 +648,30 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
         uint8_t frame_copy[MCMPY_MAX_FRAME];
         memcpy(frame_copy, loop->tx_entries[idx].frame, len);
         mcmpy_kernel_t *source = loop->tx_entries[idx].source;
+        uint8_t retries = loop->tx_entries[idx].retries;
+        uint8_t entry_cad = loop->tx_entries[idx].cad;
+        uint8_t entry_priority = loop->tx_entries[idx].priority;
+        uint32_t entry_airtime_ms = loop->tx_entries[idx].airtime_ms;
         if (idx + 1 < loop->tx_count) {
             memmove(&loop->tx_entries[idx], &loop->tx_entries[idx + 1],
                     (size_t)(loop->tx_count - idx - 1) * sizeof(*loop->tx_entries));
         }
         loop->tx_count--;
         /* Local loopback: co-located kernels cannot hear this radio's own
-         * transmissions, so deliver copies like over-air RX first. */
-        for (uint16_t i = 0; i < loop->kernel_count; i++) {
-            mcmpy_kernel_t *target = loop->kernels[i];
-            if (!target || target == source) {
-                continue;
+         * transmissions, so deliver copies like over-air RX first. A retried
+         * frame was already copied when it was first queued. */
+        if (!retries) {
+            for (uint16_t i = 0; i < loop->kernel_count; i++) {
+                mcmpy_kernel_t *target = loop->kernels[i];
+                if (!target || target == source) {
+                    continue;
+                }
+                if (unicast && !radio_loop_frame_matches(target, frame_copy, len)) {
+                    continue;
+                }
+                mcmpy_kernel_rx_frame(target, now_ms, frame_copy, len, loop->last_rx_snr_q4,
+                                      loop->last_rx_rssi);
             }
-            if (unicast && !radio_loop_frame_matches(target, frame_copy, len)) {
-                continue;
-            }
-            mcmpy_kernel_rx_frame(target, now_ms, frame_copy, len, loop->last_rx_snr_q4,
-                                  loop->last_rx_rssi);
         }
         if (suppress) {
             /* Addressed to a co-located kernel: no LoRa TX, service the
@@ -511,6 +683,15 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
         int rc = ops->start_tx(radio, frame_copy, len);
         if (rc == MCMPY_RADIO_OK) {
             loop->tx_in_flight = 1;
+            memcpy(loop->tx_inflight_frame, frame_copy, len);
+            loop->tx_inflight_len = len;
+            loop->tx_inflight_priority = entry_priority;
+            loop->tx_inflight_cad = entry_cad;
+            loop->tx_inflight_airtime_ms = entry_airtime_ms;
+            loop->tx_inflight_source = source;
+            loop->tx_started_ms = now_ms;
+            loop->tx_timeout_ms = 2u * entry_airtime_ms + 600u;
+            loop->tx_retried = retries;
         } else {
             loop->tx_dropped++;
         }

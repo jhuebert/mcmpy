@@ -21,7 +21,9 @@ filters, handles and (for a repeater) forwards independently.
   managed from manager mode's **LoRa** view; apps do not expose radio editors:
   - `radio.config()` -> fixed-schema `RadioConfig` stored at
     `/config/radio/config.json` with fields `freq_khz` (default 869618),
-    `bw_hz` (62500), `sf` (8), `cr` (5), `tx_power` (22), `preamble`
+    `bw_hz` (62500, one of the SX1262 discrete bandwidths 7800, 10400,
+    15600, 20800, 31250, 41700, 62500, 125000, 250000 or 500000 Hz), `sf` (8),
+    `cr` (5), `tx_power` (22), `preamble`
     (0 = automatic by SF: 32 symbols for SF<=8, 16 for SF>8; 1..65535 pins
     an explicit length), `tx_duty_cycle` (50.0 percent, 1..100),
     `cad_enabled` (True), `rx_power_saving` (`off`, `conservative`, `balanced`,
@@ -35,8 +37,10 @@ filters, handles and (for a repeater) forwards independently.
   - `radio.update_config(values, save=True, strict_save=False)` validates a
     partial update as one batch (including the combined RX power saving timing
     and preamble), writes the global config, applies hardware, and propagates
-    the effective settings to every node. Manager `POST /api/radio` uses this
-    path.
+    the effective settings to every node. A hardware apply failure rolls the
+    live radio back to the last successfully applied state while keeping the
+    validated config saved; `radio.status()["apply_error"]` reports the
+    failure. Manager `POST /api/radio` uses this path.
   - RX power saving presets are safe guarded levels derived from SF, bandwidth
     and the effective preamble. `radio.rx_power_saving_periods(mode, sf, bw_hz,
     preamble, transition_us=None)` returns the guarded `(rx_us, sleep_us)`
@@ -85,7 +89,9 @@ filters, handles and (for a repeater) forwards independently.
       light sleep when FreeRTOS tasks are idle.
     - `idle_tick_ms` (default 5, 1..1000): application device loop idle tick.
       On ESP32 the asyncio scheduler's idle poll uses the native tickless wait,
-      and a BLE link in its fast profile keeps a 10 ms cadence.
+      and a BLE link in its fast profile or pending radio queue/in-flight TX
+      work keeps a 10 ms cadence. A due kernel timer or outbound frame caps
+      the sleep to its remaining delay instead of waiting a full idle tick.
     - `ble_adv_ms` (default 100, 20..10240), `ble_tx_dbm` (default 3, -12..9),
       `ble_conn_ms` (default 0, 0..2000; 0 lets the phone choose),
       `ble_lat` (default 0, 0..9), `ble_sync_ms` (default 0, 0..1000; 0
@@ -98,7 +104,8 @@ filters, handles and (for a repeater) forwards independently.
     read it for status and command replies. `power.status()` returns the
     tuning fields plus live state (`cpu_freq_hz`, `default_cpu_freq_hz`,
     `cpu_limited`, `pm_light_sleep`, `pm_error`, `ble_sleep_applied`,
-    `wifi_boot_window_ms`, `wifi_idle_ms` and `preset`). Manager adds
+    `watchdog_active`, `watchdog_timeout_ms`, `wifi_boot_window_ms`,
+    `wifi_idle_ms` and `preset`). Manager adds
     `network_required` and `presets`.
   - `power.presets()` returns the recommended presets (`plugged_in`,
     `battery`, `min_power`, `fast` and `max_performance`) with all PowerConfig
@@ -114,6 +121,9 @@ filters, handles and (for a repeater) forwards independently.
   - `power.touch_activity()` records recent HTTP, companion or BLE activity;
     the app device loop runs at a 10 ms cadence for two seconds after activity
     before returning to `idle_tick_ms`.
+  - On ports with `machine.WDT` (ESP32 MicroPython), the device and manager
+    loops arm a 30 second task watchdog once and feed it on every loop pass;
+    a loop hung for 30 seconds resets the board instead of staying silent.
   - With `wifi_auto_stop` on, WiFi starts on demand from the saved network for
     a 120 second app boot window and while HTTP/SSE or companion TCP sessions
     are active, then stops after 120 seconds idle. Apps with manifest
@@ -133,7 +143,9 @@ filters, handles and (for a repeater) forwards independently.
     live power status and tuning fields.
 - **`clock`** — shared device clock:
   - `clock.now_ms()`, `clock.now_seconds()`, `clock.set_unix(epoch)`,
-    `clock.adjust(seconds)`, `clock.uptime_seconds()`
+    `clock.adjust(seconds)`, `clock.uptime_seconds()` (`uptime_seconds` uses
+    wrap-safe tick differences, and companion/repeater status replies report
+    it instead of raw millisecond ticks)
   - `clock.iso()`, `clock.hms()`, `clock.dmy()` UTC formatters
   - `mesh.build_epoch()` / `mesh.BUILD_EPOCH` firmware build timestamp.
 - **`battery`** — `battery.voltage_mv()` (None if unsupported);
@@ -172,7 +184,10 @@ filters, handles and (for a repeater) forwards independently.
     after STA connects; if the link drops or the device moves, the fallback AP
     returns while the supervisor retries the saved network.
   - STA: `await net.start_sta(ssid, password=None, hostname=None,
-    timeout_ms=15000)`, `net.stop_sta()`
+    timeout_ms=15000)`, `net.stop_sta()`. Where the port supports scanning,
+    station connect scans first and targets the strongest BSSID matching the
+    SSID (falling back to an unqualified connect when the port has no scan or
+    rejects the `bssid` keyword).
   - AP: `net.start_ap(ssid, password=None, channel=None)` (open when password
     omitted), `net.stop_ap()`
   - Declarative: `net.configure(..., mode="sta")` applies the mode and starts
@@ -454,9 +469,11 @@ Common methods on `BaseNode`:
   (stores a salted verifier; `None` clears); `guest_password(pw)`,
   `read_only_password(pw)`, `owner_info(text)`, `allow_read_only(bool)`
   getters/setters for repeater/server access control.
-- Regions: `add_region(name, psk=None)` (canonicalises `#`; derived key
-  `sha256(name)[:16]`, sets default flood scope, registers region channel and
-  region metadata for `pkt.region`), `remove_region(name)`, `regions` list of
+- Regions: `add_region(name, psk=None)` (canonicalises `#`; public names derive
+  `sha256(name_bytes[:30])[:16]` with an implicit `#` for non-hashtag names,
+  private `$name` regions require an explicit 16-byte `psk`, wildcard `*` is
+  rejected; sets default flood scope, registers region channel and region
+  metadata for `pkt.region`), `remove_region(name)`, `regions` list of
   `(name, key)`.
 - Channels: `add_channel("#test")` derives key from hashtag name;
   `add_channel("home", psk=bytes)` private channel; optional `hash=`;
@@ -477,7 +494,13 @@ Common methods on `BaseNode`:
   persisted ACL clients as `{pubkey, permissions, shared_login,
   last_activity, last_timestamp, out_path_len}` dicts,
   `remove_acl_client(ref)` removes and persists one, and
-  `discover_neighbors()` sends a node-discovery request.
+  `discover_neighbors()` sends a node-discovery request. Neighbour ages use
+  monotonic uptime (wall-clock steps do not change them), the table is capped
+  at 50 entries with oldest eviction, and discovery replies use random
+  per-node jitter. The repeater ACL is
+  capped at 32 entries; shared guest/read-only logins stay in RAM, unsaved
+  entries evict first, and saved grants are never evicted by shared logins.
+  Login, request and CLI replay marks start 10 seconds below the boot clock.
 - Companion inbox: `pending_messages()`, `next_message()` (consumes),
   `clear_inbox()`, and `inbox_limit()` get/set the companion inbox cap
   (`None` = heap-limited, the default). Observing a node through
@@ -504,6 +527,12 @@ Common methods on `BaseNode`:
   `TXT_TYPE_PLAIN/CLI_DATA/SIGNED_PLAIN/CLI_COMMAND`,
   `REQ_TYPE_GET_STATUS/KEEP_ALIVE/GET_TELEMETRY_DATA/GET_OWNER_INFO`,
   `RESP_SERVER_LOGIN_OK`.
+  Inbound contact text must be valid UTF-8 with MeshCore zero padding (plus
+  the optional extended-attempt byte); malformed or unsupported text is
+  dropped before ACKs or delivery. A `Repeater` accepts TXT text only from
+  admin ACL clients and refuses its own replayed CLI replies. Request and
+  login responses are correlated by peer and tag so an unrelated reply cannot
+  complete a pending login.
 - Companion/repeater settings: `node.multi_acks(bool)`,
   `node.repeat(bool)`, `node.path_hash_mode(0..2)`,
   `node.autoadd_config(0..255)`, `node.manual_add_contacts(0..255)`,
@@ -514,10 +543,14 @@ Common methods on `BaseNode`:
   `manual_add_contacts` are the contact auto-add/manual-add bitmasks;
   `advert_loc_policy` controls whether adverts include position; `ble_pin`
   sets the BLE pairing PIN (`0` uses the 123456 default) and applies live to a
-  running BLE service. With `multi_acks` enabled, a direct-routed DM ACK sends
-  a MeshCore multipart ACK (`PacketType.MULTIPART` with
+  running BLE service. Direct DM ACKs use the contact's learned `out_path`,
+  falling back to a flooded ACK when no route is known; plain DM ACKs carry
+  MeshCore's 6-byte format. With `multi_acks` enabled, a direct-routed DM ACK
+  sends a MeshCore multipart ACK (`PacketType.MULTIPART` with
   `(1 << 4) | PacketType.ACK` and the ACK bytes) first and the normal final ACK
-  300 ms later; flood DMs keep a single path-return ACK.
+  300 ms later; flood DMs keep a single path-return ACK. Receiving a flood PATH
+  or a flood RESPONSE from a contact with a known route teaches the peer a
+  direct return path.
 - Diagnostics: `stats()` (per-node C kernel counters), `reset_stats()`,
   `errors()`, `now_ms()`, `now_seconds()`, `uptime_seconds()`, `sign(data)` ->
   Ed25519 signature. `mesh.get_device().diagnostics()` returns a read-only
@@ -587,15 +620,19 @@ listeners, responders or policies.
   checks. `Repeater` telemetry uses the inverse request mask for authenticated
   non-guests and gives guests built-in base voltage only.
 - `Repeater` handles `REQ_TYPE_SUBSCRIBE` / `REQ_TYPE_UNSUBSCRIBE` for clients
-  with read-only or higher ACL role. Accepted subscriptions store the push tag,
-  capped timeout (max 3600 s), captured/default flood scope and validated LPP
-  `min_deltas` (max 14 bytes) in RAM. One internal 60 s sampler timer exists
-  only while a subscription is active; app timers cannot remove it. Sampling
-  uses all telemetry categories, compares values with strict upstream deltas
-  against RAM-only previous snapshots (initial previous values are zero), and
-  pushes `RESPONSE` packets carrying push tag, unique timestamp and full LPP
-  directly when a route is known or flooded in the subscribed scope. Expired,
-  unsubscribed and removed-client state is cleared.
+  with read-only or higher ACL role. Accepted subscriptions require a concrete
+  region scope and store the push tag, capped timeout (max 3600 s), captured
+  scope and validated LPP `min_deltas` (max 14 bytes, walked at MeshCore's
+  `getDataSize` widths with zero padding) in RAM. One internal 60 s sampler
+  timer exists only while a subscription is active; app timers cannot remove
+  it. Sampling uses all telemetry categories at the wire widths, compares
+  values with strict upstream deltas against RAM-only previous snapshots
+  (initial previous values are zero, and snapshots survive unsubscribe and
+  resubscribe), and pushes `RESPONSE` packets carrying push tag, unique
+  timestamp and full LPP directly when a route is known or flooded in the
+  subscribed scope. Expired, unsubscribed and removed-client state is cleared.
+  Access-list replies are bounded to the actual direct or flooded path packet
+  budget.
 
 ### Device-level lifecycle, timers and events
 

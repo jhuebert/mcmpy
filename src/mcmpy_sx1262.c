@@ -1,5 +1,6 @@
 /* SX1262 LoRa driver for the mcmpy radio HAL. */
 #include "mcmpy_radio.h"
+#include "mcmpy.h"
 
 #include <math.h>
 #include <string.h>
@@ -11,6 +12,8 @@
 #define SX1262_CMD_SET_RX_DUTY_CYCLE 0x94
 #define SX1262_CMD_SET_CAD_PARAMS 0x88
 #define SX1262_CMD_SET_CAD 0xC5
+#define SX1262_CMD_SET_LORA_SYMB_NUM_TIMEOUT 0xA0
+#define SX1262_CMD_CALIBRATE 0x89
 #define SX1262_CMD_SET_PACKET_TYPE 0x8A
 #define SX1262_CMD_SET_RF_FREQUENCY 0x86
 #define SX1262_CMD_SET_PA_CONFIG 0x95
@@ -38,6 +41,7 @@
 #define REG_SYNC_WORD_L 0x0741
 #define REG_RX_GAIN 0x08AC
 #define REG_AGC_LOCKUP 0x08B5
+#define REG_LORA_SYNC_TIMEOUT 0x0706
 
 /* IRQMask latches: terminal bits plus preamble/header-valid (read by
  * is_receiving()) and CAD done/detected (read by the radio loop). DIO1
@@ -49,6 +53,11 @@
 
 #define SX1262_BUSY_TIMEOUT_MS 5000
 #define SX1262_CONTINUOUS_RX 0xFFFFFFUL
+
+static int set_rx_symbol_timeout(mcmpy_sx1262_t *dev, uint8_t symbols);
+static void clear_irq_bits(mcmpy_sx1262_t *dev, uint16_t mask);
+static int start_rx_duty_cycle_raw(mcmpy_sx1262_t *dev, uint32_t rx_us, uint32_t sleep_us);
+static int start_continuous_rx_raw(mcmpy_sx1262_t *dev, uint32_t timeout_ms);
 
 static int wait_busy(mcmpy_sx1262_t *dev) {
     if (!dev->hal.busy) {
@@ -285,6 +294,16 @@ static int set_tcxo(mcmpy_sx1262_t *dev) {
     if (dev->hal.delay_ms) {
         dev->hal.delay_ms(dev->hal.ctx, 15);
     }
+    /* RadioLib's setTCXO does not recalibrate; redo all calibration blocks
+     * against the now-running TCXO, as upstream CustomSX1262 does. */
+    uint8_t cal_all = 0x7F;
+    rc = cmd_write(dev, SX1262_CMD_CALIBRATE, &cal_all, 1);
+    if (rc != MCMPY_RADIO_OK) {
+        return rc;
+    }
+    if (dev->hal.delay_ms) {
+        dev->hal.delay_ms(dev->hal.ctx, 50);
+    }
     return MCMPY_RADIO_OK;
 }
 
@@ -391,10 +410,14 @@ int mcmpy_sx1262_set_frequency(mcmpy_sx1262_t *dev, uint32_t freq_hz) {
     if (!dev || !dev->initialized || freq_hz == 0) {
         return MCMPY_RADIO_ERR_ARG;
     }
+    uint32_t old_freq = dev->cfg.freq_hz;
     dev->cfg.freq_hz = freq_hz;
     int was_rx = dev->rx_active;
     int rc = set_rf_frequency(dev, freq_hz);
-    if (rc != MCMPY_RADIO_OK) return rc;
+    if (rc != MCMPY_RADIO_OK) {
+        dev->cfg.freq_hz = old_freq;
+        return rc;
+    }
     return was_rx ? mcmpy_sx1262_resume_rx(dev) : MCMPY_RADIO_OK;
 }
 
@@ -402,12 +425,20 @@ int mcmpy_sx1262_set_modem(mcmpy_sx1262_t *dev, uint32_t bw_hz, uint8_t sf, uint
     if (!dev || !dev->initialized || bw_code(bw_hz) < 0 || sf < 5 || sf > 12 || cr < 5 || cr > 8) {
         return MCMPY_RADIO_ERR_ARG;
     }
+    uint32_t old_bw = dev->cfg.bw_hz;
+    uint8_t old_sf = dev->cfg.sf;
+    uint8_t old_cr = dev->cfg.cr;
     dev->cfg.bw_hz = bw_hz;
     dev->cfg.sf = sf;
     dev->cfg.cr = cr;
     int was_rx = dev->rx_active;
     int rc = set_modulation_params(dev);
-    if (rc != MCMPY_RADIO_OK) return rc;
+    if (rc != MCMPY_RADIO_OK) {
+        dev->cfg.bw_hz = old_bw;
+        dev->cfg.sf = old_sf;
+        dev->cfg.cr = old_cr;
+        return rc;
+    }
     return was_rx ? mcmpy_sx1262_resume_rx(dev) : MCMPY_RADIO_OK;
 }
 
@@ -416,9 +447,11 @@ int mcmpy_sx1262_set_preamble(mcmpy_sx1262_t *dev, uint16_t preamble_len) {
         return MCMPY_RADIO_ERR_ARG;
     }
     int was_rx = dev->rx_active;
+    uint16_t old_preamble = dev->cfg.preamble_len;
     dev->cfg.preamble_len = preamble_len;
     int rc = set_packet_params(dev, 0xFF);
     if (rc != MCMPY_RADIO_OK) {
+        dev->cfg.preamble_len = old_preamble;
         return rc;
     }
     return was_rx ? mcmpy_sx1262_resume_rx(dev) : MCMPY_RADIO_OK;
@@ -428,28 +461,61 @@ int mcmpy_sx1262_set_tx_power(mcmpy_sx1262_t *dev, int8_t dbm) {
     if (!dev || !dev->initialized) {
         return MCMPY_RADIO_ERR_ARG;
     }
+    int8_t old_power = dev->cfg.tx_power_dbm;
     dev->cfg.tx_power_dbm = dbm;
-    return set_tx_params(dev);
+    int rc = set_tx_params(dev);
+    if (rc != MCMPY_RADIO_OK) {
+        dev->cfg.tx_power_dbm = old_power;
+    }
+    return rc;
 }
 
 int mcmpy_sx1262_set_rx_boost(mcmpy_sx1262_t *dev, int boost) {
     if (!dev || !dev->initialized) {
         return MCMPY_RADIO_ERR_ARG;
     }
+    uint8_t old_boost = dev->cfg.rx_boost;
     dev->cfg.rx_boost = boost ? 1 : 0;
-    return set_rx_gain(dev);
+    /* Not receiving (TX, CAD, standby or sleep): keep the setting for the
+     * next RX entry, which writes 0x08AC from standby. Writing it during TX
+     * would be ignored by the chip. */
+    if (!dev->rx_active) {
+        return MCMPY_RADIO_OK;
+    }
+    /* Register 0x08AC is a standby-only write; a live RXPS duty cycle must
+     * also be stopped before the gain change can take effect. */
+    int rc = set_standby_mode(dev, 1);
+    if (rc != MCMPY_RADIO_OK) {
+        dev->cfg.rx_boost = old_boost;
+        return rc;
+    }
+    dev->rx_active = 0;
+    rc = set_rx_gain(dev);
+    if (rc != MCMPY_RADIO_OK) {
+        dev->cfg.rx_boost = old_boost;
+    }
+    int resume_rc = mcmpy_sx1262_resume_rx(dev);
+    if (rc == MCMPY_RADIO_OK) {
+        rc = resume_rc;
+    }
+    return rc;
 }
 
-int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
+static int start_continuous_rx_raw(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
     if (!dev || !dev->initialized) {
         return MCMPY_RADIO_ERR_ARG;
     }
     int rc = set_standby_mode(dev, 1);
     if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_rx_gain(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
     rc = set_buffer_base(dev, 0xFF, 0x00);
     if (rc != MCMPY_RADIO_OK) return rc;
     rc = set_packet_params(dev, 0xFF);
     if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_rx_symbol_timeout(dev, 0);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    clear_irq_bits(dev, (uint16_t)0xFFFF);
     uint32_t timeout;
     if (timeout_ms == 0) {
         timeout = SX1262_CONTINUOUS_RX;
@@ -465,10 +531,20 @@ int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
     dev->cad_active = 0;
     dev->rx_activity_at = 0;
     dev->rx_header_seen = 0;
-    dev->rx_duty_rx_us = 0;
-    dev->rx_duty_sleep_us = 0;
+    dev->rx_duty_armed = 0;
     set_antenna(dev, 0);
     return MCMPY_RADIO_OK;
+}
+
+int mcmpy_sx1262_start_rx(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
+    if (!dev || !dev->initialized) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    dev->rx_duty_rx_us = 0;
+    dev->rx_duty_sleep_us = 0;
+    dev->rx_duty_armed = 0;
+    dev->rx_duty_failures = 0;
+    return start_continuous_rx_raw(dev, timeout_ms);
 }
 
 #define RXPS_MIN_PERIOD_US 1000u
@@ -523,32 +599,59 @@ static int start_rx_duty_cycle_raw(mcmpy_sx1262_t *dev, uint32_t rx_us, uint32_t
         sleep_us < RXPS_MIN_PERIOD_US || sleep_us > RXPS_MAX_PERIOD_US) {
         return MCMPY_RADIO_ERR_ARG;
     }
+    if (dev->rx_duty_failures >= 3) {
+        (void)start_continuous_rx_raw(dev, 0);
+        return MCMPY_RADIO_ERR_STATE;
+    }
     uint32_t effective_rx_us = 0;
     uint32_t sleep_ticks = 0;
     int rc = adjust_rxps_periods(dev, rx_us, sleep_us, &effective_rx_us, &sleep_ticks);
     if (rc != MCMPY_RADIO_OK) return rc;
+    dev->rx_duty_armed = 0;
+    dev->tx_busy = 0;
+    dev->cad_active = 0;
     rc = set_standby_mode(dev, 1);
-    if (rc != MCMPY_RADIO_OK) return rc;
+    if (rc != MCMPY_RADIO_OK) goto fallback;
+    rc = set_rx_gain(dev);
+    if (rc != MCMPY_RADIO_OK) goto fallback;
     rc = set_buffer_base(dev, 0xFF, 0x00);
-    if (rc != MCMPY_RADIO_OK) return rc;
+    if (rc != MCMPY_RADIO_OK) goto fallback;
     rc = set_packet_params(dev, 0xFF);
-    if (rc != MCMPY_RADIO_OK) return rc;
+    if (rc != MCMPY_RADIO_OK) goto fallback;
+    /* False preambles are released by a 96-symbol timeout when the guarded
+     * RX window leaves room for a P32 preamble and header. */
+    double window_syms = (double)effective_rx_us * (double)dev->cfg.bw_hz /
+                         (1000000.0 * (double)(1UL << dev->cfg.sf));
+    double sync = dev->cfg.sf <= 6 ? 6.25 : 4.25;
+    uint8_t symbols = (window_syms + 32.0 + sync + 8.0 + 1.0 <= 96.0) ? 96 : 0;
+    rc = set_rx_symbol_timeout(dev, symbols);
+    if (rc != MCMPY_RADIO_OK) goto fallback;
+    clear_irq_bits(dev, (uint16_t)0xFFFF);
     uint32_t rx_ticks = (uint32_t)(((uint64_t)effective_rx_us * 8u) / 125u);
     uint8_t args[6] = {
         (uint8_t)(rx_ticks >> 16), (uint8_t)(rx_ticks >> 8), (uint8_t)rx_ticks,
         (uint8_t)(sleep_ticks >> 16), (uint8_t)(sleep_ticks >> 8), (uint8_t)sleep_ticks,
     };
     rc = cmd_write(dev, SX1262_CMD_SET_RX_DUTY_CYCLE, args, sizeof(args));
-    if (rc != MCMPY_RADIO_OK) return rc;
+    if (rc != MCMPY_RADIO_OK) goto fallback;
     dev->rx_active = 1;
     dev->tx_busy = 0;
     dev->cad_active = 0;
     dev->rx_activity_at = 0;
     dev->rx_header_seen = 0;
-    dev->rx_duty_rx_us = rx_us;
-    dev->rx_duty_sleep_us = sleep_us;
+    dev->rx_duty_armed = 1;
+    dev->rx_duty_failures = 0;
     set_antenna(dev, 0);
     return MCMPY_RADIO_OK;
+
+fallback:
+    if (dev->rx_duty_failures < 3) {
+        dev->rx_duty_failures++;
+    }
+    dev->rx_duty_armed = 0;
+    dev->rx_active = 0;
+    int fallback_rc = start_continuous_rx_raw(dev, 0);
+    return fallback_rc == MCMPY_RADIO_OK ? rc : fallback_rc;
 }
 
 int mcmpy_sx1262_set_rx_duty_cycle(mcmpy_sx1262_t *dev, uint32_t rx_us, uint32_t sleep_us) {
@@ -561,6 +664,13 @@ int mcmpy_sx1262_set_rx_duty_cycle(mcmpy_sx1262_t *dev, uint32_t rx_us, uint32_t
         }
         return MCMPY_RADIO_ERR_ARG;
     }
+    if (rx_us < RXPS_MIN_PERIOD_US || rx_us > RXPS_MAX_PERIOD_US ||
+        sleep_us < RXPS_MIN_PERIOD_US || sleep_us > RXPS_MAX_PERIOD_US) {
+        return MCMPY_RADIO_ERR_ARG;
+    }
+    dev->rx_duty_rx_us = rx_us;
+    dev->rx_duty_sleep_us = sleep_us;
+    dev->rx_duty_failures = 0;
     return start_rx_duty_cycle_raw(dev, rx_us, sleep_us);
 }
 
@@ -569,9 +679,12 @@ int mcmpy_sx1262_resume_rx(mcmpy_sx1262_t *dev) {
         return MCMPY_RADIO_ERR_ARG;
     }
     if (dev->rx_duty_rx_us && dev->rx_duty_sleep_us) {
+        if (dev->rx_duty_failures >= 3) {
+            return start_continuous_rx_raw(dev, 0);
+        }
         return start_rx_duty_cycle_raw(dev, dev->rx_duty_rx_us, dev->rx_duty_sleep_us);
     }
-    return mcmpy_sx1262_start_rx(dev, 0);
+    return start_continuous_rx_raw(dev, 0);
 }
 
 int mcmpy_sx1262_start_tx(mcmpy_sx1262_t *dev, const uint8_t *data, size_t len) {
@@ -581,6 +694,7 @@ int mcmpy_sx1262_start_tx(mcmpy_sx1262_t *dev, const uint8_t *data, size_t len) 
     if (len > MCMPY_SX1262_MAX_PACKET) {
         return MCMPY_RADIO_ERR_TOO_LONG;
     }
+    dev->rx_duty_armed = 0;
     int rc = set_standby_mode(dev, 1);
     if (rc != MCMPY_RADIO_OK) return rc;
     rc = set_packet_params(dev, (uint8_t)len);
@@ -596,7 +710,15 @@ int mcmpy_sx1262_start_tx(mcmpy_sx1262_t *dev, const uint8_t *data, size_t len) 
     dev->hal.spi_xfer(dev->hal.ctx, hdr, &status, 2);
     dev->hal.spi_xfer(dev->hal.ctx, data, NULL, len);
     dev->hal.cs(dev->hal.ctx, 1);
-    uint8_t tx_args[3] = {0, 0, 0};
+    clear_irq_bits(dev, (uint16_t)0xFFFF);
+    uint32_t airtime = mcmpy_lora_airtime_ms(dev->cfg.bw_hz, dev->cfg.sf, dev->cfg.cr,
+                                             dev->cfg.preamble_len, len);
+    uint32_t timeout_ms = 2u * airtime + 100u;
+    uint64_t timeout_ticks64 = (uint64_t)timeout_ms * 64u; /* 1 tick = 15.625 us */
+    uint32_t timeout_ticks = timeout_ticks64 > 0xFFFFFFu ? 0xFFFFFFu
+                                                         : (uint32_t)timeout_ticks64;
+    uint8_t tx_args[3] = {(uint8_t)(timeout_ticks >> 16), (uint8_t)(timeout_ticks >> 8),
+                          (uint8_t)timeout_ticks};
     rc = cmd_write(dev, SX1262_CMD_SET_TX, tx_args, sizeof(tx_args));
     if (rc != MCMPY_RADIO_OK) return rc;
     dev->tx_busy = 1;
@@ -623,6 +745,7 @@ int mcmpy_sx1262_start_cad(mcmpy_sx1262_t *dev) {
     if (!dev || !dev->initialized) {
         return MCMPY_RADIO_ERR_ARG;
     }
+    dev->rx_duty_armed = 0;
     int rc = set_standby_mode(dev, 1);
     if (rc != MCMPY_RADIO_OK) return rc;
     set_antenna(dev, 0);
@@ -648,13 +771,44 @@ int mcmpy_sx1262_start_cad(mcmpy_sx1262_t *dev) {
     return MCMPY_RADIO_OK;
 }
 
+static int status_mode_valid(uint8_t status) {
+    switch (status & 0x70) {
+        case 0x20: /* STDBY_RC */
+        case 0x30: /* STDBY_XOSC */
+        case 0x40: /* FS */
+        case 0x50: /* RX */
+        case 0x60: /* TX */
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 static int read_irq_status(mcmpy_sx1262_t *dev, uint16_t *irq_out) {
     uint8_t hdr[1] = {SX1262_CMD_GET_IRQ_STATUS};
     uint8_t res[3] = {0, 0, 0};
     int rc = spi_cmd(dev, hdr, 1, res, 3);
     if (rc != MCMPY_RADIO_OK) return rc;
-    *irq_out = (uint16_t)((res[1] << 8) | res[2]);
+    if (!status_mode_valid(res[0])) return MCMPY_RADIO_ERR_IO;
+    uint16_t irq = (uint16_t)((res[1] << 8) | res[2]);
+    if (irq & (uint16_t)~0x03FFu) return MCMPY_RADIO_ERR_IO;
+    *irq_out = irq;
     return MCMPY_RADIO_OK;
+}
+
+static int set_rx_symbol_timeout(mcmpy_sx1262_t *dev, uint8_t symbols) {
+    uint8_t mantissa = ((symbols > 248 ? 248 : symbols) + 1) >> 1;
+    uint8_t exponent = 0;
+    while (mantissa > 31) {
+        mantissa = (mantissa + 3) >> 2;
+        exponent++;
+    }
+    uint8_t count = symbols ? (uint8_t)(mantissa << (2 * exponent + 1)) : 0;
+    uint8_t rc = cmd_write_u8(dev, SX1262_CMD_SET_LORA_SYMB_NUM_TIMEOUT, count);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    if (!symbols) return MCMPY_RADIO_OK;
+    uint8_t reg = (uint8_t)((mantissa << 3) | exponent);
+    return write_register(dev, REG_LORA_SYNC_TIMEOUT, reg);
 }
 
 static void clear_irq_bits(mcmpy_sx1262_t *dev, uint16_t mask) {
@@ -667,14 +821,14 @@ int mcmpy_sx1262_is_receiving(mcmpy_sx1262_t *dev) {
         return 0;
     }
     /* During duty-cycle sleep BUSY marks the sleep phase; probing IRQ flags
-     * over SPI there could wake the chip and break the cycle. */
-    if (dev->rx_duty_rx_us && dev->rx_duty_sleep_us && dev->hal.busy &&
-        dev->hal.busy(dev->hal.ctx)) {
+     * over SPI there could wake the chip and break the cycle. A sleeping
+     * duty cycle is not receiving, so CAD/TX may wake it via standby. */
+    if (dev->rx_duty_armed && dev->hal.busy && dev->hal.busy(dev->hal.ctx)) {
         return 0;
     }
     uint16_t irq = 0;
     if (read_irq_status(dev, &irq) != MCMPY_RADIO_OK) {
-        return 0;
+        return 1; /* unknown radio state must defer TX, not fail open */
     }
     /* Mirrors upstream CustomSX1262::isReceiving: latched preamble or
      * header-valid flags mean a frame is arriving; stale flags expire
@@ -734,17 +888,11 @@ uint16_t mcmpy_sx1262_poll_irq(mcmpy_sx1262_t *dev) {
         return 0;
     }
     /* Skip SPI probes while RX duty-cycle sleep is active (BUSY high). */
-    if (dev->rx_duty_rx_us && dev->rx_duty_sleep_us && dev->hal.busy &&
-        dev->hal.busy(dev->hal.ctx)) {
+    if (dev->rx_duty_armed && dev->hal.busy && dev->hal.busy(dev->hal.ctx)) {
         return 0;
     }
-    uint8_t hdr[1] = {SX1262_CMD_GET_IRQ_STATUS};
-    uint8_t res[3] = {0, 0, 0};
-    if (spi_cmd(dev, hdr, 1, res, 3) != MCMPY_RADIO_OK) {
-        return 0;
-    }
-    uint16_t irq = (uint16_t)((res[1] << 8) | res[2]);
-    if (irq == 0) {
+    uint16_t irq = 0;
+    if (read_irq_status(dev, &irq) != MCMPY_RADIO_OK || irq == 0) {
         return 0;
     }
     /* Preamble/header-valid bits stay latched for is_receiving(); all
@@ -763,7 +911,9 @@ uint16_t mcmpy_sx1262_poll_irq(mcmpy_sx1262_t *dev) {
     if (irq & MCMPY_IRQ_CAD_DONE) {
         dev->cad_active = 0;
     }
-    if (irq & MCMPY_IRQ_TX_DONE) {
+    if (irq == MCMPY_IRQ_TX_DONE) {
+        dev->tx_busy = 0;
+    } else if ((irq & MCMPY_IRQ_TIMEOUT) && dev->tx_busy) {
         dev->tx_busy = 0;
     }
     if (irq & terminal) {
@@ -831,6 +981,7 @@ int mcmpy_sx1262_sleep(mcmpy_sx1262_t *dev, int warm_start) {
     if (rc == MCMPY_RADIO_OK) {
         dev->tx_busy = 0;
         dev->rx_active = 0;
+        dev->rx_duty_armed = 0;
     }
     return rc;
 }
@@ -839,6 +990,7 @@ int mcmpy_sx1262_standby(mcmpy_sx1262_t *dev) {
     if (!dev || !dev->initialized) {
         return MCMPY_RADIO_ERR_ARG;
     }
+    dev->rx_duty_armed = 0;
     int rc = set_standby_mode(dev, 1);
     if (rc == MCMPY_RADIO_OK) {
         dev->tx_busy = 0;
@@ -877,14 +1029,16 @@ int mcmpy_sx1262_get_rssi_inst(mcmpy_sx1262_t *dev, int16_t *dbm) {
     if (!dev || !dbm || !dev->initialized) {
         return MCMPY_RADIO_ERR_ARG;
     }
+    if (dev->rx_duty_armed) {
+        return MCMPY_RADIO_ERR_BUSY;
+    }
     uint8_t hdr[1] = {SX1262_CMD_GET_RSSI_INST};
-    uint8_t res[3] = {0, 0, 0};
-    int rc = spi_cmd(dev, hdr, 1, res, 3);
+    uint8_t res[2] = {0, 0};
+    int rc = spi_cmd(dev, hdr, 1, res, sizeof(res));
     if (rc == MCMPY_RADIO_OK) {
-        /* Datasheet scale: RSSI result is -value/2 dBm, like packet RSSI.
-         * res[0] is the status byte clocked on the first NOP. */
-        uint16_t value = (uint16_t)((res[1] << 8) | res[2]);
-        *dbm = (int16_t)(-(int)(value / 2));
+        /* GetRssiInst returns one unsigned byte; dBm = -value/2. res[0] is
+         * the status byte and res[1] the RSSI sample. */
+        *dbm = (int16_t)(-(int)(res[1] / 2));
     }
     return rc;
 }
@@ -910,6 +1064,16 @@ static int sx_op_set_tx_power(void *ctx, int8_t dbm) {
 }
 static int sx_op_set_rx_duty_cycle(void *ctx, uint32_t rx_us, uint32_t sleep_us) {
     return mcmpy_sx1262_set_rx_duty_cycle((mcmpy_sx1262_t *)ctx, rx_us, sleep_us);
+}
+static int sx_op_get_rx_duty_cycle(void *ctx, uint32_t *rx_us, uint32_t *sleep_us) {
+    mcmpy_sx1262_t *dev = (mcmpy_sx1262_t *)ctx;
+    if (!dev || !rx_us || !sleep_us || !dev->initialized || !dev->rx_duty_armed ||
+        !dev->rx_duty_rx_us || !dev->rx_duty_sleep_us) {
+        return 0;
+    }
+    *rx_us = dev->rx_duty_rx_us;
+    *sleep_us = dev->rx_duty_sleep_us;
+    return 1;
 }
 static int sx_op_start_tx(void *ctx, const uint8_t *data, size_t len) {
     return mcmpy_sx1262_start_tx((mcmpy_sx1262_t *)ctx, data, len);
@@ -964,6 +1128,7 @@ const mcmpy_radio_ops_t mcmpy_sx1262_radio_ops = {
     .set_preamble = sx_op_set_preamble,
     .set_tx_power = sx_op_set_tx_power,
     .set_rx_duty_cycle = sx_op_set_rx_duty_cycle,
+    .get_rx_duty_cycle = sx_op_get_rx_duty_cycle,
     .start_tx = sx_op_start_tx,
     .poll_irq = sx_op_poll_irq,
     .read_rx = sx_op_read_rx,

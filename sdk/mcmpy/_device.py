@@ -27,7 +27,7 @@ from ._model import Packet
 from .messaging import Messenger
 from . import filtering as _flt
 from . import events as _events
-from .util import _mono_ms, _record_error
+from .util import _elapsed, _mono_ms, _record_error
 from .util import _run_background, _run_until_complete
 from .util import _sleep_ms
 
@@ -481,11 +481,11 @@ class Device(_events._HandlerDispatch):
         return pkt
 
     def _deliver_due(self, now):
-        due = [d for d in self._deliveries if d[0] <= now]
+        due = [d for d in self._deliveries if _elapsed(d[0], now) >= 0]
         if not due:
             return
-        self._deliveries = [d for d in self._deliveries if d[0] > now]
-        due.sort(key=lambda d: (d[0], d[1]))
+        self._deliveries = [d for d in self._deliveries if _elapsed(d[0], now) < 0]
+        due.sort(key=lambda d: (_elapsed(d[0], now), d[1]))
         for _due, _seq, src, frame, snr_db, rssi in due:
             self.inject_rx(frame, snr_db, rssi, source=src)
 
@@ -497,7 +497,7 @@ class Device(_events._HandlerDispatch):
             if entry is None:
                 continue
             fn, due_ms, period_ms, periodic = entry
-            if due_ms > now:
+            if _elapsed(due_ms, now) < 0:
                 continue
             if periodic:
                 entry[1] = now + period_ms
@@ -552,7 +552,15 @@ class Device(_events._HandlerDispatch):
             tickless = _power.install_tickless()
         except Exception:
             tickless = False
+        try:
+            _power.watchdog_begin()
+        except Exception:
+            pass
         while self._running:
+            try:
+                _power.feed_watchdog()
+            except Exception:
+                pass
             self.step()
             self._drain_pending()
             for node in list(self.nodes):
@@ -590,7 +598,15 @@ class Device(_events._HandlerDispatch):
         self._running = True
         if asyncio is None:
             self.start()
+            try:
+                _power.watchdog_begin()
+            except Exception:
+                pass
             while self._running:
+                try:
+                    _power.feed_watchdog()
+                except Exception:
+                    pass
                 self.step()
                 try:
                     time.sleep_ms(step_ms)

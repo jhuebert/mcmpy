@@ -16,7 +16,6 @@ identity, channels, contacts, messaging, stage policies, listeners and commands.
 """
 
 import hashlib
-import os
 
 from . import clock as _clock
 from . import radio as _radio
@@ -28,6 +27,7 @@ from ._config import (
     config_file_path,
 )
 from ._device import get_device
+from .util import random_seed_32
 from ._model import Contact
 from ._runtime import Runtime
 
@@ -36,19 +36,41 @@ DEFAULT_BOARDS_DIR = "/boards"
 
 
 def region_key(name):
-    """Return the 16-byte transport/secret key for a hashtag region name."""
-    name = _canonical_region(name)
-    return hashlib.sha256(name.encode()).digest()[:16]
+    """Return the 16-byte auto transport key for a public hashtag region.
+
+    MeshCore stores at most 30 UTF-8 bytes of a region name and adds an
+    implicit ``#`` only when deriving the key for a non-hashtag name. Private
+    and wildcard names have no derived key.
+    """
+    if not isinstance(name, str) or not name:
+        raise ValueError("region name must be a non-empty string")
+    stored = name.split("\x00", 1)[0].encode("utf-8")[:30]
+    if not stored:
+        raise ValueError("region name must be a non-empty string")
+    if stored.startswith(b"$"):
+        raise ValueError("private region requires an explicit psk")
+    if stored.startswith(b"*"):
+        raise ValueError("wildcard region has no transport key")
+    hash_input = stored if stored.startswith(b"#") else b"#" + stored
+    return hashlib.sha256(hash_input).digest()[:16]
 
 
 def _canonical_region(name):
     if not isinstance(name, str) or not name:
         raise ValueError("region name must be a non-empty string")
-    if not name.startswith("#"):
-        name = "#" + name
-    if len(name) < 2 or len(name) > 31:
+    if name == "*":
+        raise ValueError("wildcard is not a region")
+    if name.startswith("$"):
+        if len(name) < 2:
+            raise ValueError("region name must include a name after '$'")
+        canonical = name
+    elif name.startswith("#"):
+        canonical = name
+    else:
+        canonical = "#" + name
+    if len(canonical) < 2 or len(canonical) > 31:
         raise ValueError("region name must be 2..31 characters including '#'")
-    return name
+    return canonical
 
 
 def _coerce_key(value):
@@ -94,23 +116,24 @@ class BaseNode:
             self._seed = bytes(raw_key)
         state = config.state.get() if "state" in config._fields else b""
         if self._seed is None and self._priv is None and not state:
-            try:
-                self._seed = bytes(os.urandom(32))
-            except Exception:
-                self._seed = hashlib.sha256(
-                    b"mcmpy-identity:" + str(config.config_name or "node").encode()
-                ).digest()
+            self._seed = random_seed_32()
         name = config.name.get() if "name" in config._fields else ""
         name = name or config.config_name or "mcmpy"
         rs = _radio.status()
         seed_for_init = self._seed
-        if seed_for_init is None:
-            seed_for_init = hashlib.sha256(
-                b"mcmpy-restore:" + name.encode() + bytes(self._priv or b"")
-            ).digest()
+        pubkey_for_init = None
+        if seed_for_init is None and self._priv is None and state:
+            configured_pub = (
+                config.public_key.get() if "public_key" in config._fields else b""
+            )
+            if len(configured_pub) == 32:
+                pubkey_for_init = bytes(configured_pub)
+            else:
+                seed_for_init = random_seed_32()
         self.runtime = Runtime(
             name=name,
             seed=seed_for_init,
+            pubkey=pubkey_for_init,
             freq_khz=rs["freq_khz"],
             bw_hz=rs["bw_hz"],
             sf=rs["sf"],
@@ -567,7 +590,7 @@ class BaseNode:
     def add_region(self, name, psk=None):
         canonical = _canonical_region(name)
         if psk is None:
-            key = region_key(canonical)
+            key = region_key(name)
         else:
             key = bytes(psk)
             if len(key) != 16:
@@ -642,7 +665,8 @@ class BaseNode:
             raise ValueError("contact pubkey must be 32 bytes")
         if not isinstance(name, str):
             raise TypeError("contact name must be a string")
-        self.runtime.add_contact(pubkey, name, type, flags, **kwargs)
+        if self.runtime.add_contact(pubkey, name, type, flags, **kwargs) < 0:
+            raise ValueError("invalid contact pubkey or contact table full")
         self._sync_config()
         return self
 
@@ -780,7 +804,7 @@ class BaseNode:
         """Send a direct TRACE through concatenated hop hash tokens."""
         return self.runtime.send_trace(path, hash_size, tag, auth, delay_ms)
 
-    def send_path_discovery(self, peer, timeout_ms=8000, delay_ms=0):
+    def send_path_discovery(self, peer, timeout_ms=None, delay_ms=0):
         """Send a flood path-discovery request to a contact."""
         return self.runtime.send_path_discovery(peer, timeout_ms, delay_ms)
 
@@ -951,19 +975,26 @@ class BaseNode:
         ``advert_timestamp``.
         """
         out = []
+        now_up = int(_clock.uptime_seconds())
+        now_wall = int(self.runtime.now_seconds()) & 0xFFFFFFFF
         for info in getattr(self.runtime, "neighbors", {}).values():
             try:
                 pub = bytes(info["pubkey"])
             except Exception:
                 continue
             contact = self.runtime.contact_find(pub) if hasattr(self.runtime, "contact_find") else None
+            if "heard_uptime_s" in info:
+                age = self.runtime.neighbor_age_seconds(info, now_up)
+                heard_ts = (now_wall - age) & 0xFFFFFFFF
+            else:
+                heard_ts = int(info.get("heard_timestamp", 0) or 0)
             out.append(
                 {
                     "pubkey": pub,
                     "name": contact.name if contact is not None else "",
                     "snr": int(info.get("snr_q4", 0)) / 4.0,
                     "rssi": None,
-                    "heard_timestamp": int(info.get("heard_timestamp", 0) or 0),
+                    "heard_timestamp": heard_ts,
                     "advert_timestamp": int(info.get("advert_timestamp", 0) or 0),
                 }
             )

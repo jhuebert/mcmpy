@@ -59,6 +59,7 @@ from ._model import (
     parse_packet,
 )
 from .util import _elapsed, _mono_ms, _sleep_ms, _spawn
+from . import clock as _clock
 from . import radio as _radio
 
 FRAME_INBOUND_PREFIX = 0x3C
@@ -214,6 +215,22 @@ def _pad(data, n):
 
 def _decode_str(raw):
     return raw.split(b"\x00")[0].decode("utf-8", "replace")
+
+
+def _clip_utf8_bytes(text, max_bytes):
+    if not isinstance(text, str):
+        text = str(text)
+    raw = text.encode("utf-8", "replace")
+    if len(raw) <= max_bytes:
+        return text
+    return raw[:max_bytes].decode("utf-8", "ignore")
+
+
+def _clip_encoded_utf8(raw, max_bytes):
+    raw = bytes(raw)
+    if len(raw) <= max_bytes:
+        return raw
+    return raw[:max_bytes].decode("utf-8", "ignore").encode("utf-8")
 
 
 def _clamp(v, lo, hi):
@@ -465,7 +482,8 @@ class MeshCoreCompanionSession:
                     wait_ms = interval_ms - elapsed
             if payload is not None:
                 if len(payload) > MAX_PAYLOAD_SIZE:
-                    payload = payload[:MAX_PAYLOAD_SIZE]
+                    self.dropped_frames += 1
+                    continue
                 frame = struct.pack("<BH", FRAME_OUTBOUND_PREFIX, len(payload)) + payload
                 try:
                     await self.transport.write(frame)
@@ -779,7 +797,7 @@ class MeshCoreCompanionSession:
         try:
             return int(time.time())
         except Exception:
-            return int(self.runtime.now_ms // 1000)
+            return int(_clock.uptime_seconds())
 
     def _device_time(self):
         try:
@@ -934,7 +952,7 @@ class MeshCoreCompanionSession:
             return self._deny()
         if len(data) < 1:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
-        name = _decode_str(data)[:31]
+        name = _clip_utf8_bytes(_decode_str(data), 31)
         self.runtime.set_name(name)
         self._persist()
         return [self._ok()]
@@ -945,17 +963,27 @@ class MeshCoreCompanionSession:
         if len(data) < 35:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         pubkey = bytes(data[0:32])
+        if self.runtime.backend.is_small_order(pubkey):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
         adv_type = data[32]
         flags = data[33]
         opl = data[34]
         out_path = b""
-        if opl != OUT_PATH_UNKNOWN and opl < 0xC0:
-            hash_size, count = decode_path_len(opl)
+        if opl != OUT_PATH_UNKNOWN:
+            decoded = decode_path_len(opl)
+            if decoded is None:
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            hash_size, count = decoded
             nbytes = hash_size * count
-            if 35 + 64 <= len(data):
-                out_path = bytes(data[35 : 35 + nbytes])
+            if nbytes > 64 or len(data) < 35 + nbytes:
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+            out_path = bytes(data[35 : 35 + nbytes])
         name_start = 35 + 64
-        name = _decode_str(data[name_start : name_start + 32]) if len(data) > name_start else ""
+        name = (
+            _clip_utf8_bytes(_decode_str(data[name_start : name_start + 32]), 31)
+            if len(data) > name_start
+            else ""
+        )
         has_extra = len(data) >= name_start + 36
         last_advert = 0
         if has_extra:
@@ -980,6 +1008,9 @@ class MeshCoreCompanionSession:
             else (existing.lastmod if existing is not None else self._device_time()),
         }
         if has_extra:
+            if existing is not None and last_advert <= existing.last_advert:
+                last_advert = existing.last_advert
+                meta_kwargs["last_seen"] = existing.last_seen
             meta_kwargs["last_advert"] = last_advert
         elif existing is not None:
             meta_kwargs["last_advert"] = existing.last_advert
@@ -1052,7 +1083,7 @@ class MeshCoreCompanionSession:
                 )
             tail = struct.pack("<I", msg.timestamp & 0xFFFFFFFF)
             room = MAX_PAYLOAD_SIZE - len(head) - 4
-            return head + tail + text[:room]
+            return head + tail + _clip_encoded_utf8(text, room)
         prefix = _pad(msg.pubkey, 32)[:6]
         text = msg.text.encode("utf-8", "replace")
         if self.app_target_ver >= 3:
@@ -1063,7 +1094,7 @@ class MeshCoreCompanionSession:
         if msg.txt_type == 2 and len(msg.data) >= 4:
             head += bytes(msg.data[:4])
         room = MAX_PAYLOAD_SIZE - len(head)
-        return head + text[:room]
+        return head + _clip_encoded_utf8(text, room)
 
     def _cmd_11(self, data):  # SET_RADIO_PARAMS
         if not self.acl.allow_radio_write:
@@ -1335,6 +1366,8 @@ class MeshCoreCompanionSession:
         if len(data) < 32:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         pubkey = bytes(data[:32])
+        if self.runtime.backend.is_small_order(pubkey):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
         contact = self.runtime.contact_find(pubkey)
         if contact is None:
             return [self._err(ERR_CODE_NOT_FOUND)]
@@ -1548,8 +1581,17 @@ class MeshCoreCompanionSession:
                 del values[name]
         for name, val in values.items():
             parts.append("%s:%s" % (name, val))
-        text = ",".join(parts)[:140]
-        return [bytes((RESP_CODE_CUSTOM_VARS,)) + text.encode("utf-8", "replace")]
+        out = bytearray()
+        for part in parts:
+            if len(out) >= 140:
+                break
+            entry = part.encode("utf-8", "replace")
+            sep = b"," if out else b""
+            if 1 + len(out) + len(sep) + len(entry) > MAX_PAYLOAD_SIZE:
+                break
+            out.extend(sep)
+            out.extend(entry)
+        return [bytes((RESP_CODE_CUSTOM_VARS,)) + bytes(out)]
 
     def _cmd_41(self, data):  # SET_CUSTOM_VAR
         if not self.acl.allow_config:
@@ -1706,7 +1748,7 @@ class MeshCoreCompanionSession:
         stats_type = data[0]
         st = self.runtime.stats()
         if stats_type == STATS_TYPE_CORE:
-            uptime = (self.runtime.now_ms // 1000) & 0xFFFFFFFF
+            uptime = int(_clock.uptime_seconds()) & 0xFFFFFFFF
             errors = min(len(self.runtime.errors()), 0xFFFF)
             frame = struct.pack(
                 "<BBHIHB",
@@ -1755,6 +1797,8 @@ class MeshCoreCompanionSession:
         if len(data) < 33:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         pubkey = bytes(data[:32])
+        if self.runtime.backend.is_small_order(pubkey):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
         contact = self.runtime.contact_find(pubkey)
         result = self.runtime.messaging.send_anon_request(
             pubkey,

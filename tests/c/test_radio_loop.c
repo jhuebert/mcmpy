@@ -113,9 +113,8 @@ static void xfer(void *ctx, const uint8_t *tx, uint8_t *rx, size_t len) {
                 break;
             case 0x15: /* GetRssiInst */
                 f->resp[0] = f->status;
-                f->resp[1] = (uint8_t)(f->rssi_inst_raw >> 8);
-                f->resp[2] = (uint8_t)(f->rssi_inst_raw & 0xFF);
-                f->resp_len = 3;
+                f->resp[1] = (uint8_t)f->rssi_inst_raw;
+                f->resp_len = 2;
                 break;
             case 0xC0: /* GetStatus */
                 f->resp[0] = f->status;
@@ -225,8 +224,119 @@ static void test_radio_only_loop(void) {
     mcmpy_kernel_destroy(k);
 }
 
+static void setup_loop_fakes(fake_t *f, mcmpy_radio_hal_t *hal, mcmpy_sx1262_config_t *cfg,
+                             mcmpy_sx1262_t *radio, mcmpy_radio_loop_t *loop,
+                             mcmpy_kernel_t **kernel) {
+    memset(f, 0, sizeof(*f));
+    f->status = 0xA2;
+    memset(hal, 0, sizeof(*hal));
+    hal->ctx = f;
+    hal->spi_xfer = xfer;
+    hal->cs = cs;
+    hal->busy = busy;
+    hal->millis = millis_fn;
+    hal->delay_ms = delay_ms;
+    mcmpy_sx1262_default_config(cfg);
+    cfg->tcxo_mv = 0;
+    CHECK(mcmpy_sx1262_init(radio, hal, cfg) == MCMPY_RADIO_OK);
+    *kernel = mcmpy_kernel_create();
+    CHECK(*kernel != NULL);
+    uint8_t pub[32];
+    memset(pub, 0x77, sizeof(pub));
+    mcmpy_kernel_set_identity(*kernel, pub, "timeout-node");
+    CHECK(mcmpy_radio_loop_init(loop, &mcmpy_sx1262_radio_ops, radio, *kernel) == 0);
+}
+
+static void test_tx_timeout_and_retry(void) {
+    fake_t f;
+    mcmpy_radio_hal_t hal;
+    mcmpy_sx1262_config_t cfg;
+    mcmpy_sx1262_t radio;
+    mcmpy_radio_loop_t loop;
+    mcmpy_kernel_t *k = NULL;
+    setup_loop_fakes(&f, &hal, &cfg, &radio, &loop, &k);
+    f.millis = 1000;
+    uint8_t payload[2] = {1, 2};
+    CHECK(mcmpy_kernel_send_packet(k, 1000, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM,
+                                   payload, 2, NULL, 0, 1, 0) == 0);
+    mcmpy_kernel_tick(k, 1000);
+    mcmpy_radio_loop_poll(&loop, 1000);
+    CHECK(loop.tx_in_flight == 1 && f.set_tx_count == 1);
+    uint32_t timeout = loop.tx_timeout_ms;
+    CHECK(timeout > 2u * loop.tx_inflight_len && loop.tx_retried == 0);
+
+    /* Mixed TX_DONE bits do not finish TX; the frame is requeued once at the
+     * front of the queue and retried through the normal TX path. */
+    f.irq = MCMPY_IRQ_TX_DONE | MCMPY_IRQ_RX_DONE;
+    mcmpy_radio_loop_poll(&loop, 1010);
+    CHECK(loop.tx_in_flight == 1 && loop.tx_retried == 1 && f.set_tx_count == 2);
+    CHECK(loop.tx_dropped == 0);
+
+    /* A missing completion hits the deadline; after the retry, drop. */
+    mcmpy_radio_loop_poll(&loop, 1010 + timeout + 10);
+    CHECK(loop.tx_in_flight == 0 && loop.tx_dropped == 1 && f.set_tx_count == 2);
+    mcmpy_radio_loop_deinit(&loop);
+    mcmpy_kernel_destroy(k);
+}
+
+static void test_rxps_noise_floor_calibration(void) {
+    fake_t f;
+    mcmpy_radio_hal_t hal;
+    mcmpy_sx1262_config_t cfg;
+    mcmpy_sx1262_t radio;
+    mcmpy_radio_loop_t loop;
+    mcmpy_kernel_t *k = NULL;
+    setup_loop_fakes(&f, &hal, &cfg, &radio, &loop, &k);
+    f.rssi_inst_raw = 210; /* -105 dBm */
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&radio, 100000, 900000) == MCMPY_RADIO_OK);
+    CHECK(radio.rx_duty_armed == 1 && f.duty_count == 1);
+    int duty_before = f.duty_count;
+    /* Due sampler switches to continuous RX, settles, samples 64 times,
+     * publishes and restores the armed duty cycle. */
+    mcmpy_radio_loop_poll(&loop, 1000);
+    CHECK(loop.noise_floor_calibrating == 1);
+    CHECK(radio.rx_duty_armed == 0 && radio.rx_active == 1);
+    for (int i = 0; i < 70; i++) {
+        mcmpy_radio_loop_poll(&loop, 1020 + (uint32_t)i * 10);
+    }
+    CHECK(mcmpy_radio_loop_noise_floor(&loop) == -105);
+    CHECK(loop.noise_floor_calibrating == 0);
+    CHECK(radio.rx_duty_armed == 1 && f.duty_count == duty_before + 1);
+    CHECK(loop.noise_floor_samples == 0);
+    /* While armed between calibrations the sampler is skipped. */
+    mcmpy_radio_loop_poll(&loop, 2000);
+    CHECK(loop.noise_floor_samples == 0 && loop.noise_floor_calibrating == 0);
+    mcmpy_radio_loop_deinit(&loop);
+    mcmpy_kernel_destroy(k);
+}
+
+static void test_noise_floor_ignores_latched_preamble(void) {
+    fake_t f;
+    mcmpy_radio_hal_t hal;
+    mcmpy_sx1262_config_t cfg;
+    mcmpy_sx1262_t radio;
+    mcmpy_radio_loop_t loop;
+    mcmpy_kernel_t *k = NULL;
+    setup_loop_fakes(&f, &hal, &cfg, &radio, &loop, &k);
+    f.millis = 1000;
+    f.rssi_inst_raw = 210; /* -105 dBm */
+    f.irq = MCMPY_IRQ_PREAMBLE_DETECTED;
+    mcmpy_radio_loop_poll(&loop, 1000);
+    CHECK(loop.noise_floor_samples == 0);
+    f.millis += 10000; /* latched preamble expires in is_receiving() */
+    for (int i = 0; i < 70; i++) {
+        mcmpy_radio_loop_poll(&loop, 1010 + (uint32_t)i * 10);
+    }
+    CHECK(mcmpy_radio_loop_noise_floor(&loop) == -105);
+    mcmpy_radio_loop_deinit(&loop);
+    mcmpy_kernel_destroy(k);
+}
+
 int main(void) {
     test_radio_only_loop();
+    test_tx_timeout_and_retry();
+    test_rxps_noise_floor_calibration();
+    test_noise_floor_ignores_latched_preamble();
     fake_t f;
     memset(&f, 0, sizeof(f));
     f.status = 0xA2;

@@ -1,4 +1,5 @@
 #include "mcmpy_radio.h"
+#include "mcmpy.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -159,9 +160,8 @@ static void fake_spi(void *ctx, const uint8_t *tx, uint8_t *rx, size_t len) {
                 break;
             case 0x15:
                 f->resp[0] = f->status;
-                f->resp[1] = (uint8_t)(f->rssi_inst_raw >> 8);
-                f->resp[2] = (uint8_t)(f->rssi_inst_raw & 0xFF);
-                f->resp_len = 3;
+                f->resp[1] = (uint8_t)f->rssi_inst_raw;
+                f->resp_len = 2;
                 break;
             case 0xC0:
                 f->resp[0] = f->status;
@@ -293,6 +293,11 @@ static void test_init_sequence(void) {
     CHECK(cmd_matches(&f, 0x9D, dio2, 1));
     uint8_t tcxo[4] = {0x02, 0x00, 0x01, 0x40}; /* trim idx 2 for 1.8V; 5ms = 320 units */
     CHECK(cmd_matches(&f, 0x97, tcxo, 4));
+    uint8_t cal_all[1] = {0x7F};
+    CHECK(cmd_matches(&f, 0x89, cal_all, 1));
+    int tcxo_i = find_cmd(&f, 0x97, 0);
+    int cal_i = find_cmd(&f, 0x89, 0);
+    CHECK(tcxo_i >= 0 && cal_i > tcxo_i);
     uint8_t pkttype[1] = {1};
     CHECK(cmd_matches(&f, 0x8A, pkttype, 1));
     uint8_t irq[8] = {0x03, 0xF7, 0x02, 0x43, 0, 0, 0, 0}; /* mask incl. preamble/header/CAD */
@@ -343,7 +348,13 @@ static void test_tx_rx(void) {
     CHECK(wb >= 0 && f.log[wb].datalen == 5 && memcmp(f.log[wb].data, data, 5) == 0);
     int sp = find_cmd(&f, 0x8C, 0);
     CHECK(sp >= 0 && f.log[sp].args[3] == 5);
-    CHECK(find_cmd(&f, 0x83, 0) >= 0);
+    int tx_i = find_cmd(&f, 0x83, 0);
+    CHECK(tx_i >= 0);
+    uint32_t airtime = mcmpy_lora_airtime_ms(cfg.bw_hz, cfg.sf, cfg.cr, cfg.preamble_len, 5);
+    uint32_t timeout_ticks = (2u * airtime + 100u) * 64u;
+    CHECK(f.log[tx_i].arglen == 3 && f.log[tx_i].args[0] == (uint8_t)(timeout_ticks >> 16) &&
+          f.log[tx_i].args[1] == (uint8_t)(timeout_ticks >> 8) &&
+          f.log[tx_i].args[2] == (uint8_t)timeout_ticks);
     CHECK(find_cmd(&f, 0x8F, 0) >= 0);
 
     f.irq = MCMPY_IRQ_TX_DONE;
@@ -352,11 +363,22 @@ static void test_tx_rx(void) {
     CHECK(f.irq == 0);
     CHECK(mcmpy_sx1262_poll_irq(&dev) == 0);
 
+    /* Mixed TX_DONE bits are not a valid completion; TIMEOUT ends TX. */
+    CHECK(mcmpy_sx1262_start_tx(&dev, data, sizeof(data)) == MCMPY_RADIO_OK);
+    f.irq = MCMPY_IRQ_TX_DONE | MCMPY_IRQ_RX_DONE;
+    CHECK(mcmpy_sx1262_poll_irq(&dev) == (MCMPY_IRQ_TX_DONE | MCMPY_IRQ_RX_DONE));
+    CHECK(dev.tx_busy == 1);
+    f.irq = MCMPY_IRQ_TIMEOUT;
+    CHECK(mcmpy_sx1262_poll_irq(&dev) == MCMPY_IRQ_TIMEOUT);
+    CHECK(dev.tx_busy == 0);
+
     f.log_count = 0;
     CHECK(mcmpy_sx1262_start_rx(&dev, 0) == MCMPY_RADIO_OK);
     CHECK(dev.rx_active == 1 && dev.tx_busy == 0 && f.antenna_last == 0);
     CHECK(f.rx_timeout == 0xFFFFFF);
     CHECK(find_cmd(&f, 0x82, 0) >= 0);
+    uint8_t symb_off[1] = {0};
+    CHECK(cmd_matches(&f, 0xA0, symb_off, 1));
 
     uint8_t payload[4] = {0xDE, 0xAD, 0xBE, 0xEF};
     memcpy(f.rx_buf, payload, 4);
@@ -442,6 +464,40 @@ static void test_config_and_errors(void) {
     uint8_t tx_min[2] = {0xF7, 0x02};
     CHECK(cmd_matches(&f, 0x8E, tx_min, 2));
 
+    /* RX gain changes drop to standby and resume RX with the new gain. */
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_set_rx_boost(&dev, 0) == MCMPY_RADIO_OK);
+    uint8_t gain_off[3] = {0x08, 0xAC, 0x94};
+    CHECK(cmd_matches(&f, 0x0D, gain_off, 3));
+    CHECK(find_cmd(&f, 0x80, 0) >= 0 && find_cmd(&f, 0x82, 0) >= 0);
+    CHECK(dev.rx_active == 1 && dev.cfg.rx_boost == 0);
+    CHECK(mcmpy_sx1262_set_rx_boost(&dev, 1) == MCMPY_RADIO_OK);
+    /* A gain change while TX is in flight is remembered and written on the
+     * next RX entry, never while the PA is active. */
+    f.log_count = 0;
+    uint8_t txdata[3] = {1, 2, 3};
+    CHECK(mcmpy_sx1262_start_tx(&dev, txdata, sizeof(txdata)) == MCMPY_RADIO_OK);
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_set_rx_boost(&dev, 0) == MCMPY_RADIO_OK);
+    CHECK(dev.cfg.rx_boost == 0);
+    CHECK(find_cmd(&f, 0x0D, 0) < 0 && find_cmd(&f, 0x80, 0) < 0);
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_start_rx(&dev, 0) == MCMPY_RADIO_OK);
+    uint8_t gain_off_again[3] = {0x08, 0xAC, 0x94};
+    CHECK(cmd_matches(&f, 0x0D, gain_off_again, 3));
+    CHECK(mcmpy_sx1262_set_rx_boost(&dev, 1) == MCMPY_RADIO_OK);
+    f.log_count = 0;
+
+    /* Failed setters leave the cached configuration unchanged. */
+    uint32_t old_freq = dev.cfg.freq_hz;
+    uint32_t old_bw = dev.cfg.bw_hz;
+    f.busy_force = 1;
+    CHECK(mcmpy_sx1262_set_frequency(&dev, 915000000) == MCMPY_RADIO_ERR_BUSY);
+    CHECK(dev.cfg.freq_hz == old_freq);
+    CHECK(mcmpy_sx1262_set_modem(&dev, 125000, 9, 6) == MCMPY_RADIO_ERR_BUSY);
+    CHECK(dev.cfg.bw_hz == old_bw && dev.cfg.sf == 8 && dev.cfg.cr == 5);
+    f.busy_force = 0;
+
     f.status = 0xAB;
     uint8_t st = 0;
     CHECK(mcmpy_sx1262_get_status(&dev, &st) == MCMPY_RADIO_OK && st == 0xAB);
@@ -496,6 +552,12 @@ static void test_rx_duty_cycle(void) {
     CHECK(dev.rx_active == 1 && dev.rx_duty_rx_us == 100000 && dev.rx_duty_sleep_us == 900000);
     uint8_t duty[6] = {0x00, 0x18, 0xC1, 0x00, 0xDF, 0x80};
     CHECK(cmd_matches(&f, 0x94, duty, 6));
+    uint8_t symb[1] = {0x60}; /* 96 symbols: mantissa 12, exponent 1 */
+    uint8_t sync_reg[3] = {0x07, 0x06, 0x61};
+    CHECK(cmd_matches(&f, 0xA0, symb, 1));
+    CHECK(cmd_matches(&f, 0x0D, sync_reg, 3));
+    int16_t rssi_inst = 0;
+    CHECK(mcmpy_sx1262_get_rssi_inst(&dev, &rssi_inst) == MCMPY_RADIO_ERR_BUSY);
     /* Duty-cycle sleep (BUSY high) skips SPI IRQ probes and reception checks. */
     f.log_count = 0;
     f.irq = MCMPY_IRQ_RX_DONE;
@@ -557,6 +619,23 @@ static void test_rx_duty_cycle(void) {
     CHECK(mcmpy_sx1262_init(&dev, &hal, &cfg) == MCMPY_RADIO_OK);
     CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 100000, 900000) == MCMPY_RADIO_OK);
     CHECK(dev.rx_duty_rx_us == 100000 && dev.rx_duty_sleep_us == 900000);
+
+    /* Arm failures fall back to continuous RX and stop retrying after three
+     * consecutive failures; a new config gives the hardware a fresh chance. */
+    f.busy_force = 1;
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 100000, 900000) == MCMPY_RADIO_ERR_BUSY);
+    CHECK(dev.rx_duty_failures == 1 && dev.rx_duty_armed == 0 && dev.rx_active == 0);
+    CHECK(mcmpy_sx1262_resume_rx(&dev) == MCMPY_RADIO_ERR_BUSY);
+    CHECK(dev.rx_duty_failures == 2);
+    CHECK(mcmpy_sx1262_resume_rx(&dev) == MCMPY_RADIO_ERR_BUSY);
+    CHECK(dev.rx_duty_failures == 3);
+    f.busy_force = 0;
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_resume_rx(&dev) == MCMPY_RADIO_OK);
+    CHECK(dev.rx_duty_armed == 0 && dev.rx_active == 1);
+    CHECK(find_cmd(&f, 0x94, 0) < 0);
+    CHECK(mcmpy_sx1262_set_rx_duty_cycle(&dev, 100000, 900000) == MCMPY_RADIO_OK);
+    CHECK(dev.rx_duty_failures == 0 && dev.rx_duty_armed == 1);
 }
 
 static void test_agc_lockup_fix(void) {
@@ -637,6 +716,17 @@ static void test_cad_and_receiving(void) {
     f.irq = MCMPY_IRQ_PREAMBLE_DETECTED | MCMPY_IRQ_HEADER_ERR;
     CHECK(mcmpy_sx1262_is_receiving(&dev) == 0);
     CHECK(f.irq == 0);
+
+    /* Invalid status mode or reserved IRQ bits are rejected and retried. */
+    f.status = 0x00;
+    f.irq = MCMPY_IRQ_RX_DONE;
+    CHECK(mcmpy_sx1262_poll_irq(&dev) == 0);
+    CHECK(f.irq == MCMPY_IRQ_RX_DONE);
+    f.status = 0xA2;
+    f.irq = 0x0400; /* reserved bit */
+    CHECK(mcmpy_sx1262_poll_irq(&dev) == 0);
+    f.irq = MCMPY_IRQ_RX_DONE;
+    CHECK(mcmpy_sx1262_poll_irq(&dev) == MCMPY_IRQ_RX_DONE);
 
     /* poll_irq keeps preamble/header latched, terminal bits clear all. */
     f.irq = MCMPY_IRQ_PREAMBLE_DETECTED;

@@ -858,6 +858,8 @@ class ManagerAppTests(ManagerBase):
         self.assertEqual(doc["rx_power_saving"], "conservative")
         # Validation rejects bad values and invalid RXPS geometry unchanged.
         self.json_call("POST", "/api/radio", {"sf": 99}, expect=400)
+        self.json_call("POST", "/api/radio", {"bw_khz": 63.0}, expect=400)
+        self.json_call("POST", "/api/radio", {"bw_hz": 12345}, expect=400)
         self.json_call("POST", "/api/radio", {"tx_duty_cycle": 0}, expect=400)
         self.json_call("POST", "/api/radio", {"rx_power_saving": "bogus"}, expect=400)
         self.json_call(

@@ -15,11 +15,13 @@ from ._constants import (
     EVENT_TIMER,
     EVENT_TX,
     DIAG_NAMES,
+    PAYLOAD_ACK,
     PAYLOAD_RAW_CUSTOM,
     ROUTE_DIRECT,
     ROUTE_FLOOD,
     ROUTE_TRANSPORT_FLOOD,
     RX_FLAG_DUPLICATE,
+    RX_FLAG_TRANSIT,
     STAT_NAMES,
     VERSION,
 )
@@ -32,6 +34,7 @@ from . import storage as _storage
 
 from .util import _is_coroutine_like
 from .util import _record_error
+from .util import random_seed_32
 from .util import _yield
 
 
@@ -154,12 +157,7 @@ class Runtime(_events._HandlerDispatch):
                 raise ValueError("pubkey must be 32 bytes")
             pubkey = bytes(pubkey)
         else:
-            # Generate a fresh Ed25519 seed; fall back to a deterministic
-            # name-derived seed only on platforms without os.urandom.
-            try:
-                self._seed = bytes(os.urandom(32))
-            except Exception:
-                self._seed = hashlib.sha256(b"mcmpy-identity:" + name.encode()).digest()
+            self._seed = random_seed_32()
         if backend is None:
             if self._seed is not None:
                 backend = make_backend(
@@ -660,6 +658,16 @@ class Runtime(_events._HandlerDispatch):
                     except Exception as exc:
                         self._log_error("listener", exc)
             if duplicate:
+                return
+            if etype == EVENT_RX and (flags & RX_FLAG_TRANSIT):
+                # Transit direct traffic is routing-only. Raw listeners above
+                # still observe it, and a direct ACK is peeked early like
+                # MeshCore onAckRecv, but it is not delivered as local payload.
+                if payload_type == PAYLOAD_ACK:
+                    try:
+                        self.messaging.on_rx_packet(pkt)
+                    except Exception as exc:
+                        self._log_error("messaging", exc)
                 return
             if etype == EVENT_RX:
                 # Decrypt once for message handling and node/view consumers.
@@ -1258,7 +1266,7 @@ class Runtime(_events._HandlerDispatch):
             kwargs["adv_type"] = getattr(self, "adv_type", 1)
         return self.messaging.send_advert(**kwargs)
 
-    def send_request(self, peer, request, timeout_ms=8000, delay_ms=0, force_flood=False):
+    def send_request(self, peer, request, timeout_ms=None, delay_ms=0, force_flood=False):
         return self.messaging.send_request(peer, request, timeout_ms, delay_ms, force_flood)
 
     async def request(self, peer, request, timeout_ms=8000, delay_ms=0):
@@ -1267,7 +1275,7 @@ class Runtime(_events._HandlerDispatch):
     def send_trace(self, path, hash_size=1, tag=None, auth=0, delay_ms=0):
         return self.messaging.send_trace(path, hash_size, tag, auth, delay_ms)
 
-    def send_path_discovery(self, peer, timeout_ms=8000, delay_ms=0):
+    def send_path_discovery(self, peer, timeout_ms=None, delay_ms=0):
         return self.messaging.send_path_discovery(peer, timeout_ms, delay_ms)
 
     async def path_discovery(self, peer, timeout_ms=8000):
@@ -1418,6 +1426,38 @@ class Runtime(_events._HandlerDispatch):
             "resources": resources,
         }
 
+    def neighbor_age_seconds(self, info, now_uptime=None):
+        """Return a neighbour's age from monotonic uptime, with wall fallback."""
+        if "heard_uptime_s" in info:
+            now_up = int(_clock.uptime_seconds()) if now_uptime is None else int(now_uptime)
+            age = now_up - int(info.get("heard_uptime_s", 0) or 0)
+            return age if age > 0 else 0
+        heard = int(info.get("heard_timestamp", 0) or 0)
+        if heard == 0:
+            return 0
+        secs = (int(self.now_seconds()) - heard) & 0xFFFFFFFF
+        if secs & 0x80000000:
+            return 0
+        return secs
+
+    def put_neighbor(self, pubkey, info, limit=50):
+        pub = bytes(pubkey)
+        table = self.neighbors
+        if pub not in table and len(table) >= limit:
+            oldest_key = None
+            oldest_score = None
+            for key, item in table.items():
+                score = int(
+                    item.get("heard_uptime_s", item.get("heard_timestamp", 0)) or 0
+                )
+                if oldest_score is None or score < oldest_score:
+                    oldest_score = score
+                    oldest_key = key
+            if oldest_key is not None:
+                del table[oldest_key]
+        table[pub] = info
+        return info
+
     def snapshot(self):
         return self.backend.snapshot()
 
@@ -1497,13 +1537,20 @@ class Runtime(_events._HandlerDispatch):
         last_advert=None,
         sync_since=None,
         lastmod=None,
+        mark_dirty=True,
     ):
+        if len(pubkey) != 32:
+            return -1
+        validator = getattr(self.backend, "is_small_order", None)
+        if validator is not None and validator(pubkey):
+            return -1
         rc = self.backend.contact_add(
             pubkey, name, type, flags,
             int(self.now_seconds()) if last_seen is None else last_seen,
         )
         if rc >= 0:
-            self.mark_dirty()
+            if mark_dirty:
+                self.mark_dirty()
             if any(
                 v is not None
                 for v in (out_path, out_path_len, latitude, longitude, last_advert, sync_since)
@@ -1517,10 +1564,12 @@ class Runtime(_events._HandlerDispatch):
                     last_advert=last_advert,
                     sync_since=sync_since,
                     lastmod=lastmod,
+                    mark_dirty=mark_dirty,
                 )
             elif lastmod is not None:
                 if self.backend.contact_set_lastmod(pubkey, int(lastmod) & 0xFFFFFFFF):
-                    self.mark_dirty()
+                    if mark_dirty:
+                        self.mark_dirty()
         return rc
 
     def set_contact_meta(
@@ -1533,6 +1582,7 @@ class Runtime(_events._HandlerDispatch):
         last_advert=None,
         sync_since=None,
         lastmod=None,
+        mark_dirty=True,
     ):
         current = self.backend.contact_find(pubkey)
         if current is None:
@@ -1540,15 +1590,20 @@ class Runtime(_events._HandlerDispatch):
         cur = self._contact_from_tuple(current)
         if out_path is None:
             out_path = cur.out_path
+        out_path = bytes(out_path)
         if out_path_len is None:
             out_path_len = cur.out_path_len if cur.out_path_len != OUT_PATH_UNKNOWN else (
                 len(out_path) if out_path else OUT_PATH_UNKNOWN
             )
         if out_path_len == OUT_PATH_UNKNOWN:
             out_path = b""
+        else:
+            decoded = decode_path_len(int(out_path_len))
+            if decoded is None or len(out_path) != decoded[0] * decoded[1]:
+                return False
         ok = self.backend.contact_set_meta(
             pubkey,
-            bytes(out_path),
+            out_path,
             out_path_len,
             cur.latitude if latitude is None else latitude,
             cur.longitude if longitude is None else longitude,
@@ -1558,7 +1613,7 @@ class Runtime(_events._HandlerDispatch):
             ok = self.backend.contact_set_sync_since(pubkey, sync_since)
         if ok and lastmod is not None:
             ok = self.backend.contact_set_lastmod(pubkey, int(lastmod) & 0xFFFFFFFF)
-        if ok:
+        if ok and mark_dirty:
             self.mark_dirty()
         return ok
 
@@ -2405,6 +2460,8 @@ class Runtime(_events._HandlerDispatch):
                 "pm_light_sleep",
                 "pm_error",
                 "ble_sleep_applied",
+                "watchdog_active",
+                "watchdog_timeout_ms",
             )
             out = ["%s=%s" % (key, st.get(key)) for key in keys]
             return "\n".join(out)

@@ -27,6 +27,7 @@ _parts = None
 _mod = None
 _initialized = False
 _last_apply_error = ""
+_applied_state = None
 
 RX_POWER_SAVING_OPTIONS = ("off", "conservative", "balanced", "max")
 
@@ -129,7 +130,7 @@ def rx_power_saving_periods(mode, sf, bw_hz, preamble, transition_us=None):
 def _valid_params(freq_khz, bw_hz, sf, cr, min_freq_khz=100000):
     return (
         min_freq_khz <= freq_khz <= 2500000
-        and 7000 <= bw_hz <= 500000
+        and bw_hz in _boards.SUPPORTED_BANDWIDTHS_HZ
         and 5 <= sf <= 12
         and 5 <= cr <= 8
     )
@@ -217,13 +218,42 @@ def config():
     return _ensure_config()
 
 
+def _apply_state(mod, st):
+    """Apply one complete effective radio state; returns (ok, error)."""
+    rc = mod.radio_set_frequency(st["freq_khz"] * 1000)
+    if rc != 0:
+        return False, "radio set frequency failed (%s)" % rc
+    rc = mod.radio_set_modem(st["bw_hz"], st["sf"], st["cr"])
+    if rc != 0:
+        return False, "radio set modem failed (%s)" % rc
+    if hasattr(mod, "radio_set_preamble"):
+        rc = mod.radio_set_preamble(st["preamble"])
+        if rc != 0:
+            return False, "radio set preamble failed (%s)" % rc
+    rc = mod.radio_set_tx_power(st["tx_power"])
+    if rc != 0:
+        return False, "radio set tx power failed (%s)" % rc
+    if hasattr(mod, "radio_set_rx_duty_cycle"):
+        rc = mod.radio_set_rx_duty_cycle(
+            st["rx_power_saving_rx_us"], st["rx_power_saving_sleep_us"]
+        )
+        if rc != 0:
+            return False, "radio set RX power saving failed (%s)" % rc
+    if hasattr(mod, "radio_set_rx_boost"):
+        rc = mod.radio_set_rx_boost(1 if st["rx_boosted_gain"] else 0)
+        if rc != 0:
+            return False, "radio set RX gain failed (%s)" % rc
+    return True, ""
+
+
 def _apply_hardware():
     """Apply effective radio settings to initialized hardware.
 
     Returns (applied, error). Saving config is independent from hardware
-    availability so manager mode can warn and apps retry at next boot.
+    availability so manager mode can warn and apps retry at next boot. A
+    failed live apply rolls the hardware back to the last applied state.
     """
-    global _last_apply_error
+    global _last_apply_error, _applied_state
     mod = _mod
     if not _initialized or mod is None:
         _last_apply_error = "radio not initialized"
@@ -236,40 +266,23 @@ def _apply_hardware():
         if st["rx_power_saving_error"]:
             _last_apply_error = st["rx_power_saving_error"]
             return False, _last_apply_error
-        rc = mod.radio_set_frequency(st["freq_khz"] * 1000)
-        if rc != 0:
-            _last_apply_error = "radio set frequency failed (%s)" % rc
-            return False, _last_apply_error
-        rc = mod.radio_set_modem(st["bw_hz"], st["sf"], st["cr"])
-        if rc != 0:
-            _last_apply_error = "radio set modem failed (%s)" % rc
-            return False, _last_apply_error
-        if hasattr(mod, "radio_set_preamble"):
-            rc = mod.radio_set_preamble(st["preamble"])
-            if rc != 0:
-                _last_apply_error = "radio set preamble failed (%s)" % rc
-                return False, _last_apply_error
-        rc = mod.radio_set_tx_power(st["tx_power"])
-        if rc != 0:
-            _last_apply_error = "radio set tx power failed (%s)" % rc
-            return False, _last_apply_error
-        if hasattr(mod, "radio_set_rx_duty_cycle"):
-            rc = mod.radio_set_rx_duty_cycle(
-                st["rx_power_saving_rx_us"], st["rx_power_saving_sleep_us"]
-            )
-            if rc != 0:
-                _last_apply_error = "radio set RX power saving failed (%s)" % rc
-                return False, _last_apply_error
-        if hasattr(mod, "radio_set_rx_boost"):
-            rc = mod.radio_set_rx_boost(1 if st["rx_boosted_gain"] else 0)
-            if rc != 0:
-                _last_apply_error = "radio set RX gain failed (%s)" % rc
-                return False, _last_apply_error
-        _last_apply_error = ""
-        return True, ""
+        ok, error = _apply_state(mod, st)
     except Exception as exc:
-        _last_apply_error = str(exc) or type(exc).__name__
+        ok, error = False, str(exc) or type(exc).__name__
+    if not ok:
+        if _applied_state is not None:
+            try:
+                restored, rollback_error = _apply_state(mod, _applied_state)
+            except Exception as exc:
+                restored, rollback_error = False, str(exc) or type(exc).__name__
+            if not restored:
+                error += " (rollback failed: %s)" % rollback_error
+                _applied_state = None
+        _last_apply_error = error
         return False, _last_apply_error
+    _applied_state = dict(st)
+    _last_apply_error = ""
+    return True, ""
 
 
 def update_config(values, save=True, strict_save=False):
@@ -319,6 +332,24 @@ def _propagate():
             dev._apply_radio_settings()
     except Exception:
         pass
+
+
+def _pending_work():
+    """True when the shared radio loop has a TX in flight or queued frames."""
+    mod = _mod
+    if not _initialized or mod is None or not hasattr(mod, "radio_status"):
+        return False
+    try:
+        st = mod.radio_status()
+    except Exception:
+        return False
+    if not st or not st[0]:
+        return False
+    return bool(
+        (len(st) > 2 and st[2])
+        or (len(st) > 8 and st[8])
+        or (len(st) > 13 and st[13])
+    )
 
 
 def status():
@@ -438,7 +469,7 @@ def _ensure_init(boards_dir=DEFAULT_BOARDS_DIR, machine=None, radio_mod=None):
 
 
 def deinit():
-    global _initialized, _mod, _parts, _last_apply_error
+    global _initialized, _mod, _parts, _last_apply_error, _applied_state
     if _mod is not None and _initialized:
         try:
             _mod.radio_deinit()
@@ -447,6 +478,7 @@ def deinit():
     _initialized = False
     _mod = None
     _parts = None
+    _applied_state = None
     _last_apply_error = "radio not initialized"
 
 

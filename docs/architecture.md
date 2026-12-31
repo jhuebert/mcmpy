@@ -81,8 +81,10 @@ handles on demand; PSKs are never returned to Python.
    this when `simulate_air` is enabled.
 
 Outbound frames are marked in the dedup ring too, so an echo of our own packet
-is never forwarded back into the mesh. Event descriptors and facts are defined
-in Python; fixed structural checks (deduplication, hop and loop limits,
+is never forwarded back into the mesh. A queued frame older than 60 s expires
+before transmit and clears its dedup entry, and the TX duty budget carries
+fractional refill across short loop ticks. Event descriptors and facts are
+defined in Python; fixed structural checks (deduplication, hop and loop limits,
 regions, airtime, duty cycle) remain in C. Event listeners observe only and
 never decide admission or forwarding.
 
@@ -140,10 +142,10 @@ Measured from the current build:
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
   hook:
-  - `xiao_s3_wio`: app 2,153,904 B of a 2.5 MiB OTA slot (467,536 B free);
-    DIRAM 148,399 B used / 193,361 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 2,195,888 B of a 4 MiB OTA slot (1,998,416 B free);
-    DIRAM 146,491 B used / 195,269 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `xiao_s3_wio`: app 2,168,272 B of a 2.5 MiB OTA slot (453,168 B free);
+    DIRAM 148,695 B used / 193,065 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `heltec_v42`: app 2,210,272 B of a 4 MiB OTA slot (1,984,032 B free);
+    DIRAM 146,787 B used / 194,973 B free of 341,760 B; IRAM 16,383 / 1 B.
   See [docs/radio.md](radio.md#measured-image-footprints) for the full board
   table.
 - Frozen modules execute from flash and use little heap; images store the
@@ -173,8 +175,11 @@ Measured from the current build:
   sleep), providing Plugged in, Battery, Minimum power, Fast response and Max
   performance presets with automatic Custom matching. Power wraps the ESP32 asyncio poller
   so idle waits use the native tickless helper, boosts the app loop to 10 ms
-  for two seconds after HTTP/companion/BLE activity, and coordinates WiFi
-  boot/idle sessions, USB/BLE/radio sleep gates. Manager mode
+  for two seconds after HTTP/companion/BLE activity, short-circuits the idle
+  tick for pending radio queue/in-flight work or a due kernel timer/outbound
+  frame, and coordinates WiFi boot/idle sessions, USB/BLE/radio sleep gates.
+  On ports with `machine.WDT` the app and manager loops arm a 30 s task
+  watchdog and feed it each pass. Manager mode
   keeps WiFi up, applies tuning live, and sleeps its loop at a 200 ms idle
   cadence with a 10 ms burst for two seconds after HTTP requests.
   Apps with manifest `network: "required"` hold a WiFi session while they run,
@@ -199,6 +204,9 @@ Measured from the current build:
 Design rules for future work:
 
 - Keep protocol state and hot paths in C; keep Python for policy/services.
+- Timer and uptime arithmetic stays valid across the port's tick wraparound:
+  kernel due times use signed differences, and Python uptime/status use
+  `ticks_diff` based elapsed helpers rather than raw tick comparisons.
 - Prefer caller-supplied time and bounded hot-path pools; variable per-node
   collections grow lazily on the heap toward fixed ceilings without per-frame
   allocation once sized, while shared immutable packet buffers stay in use.
@@ -226,13 +234,19 @@ Planned per-port models:
 ## Protocol compatibility
 
 - Packet wire format, header layout, path hash encoding, packet hash (SHA-256
-  truncated to 8 bytes) and airtime/delay math follow MeshCore's definitions so
-  forwarding interoperates.
+  over payload type plus payload, with the encoded path length for TRACE,
+  truncated to 8 bytes), payload version 0 validation and airtime/delay math
+  follow MeshCore's definitions so forwarding interoperates.
 - The current kernel implements flood/direct forwarding, dedup, timers, core
   state, raw custom payloads, Ed25519 identity, X25519 ECDH, AES-128/HMAC
   encrypt-then-MAC, and the SDK message layer implements encrypted group text,
   direct messages with ACKs/path returns, signed adverts, channel data and
-  request/response futures. Companion protocol is implemented; region maps are
+  request/response futures. Ed25519 verification and ECDH reject small-order
+  peer keys, and fresh identity seed generation fails closed on a failed or
+  stuck RNG instead of deriving a seed from the node name. Routed-direct transit packets are marked seen only
+  when this node is the next hop and are never delivered as local payloads
+  (`RX_FLAG_TRANSIT`); direct ACKs route over the contact's learned `out_path`
+  or flood when unknown. Companion protocol is implemented; region maps are
   a roadmap item. ESP32 firmware OTA uses the standard A/B OTA partitions and
   ESP-IDF rollback.
 - Compatibility is a tool, not a straitjacket: anything that does not fit a

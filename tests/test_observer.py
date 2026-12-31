@@ -83,7 +83,12 @@ class ObserverProtocolTests(unittest.TestCase):
         self.assertEqual(doc["date"], "15/01/2027")
         self.assertEqual(doc["type"], "PACKET")
         self.assertEqual(doc["direction"], "rx")
-        self.assertEqual(doc["hash"], hashlib.sha256(pkt.raw).hexdigest()[:16].upper())
+        self.assertEqual(
+            doc["hash"],
+            hashlib.sha256(bytes((int(mesh.PacketType.RAW_CUSTOM),)) + pkt.payload)
+            .hexdigest()[:16]
+            .upper(),
+        )
         self.assertEqual(doc["raw"], bytes(pkt.raw).hex().upper())
         self.assertEqual(doc["origin"], "Ridge")
         self.assertEqual(doc["origin_id"], "AABB")

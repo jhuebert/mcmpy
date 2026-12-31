@@ -205,6 +205,19 @@ class ConfigTests(unittest.TestCase):
 
 
 class UtilityTests(unittest.TestCase):
+    def test_random_seed_rejects_failed_and_stuck_rng(self):
+        from unittest import mock
+        from mcmpy.util import random_seed_32
+
+        with mock.patch("mcmpy.util.os.urandom", side_effect=OSError("no rng")):
+            with self.assertRaises(RuntimeError):
+                random_seed_32()
+        with mock.patch("mcmpy.util.os.urandom", return_value=b"\x00" * 64):
+            with self.assertRaises(RuntimeError):
+                random_seed_32()
+        with mock.patch("mcmpy.util.os.urandom", return_value=bytes(range(64))):
+            self.assertEqual(random_seed_32(), bytes(range(32)))
+
     def test_rate_limiter(self):
         clock._set_now_ms(1000)
         lim = util.RateLimiter(2)
@@ -363,6 +376,13 @@ class NodeApiTests(unittest.TestCase):
             cfg.sf.set(20)
         with self.assertRaises(ValueError):
             cfg.rx_power_saving.set("overdrive")
+        # Only the SX1262 discrete bandwidth codes are accepted.
+        for bad_bw in (12345, 63000, 450000):
+            with self.assertRaises(ValueError):
+                cfg.bw_hz.set(bad_bw)
+        with self.assertRaises(ValueError):
+            mesh.radio.update_config({"bw_hz": 12345})
+        self.assertIn(62500, cfg.bw_hz.schema()["choices"])
         with self.assertRaises(ValueError):
             cfg.tx_power.set(30)
         with self.assertRaises(ValueError):
@@ -439,6 +459,7 @@ class NodeApiTests(unittest.TestCase):
             def __init__(self):
                 self.calls = []
                 self.rx_duty_rc = 0
+                self.fail_modem = False
 
             def radio_status(self):
                 return (1, 1, 0, 0, 0, 0, -100, 0)
@@ -449,6 +470,9 @@ class NodeApiTests(unittest.TestCase):
 
             def radio_set_modem(self, bw_hz, sf, cr):
                 self.calls.append(("modem", bw_hz, sf, cr))
+                if self.fail_modem:
+                    self.fail_modem = False
+                    return 1
                 return 0
 
             def radio_set_preamble(self, preamble):
@@ -464,7 +488,10 @@ class NodeApiTests(unittest.TestCase):
                 return self.rx_duty_rc
 
         fake = FakeRadioModule()
-        saved = (mesh.radio._mod, mesh.radio._initialized, mesh.radio._profile)
+        saved = (
+            mesh.radio._mod, mesh.radio._initialized, mesh.radio._profile,
+            mesh.radio._applied_state,
+        )
         try:
             mesh.radio._mod = fake
             mesh.radio._initialized = True
@@ -492,14 +519,54 @@ class NodeApiTests(unittest.TestCase):
             self.assertIn(("tx_power", 17), fake.calls)
             self.assertIn(("rx_duty", rx_us, sleep_us), fake.calls)
             self.assertFalse(mesh.radio.status()["cad_enabled"])
+            # A mid-apply failure rolls the hardware back to the last applied
+            # state while the saved config keeps the validated new settings.
+            fake.calls[:] = []
+            fake.fail_modem = True
+            res = mesh.radio.update_config({"freq_khz": 915500, "sf": 8})
+            self.assertFalse(res["applied"])
+            self.assertIn("radio set modem failed", res["error"])
+            self.assertEqual(
+                fake.calls[0], ("freq", 915500000)
+            )
+            self.assertEqual(fake.calls[1], ("modem", 125000, 8, 6))
+            self.assertIn(("freq", 915000000), fake.calls[2:])
+            self.assertIn(("modem", 125000, 9, 6), fake.calls[2:])
+            self.assertEqual(mesh.radio._applied_state["freq_khz"], 915000)
+            self.assertEqual(mesh.radio._applied_state["sf"], 9)
+            self.assertEqual(mesh.radio.status()["freq_khz"], 915500)
+            self.assertEqual(mesh.radio.status()["sf"], 8)
             fake.rx_duty_rc = 1
             res = mesh.radio.update_config({"rx_power_saving": "max"})
             self.assertFalse(res["applied"])
             self.assertIn("RX power saving", res["error"])
             self.assertEqual(mesh.radio.status()["rx_power_saving"], "max")
         finally:
-            mesh.radio._mod, mesh.radio._initialized, mesh.radio._profile = saved
+            (mesh.radio._mod, mesh.radio._initialized, mesh.radio._profile,
+             mesh.radio._applied_state) = saved
             mesh.radio._last_apply_error = ""
+
+    def test_region_key_matches_firmware_derivation(self):
+        self.assertEqual(
+            mesh.region_key("#test").hex(), "9cd8fcf22a47333b591d96a2b848b73f"
+        )
+        self.assertEqual(mesh.region_key("test"), mesh.region_key("#test"))
+        long_name = "#" + "a" * 28 + "\u00e9"
+        expected = hashlib.sha256(b"#" + b"a" * 28 + b"\xc3").digest()[:16]
+        self.assertEqual(mesh.region_key(long_name), expected)
+        with self.assertRaises(ValueError):
+            mesh.region_key("$private")
+        with self.assertRaises(ValueError):
+            mesh.region_key("*")
+        r = mesh.Repeater("region-private", lib_path=LIB)
+        r.add_region("#oma")
+        psk = b"\x11" * 16
+        r.add_region("$private", psk=psk)
+        self.assertIn(("$private", psk), r.regions)
+        with self.assertRaises(ValueError):
+            r.add_region("$nokey")
+        with self.assertRaises(ValueError):
+            r.add_region("*")
 
     def test_repeater_provisioning_autosave_and_reload(self):
         r = mesh.Repeater("hilltop", lib_path=LIB)
@@ -1086,6 +1153,40 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(battery.voltage_mv(), 3456)
         battery.set_voltage_provider(lambda: 4000)
         self.assertEqual(battery.voltage_mv(), 4000)
+
+    def test_uptime_seconds_handles_tick_wrap(self):
+        period = 1 << 30
+        base = period - 1000
+        wrapped = (base + 3000) & (period - 1)
+
+        class WrapTime:
+            @classmethod
+            def ticks_ms(cls):
+                return wrapped
+
+            @staticmethod
+            def ticks_diff(end, start):
+                half = period // 2
+                return ((int(end) - int(start) + half) % period) - half
+
+        old_time = clock.time
+        old_override = clock._now_ms_override
+        old_boot_now = clock._boot_now_ms
+        old_boot_mono = clock._boot_mono_ms
+        try:
+            clock.time = WrapTime
+            clock._now_ms_override = base
+            clock._boot_now_ms = base
+            clock._set_now_ms(wrapped)
+            self.assertEqual(clock.uptime_seconds(), 3)
+            clock._now_ms_override = None
+            clock._boot_mono_ms = base
+            self.assertEqual(clock.uptime_seconds(), 3)
+        finally:
+            clock.time = old_time
+            clock._now_ms_override = old_override
+            clock._boot_now_ms = old_boot_now
+            clock._boot_mono_ms = old_boot_mono
 
 
 class CompanionServeTests(unittest.IsolatedAsyncioTestCase):

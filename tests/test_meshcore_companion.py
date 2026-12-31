@@ -286,6 +286,11 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(self.cmd(CMD_SET_DEVICE_TIME, struct.pack("<I", cur))[0][0], RESP_CODE_ERR)
         self.assertEqual(self.cmd(CMD_SET_ADVERT_NAME, b"renamed\x00")[0], b"\x00")
         self.assertEqual(self.rt.name, "renamed")
+        # Name truncation is on 31 UTF-8 bytes without splitting a codepoint.
+        snowman = "a" * 30 + "\u2603" + "b"
+        self.assertEqual(self.cmd(CMD_SET_ADVERT_NAME, snowman.encode())[0], b"\x00")
+        self.assertEqual(self.rt.name, "a" * 30)
+        self.assertEqual(self.cmd(CMD_SET_ADVERT_NAME, b"renamed\x00")[0], b"\x00")
         self.assertTrue(self.cmd(CMD_APP_START, b"\x03" + b"\x00" * 6)[0].endswith(b"renamed"))
         self.assertEqual(self.cmd(CMD_SET_ADVERT_LATLON, struct.pack("<ii", 40712800, -74006000))[0], b"\x00")
         self.assertEqual(self.rt.latitude, 40712800)
@@ -321,6 +326,24 @@ class ProtocolUnitTests(unittest.TestCase):
         c = self.cmd(CMD_GET_CONTACT_BY_KEY, pub)[0]
         self.assertEqual(c[0], RESP_CODE_CONTACT)
         self.assertEqual(c[100:132].rstrip(b"\x00"), b"bob")
+        # Small-order pubkeys are refused at the companion boundary.
+        zero_payload = bytearray(payload)
+        zero_payload[0:32] = b"\x00" * 32
+        self.assertEqual(
+            self.cmd(CMD_ADD_UPDATE_CONTACT, bytes(zero_payload))[0][0], RESP_CODE_ERR
+        )
+        # Invalid path encoding/length is rejected instead of over-reading.
+        bad = bytearray(payload)
+        bad[34] = 0x3F  # 63 one-byte hops, but the frame has too few path bytes
+        short = bytes(bad[:50])
+        self.assertEqual(
+            self.cmd(CMD_ADD_UPDATE_CONTACT, short)[0][0], RESP_CODE_ERR
+        )
+        # A stale app-supplied advert timestamp cannot lower the replay guard.
+        stale = bytearray(payload)
+        struct.pack_into("<I", stale, 35 + 64 + 32, 100)
+        self.assertEqual(self.cmd(CMD_ADD_UPDATE_CONTACT, bytes(stale))[0], b"\x00")
+        self.assertEqual(self.rt.contact_find(pub).last_advert, 555)
         # Contact lastmod round-trips separately from last_seen: a since
         # filter at 554 returns bob (lastmod 555) but not alice (100).
         self.assertEqual(struct.unpack_from("<I", c, 144)[0], 555)
@@ -401,6 +424,9 @@ class ProtocolUnitTests(unittest.TestCase):
             self.assertEqual(f[0], RESP_CODE_STATS)
             self.assertEqual(f[1], st_type)
             self.assertEqual(len(f), expected_len)
+        with mock.patch.object(mesh.clock, "uptime_seconds", return_value=12345):
+            f = self.cmd(CMD_GET_STATS, b"\x00")[0]
+            self.assertEqual(struct.unpack_from("<I", f, 4)[0], 12345)
         self.assertEqual(self.cmd(CMD_GET_STATS, b"\x09")[0][0], RESP_CODE_ERR)
 
         class FakeRadioMod:
@@ -477,6 +503,17 @@ class ProtocolUnitTests(unittest.TestCase):
             self.cmd(CMD_SET_CUSTOM_VAR, b"wifi.ssid:home")[0],
             bytes((RESP_CODE_ERR, ERR_CODE_ILLEGAL_ARG)),
         )
+        # Multi-byte custom vars are bounded by encoded bytes, not characters.
+        for i in range(20):
+            self.assertTrue(self.rt.kv_set(
+                "custom.k%02d" % i, ("\u00e9" * 20).encode("utf-8")
+            ))
+        f = self.cmd(CMD_GET_CUSTOM_VARS)[0]
+        self.assertEqual(f[0], RESP_CODE_CUSTOM_VARS)
+        body = f[1:]
+        self.assertLessEqual(1 + len(body), 176)
+        body.decode("utf-8")
+        self.assertGreater(len(body), 140)
 
         # Sending to an unknown contact is NOT_FOUND; an actually unsupported
         # command still returns UNSUPPORTED_CMD.

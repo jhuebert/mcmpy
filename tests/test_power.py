@@ -2,6 +2,7 @@ import os
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -186,6 +187,84 @@ class PowerConfigTests(unittest.TestCase):
         power.touch_activity(now_ms=4000)
         with mock.patch.object(power, "_mono_ms", return_value=4000):
             self.assertEqual(power.device_tick_ms(), 5)
+
+    def test_device_tick_short_circuits_pending_radio_and_timers(self):
+        from mcmpy import radio
+
+        class FakeRadio:
+            def __init__(self):
+                self.status = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0]
+
+            def radio_status(self):
+                return tuple(self.status)
+
+        old = (radio._mod, radio._initialized)
+        fake = FakeRadio()
+        radio._mod = fake
+        radio._initialized = True
+        power.config().idle_tick_ms.set(500)
+        power._activity_ms = 0
+
+        class Runtime:
+            def __init__(self, delay):
+                self.delay = delay
+
+            def next_due_ms(self, now):
+                return self.delay
+
+        class Node:
+            runtime = Runtime(800)
+
+        device = types.SimpleNamespace(nodes=[Node()], now_ms=100)
+        try:
+            self.assertEqual(power.device_tick_ms(device), 500)
+            fake.status[8] = 2  # queued TX short-circuits the idle tick
+            self.assertEqual(power.device_tick_ms(device), 10)
+            fake.status[8] = 0
+            fake.status[13] = 1  # TX in flight needs fast polling
+            self.assertEqual(power.device_tick_ms(device), 10)
+            fake.status[13] = 0
+            fake.status[2] = 1  # radio TX busy
+            self.assertEqual(power.device_tick_ms(device), 10)
+            fake.status[2] = 0
+            Node.runtime = Runtime(50)  # due kernel timer caps the sleep
+            self.assertEqual(power.device_tick_ms(device), 50)
+            Node.runtime = Runtime(0)  # work due now uses the fast cadence
+            self.assertEqual(power.device_tick_ms(device), 10)
+        finally:
+            radio._mod, radio._initialized = old
+            power.config().idle_tick_ms.set(5)
+
+    def test_task_watchdog_begin_and_feed(self):
+        feeds = []
+
+        class FakeWDT:
+            def __init__(self, timeout=None):
+                self.timeout = timeout
+
+            def feed(self):
+                feeds.append(self.timeout)
+
+        class FakeMachine:
+            WDT = FakeWDT
+
+        class NoWdt:
+            pass
+
+        power._machine_override = FakeMachine()
+        self.assertTrue(power.watchdog_begin())
+        self.assertEqual(power._watchdog.timeout, power.WATCHDOG_TIMEOUT_MS)
+        self.assertTrue(power.status()["watchdog_active"])
+        self.assertEqual(power.status()["watchdog_timeout_ms"], power.WATCHDOG_TIMEOUT_MS)
+        self.assertTrue(power.watchdog_begin())
+        self.assertTrue(power.feed_watchdog())
+        self.assertEqual(feeds, [power.WATCHDOG_TIMEOUT_MS])
+        power._reset_runtime()
+        power._machine_override = NoWdt()
+        self.assertFalse(power.watchdog_begin())
+        self.assertFalse(power.feed_watchdog())
+        self.assertFalse(power.status()["watchdog_active"])
+        power._reset_runtime()
 
     def test_tickless_poller_waits_only_when_idle(self):
         class FakePoller:
