@@ -36,6 +36,9 @@ int mcmpy_packet_parse(const uint8_t *raw, size_t len, mcmpy_packet_t *out) {
     memset(out, 0, sizeof(*out));
     size_t i = 0;
     out->header = raw[i++];
+    if (((out->header >> MCMPY_PH_VER_SHIFT) & MCMPY_PH_VER_MASK) != 0) {
+        return -1;
+    }
     uint8_t route = mcmpy_packet_route(out);
     if (has_transport(route)) {
         if (i + 4 > len) {

@@ -74,6 +74,8 @@ def parse_packet(raw):
     route = header & 0x03
     payload_type = (header >> 2) & 0x0F
     payload_version = (header >> 6) & 0x03
+    if payload_version != 0:
+        raise ValueError("unsupported packet version")
     transport = b""
     if route in (ROUTE_TRANSPORT_FLOOD, ROUTE_TRANSPORT_DIRECT):
         if i + 4 > n:
@@ -117,6 +119,8 @@ def build_packet(route, payload_type, payload=b"", path=b"", path_hash_size=1, p
     payload = bytes(payload)
     if len(payload) > 184:
         raise ValueError("payload too long")
+    if payload_version != 0:
+        raise ValueError("unsupported packet version")
     if path_hash_size < 1 or path_hash_size > 3:
         raise ValueError("path_hash_size must be 1..3")
     path = bytes(path)
@@ -321,7 +325,12 @@ class Packet:
 
     @property
     def packet_hash(self):
-        return hashlib.sha256(self._raw).digest()[:8]
+        digest = hashlib.sha256(bytes((self._payload_type & 0x0F,)))
+        if self._payload_type == PAYLOAD_TRACE:
+            encoded = encode_path_len(self._path_hash_size, self._path_hash_count)
+            digest.update(bytes((encoded & 0xFF, (encoded >> 8) & 0xFF)))
+        digest.update(self._payload)
+        return digest.digest()[:8]
 
     @property
     def score(self):

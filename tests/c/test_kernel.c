@@ -122,6 +122,10 @@ static void test_packet(void) {
     p1.path_len = 1; /* path does not affect packet hash for non-TRACE */
     mcmpy_packet_hash(&p1, h2);
     CHECK(memcmp(h1, h2, MCMPY_MAX_HASH) == 0);
+    /* Reserved payload versions are rejected. */
+    uint8_t ver_raw[4] = {0x40, 0x00, 0x01, 0x02};
+    mcmpy_packet_t ver_pkt;
+    CHECK(mcmpy_packet_parse(ver_raw, sizeof(ver_raw), &ver_pkt) != 0);
 }
 
 static void test_path_ops(void) {

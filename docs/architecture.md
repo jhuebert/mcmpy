@@ -228,8 +228,9 @@ Planned per-port models:
 ## Protocol compatibility
 
 - Packet wire format, header layout, path hash encoding, packet hash (SHA-256
-  truncated to 8 bytes) and airtime/delay math follow MeshCore's definitions so
-  forwarding interoperates.
+  over payload type plus payload, with the encoded path length for TRACE,
+  truncated to 8 bytes), payload version 0 validation and airtime/delay math
+  follow MeshCore's definitions so forwarding interoperates.
 - The current kernel implements flood/direct forwarding, dedup, timers, core
   state, raw custom payloads, Ed25519 identity, X25519 ECDH, AES-128/HMAC
   encrypt-then-MAC, and the SDK message layer implements encrypted group text,

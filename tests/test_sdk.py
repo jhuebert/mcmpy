@@ -40,6 +40,24 @@ class PacketModelTests(unittest.TestCase):
             parse_packet(b"\x01\xc0\x00")  # reserved hash size
         with self.assertRaises(ValueError):
             build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"x", path=b"\x01", path_hash_size=2)
+        with self.assertRaises(ValueError):
+            parse_packet(b"\x40\x00\x01")  # reserved payload version 1
+        with self.assertRaises(ValueError):
+            build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"x", payload_version=1)
+
+    def test_packet_hash_matches_kernel(self):
+        import hashlib
+        raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.TXT, b"hello", path=b"\x01")
+        p = mesh.Packet(raw)
+        self.assertEqual(p.packet_hash, hashlib.sha256(b"\x02hello").digest()[:8])
+        trace = build_packet(mesh.Route_FLOOD if hasattr(mesh, "Route_FLOOD") else mesh.Route.FLOOD,
+                             mesh.PacketType.TRACE, b"payload", path=b"\x01\x02",
+                             path_hash_size=1)
+        tp = mesh.Packet(trace)
+        self.assertEqual(
+            tp.packet_hash,
+            hashlib.sha256(bytes((mesh.PacketType.TRACE, 2, 0)) + b"payload").digest()[:8],
+        )
 
     def test_channel_hash(self):
         raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.GRP_TXT, b"\x42rest")
