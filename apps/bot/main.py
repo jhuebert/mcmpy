@@ -531,7 +531,7 @@ def _rule_label(rule):
 # -- manager ------------------------------------------------------------------
 
 
-class BotsManager:
+class BotsManager(web.WebApp):
     """Owns persisted bot configuration, matching, activity and HTTP dispatch."""
 
     def __init__(
@@ -545,8 +545,7 @@ class BotsManager:
     ):
         self.state_path = state_path
         self.app = app
-        self.reset_fn = reset_fn or system.reset
-        self.port = int(port)
+        self.init_web(reset_fn=reset_fn, port=port)
         self.version = version
         self.asset_dir = asset_dir or web.default_asset_dir(
             ASSET_DIR, globals().get("__file__"), extra=("/apps/bot",)
@@ -585,13 +584,10 @@ class BotsManager:
         self._last_reply_at = {}
         self._observed = 0
         self._replies_sent = 0
-        self.web_session = web.SessionGate()
         try:
             self.boot_id = bytes(os.urandom(4)).hex()
         except Exception:
             self.boot_id = "%08x" % (int(clock.now_ms()) & 0xFFFFFFFF)
-        self.pending_reboot = False
-        self.pending_manager = False
 
     # -- persistence -----------------------------------------------------------
 
@@ -1095,7 +1091,7 @@ class BotsManager:
             plain["last_reply_at"] = self._last_reply_at.get(bot["id"])
             plain["last_reply_ms"] = self._last_reply_ms.get(bot["id"])
             bots.append(plain)
-        return {
+        return self.with_auth({
             "ok": True,
             "app": {
                 "id": APP_ID,
@@ -1112,9 +1108,6 @@ class BotsManager:
             "channels": channels,
             "bots": bots,
             "paused": bool(self.state.get("paused")),
-            "open_access": not auth.required(),
-            "password_set": auth.required(),
-            "manager_managed_auth": True,
             "event_seq": self.events.seq,
             "activity": list(self.activity),
             "stats": self._stats(),
@@ -1136,52 +1129,22 @@ class BotsManager:
             },
             "reply_tokens": list(REPLY_TOKENS),
             "network": self._network_snapshot(),
-        }
+        }, open_access=True)
 
     # -- HTTP dispatch ---------------------------------------------------------
 
-    def _dispatch(self, method, path, body=b"", headers=None):
-        method = (method or "GET").upper()
-        path_only, query = http.split_path(path)
-        response = self._static.response(method, path_only, headers)
-        if response is not None:
-            return response
-        try:
-            session = self.web_session.session_route(
-                method, path_only, body, headers
-            )
-            if session is not None:
-                return session
-            if not self.web_session.authorized(headers):
-                return 401, "application/json", web.UNAUTHORIZED_BODY
-            if method == "GET" and path_only == "/api/state":
-                return http.json_response(200, self.snapshot())
-            if method == "GET" and path_only == "/api/activity":
-                return http.json_response(200, self.activity_list(query))
-            if method == "GET" and path_only == "/api/events":
-                since = int(query.get("since", 0) or 0)
-                return web.sse_payload(self.events_after, since)
-            if method == "DELETE" and path_only == "/api/activity":
-                return http.json_response(200, self.clear_activity())
-            if path_only.startswith("/api/"):
-                data = http.parse_json_body(body) if method in ("POST", "PUT", "PATCH") else {}
-                return self._dispatch_api(method, path_only, data)
-            return http.json_response(404, {"error": "not found: " + path_only})
-        except KeyError as exc:
-            return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
-        except web.AuthError as exc:
-            return http.json_response(401, {"error": str(exc), "auth": "required"})
-        except _Conflict as exc:
-            return http.json_response(409, {"error": str(exc)})
-        except ValueError as exc:
-            return http.json_response(400, {"error": str(exc)})
-        except Exception as exc:
-            self._record_error("http", exc)
-            return http.json_response(500, {"error": "internal error: %s" % (exc,)})
-
-    def dispatch(self, method, path, body=b"", headers=None):
-        result = self._dispatch(method, path, body, headers)
-        return self.web_session.refresh(result, headers)
+    def handle_api(self, method, path_only, query, body, headers):
+        if method == "GET" and path_only == "/api/activity":
+            return http.json_response(200, self.activity_list(query))
+        if method == "GET" and path_only == "/api/events":
+            since = int(query.get("since", 0) or 0)
+            return web.sse_payload(self.events_after, since)
+        if method == "DELETE" and path_only == "/api/activity":
+            return http.json_response(200, self.clear_activity())
+        if path_only.startswith("/api/"):
+            data = http.parse_json_body(body) if method in ("POST", "PUT", "PATCH") else {}
+            return self._dispatch_api(method, path_only, data)
+        return http.json_response(404, {"error": "not found: " + path_only})
 
     def _dispatch_api(self, method, path, data):
         if method == "POST" and path == "/api/bots":
@@ -1206,28 +1169,16 @@ class BotsManager:
             return http.json_response(200, self.remove_channel(data))
         if method == "POST" and path == "/api/pause":
             return http.json_response(200, self.set_pause(data))
-        if method == "POST" and path == "/api/security":
-            return http.json_response(
-                400, {"error": "the shared web password is managed in manager mode"}
-            )
-        if method == "POST" and path == "/api/manager":
-            self.pending_reboot = True
-            self.pending_manager = True
-            return http.json_response(200, {"ok": True, "reboot": True, "manager": True})
         return http.json_response(404, {"error": "not found: " + path})
 
-    # -- reboot ----------------------------------------------------------------
+    def error_status(self, exc):
+        if isinstance(exc, _Conflict):
+            return 409
+        return None
 
-    def reboot_now(self):
-        to_manager = self.pending_manager
-        self.pending_reboot = False
-        self.pending_manager = False
-        if to_manager:
-            try:
-                system.request_manager_boot(reset=False)
-            except Exception:
-                pass
-        self.reset_fn()
+    def internal_error_response(self, exc):
+        self._record_error("http", exc)
+        return http.json_response(500, {"error": "internal error: %s" % (exc,)})
 
 
 def _default_state():

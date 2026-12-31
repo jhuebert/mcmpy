@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
 import mcmpy as mesh
-from mcmpy import auth, clock, filtering as flt, http, net, nodeadmin, storage, system, util, web
+from mcmpy import clock, filtering as flt, http, net, nodeadmin, storage, system, util, web
 
 APP_ID = "repeater"
 APP_NAME = "Repeater"
@@ -96,7 +96,7 @@ def _boot_id():
 # -- manager -----------------------------------------------------------------------
 
 
-class RepeaterManager:
+class RepeaterManager(web.WebApp):
     """Owns the repeater node, observers, rings and HTTP dispatch."""
 
     def __init__(self, state, state_path, reset_fn=None, port=REPEATER_PORT, asset_dir=None, app=None):
@@ -105,17 +105,13 @@ class RepeaterManager:
         self.app = app
         root = state_path.rsplit("/", 1)[0] if "/" in state_path else ""
         self.config_root = app.config_dir() if app is not None else (root + "/" if root else "/")
-        self.reset_fn = reset_fn or system.reset
-        self.port = int(port)
-        self.webui_port = self.port
+        self.init_web(reset_fn=reset_fn, port=port)
         self.asset_dir = asset_dir or web.default_asset_dir(
             ASSET_DIR, globals().get("__file__"), extra=("/apps/repeater",)
         )
         self._static = http.StaticFiles(self.asset_dir)
         self.repeater = None
         self.nodes = {}
-        self.pending_reboot = False
-        self.pending_manager = False
         self.boot_id = _boot_id()
         self.messages = []
         self.packets = []
@@ -128,7 +124,6 @@ class RepeaterManager:
         self._pkt_seq = 0
         self._pending_acks = {}
         self._observers_registered = False
-        self.web_session = web.SessionGate()
         self.reboot_required = False
         self._filter_handles = {}
         self._filter_services = {}
@@ -336,15 +331,6 @@ class RepeaterManager:
         if node_id != "repeater" or self.repeater is None:
             raise KeyError("unknown node %r" % (node_id,))
         return "repeater", self.repeater, "repeater", self.state.get("repeater") or {}
-
-    def reboot_now(self):
-        to_manager = self.pending_manager
-        self.pending_reboot = False
-        self.pending_manager = False
-        self.reboot_required = False
-        if to_manager:
-            system.request_manager_boot(reset=False)
-        self.reset_fn()
 
     # -- observers / rings -------------------------------------------------------
 
@@ -626,18 +612,16 @@ class RepeaterManager:
         )
         return {
             "app": {"id": APP_ID, "name": APP_NAME, "version": APP_VERSION, "port": self.port},
-            "device": {
-                "uptime_s": clock.uptime_seconds(),
-                "epoch": int(clock.now_seconds()),
-                "boot_id": self.boot_id,
-                "port": self.port,
-                "webui_port": self.port,
-                "webui_auth": auth.required(),
-                "manager_managed_auth": True,
-                "reboot_required": bool(self.reboot_required or self.pending_reboot),
-                "needs_setup": bool(needs_setup),
-                "event_seq": self.events.seq,
-            },
+            "device": self.auth_snapshot(
+                reboot_required=self.reboot_required,
+                uptime_s=clock.uptime_seconds(),
+                epoch=int(clock.now_seconds()),
+                boot_id=self.boot_id,
+                port=self.port,
+                webui_port=self.port,
+                needs_setup=bool(needs_setup),
+                event_seq=self.events.seq,
+            ),
             "compact": bool(compact),
             "nodes": [repeater_snap],
             "counts": {
@@ -861,56 +845,28 @@ class RepeaterManager:
 
     # -- HTTP dispatch ----------------------------------------------------------
 
-    def _dispatch(self, method, path, body=b"", headers=None):
-        """Route one request. Returns (status, content_type, body_bytes)."""
-        method = (method or "GET").upper()
-        path_only, query = http.split_path(path)
-        response = self._static.response(method, path_only, headers)
-        if response is not None:
-            return response
-        try:
-            session = self.web_session.session_route(
-                method, path_only, body, headers
-            )
-            if session is not None:
-                return session
-            if not self.web_session.authorized(headers):
-                return 401, "application/json", web.UNAUTHORIZED_BODY
-            if method == "GET" and path_only == "/api/state":
-                compact = query.get("compact") in ("1", "true", "yes")
-                return http.json_response(200, self.snapshot(compact))
-            if method == "GET" and path_only == "/api/packets":
-                return http.json_response(200, self._list_packets(query))
-            if method == "GET" and path_only == "/api/events":
-                since = int(query.get("since", 0) or 0)
-                return web.sse_payload(self.events_after, since)
-            if method == "GET" and path_only == "/api/filters":
-                return http.json_response(200, self.filter_snapshot())
-            if method == "GET" and path_only == "/api/filters/catalog":
-                return http.json_response(200, flt.export_catalog())
-            if method == "GET" and path_only.startswith("/api/filters/nodes/"):
-                node_id = path_only[len("/api/filters/nodes/"):]
-                return http.json_response(200, self.get_filter_node(node_id))
-            if method == "POST" and path_only == "/api/security":
-                return http.json_response(
-                    400, {"error": "the shared web password is managed in manager mode"}
-                )
-            if path_only.startswith("/api/"):
-                data = http.parse_json_body(body) if method in ("POST", "PUT", "PATCH") else {}
-                return self._dispatch_post(method, path_only, data)
-            return http.json_response(404, {"error": "not found: " + path_only})
-        except KeyError as exc:
-            return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
-        except web.AuthError as exc:
-            return http.json_response(401, {"error": str(exc), "auth": "required"})
-        except ValueError as exc:
-            return http.json_response(400, {"error": str(exc)})
-        except Exception as exc:
-            return http.json_response(500, {"error": "internal error: %s" % (exc,)})
+    def state_response(self, query):
+        compact = query.get("compact") in ("1", "true", "yes")
+        return self.snapshot(compact)
 
-    def dispatch(self, method, path, body=b"", headers=None):
-        result = self._dispatch(method, path, body, headers)
-        return self.web_session.refresh(result, headers)
+    def handle_api(self, method, path_only, query, body, headers):
+        """Route one app request. Returns (status, content_type, body_bytes)."""
+        if method == "GET" and path_only == "/api/packets":
+            return http.json_response(200, self._list_packets(query))
+        if method == "GET" and path_only == "/api/events":
+            since = int(query.get("since", 0) or 0)
+            return web.sse_payload(self.events_after, since)
+        if method == "GET" and path_only == "/api/filters":
+            return http.json_response(200, self.filter_snapshot())
+        if method == "GET" and path_only == "/api/filters/catalog":
+            return http.json_response(200, flt.export_catalog())
+        if method == "GET" and path_only.startswith("/api/filters/nodes/"):
+            node_id = path_only[len("/api/filters/nodes/"):]
+            return http.json_response(200, self.get_filter_node(node_id))
+        if path_only.startswith("/api/"):
+            data = http.parse_json_body(body) if method in ("POST", "PUT", "PATCH") else {}
+            return self._dispatch_post(method, path_only, data)
+        return http.json_response(404, {"error": "not found: " + path_only})
 
     def _list_packets(self, query):
         try:
@@ -963,14 +919,6 @@ class RepeaterManager:
         }
         if path in routes:
             return http.json_response(200, routes[path](data))
-        if path == "/api/reboot":
-            self.pending_reboot = True
-            self.pending_manager = False
-            return http.json_response(200, {"ok": True, "reboot": True})
-        if path == "/api/manager":
-            self.pending_reboot = True
-            self.pending_manager = True
-            return http.json_response(200, {"ok": True, "reboot": True, "manager": True})
         return http.json_response(404, {"error": "not found: " + path})
 
 

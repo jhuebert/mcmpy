@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 import json
 import os
 import re
@@ -941,6 +942,8 @@ class BbsWebTests(BbsTestBase):
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/html")
         self.assertIn(b"mcmpy BBS", body)
+        self.assertIn(b"/mcmpy-ui.css", body)
+        self.assertIn(b"/mcmpy-ui.js", body)
         self.assertIn(b"/style.css", body)
         self.assertIn(b"/app.js", body)
         self.assertIn(b"Return to manager", body)
@@ -958,6 +961,11 @@ class BbsWebTests(BbsTestBase):
         self.assertEqual(ctype, "text/css")
         self.assertIn(b".room-layout", body)
         self.assertIn(b".data-table", body)
+        shared = self.dispatch("GET", "/mcmpy-ui.js")
+        self.assertEqual(shared[0], 200)
+        shared_body = gzip.decompress(shared[2]) if shared[2][:2] == b"\x1f\x8b" else shared[2]
+        self.assertIn(b'credentials: "same-origin"', shared_body)
+        self.assertIn(b"/api/session", shared_body)
         status, _ctype, js, _ = self.dispatch("GET", "/app.js")
         self.assertEqual(status, 200)
         self.assertNotIn(b"Access and sign-in", js)
@@ -967,8 +975,7 @@ class BbsWebTests(BbsTestBase):
         status, ctype, body, _ = self.dispatch("GET", "/app.js")
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "application/javascript")
-        self.assertIn(b'credentials: "same-origin"', body)
-        self.assertIn(b"/api/session", body)
+        self.assertIn(b"McmpyUI", body)
         self.assertIn(b"/api/rooms/", body)
         self.assertIn(b"Mail contents are hidden here", body)
         self.assertNotIn(b"sessionStorage", body)

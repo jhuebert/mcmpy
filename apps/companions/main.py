@@ -12,7 +12,7 @@
 import os
 
 import mcmpy as mesh
-from mcmpy import auth, clock, http, storage, system, web
+from mcmpy import clock, http, storage, system, web
 
 APP_ID = "companions"
 APP_NAME = "Companions"
@@ -146,7 +146,7 @@ def _config_dir_name(comp_id, entry):
 # -- manager -----------------------------------------------------------------------
 
 
-class CompanionsManager:
+class CompanionsManager(web.WebApp):
     """Owns configured companion nodes and the manager HTTP API."""
 
     def __init__(self, state, state_path, reset_fn=None, port=COMPANIONS_PORT, asset_dir=None, app=None):
@@ -155,19 +155,14 @@ class CompanionsManager:
         self.app = app
         root = state_path.rsplit("/", 1)[0] if "/" in state_path else ""
         self.config_root = app.config_dir() if app is not None else (root + "/" if root else "/")
-        self.reset_fn = reset_fn or system.reset
-        self.port = int(port)
-        self.webui_port = self.port
+        self.init_web(reset_fn=reset_fn, port=port)
         self.asset_dir = asset_dir or web.default_asset_dir(
             ASSET_DIR, globals().get("__file__"), extra=("/apps/companions",)
         )
         self._static = http.StaticFiles(self.asset_dir)
         self.nodes = {}
         self.node_errors = {}
-        self.pending_reboot = False
-        self.pending_manager = False
         self.boot_id = _boot_id()
-        self.web_session = web.SessionGate()
         self.reboot_required = False
 
     # -- persistence / boot ----------------------------------------------------
@@ -219,15 +214,6 @@ class CompanionsManager:
                 raise ValueError("%s is unavailable: %s" % (label, self.node_errors[node_id]))
             raise ValueError("%s is pending reboot" % label)
         return node_id, node, "companion", entry
-
-    def reboot_now(self):
-        to_manager = self.pending_manager
-        self.pending_reboot = False
-        self.pending_manager = False
-        self.reboot_required = False
-        if to_manager:
-            system.request_manager_boot(reset=False)
-        self.reset_fn()
 
     # -- snapshot ------------------------------------------------------------
 
@@ -286,16 +272,14 @@ class CompanionsManager:
             nodes.append(self._node_snapshot(entry["id"], self.nodes.get(entry["id"]), entry))
         return {
             "app": {"id": APP_ID, "name": APP_NAME, "version": APP_VERSION, "port": self.port},
-            "device": {
-                "uptime_s": clock.uptime_seconds(),
-                "epoch": int(clock.now_seconds()),
-                "boot_id": self.boot_id,
-                "port": self.port,
-                "webui_port": self.port,
-                "webui_auth": auth.required(),
-                "manager_managed_auth": True,
-                "reboot_required": bool(self.reboot_required or self.pending_reboot),
-            },
+            "device": self.auth_snapshot(
+                reboot_required=self.reboot_required,
+                uptime_s=clock.uptime_seconds(),
+                epoch=int(clock.now_seconds()),
+                boot_id=self.boot_id,
+                port=self.port,
+                webui_port=self.port,
+            ),
             "nodes": nodes,
             "ble_id": self.state.get("ble_id"),
             "port_block": {
@@ -471,43 +455,11 @@ class CompanionsManager:
 
     # -- HTTP dispatch ----------------------------------------------------------
 
-    def _dispatch(self, method, path, body=b"", headers=None):
-        """Route one request. Returns (status, content_type, body_bytes)."""
-        method = (method or "GET").upper()
-        path_only, _ = http.split_path(path)
-        response = self._static.response(method, path_only, headers)
-        if response is not None:
-            return response
-        try:
-            session = self.web_session.session_route(
-                method, path_only, body, headers
-            )
-            if session is not None:
-                return session
-            if not self.web_session.authorized(headers):
-                return 401, "application/json", web.UNAUTHORIZED_BODY
-            if method == "GET" and path_only == "/api/state":
-                return http.json_response(200, self.snapshot())
-            if method == "POST" and path_only == "/api/security":
-                return http.json_response(
-                    400, {"error": "the shared web password is managed in manager mode"}
-                )
-            if path_only.startswith("/api/"):
-                data = http.parse_json_body(body) if method in ("POST", "PUT", "PATCH", "DELETE") else {}
-                return self._dispatch_post(method, path_only, data)
-            return http.json_response(404, {"error": "not found: " + path_only})
-        except KeyError as exc:
-            return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
-        except web.AuthError as exc:
-            return http.json_response(401, {"error": str(exc), "auth": "required"})
-        except ValueError as exc:
-            return http.json_response(400, {"error": str(exc)})
-        except Exception as exc:
-            return http.json_response(500, {"error": "internal error: %s" % (exc,)})
-
-    def dispatch(self, method, path, body=b"", headers=None):
-        result = self._dispatch(method, path, body, headers)
-        return self.web_session.refresh(result, headers)
+    def handle_api(self, method, path_only, query, body, headers):
+        if path_only.startswith("/api/"):
+            data = http.parse_json_body(body) if method in ("POST", "PUT", "PATCH", "DELETE") else {}
+            return self._dispatch_post(method, path_only, data)
+        return http.json_response(404, {"error": "not found: " + path_only})
 
     def _dispatch_post(self, method, path, data):
         parts = [p for p in path.strip("/").split("/") if p]
@@ -529,14 +481,6 @@ class CompanionsManager:
         }
         if path in routes:
             return http.json_response(200, routes[path](data))
-        if path == "/api/reboot":
-            self.pending_reboot = True
-            self.pending_manager = False
-            return http.json_response(200, {"ok": True, "reboot": True})
-        if path == "/api/manager":
-            self.pending_reboot = True
-            self.pending_manager = True
-            return http.json_response(200, {"ok": True, "reboot": True, "manager": True})
         return http.json_response(404, {"error": "not found: " + path})
 
 

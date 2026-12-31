@@ -1,9 +1,6 @@
 (function () {
   "use strict";
 
-  var PREFIX = "mcmpy-bots:v1:";
-  var THEME_KEY = PREFIX + "theme";
-
   var state = null;
   var session = { auth_required: false, authenticated: true };
 
@@ -205,38 +202,24 @@
 
   // -- network and auth -------------------------------------------------------
 
-  function request(path, options, handleAuth) {
+  function api(path, options) {
     options = options || {};
-    var headers = { "Accept": "application/json" };
-    var init = { method: options.method || "GET", headers: headers, credentials: "same-origin" };
-    if (options.body !== undefined && options.body !== null) {
-      headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(options.body);
-    }
-    return fetch(path, init).then(function (response) {
-      return response.text().then(function (text) {
-        var data = {};
-        try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: text || ("HTTP " + response.status) }; }
-        if (!response.ok) {
-          var error = new Error(data.error || ("Request failed (" + response.status + ")"));
-          error.status = response.status;
-          if (handleAuth && response.status === 401 && session && session.auth_required) {
-            session.authenticated = false;
-            showLogin("Session expired. Sign in again to continue.");
-          }
-          throw error;
+    return McmpyUI.request(path, {
+      method: options.method || "GET",
+      body: options.body,
+      headers: options.headers,
+      signal: options.signal,
+      onUnauthorized: function () {
+        if (session && session.auth_required) {
+          session.authenticated = false;
+          showLogin("Session expired. Sign in again to continue.");
         }
-        return data;
-      });
+      }
     });
   }
 
-  function api(path, options) {
-    return request(path, options, true);
-  }
-
   function fetchSession() {
-    return request("/api/session", {}, false);
+    return McmpyUI.session();
   }
 
   function showLogin(message) {
@@ -272,7 +255,7 @@
     err.hidden = true;
     button.disabled = true;
     button.textContent = "Signing in...";
-    request("/api/session", { method: "POST", body: { password: password } }, false).then(function () {
+    McmpyUI.login(password).then(function () {
       return fetchSession().then(function (status) {
         session = status;
         showApp();
@@ -293,7 +276,7 @@
   }
 
   function logout() {
-    api("/api/session", { method: "DELETE" }).catch(function () {}).then(function () {
+    McmpyUI.logout().catch(function () {}).then(function () {
       return fetchSession().then(function (status) {
         session = status;
         if (status.auth_required && !status.authenticated) showLogin("Signed out.");
@@ -489,26 +472,6 @@
     pauseChip.classList.toggle("paused", !!state.paused);
     $("pauseChipLabel").textContent = state.paused ? "Replies paused" : "Replies active";
     $("logoutMenu").hidden = !session.auth_required;
-    updateThemeButtons();
-  }
-
-  function updateThemeButtons() {
-    var pref = document.documentElement.getAttribute("data-theme-pref") || "system";
-    var buttons = document.querySelectorAll("[data-theme-choice]");
-    for (var i = 0; i < buttons.length; i++) {
-      buttons[i].classList.toggle("active", buttons[i].getAttribute("data-theme-choice") === pref);
-    }
-  }
-
-  function applyTheme(pref) {
-    if (pref !== "light" && pref !== "dark" && pref !== "system") pref = "system";
-    var dark = pref === "dark" || (pref === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-    document.documentElement.setAttribute("data-theme-pref", pref);
-    try { localStorage.setItem(THEME_KEY, pref); } catch (e) {}
-    var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", dark ? "#0d1210" : "#f3f1eb");
-    updateThemeButtons();
   }
 
   function toast(message, kind) {
@@ -1583,7 +1546,7 @@
       confirmLabel: "Return to manager"
     }).then(function (ok) {
       if (!ok) return;
-      api("/api/manager", { method: "POST" }).then(function () {
+      McmpyUI.managerMode().then(function () {
         $("leavingOverlay").hidden = false;
       }).catch(function (error) {
         toast(error.message || "Could not request manager mode", "error");
@@ -1745,11 +1708,6 @@
 
   function bindEvents() {
     document.addEventListener("click", function (event) {
-      var themeButton = event.target.closest("[data-theme-choice]");
-      if (themeButton) {
-        applyTheme(themeButton.getAttribute("data-theme-choice"));
-        return;
-      }
       var link = event.target.closest("a[data-nav-link]");
       if (link) {
         var href = link.getAttribute("href");
@@ -1828,19 +1786,10 @@
       }
     });
 
-    if (window.matchMedia) {
-      var media = window.matchMedia("(prefers-color-scheme: dark)");
-      var onChange = function () {
-        if ((document.documentElement.getAttribute("data-theme-pref") || "system") === "system") applyTheme("system");
-      };
-      if (media.addEventListener) media.addEventListener("change", onChange);
-      else if (media.addListener) media.addListener(onChange);
-    }
   }
 
   function boot() {
     bindEvents();
-    applyTheme(document.documentElement.getAttribute("data-theme-pref") || "system");
     fetchSession().then(function (status) {
       session = status;
       if (status.auth_required && !status.authenticated) {

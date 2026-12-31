@@ -72,6 +72,8 @@ class ExampleCompileTests(unittest.TestCase):
                 self.assertTrue(files[name].get("compress"), (app_id, name))
             with open(os.path.join(app_dir, "index.html")) as f:
                 html = f.read()
+            self.assertIn('href="/mcmpy-ui.css"', html)
+            self.assertIn('src="/mcmpy-ui.js"', html)
             self.assertIn('href="/style.css"', html)
             self.assertIn('src="/app.js"', html)
             self.assertIn('/fonts/instrument-sans.woff2', html)
@@ -86,8 +88,11 @@ class ExampleCompileTests(unittest.TestCase):
                 self.assertNotIn("https://", text)
             with open(os.path.join(app_dir, "style.css")) as f:
                 css = f.read()
-            self.assertIn('url("/fonts/instrument-sans.woff2")', css)
-            self.assertIn('url("/fonts/plex-mono-400.woff2")', css)
+            self.assertNotIn("@font-face", css)
+        with open(os.path.join(ROOT, "webui", "mcmpy-ui.css")) as f:
+            shared_css = f.read()
+        self.assertIn('url("/fonts/instrument-sans.woff2")', shared_css)
+        self.assertIn('url("/fonts/plex-mono-400.woff2")', shared_css)
 
 class ExampleBehaviourTests(unittest.TestCase):
     def setUp(self):

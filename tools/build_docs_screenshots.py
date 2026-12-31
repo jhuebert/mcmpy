@@ -28,6 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANAGER_DIR = os.path.join(ROOT, "manager")
 REPEATER_DIR = os.path.join(ROOT, "apps", "repeater")
 COMPANIONS_DIR = os.path.join(ROOT, "apps", "companions")
+WEBUI_DIR = os.path.join(ROOT, "webui")
 ASSET_DIRS = {
     "manager": MANAGER_DIR,
     "repeater": REPEATER_DIR,
@@ -250,6 +251,14 @@ def _route_static(handler, root, path, query, head_only, page):
     ):
         if path == route:
             payload = read_text(os.path.join(root, filename)).encode()
+            _http_send(handler, 200, ctype, payload, head_only)
+            return True
+    for route, filename, ctype in (
+        ("/mcmpy-ui.css", "mcmpy-ui.css", "text/css"),
+        ("/mcmpy-ui.js", "mcmpy-ui.js", "application/javascript"),
+    ):
+        if path == route:
+            payload = read_text(os.path.join(WEBUI_DIR, filename)).encode()
             _http_send(handler, 200, ctype, payload, head_only)
             return True
     if path in ("/favicon.svg", "/favicon.ico"):

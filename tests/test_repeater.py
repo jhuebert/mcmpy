@@ -87,6 +87,8 @@ class RepeaterAppTests(unittest.TestCase):
         self.assertIn(b"<title>mcmpy Repeater", html)
         self.assertIn(b"Sign in to continue", html)
         self.assertIn(b"Return to manager", html)
+        self.assertIn(b'href="/mcmpy-ui.css"', html)
+        self.assertIn(b'src="/mcmpy-ui.js"', html)
         self.assertIn(b'href="/style.css"', html)
         self.assertIn(b'src="/app.js"', html)
         self.assertNotIn(b'data-nav="messages"', html)
@@ -98,11 +100,10 @@ class RepeaterAppTests(unittest.TestCase):
         status, ctype, js, _headers = self.static("/app.js")
         self.assertEqual((status, ctype), (200, "application/javascript"))
         for marker in (
-            b"mcmpy-repeater:v1:",
+            b"McmpyUI",
             b"/api/filters",
             b"/api/session",
             b'credentials: "same-origin"',
-            b"/api/manager",
             b"filters",
         ):
             self.assertIn(marker, js)
@@ -118,6 +119,15 @@ class RepeaterAppTests(unittest.TestCase):
         self.assertNotIn(b"/api/backup", js)
         self.assertNotIn(b"download-backup", js)
         self.assertNotIn(b"backupFile", js)
+
+        shared_status, shared_ctype, shared, shared_headers = self.static("/mcmpy-ui.css")
+        self.assertEqual((shared_status, shared_ctype), (200, "text/css"))
+        self.assertEqual(shared_headers.get("Content-Encoding"), "gzip")
+        shared_js = self.static("/mcmpy-ui.js")
+        self.assertEqual(shared_js[0], 200)
+        shared_body = gzip.decompress(shared_js[2]) if shared_js[2][:2] == b"\x1f\x8b" else shared_js[2]
+        self.assertIn(b"McmpyUI", shared_body)
+        self.assertIn(b"/api/manager", shared_body)
 
         doc = self.state()
         self.assertEqual(doc["app"]["id"], "repeater")

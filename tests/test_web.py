@@ -1,0 +1,114 @@
+import gzip
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(ROOT, "sdk"))
+
+import mcmpy as mesh  # noqa: E402
+from mcmpy import _config as config_mod  # noqa: E402
+from mcmpy import auth, http, web  # noqa: E402
+
+
+class SharedWebTests(unittest.TestCase):
+    def test_shared_asset_response_and_etag(self):
+        status, ctype, payload, headers = web.shared_asset_response(
+            "GET", "/mcmpy-ui.js", {}
+        )
+        self.assertEqual((status, ctype), (200, "application/javascript"))
+        self.assertEqual(headers.get("Content-Encoding"), "gzip")
+        self.assertIn(b"McmpyUI", gzip.decompress(payload))
+        status, ctype, css, headers = web.shared_asset_response(
+            "GET", "/mcmpy-ui.css", {}
+        )
+        self.assertEqual((status, ctype), (200, "text/css"))
+        self.assertEqual(headers.get("Content-Encoding"), "gzip")
+        self.assertIn(b"@font-face", gzip.decompress(css))
+        etag = headers["ETag"]
+        hit = web.shared_asset_response("GET", "/mcmpy-ui.css", {"if-none-match": etag})
+        self.assertEqual(hit[0], 304)
+        self.assertEqual(hit[2], b"")
+        self.assertIsNone(web.shared_asset_response("GET", "/nope.js", {}))
+        self.assertIsNone(web.shared_asset_response("POST", "/mcmpy-ui.js", {}))
+
+    def test_web_app_lifecycle_auth_and_reboot(self):
+        resets = []
+
+        class DemoManager(web.WebApp):
+            def snapshot(self):
+                return {"ok": True, "device": self.auth_snapshot(reboot_required=False)}
+
+            def handle_api(self, method, path_only, query, body, headers):
+                if path_only == "/api/ping":
+                    return http.json_response(200, {"ok": True})
+                return http.json_response(404, {"error": "not found"})
+
+        mgr = DemoManager()
+        mgr.init_web(reset_fn=lambda: resets.append(True), port=9123)
+        self.assertEqual(mgr.port, 9123)
+        self.assertEqual(mgr.webui_port, 9123)
+        doc = json.loads(mgr.dispatch("GET", "/api/state")[2])
+        self.assertTrue(doc["device"]["webui_auth"] is False)
+        self.assertTrue(doc["device"]["manager_managed_auth"])
+        self.assertEqual(mgr.dispatch("GET", "/api/ping")[0], 200)
+        self.assertEqual(mgr.dispatch("POST", "/api/security", b"{}")[0], 400)
+        result = json.loads(mgr.dispatch("POST", "/api/reboot", b"{}")[2])
+        self.assertTrue(result["reboot"])
+        self.assertTrue(mgr.pending_reboot)
+        mgr.reboot_now()
+        self.assertEqual(resets, [True])
+        self.assertFalse(mgr.pending_reboot)
+
+        old_root = config_mod._CONFIG_ROOT
+        tmp = tempfile.TemporaryDirectory(prefix="mcmpy-web-")
+        config_mod._CONFIG_ROOT = tmp.name
+        mesh.reset()
+        auth.set_password("web-test-secret")
+        try:
+            self.assertEqual(mgr.dispatch("GET", "/api/state")[0], 401)
+            login = mgr.dispatch("POST", "/api/session", b'{"password": "bad"}')
+            self.assertEqual(login[0], 401)
+            login = mgr.dispatch("POST", "/api/session", b'{"password": "web-test-secret"}')
+            self.assertEqual(login[0], 200)
+            cookie = "mcmpy_session=" + json.loads(login[2])["token"]
+            self.assertEqual(mgr.dispatch("GET", "/api/state", b"", {"cookie": cookie})[0], 200)
+            # Shared assets stay public and reachable while auth is required.
+            self.assertEqual(mgr.dispatch("GET", "/mcmpy-ui.js")[0], 200)
+            with mock.patch.object(web._system, "request_manager_boot") as boot:
+                self.assertEqual(mgr.dispatch(
+                    "POST", "/api/manager", b"{}", {"cookie": cookie}
+                )[2], b'{"ok": true, "reboot": true, "manager": true}')
+                self.assertTrue(mgr.pending_manager)
+                mgr.reboot_now()
+                self.assertTrue(boot.called)
+        finally:
+            auth.clear_password()
+            config_mod._CONFIG_ROOT = old_root
+            tmp.cleanup()
+            mesh.reset()
+
+    def test_webui_assets_builder_generates_gzip_module(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import build_webui_assets
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = build_webui_assets.write_assets_module(tmp)
+            self.assertTrue(os.path.exists(path))
+            spec = importlib.util.spec_from_file_location("test_webui_assets", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            with open(os.path.join(ROOT, "webui", "mcmpy-ui.js"), "rb") as f:
+                source_js = f.read()
+            with open(os.path.join(ROOT, "webui", "mcmpy-ui.css"), "rb") as f:
+                source_css = f.read()
+            self.assertEqual(gzip.decompress(mod.JS), source_js)
+            self.assertEqual(gzip.decompress(mod.CSS), source_css)
+
+
+if __name__ == "__main__":
+    unittest.main()

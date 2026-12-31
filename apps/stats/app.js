@@ -28,22 +28,11 @@
   }
 
   async function api(path, method, doc) {
-    var opts = {method: method || "GET", credentials: "same-origin", headers: {}};
-    if (doc !== undefined) {
-      opts.headers["Content-Type"] = "application/json";
-      opts.body = JSON.stringify(doc);
-    }
-    var response = await fetch(path, opts);
-    var data = {};
-    try { data = await response.json(); } catch (e) {}
-    if (response.status === 401 && path !== "/api/session") {
-      showLogin();
-      throw new Error(data.error || "Sign in required");
-    }
-    if (!response.ok) {
-      throw new Error(data.error || ("Request failed (" + response.status + ")"));
-    }
-    return data;
+    return McmpyUI.request(path, {
+      method: method || "GET",
+      body: doc,
+      onUnauthorized: function () { showLogin(); }
+    });
   }
 
   function showLogin(message) {
@@ -444,7 +433,7 @@
 
   async function boot() {
     try {
-      var session = await api("/api/session");
+      var session = await McmpyUI.session();
       if (session.authenticated) {
         await showApp();
       } else {
@@ -465,7 +454,7 @@
     }
     $("loginSubmit").disabled = true;
     try {
-      await api("/api/session", "POST", {password: password});
+      await McmpyUI.login(password);
       $("loginPassword").value = "";
       await showApp();
     } catch (err) {
@@ -481,14 +470,14 @@
   });
 
   $("signOutBtn").addEventListener("click", async function () {
-    try { await api("/api/session", "DELETE"); } catch (e) {}
+    try { await McmpyUI.logout(); } catch (e) {}
     showLogin("Signed out");
   });
 
   $("managerBtn").addEventListener("click", async function () {
     if (!window.confirm("Return to manager mode? Diagnostics stop while the device reboots into the built-in manager.")) return;
     try {
-      await api("/api/manager", "POST", {});
+      await McmpyUI.managerMode();
       show("rebootOverlay", true);
     } catch (err) {
       notice(err.message || "Could not request manager mode");

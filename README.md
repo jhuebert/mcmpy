@@ -169,7 +169,9 @@ def setup(app):
 ```
 
 Set the manifest `entry` to the extensionless module path `main` and list
-`__init__.py` and `main.py` in the manifest `files` array. Pack it with
+`__init__.py` and `main.py` in the manifest `files` array. Web apps can
+subclass `mesh.web.WebApp` for shared auth, lifecycle routes, snapshots and
+`/mcmpy-ui.css`/`/mcmpy-ui.js` assets. Pack it with
 `tools/package_app.py my-app` (compiled to `.mpy` by default; add `--no-mpy`
 for source), then install the zip from manager mode. Static assets served
 through `http.StaticFiles` can be listed with `"compress": true` to store and

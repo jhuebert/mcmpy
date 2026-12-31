@@ -62,7 +62,9 @@ status, ctype, body, headers304 = static("/style.css")
 assert status == 200 and ctype == "text/css" and b".editor-layout" in body
 assert headers["Cache-Control"] == "public, no-cache" and "ETag" in headers
 assert static("/app.js")[0] == 200
-assert b'credentials: "same-origin"' in static("/app.js")[2]
+shared = static("/mcmpy-ui.js")
+assert shared[0] == 200 and shared[1] == "application/javascript" and len(shared[2]) > 0
+assert shared[3].get("Content-Encoding") in (None, "gzip")
 assert b"sessionStorage" not in static("/app.js")[2]
 assert b"Access and sign-in" not in static("/app.js")[2]
 assert b"Access and sign-in" not in body

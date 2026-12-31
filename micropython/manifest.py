@@ -38,13 +38,14 @@ _tools = os.path.join(_repo, "tools")
 if _tools not in sys.path:
     sys.path.insert(0, _tools)
 import build_manager_page
+import build_webui_assets
 
 _build_root = os.getenv("MCMPY_BUILD_ROOT") or os.path.join(_repo, "build", "generated")
 _frozen_root = os.path.join(_build_root, "manager-ui")
-build_manager_page.write_assets_module(
-    os.path.join(_frozen_root, "mcmpy"), os.path.join(_repo, "manager")
-)
-freeze(_frozen_root, ("mcmpy/_manager_assets.py",))
+_frozen_pkg = os.path.join(_frozen_root, "mcmpy")
+build_manager_page.write_assets_module(_frozen_pkg, os.path.join(_repo, "manager"))
+build_webui_assets.write_assets_module(_frozen_pkg, os.path.join(_repo, "webui"))
+freeze(_frozen_root, ("mcmpy/_manager_assets.py", "mcmpy/_webui_assets.py"))
 
 # Frozen boot.py provides first-boot manager mode, app switching and the
 # failure fallback before MicroPython tries /main.py.

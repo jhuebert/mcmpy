@@ -313,6 +313,25 @@ filters, handles and (for a repeater) forwards independently.
     manager, handle_client_fn)` starts the app server and prints its URL.
     `web.default_asset_dir(...)` resolves installed and development asset
     directories.
+  - `web.WebApp` is the shared installed-app manager base. Call
+    `self.init_web(reset_fn=..., port=...)` to get `web_session`,
+    `pending_reboot`, `pending_manager` and `reboot_now()`.
+    `auth_snapshot(reboot_required=None, open_access=False, **extra)` and
+    `with_auth(doc, ...)` shape standard auth/reboot snapshot fields;
+    `request_reboot(manager=False)` updates the flags. Its `dispatch(method,
+    path, body, headers)` handles static assets, the shared
+    `/mcmpy-ui.css` and `/mcmpy-ui.js` routes, `/api/session`, authentication,
+    `GET /api/state` (via `snapshot()` or `state_response(query)`),
+    `POST /api/security`, `POST /api/manager` and `POST /api/reboot`, then calls
+    the app's `handle_api(method, path_only, query, body, headers)` for its own
+    routes. Apps override `error_status(exc)` for extra mapped status codes
+    (for example 409/403) and `internal_error_response(exc)` for custom error
+    logging.
+  - `web.shared_asset_response(method, path, headers=None)` serves the shared
+    browser assets. The source files live in `webui/`; firmware builds generate
+    a frozen `_webui_assets` module from them. `window.McmpyUI` exposes
+    `request`/`api`, `session`, `login`, `logout`, `managerMode`, `reboot`,
+    `setUnauthorizedHandler`, `applyTheme` and `theme`, plus `esc`.
 - **`system`**: shared device diagnostics and lifecycle helpers:
   - `system.board_info()`, `system.memory_info()`, `system.storage_info()`,
     `system.wifi_info()`, `system.network_snapshot()`, `system.recent_errors(app=None)`

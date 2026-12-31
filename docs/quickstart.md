@@ -45,7 +45,9 @@ The selected board profile is embedded as `_mcmpy_board`, so no
 
 Images freeze the full SDK plus micropython-lib `ssl`, `requests` and `mip`.
 Builds generate the frozen manager assets from `manager/` as gzip-compressed
-byte constants for the HTML, CSS and JS, with the favicon plain.
+byte constants for the HTML, CSS and JS, with the favicon plain, and generate
+the shared app browser assets from `webui/` (`mcmpy-ui.css`, `mcmpy-ui.js`) as
+gzip-compressed frozen constants.
 `tools/build_app_bundles.py` builds the compiled installable app zips into
 `dist/`.
 
@@ -144,9 +146,9 @@ accept the shared cookie or `Authorization: Bearer <token>` without coupling to
 each other. App UI port blocks are 100 apart: Repeater `8000`, Companions `8100`
 (TCP endpoints `8101-8199`), Bots `8200`, BBS `8300`, Observer `8400` and
 Stats `8500`.
-Every app under `apps/` ships an offline web UI with local fonts and
-**Return to manager**. There is no legacy `/main.py` boot path; install an app
-package or use the REPL for development.
+Every app under `apps/` ships an offline web UI with local fonts, shared SDK
+browser helpers/styles and **Return to manager**. There is no legacy
+`/main.py` boot path; install an app package or use the REPL for development.
 
 ## Develop on the host
 

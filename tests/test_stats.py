@@ -67,7 +67,9 @@ class StatsAppTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/html")
         self.assertIn(b"mcmpy <b>Stats</b>", body)
-        for path in ("/app.js", "/style.css", "/favicon.svg"):
+        self.assertIn(b"/mcmpy-ui.css", body)
+        self.assertIn(b"/mcmpy-ui.js", body)
+        for path in ("/app.js", "/style.css", "/favicon.svg", "/mcmpy-ui.js", "/mcmpy-ui.css"):
             self.assertEqual(self.call("GET", path)[0], 200)
         for path in ("/app.js", "/style.css", "/index.html"):
             payload = self.call("GET", path)[2]

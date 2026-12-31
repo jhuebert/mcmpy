@@ -30,22 +30,11 @@
   }
 
   async function api(path, method, doc) {
-    var opts = {method: method || "GET", credentials: "same-origin", headers: {}};
-    if (doc !== undefined) {
-      opts.headers["Content-Type"] = "application/json";
-      opts.body = JSON.stringify(doc);
-    }
-    var response = await fetch(path, opts);
-    var data = {};
-    try { data = await response.json(); } catch (e) {}
-    if (response.status === 401 && path !== "/api/session") {
-      showLogin();
-      throw new Error(data.error || "Sign in required");
-    }
-    if (!response.ok) {
-      throw new Error(data.error || ("Request failed (" + response.status + ")"));
-    }
-    return data;
+    return McmpyUI.request(path, {
+      method: method || "GET",
+      body: doc,
+      onUnauthorized: function () { showLogin(); }
+    });
   }
 
   function showLogin(message) {
@@ -381,7 +370,7 @@
   async function returnToManager() {
     if (!window.confirm("Return to manager mode? Observer capture and broker uplinks stop while the device reboots.")) return;
     try {
-      await api("/api/manager", "POST", {});
+      await McmpyUI.managerMode();
       notice("Returning to manager mode...");
       if (pollTimer) clearInterval(pollTimer);
     } catch (err) {
@@ -395,7 +384,7 @@
       $("loginError").hidden = true;
       $("loginSubmit").disabled = true;
       try {
-        await api("/api/session", "POST", {password: $("loginPassword").value});
+        await McmpyUI.login($("loginPassword").value);
         $("loginPassword").value = "";
         await showApp();
       } catch (err) {
@@ -433,7 +422,7 @@
   async function boot() {
     bind();
     try {
-      var session = await api("/api/session");
+      var session = await McmpyUI.session();
       if (session.required && !session.authenticated) {
         showLogin("");
       } else {

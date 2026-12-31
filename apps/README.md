@@ -66,7 +66,9 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 | [`stats/`](stats/README.md) | `8500` | Read-only device and kernel diagnostics dashboard for system, memory, flash, radio, network, traffic and resource usage |
 
 Every app under `apps/` ships an offline web UI with local fonts, static
-assets listed in its manifest and a **Return to manager** action. Starter
+assets listed in its manifest and a **Return to manager** action. The SDK
+serves shared `/mcmpy-ui.css` fonts/base styles and `/mcmpy-ui.js` browser
+helpers for sign-in, theme, API requests, reboot and return to manager. Starter
 example app packages under `examples/`: `repeater`, `companion_ble`,
 `companion_tcp` and `python_cli`. They are not published as release bundles.
 
@@ -159,8 +161,10 @@ Web apps share one manager-owned password and single sign-on session cookie:
   `mesh.auth.issue_session()`, `verify_session(token)` and
   `refresh_session(token)` manage stateless HMAC-signed tokens derived from the
   stored credential. Changing the password invalidates all existing sessions.
-  Installed apps should use `mesh.web.SessionGate` and its session routes rather
-  than reimplementing login/lockout/session refresh plumbing.
+  Installed apps should subclass `mesh.web.WebApp` and use its shared
+  authentication, lifecycle routes and snapshots rather than reimplementing
+  login, reboot or manager-mode plumbing. `WebApp` also serves the SDK shared
+  `/mcmpy-ui.css` and `/mcmpy-ui.js` assets.
 - The shared `mcmpy_session` cookie is HttpOnly and scoped to host (not port),
   so one sign-in covers manager and every enabled web app on the same host.
   Non-browser clients can send `Authorization: Bearer <token>` instead.

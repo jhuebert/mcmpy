@@ -10,7 +10,6 @@
   var rebootTimers = [];
   var dialogSubmit = null;
 
-  var local = { theme: "system" };
   var ui = { page: "companions", rebootNotes: [] };
 
   var ICONS = {
@@ -113,27 +112,12 @@
 
   function api(path, body, method) {
     var verb = method || (body !== undefined && body !== null ? "POST" : "GET");
-    var headers = { "Accept": "application/json" };
-    var init = { method: verb, headers: headers, cache: "no-store", credentials: "same-origin" };
-    if (verb !== "GET" && verb !== "HEAD") {
-      init.headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(body === undefined || body === null ? {} : body);
-    }
-    return fetch(path, init).then(function (response) {
-      return response.json().catch(function () { return {}; }).then(function (doc) {
-        if (response.status === 401) {
-          var err = new Error(doc.error || "Sign in required");
-          err.unauthorized = true;
-          handleUnauthorized(path.indexOf("/api/session") === 0 ? "" : "Session ended. Sign in again.");
-          throw err;
-        }
-        if (!response.ok) {
-          var error = new Error(doc.error || ("HTTP " + response.status));
-          error.status = response.status;
-          throw error;
-        }
-        return doc;
-      });
+    return McmpyUI.request(path, {
+      method: verb,
+      body: body,
+      onUnauthorized: function () {
+        handleUnauthorized(path.indexOf("/api/session") === 0 ? "" : "Session ended. Sign in again.");
+      }
     });
   }
 
@@ -194,10 +178,7 @@
   }
   function startSession() {
     showBoot();
-    fetch("/api/session", { cache: "no-store", credentials: "same-origin" }).then(function (response) {
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      return response.json();
-    }).then(function (doc) {
+    McmpyUI.session().then(function (doc) {
       authRequired = !!doc.auth_required;
       authenticated = !!doc.authenticated;
       if (!authenticated) {
@@ -222,18 +203,7 @@
     submit.disabled = true;
     submit.textContent = "Signing in...";
     err.hidden = true;
-    fetch("/api/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/json" },
-      body: JSON.stringify({ password: password }),
-      cache: "no-store",
-      credentials: "same-origin"
-    }).then(function (response) {
-      return response.json().catch(function () { return {}; }).then(function (doc) {
-        if (!response.ok) throw new Error(doc.error || "Sign in failed");
-        return doc;
-      });
-    }).then(function () {
+    McmpyUI.login(password).then(function () {
       authRequired = true;
       authenticated = true;
       $("loginPassword").value = "";
@@ -247,31 +217,12 @@
     });
   }
   function logout() {
-    api("/api/session", null, "DELETE").catch(function () {}).then(function () {
+    McmpyUI.logout().catch(function () {}).then(function () {
       authenticated = false;
       $("app").hidden = true;
       $("view").innerHTML = "";
       clearAuthTimers();
       showLogin("");
-    });
-  }
-
-  // -- theme -----------------------------------------------------------------
-
-  function resolveTheme(pref) {
-    if (pref === "system") {
-      return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-    }
-    return pref === "dark" ? "dark" : "light";
-  }
-  function applyTheme(pref) {
-    pref = pref === "light" || pref === "dark" ? pref : "system";
-    local.theme = pref;
-    document.documentElement.setAttribute("data-theme-pref", pref);
-    document.documentElement.setAttribute("data-theme", resolveTheme(pref));
-    try { window.localStorage.setItem("mcmpy-companions:v1:theme", pref); } catch (e) {}
-    Array.prototype.forEach.call(document.querySelectorAll("[data-theme-choice]"), function (btn) {
-      btn.classList.toggle("active", btn.getAttribute("data-theme-choice") === pref);
     });
   }
 
@@ -626,7 +577,7 @@
     closeDialog();
     clearAuthTimers();
     showRebootOverlay("Station restart", "Restarting the station", "Waiting for the station to come back online. Keep this page open.");
-    api("/api/reboot", {}, "POST").catch(function () {}).then(function () {
+    McmpyUI.reboot().catch(function () {}).then(function () {
       rebootTimers.push(setTimeout(rebootPoll, 2200));
       function rebootPoll() {
         fetch("/api/state", { cache: "no-store", credentials: "same-origin" }).then(function (response) {
@@ -671,7 +622,7 @@
       onConfirm: function () {
         clearAuthTimers();
         showRebootOverlay("Manager mode", "Restarting into manager mode", "This app will stop serving. The device is restarting into manager mode.");
-        api("/api/manager", {}, "POST").then(function () {
+        McmpyUI.managerMode().then(function () {
           setTimeout(function () {
             if (!$("rebootOverlay").hidden) {
               $("rebootTitle").textContent = "Manager mode starting";
@@ -754,12 +705,6 @@
     document.addEventListener("click", function (event) {
       var target = event.target;
       if (!target || !target.closest) return;
-      var themeBtn = target.closest("[data-theme-choice]");
-      if (themeBtn) {
-        applyTheme(themeBtn.getAttribute("data-theme-choice"));
-        closeAccountMenu();
-        return;
-      }
       var copyBtn = target.closest("[data-copy]");
       if (copyBtn) {
         event.preventDefault();
@@ -792,17 +737,10 @@
         if (!isEditing()) renderCurrent(false);
       }).catch(function () {});
     });
-    if (window.matchMedia) {
-      var media = window.matchMedia("(prefers-color-scheme: dark)");
-      var onMedia = function () { if (local.theme === "system") applyTheme("system"); };
-      if (media.addEventListener) media.addEventListener("change", onMedia);
-      else if (media.addListener) media.addListener(onMedia);
-    }
   }
 
   function enterApp() {
     loadState(false).then(function () {
-      applyTheme(local.theme || "system");
       $("login").hidden = true;
       $("app").hidden = false;
       appActive = true;
@@ -821,6 +759,5 @@
   }
 
   bindGlobalEvents();
-  applyTheme("system");
   startSession();
 })();

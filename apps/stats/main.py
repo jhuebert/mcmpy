@@ -5,7 +5,7 @@
 # app's port. Shared WiFi, the web password and node lifecycle stay in manager
 # mode and the other apps.
 import mcmpy as mesh
-from mcmpy import auth, battery, clock, filtering as flt, http, power, radio, system, web
+from mcmpy import battery, clock, filtering as flt, http, power, radio, system, web
 
 APP_ID = "stats"
 APP_NAME = "Stats"
@@ -18,18 +18,14 @@ ASSET_DIR = "/stats"
 # -- manager -------------------------------------------------------------------
 
 
-class StatsManager:
+class StatsManager(web.WebApp):
     """Read-only diagnostics snapshot and HTTP dispatcher for the Stats app."""
 
     def __init__(self, reset_fn=None, port=STATS_PORT, asset_dir=None, app=None):
         self.app = app
-        self.reset_fn = reset_fn or system.reset
-        self.port = int(port)
+        self.init_web(reset_fn=reset_fn, port=port)
         self.asset_dir = asset_dir or ASSET_DIR
         self._static = http.StaticFiles(self.asset_dir)
-        self.pending_reboot = False
-        self.pending_manager = False
-        self.web_session = web.SessionGate()
         self._started_uptime = int(clock.uptime_seconds())
         self._traffic = {
             "rx_frames": 0,
@@ -77,7 +73,7 @@ class StatsManager:
             "epoch": int(clock.now_seconds()),
             "now_iso": clock.iso(),
         })
-        return {
+        return self.with_auth({
             "ok": True,
             "app": {
                 "id": APP_ID,
@@ -94,52 +90,7 @@ class StatsManager:
             "diagnostics": diagnostics,
             "traffic": traffic,
             "errors": errors,
-            "webui_auth": auth.required(),
-            "manager_managed_auth": True,
-        }
-
-    # -- HTTP dispatch -----------------------------------------------------
-
-    def _dispatch(self, method, path, body=b"", headers=None):
-        method = (method or "GET").upper()
-        path_only, _query = http.split_path(path)
-        response = self._static.response(method, path_only, headers)
-        if response is not None:
-            return response
-        try:
-            session = self.web_session.session_route(
-                method, path_only, body, headers
-            )
-            if session is not None:
-                return session
-            if not self.web_session.authorized(headers):
-                return 401, "application/json", web.UNAUTHORIZED_BODY
-            if method == "GET" and path_only == "/api/state":
-                return http.json_response(200, self.snapshot())
-            if method == "POST" and path_only == "/api/manager":
-                self.pending_reboot = True
-                self.pending_manager = True
-                return http.json_response(200, {"ok": True, "reboot": True, "manager": True})
-            return http.json_response(404, {"error": "not found: " + path_only})
-        except web.AuthError as exc:
-            return http.json_response(401, {"error": str(exc), "auth": "required"})
-        except ValueError as exc:
-            return http.json_response(400, {"error": str(exc)})
-        except Exception as exc:
-            return http.json_response(500, {"error": "internal error: %s" % (exc,)})
-
-    def dispatch(self, method, path, body=b"", headers=None):
-        result = self._dispatch(method, path, body, headers)
-        return self.web_session.refresh(result, headers)
-
-    def reboot_now(self):
-        to_manager = self.pending_manager
-        self.pending_reboot = False
-        self.pending_manager = False
-        if to_manager:
-            system.request_manager_boot(reset=False)
-        self.reset_fn()
-
+        })
 
 def make_stats(reset_fn=None, port=STATS_PORT, asset_dir=None, app=None):
     return StatsManager(

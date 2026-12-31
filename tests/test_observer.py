@@ -231,8 +231,12 @@ class ObserverAppTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/html")
         self.assertIn(b"mcmpy <b>Observer</b>", body)
+        self.assertIn(b"/mcmpy-ui.css", body)
+        self.assertIn(b"/mcmpy-ui.js", body)
         self.assertEqual(self.call("GET", "/app.js")[0], 200)
         self.assertEqual(self.call("GET", "/style.css")[0], 200)
+        self.assertEqual(self.call("GET", "/mcmpy-ui.js")[0], 200)
+        self.assertEqual(self.call("GET", "/mcmpy-ui.css")[0], 200)
 
         auth.set_password("observer-secret")
         self.assertEqual(self.call("GET", "/api/state")[0], 401)

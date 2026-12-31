@@ -434,8 +434,10 @@ asyncio device loop without blocking LoRa processing.
 ESP32 MicroPython builds include WiFi and ESP-IDF mDNS hostname
 responder/query support (`.local`). `mcmpy.http` provides the small HTTP
 server, request parsing, JSON responses, validation, static file and SSE
-helpers, and `mcmpy.web` supplies the shared session/SSE app helpers. Set the
-hostname through `net.start_sta(..., hostname=...)` or `net.hostname(...)`:
+helpers, and `mcmpy.web` supplies the shared session/SSE app helpers, the
+`WebApp` lifecycle base and shared `/mcmpy-ui.css` and `/mcmpy-ui.js` browser
+assets. Set the hostname through `net.start_sta(..., hostname=...)` or
+`net.hostname(...)`:
 
 ```python
 import mcmpy as mesh
@@ -482,10 +484,14 @@ for `index.html` and `/favicon.ico` for `favicon.svg`), preferring a sibling
 `Cache-Control: public, no-cache`, and answering matching `If-None-Match`
 requests with `304 Not Modified`. JSON request fields are validated with the
 strict `http.want_int`/`want_str`/`want_float`/`want_bool` helpers. Device web
-apps use the manager-owned `mesh.auth` service through `mesh.web.SessionGate`
+apps use the manager-owned `mesh.auth` service through `mesh.web.WebApp`
 (shared `mcmpy_session` SSO cookie for browsers and
 `Authorization: Bearer <token>` for non-browser clients), plus `http.cookie`,
-`http.set_cookie_header` and `http.clear_cookie_header`.
+`http.set_cookie_header` and `http.clear_cookie_header`. `WebApp.dispatch`
+owns the shared session, security, reboot, manager-mode and state envelope;
+apps implement `handle_api(...)` for their own routes. The shared browser
+helper is loaded from `/mcmpy-ui.js` and its base stylesheet/fonts from
+`/mcmpy-ui.css`.
 
 ## 9. Sensor telemetry companion
 
