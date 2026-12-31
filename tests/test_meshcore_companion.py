@@ -321,6 +321,12 @@ class ProtocolUnitTests(unittest.TestCase):
         c = self.cmd(CMD_GET_CONTACT_BY_KEY, pub)[0]
         self.assertEqual(c[0], RESP_CODE_CONTACT)
         self.assertEqual(c[100:132].rstrip(b"\x00"), b"bob")
+        # Small-order pubkeys are refused at the companion boundary.
+        zero_payload = bytearray(payload)
+        zero_payload[0:32] = b"\x00" * 32
+        self.assertEqual(
+            self.cmd(CMD_ADD_UPDATE_CONTACT, bytes(zero_payload))[0][0], RESP_CODE_ERR
+        )
         # Invalid path encoding/length is rejected instead of over-reading.
         bad = bytearray(payload)
         bad[34] = 0x3F  # 63 one-byte hops, but the frame has too few path bytes

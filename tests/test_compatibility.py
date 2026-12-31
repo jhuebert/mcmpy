@@ -124,6 +124,10 @@ class RepeaterProtocolTests(unittest.TestCase):
             server.clients[pub] = client
         self.assertIsNone(server.handle_anon_request(self._login_req(b"\x7f" * 32, "guest", ts + 5)))
         self.assertEqual(len(server.clients), 32)
+        self.assertEqual(
+            server.execute_cli("setperm " + (b"\x00" * 32).hex() + " 3"),
+            "Err - invalid params",
+        )
         # Admin grant evicts the oldest non-admin saved entry.
         new_admin = b"\x80" * 32
         self.assertEqual(

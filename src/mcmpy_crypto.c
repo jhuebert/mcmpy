@@ -7,6 +7,7 @@
 /* orlp/ed25519 (zlib license, see src/ed25519/license.txt). */
 #define ED25519_NO_SEED 1
 #include "ed25519/ed_25519.h"
+#include "ed25519/ge.h"
 
 /* -------------------------------------------------------------------------
  * AES-128 (ECB single block; MeshCore encrypts each 16-byte block directly)
@@ -292,15 +293,55 @@ void mcmpy_crypto_ed25519_sign(const uint8_t priv[64], const uint8_t pub[32], co
     ed25519_sign(sig, msg, len, pub, priv);
 }
 
+int mcmpy_crypto_ed25519_is_small_order(const uint8_t pub[32]) {
+    if (!pub) {
+        return 0;
+    }
+    ge_p3 p;
+    if (ge_frombytes_negate_vartime(&p, pub) != 0) {
+        return 0; /* invalid encodings are rejected by verify/full checks */
+    }
+    /* Points of order 1, 2, 4 or 8 satisfy 8*P == identity. */
+    for (int i = 0; i < 3; i++) {
+        ge_p1p1 t;
+        ge_p3_dbl(&t, &p);
+        ge_p1p1_to_p3(&p, &t);
+    }
+    unsigned char enc[32];
+    ge_p3_tobytes(enc, &p);
+    static const unsigned char identity[32] = {1};
+    return memcmp(enc, identity, sizeof(enc)) == 0;
+}
+
 int mcmpy_crypto_ed25519_verify(const uint8_t pub[32], const uint8_t *msg, size_t len,
                                 const uint8_t sig[64]) {
     if (!pub || !sig || (len && !msg)) {
         return 0;
     }
+    if (mcmpy_crypto_ed25519_is_small_order(pub)) {
+        return 0;
+    }
     return ed25519_verify(sig, msg, len, pub);
 }
 
-void mcmpy_crypto_ed25519_shared_secret(const uint8_t priv[64], const uint8_t peer_pub[32],
-                                        uint8_t out[32]) {
-    ed25519_key_exchange(out, peer_pub, priv);
+int mcmpy_crypto_ed25519_shared_secret(const uint8_t priv[64], const uint8_t peer_pub[32],
+                                       uint8_t out[32]) {
+    if (!priv || !peer_pub || !out) {
+        return -1;
+    }
+    if (mcmpy_crypto_ed25519_is_small_order(peer_pub)) {
+        return -1;
+    }
+    uint8_t secret[32];
+    ed25519_key_exchange(secret, peer_pub, priv);
+    uint8_t any = 0;
+    for (int i = 0; i < 32; i++) {
+        any |= secret[i];
+    }
+    if (!any) {
+        memset(out, 0, 32);
+        return -1;
+    }
+    memcpy(out, secret, 32);
+    return 0;
 }

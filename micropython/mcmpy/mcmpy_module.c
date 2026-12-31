@@ -1775,7 +1775,9 @@ static mp_obj_t mpy_crypto_ed25519_shared_secret_from_private(mp_obj_t priv_obj,
         mp_raise_ValueError(MP_ERROR_TEXT("peer pubkey must be 32 bytes"));
     }
     uint8_t out[32];
-    mcmpy_crypto_ed25519_shared_secret(priv, peer, out);
+    if (mcmpy_crypto_ed25519_shared_secret(priv, peer, out) != 0) {
+        return mp_const_none;
+    }
     return mp_obj_new_bytes(out, sizeof(out));
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_ed25519_shared_secret_from_private_obj,
@@ -1808,10 +1810,22 @@ static mp_obj_t mpy_crypto_ed25519_shared_secret(mp_obj_t seed_obj, mp_obj_t pee
     }
     uint8_t pub[32], priv[64], out[32];
     mcmpy_crypto_ed25519_keypair(seed, pub, priv);
-    mcmpy_crypto_ed25519_shared_secret(priv, peer, out);
+    if (mcmpy_crypto_ed25519_shared_secret(priv, peer, out) != 0) {
+        return mp_const_none;
+    }
     return mp_obj_new_bytes(out, sizeof(out));
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(mpy_crypto_ed25519_shared_secret_obj, mpy_crypto_ed25519_shared_secret);
+
+static mp_obj_t mpy_crypto_ed25519_is_small_order(mp_obj_t pub_obj) {
+    const uint8_t *pub = NULL;
+    size_t pub_len = 0;
+    if (get_bytes(pub_obj, &pub, &pub_len) != 0 || pub_len != 32) {
+        return mp_obj_new_bool(false);
+    }
+    return mp_obj_new_bool(mcmpy_crypto_ed25519_is_small_order(pub) == 1);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mpy_crypto_ed25519_is_small_order_obj, mpy_crypto_ed25519_is_small_order);
 
 extern const mp_obj_module_t mpy_mcmpy_module;
 
@@ -1933,6 +1947,7 @@ static const mp_rom_map_elem_t mpy_mcmpy_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_crypto_ed25519_shared_secret_from_private), MP_ROM_PTR(&mpy_crypto_ed25519_shared_secret_from_private_obj) },
     { MP_ROM_QSTR(MP_QSTR_crypto_ed25519_sign), MP_ROM_PTR(&mpy_crypto_ed25519_sign_obj) },
     { MP_ROM_QSTR(MP_QSTR_crypto_ed25519_shared_secret), MP_ROM_PTR(&mpy_crypto_ed25519_shared_secret_obj) },
+    { MP_ROM_QSTR(MP_QSTR_crypto_ed25519_is_small_order), MP_ROM_PTR(&mpy_crypto_ed25519_is_small_order_obj) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_RX), MP_ROM_INT(MCMPY_EVENT_RX) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_TX), MP_ROM_INT(MCMPY_EVENT_TX) },
     { MP_ROM_QSTR(MP_QSTR_EVENT_TIMER), MP_ROM_INT(MCMPY_EVENT_TIMER) },

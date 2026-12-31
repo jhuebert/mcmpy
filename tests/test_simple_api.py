@@ -205,6 +205,19 @@ class ConfigTests(unittest.TestCase):
 
 
 class UtilityTests(unittest.TestCase):
+    def test_random_seed_rejects_failed_and_stuck_rng(self):
+        from unittest import mock
+        from mcmpy.util import random_seed_32
+
+        with mock.patch("mcmpy.util.os.urandom", side_effect=OSError("no rng")):
+            with self.assertRaises(RuntimeError):
+                random_seed_32()
+        with mock.patch("mcmpy.util.os.urandom", return_value=b"\x00" * 64):
+            with self.assertRaises(RuntimeError):
+                random_seed_32()
+        with mock.patch("mcmpy.util.os.urandom", return_value=bytes(range(64))):
+            self.assertEqual(random_seed_32(), bytes(range(32)))
+
     def test_rate_limiter(self):
         clock._set_now_ms(1000)
         lim = util.RateLimiter(2)

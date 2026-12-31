@@ -176,6 +176,9 @@ class RepeaterServer:
                 pub = bytes.fromhex(item["pubkey"])
                 if len(pub) != 32:
                     continue
+                validator = getattr(self.runtime.backend, "is_small_order", None)
+                if validator is not None and validator(pub):
+                    continue
                 perms = int(item.get("permissions", 0)) & 0xFF
                 client = self._new_client(
                     pub, perms, int(item.get("last_activity", 0))
@@ -1051,6 +1054,9 @@ class RepeaterServer:
                 self._save_acl()
                 return "OK"
             if len(pub) != 32:
+                return "Err - invalid params"
+            validator = getattr(self.runtime.backend, "is_small_order", None)
+            if validator is not None and validator(pub):
                 return "Err - invalid params"
             client = self.clients.get(pub)
             if client is None:

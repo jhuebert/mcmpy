@@ -278,7 +278,9 @@ class CtypesBackend:
         lib.mcmpy_crypto_ed25519_sign.argtypes = [u8p, u8p, u8p, c.c_size_t, u8p]
         lib.mcmpy_crypto_ed25519_sign.restype = None
         lib.mcmpy_crypto_ed25519_shared_secret.argtypes = [u8p, u8p, u8p]
-        lib.mcmpy_crypto_ed25519_shared_secret.restype = None
+        lib.mcmpy_crypto_ed25519_shared_secret.restype = c.c_int
+        lib.mcmpy_crypto_ed25519_is_small_order.argtypes = [u8p]
+        lib.mcmpy_crypto_ed25519_is_small_order.restype = c.c_int
 
         self.k = lib.mcmpy_kernel_create()
         if not self.k:
@@ -569,6 +571,12 @@ class CtypesBackend:
         rc = self.lib.mcmpy_kernel_sign(self.k, arr, len(msg), sig)
         return bytes(sig) if rc == 0 else None
 
+    def is_small_order(self, pub):
+        pub = bytes(pub)
+        if len(pub) != 32:
+            return False
+        return self.lib.mcmpy_crypto_ed25519_is_small_order(self._arr(pub)) == 1
+
     def shared_secret(self, peer_pub):
         pub = self._arr(peer_pub)
         if pub is None or len(peer_pub) != 32:
@@ -645,10 +653,10 @@ class CtypesBackend:
         if len(priv) != 64 or len(peer_pub) != 32:
             return None
         out = (self._ctypes.c_uint8 * 32)()
-        self.lib.mcmpy_crypto_ed25519_shared_secret(
+        rc = self.lib.mcmpy_crypto_ed25519_shared_secret(
             self._arr(priv), self._arr(peer_pub), out
         )
-        return bytes(out)
+        return bytes(out) if rc == 0 else None
 
     def ed25519_sign(self, seed, msg):
         seed = bytes(seed)

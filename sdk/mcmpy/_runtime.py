@@ -34,6 +34,7 @@ from . import storage as _storage
 
 from .util import _is_coroutine_like
 from .util import _record_error
+from .util import random_seed_32
 from .util import _yield
 
 
@@ -156,12 +157,7 @@ class Runtime(_events._HandlerDispatch):
                 raise ValueError("pubkey must be 32 bytes")
             pubkey = bytes(pubkey)
         else:
-            # Generate a fresh Ed25519 seed; fall back to a deterministic
-            # name-derived seed only on platforms without os.urandom.
-            try:
-                self._seed = bytes(os.urandom(32))
-            except Exception:
-                self._seed = hashlib.sha256(b"mcmpy-identity:" + name.encode()).digest()
+            self._seed = random_seed_32()
         if backend is None:
             if self._seed is not None:
                 backend = make_backend(
@@ -1543,6 +1539,11 @@ class Runtime(_events._HandlerDispatch):
         lastmod=None,
         mark_dirty=True,
     ):
+        if len(pubkey) != 32:
+            return -1
+        validator = getattr(self.backend, "is_small_order", None)
+        if validator is not None and validator(pubkey):
+            return -1
         rc = self.backend.contact_add(
             pubkey, name, type, flags,
             int(self.now_seconds()) if last_seen is None else last_seen,

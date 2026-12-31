@@ -110,6 +110,17 @@ class CryptoAndIdentityTests(unittest.TestCase):
         legacy = Runtime(name="legacy", pubkey=a.pubkey, lib_path=LIB)
         self.assertEqual(legacy.pubkey, a.pubkey)
         self.assertFalse(legacy.backend.can_sign())
+        # Small-order peer keys are refused for calculations and contacts.
+        zero = bytes(32)
+        self.assertFalse(a.backend.is_small_order(a.pubkey))
+        self.assertTrue(a.backend.is_small_order(zero))
+        self.assertIsNone(a.backend.shared_secret(zero))
+        self.assertFalse(a.backend.verify(zero, b"x", bytes(64)))
+        self.assertEqual(a.add_contact(zero, "zero", 1, 0), -1)
+        with self.assertRaises(ValueError):
+            mesh.Companion("small-contact", port=None, ble=False, lib_path=LIB).add_contact(
+                "zero", zero
+            )
 
 
 class TelemetryAndPeerCliPermissionTests(unittest.TestCase):

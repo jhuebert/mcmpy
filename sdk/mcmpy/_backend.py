@@ -187,6 +187,9 @@ class MicroPythonBackend:
     def shared_secret(self, peer_pub):
         return self._m.shared_secret(bytes(peer_pub))
 
+    def is_small_order(self, pub):
+        return bool(self._m.crypto_ed25519_is_small_order(bytes(pub)))
+
     def encrypt_then_mac(self, secret, plaintext):
         return self._m.crypto_encrypt_then_mac(bytes(secret), bytes(plaintext))
 

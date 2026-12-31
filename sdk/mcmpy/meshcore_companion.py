@@ -945,6 +945,8 @@ class MeshCoreCompanionSession:
         if len(data) < 35:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         pubkey = bytes(data[0:32])
+        if self.runtime.backend.is_small_order(pubkey):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
         adv_type = data[32]
         flags = data[33]
         opl = data[34]
@@ -1342,6 +1344,8 @@ class MeshCoreCompanionSession:
         if len(data) < 32:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         pubkey = bytes(data[:32])
+        if self.runtime.backend.is_small_order(pubkey):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
         contact = self.runtime.contact_find(pubkey)
         if contact is None:
             return [self._err(ERR_CODE_NOT_FOUND)]
@@ -1762,6 +1766,8 @@ class MeshCoreCompanionSession:
         if len(data) < 33:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         pubkey = bytes(data[:32])
+        if self.runtime.backend.is_small_order(pubkey):
+            return [self._err(ERR_CODE_ILLEGAL_ARG)]
         contact = self.runtime.contact_find(pubkey)
         result = self.runtime.messaging.send_anon_request(
             pubkey,

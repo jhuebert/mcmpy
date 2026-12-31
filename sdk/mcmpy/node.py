@@ -16,7 +16,6 @@ identity, channels, contacts, messaging, stage policies, listeners and commands.
 """
 
 import hashlib
-import os
 
 from . import clock as _clock
 from . import radio as _radio
@@ -28,6 +27,7 @@ from ._config import (
     config_file_path,
 )
 from ._device import get_device
+from .util import random_seed_32
 from ._model import Contact
 from ._runtime import Runtime
 
@@ -94,23 +94,24 @@ class BaseNode:
             self._seed = bytes(raw_key)
         state = config.state.get() if "state" in config._fields else b""
         if self._seed is None and self._priv is None and not state:
-            try:
-                self._seed = bytes(os.urandom(32))
-            except Exception:
-                self._seed = hashlib.sha256(
-                    b"mcmpy-identity:" + str(config.config_name or "node").encode()
-                ).digest()
+            self._seed = random_seed_32()
         name = config.name.get() if "name" in config._fields else ""
         name = name or config.config_name or "mcmpy"
         rs = _radio.status()
         seed_for_init = self._seed
-        if seed_for_init is None:
-            seed_for_init = hashlib.sha256(
-                b"mcmpy-restore:" + name.encode() + bytes(self._priv or b"")
-            ).digest()
+        pubkey_for_init = None
+        if seed_for_init is None and self._priv is None and state:
+            configured_pub = (
+                config.public_key.get() if "public_key" in config._fields else b""
+            )
+            if len(configured_pub) == 32:
+                pubkey_for_init = bytes(configured_pub)
+            else:
+                seed_for_init = random_seed_32()
         self.runtime = Runtime(
             name=name,
             seed=seed_for_init,
+            pubkey=pubkey_for_init,
             freq_khz=rs["freq_khz"],
             bw_hz=rs["bw_hz"],
             sf=rs["sf"],
@@ -642,7 +643,8 @@ class BaseNode:
             raise ValueError("contact pubkey must be 32 bytes")
         if not isinstance(name, str):
             raise TypeError("contact name must be a string")
-        self.runtime.add_contact(pubkey, name, type, flags, **kwargs)
+        if self.runtime.add_contact(pubkey, name, type, flags, **kwargs) < 0:
+            raise ValueError("invalid contact pubkey or contact table full")
         self._sync_config()
         return self
 

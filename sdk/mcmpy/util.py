@@ -5,6 +5,7 @@ bounded queues, median and jitter helpers are broadly useful in user apps.
 All mutable state is RAM-only and dynamically allocated.
 """
 
+import os
 import sys
 import time
 
@@ -24,6 +25,24 @@ def mono_ms():
     if hasattr(time, "ticks_ms"):
         return time.ticks_ms()
     return int(time.monotonic() * 1000)
+
+
+def random_seed_32():
+    """Return 32 bytes from os.urandom, rejecting a failed or stuck RNG."""
+    last_error = None
+    for _ in range(2):
+        try:
+            raw = bytes(os.urandom(64))
+        except Exception as exc:
+            last_error = exc
+            continue
+        if len(raw) != 64:
+            last_error = ValueError("short RNG draw")
+            continue
+        if len(set(raw)) >= 32:
+            return raw[:32]
+        last_error = ValueError("stuck RNG output")
+    raise RuntimeError("no usable entropy source for identity seed") from last_error
 
 
 def elapsed_ms(start, now=None):

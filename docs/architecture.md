@@ -234,7 +234,9 @@ Planned per-port models:
   state, raw custom payloads, Ed25519 identity, X25519 ECDH, AES-128/HMAC
   encrypt-then-MAC, and the SDK message layer implements encrypted group text,
   direct messages with ACKs/path returns, signed adverts, channel data and
-  request/response futures. Routed-direct transit packets are marked seen only
+  request/response futures. Ed25519 verification and ECDH reject small-order
+  peer keys, and fresh identity seed generation fails closed on a failed or
+  stuck RNG instead of deriving a seed from the node name. Routed-direct transit packets are marked seen only
   when this node is the next hop and are never delivered as local payloads
   (`RX_FLAG_TRANSIT`); direct ACKs route over the contact's learned `out_path`
   or flood when unknown. Companion protocol is implemented; region maps are

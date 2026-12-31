@@ -568,10 +568,41 @@ static void test_crypto(void) {
     mcmpy_crypto_ed25519_keypair(seed2, pub2, priv2);
     CHECK(hex_eq(pub1, "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", 32));
     CHECK(hex_eq(pub2, "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394", 32));
-    mcmpy_crypto_ed25519_shared_secret(priv1, pub2, ss1);
-    mcmpy_crypto_ed25519_shared_secret(priv2, pub1, ss2);
+    CHECK(mcmpy_crypto_ed25519_shared_secret(priv1, pub2, ss1) == 0);
+    CHECK(mcmpy_crypto_ed25519_shared_secret(priv2, pub1, ss2) == 0);
     CHECK(hex_eq(ss1, "4181d7302557342bdb6d061c4b1eebea828ecb625c3368b7111680793307220b", 32));
     CHECK(memcmp(ss1, ss2, 32) == 0);
+    CHECK(mcmpy_crypto_ed25519_is_small_order(pub1) == 0);
+
+    /* Small-order Ed25519/ZephCore blacklist: signatures and ECDH refuse them. */
+    static const char *small_hex[] = {
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    };
+    uint8_t zero_sig[64];
+    memset(zero_sig, 0, sizeof(zero_sig));
+    for (size_t si = 0; si < sizeof(small_hex) / sizeof(small_hex[0]); si++) {
+        uint8_t bad_pub[32];
+        for (int i = 0; i < 32; i++) {
+            unsigned int b;
+            sscanf(small_hex[si] + i * 2, "%2x", &b);
+            bad_pub[i] = (uint8_t)b;
+        }
+        for (int sign = 0; sign < 2; sign++) {
+            uint8_t enc[32];
+            memcpy(enc, bad_pub, sizeof(enc));
+            if (sign) enc[31] |= 0x80;
+            CHECK(mcmpy_crypto_ed25519_is_small_order(enc) == 1);
+            CHECK(mcmpy_crypto_ed25519_verify(enc, NULL, 0, zero_sig) == 0);
+            memset(ss1, 0xAA, sizeof(ss1));
+            CHECK(mcmpy_crypto_ed25519_shared_secret(priv1, enc, ss1) == -1);
+        }
+    }
 }
 
 static void test_kernel_identity(void) {
@@ -590,7 +621,7 @@ static void test_kernel_identity(void) {
     CHECK(mcmpy_kernel_sign(k, (const uint8_t *)"hello", 5, sig) == 0);
     CHECK(mcmpy_crypto_ed25519_verify(pub, (const uint8_t *)"hello", 5, sig) == 1);
     CHECK(mcmpy_kernel_shared_secret(k, peer_pub, ss1) == 0);
-    mcmpy_crypto_ed25519_shared_secret(peer_priv, expected_pub, ss2);
+    CHECK(mcmpy_crypto_ed25519_shared_secret(peer_priv, expected_pub, ss2) == 0);
     CHECK(memcmp(ss1, ss2, 32) == 0);
 
     /* Snapshot preserves the seed so restored nodes can still sign. */

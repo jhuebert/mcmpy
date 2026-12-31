@@ -489,8 +489,7 @@ int mcmpy_kernel_shared_secret(mcmpy_kernel_t *k, const uint8_t peer_pub[MCMPY_P
     if (!kernel_valid(k) || !k->has_priv || !peer_pub || !out) {
         return -1;
     }
-    mcmpy_crypto_ed25519_shared_secret(k->ed_priv, peer_pub, out);
-    return 0;
+    return mcmpy_crypto_ed25519_shared_secret(k->ed_priv, peer_pub, out);
 }
 
 void mcmpy_kernel_set_name(mcmpy_kernel_t *k, const char *name) {
@@ -1207,7 +1206,7 @@ void mcmpy_kernel_timer_cancel(mcmpy_kernel_t *k, uint32_t timer_id) {
 
 int mcmpy_kernel_contact_add(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE], const char *name,
                              uint8_t type, uint8_t flags, uint32_t now_ms) {
-    if (!kernel_valid(k) || !pubkey) {
+    if (!kernel_valid(k) || !pubkey || mcmpy_crypto_ed25519_is_small_order(pubkey)) {
         return -1;
     }
     for (int i = 0; i < k->contact_count; i++) {
@@ -1304,7 +1303,7 @@ int mcmpy_kernel_contact_set_meta(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_
 
 int mcmpy_kernel_contact_set_sync_since(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],
                                         uint32_t sync_since) {
-    if (!kernel_valid(k) || !pubkey) {
+    if (!kernel_valid(k) || !pubkey || mcmpy_crypto_ed25519_is_small_order(pubkey)) {
         return -1;
     }
     for (int i = 0; i < k->contact_count; i++) {
@@ -1318,7 +1317,7 @@ int mcmpy_kernel_contact_set_sync_since(mcmpy_kernel_t *k, const uint8_t pubkey[
 
 int mcmpy_kernel_contact_set_lastmod(mcmpy_kernel_t *k, const uint8_t pubkey[MCMPY_PUBKEY_SIZE],
                                      uint32_t lastmod) {
-    if (!kernel_valid(k) || !pubkey) {
+    if (!kernel_valid(k) || !pubkey || mcmpy_crypto_ed25519_is_small_order(pubkey)) {
         return -1;
     }
     for (int i = 0; i < k->contact_count; i++) {
