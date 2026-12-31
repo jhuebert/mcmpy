@@ -159,7 +159,8 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   `set flood.max*`, `set loop.detect`) and `CMD_SET_TUNING_PARAMS`; global
   duty/CAD changes apply to every node.
 - Direct-message ACKs follow MeshCore: matched ACKs push
-  `PUSH_CODE_SEND_CONFIRMED`. With `node.multi_acks(True)` (SELF_INFO
+  `PUSH_CODE_SEND_CONFIRMED`. ACKs use the contact's learned `out_path` and
+  flood when it is unknown. With `node.multi_acks(True)` (SELF_INFO
   `multi_acks` / `CMD_SET_OTHER_PARAMS`), direct-path DM ACKs send a multipart
   ACK followed 300 ms later by the final ACK; multipart ACKs are accepted on
   receive.

@@ -101,6 +101,13 @@ def _channel_secret32(psk):
     return psk + b"\x00" * (32 - len(psk))
 
 
+def _random_byte():
+    try:
+        return bytes(os.urandom(1))[0]
+    except Exception:
+        return int(_now_ms()) & 0xFF
+
+
 class Message:
     """A decrypted inbound message (contact text, channel text or channel data)."""
 
@@ -1654,18 +1661,76 @@ class Messenger:
             scope_key=self._reply_scope_key(pkt),
         ) == 0
 
+    def _send_return_path_teach(self, pkt, contact, secret, out_path, out_path_len, delay_ms):
+        """Send a reciprocal PATH directly along a known route to ``contact``."""
+        rt = self.runtime
+        if out_path_len == OUT_PATH_UNKNOWN or out_path_len is None:
+            return False
+        decoded = decode_path_len(int(out_path_len))
+        if decoded is None:
+            return False
+        hash_size, count = decoded
+        nbytes = hash_size * count
+        if len(out_path) != nbytes:
+            return False
+        path_len_enc = encode_path_len(pkt.path_hash_size, pkt.path_hash_count)
+        in_bytes = path_byte_len(path_len_enc)
+        if in_bytes > len(pkt.path):
+            return False
+        data = bytes((path_len_enc,)) + bytes(pkt.path[:in_bytes]) + b"\x00"
+        enc = rt.backend.encrypt_then_mac(secret, data)
+        if enc is None:
+            return False
+        payload = bytes((contact.pubkey[0], rt.pubkey[0])) + enc
+        return rt.send(
+            payload,
+            route=ROUTE_DIRECT,
+            payload_type=PAYLOAD_PATH,
+            path=bytes(out_path),
+            path_hash_size=hash_size,
+            delay_ms=delay_ms,
+        ) == 0
+
+    def _send_direct_ack(self, payload, payload_type, contact, delay_ms):
+        rt = self.runtime
+        out_path_len = contact.out_path_len
+        if out_path_len == OUT_PATH_UNKNOWN or out_path_len is None:
+            # MeshCore sendAckTo: without a known route the ACK is flooded.
+            return rt.send(
+                payload,
+                route=ROUTE_FLOOD,
+                payload_type=payload_type,
+                delay_ms=delay_ms,
+            ) == 0
+        decoded = decode_path_len(int(out_path_len))
+        if decoded is None:
+            return False
+        hash_size, count = decoded
+        if len(contact.out_path) != hash_size * count:
+            return False
+        return rt.send(
+            payload,
+            route=ROUTE_DIRECT,
+            payload_type=payload_type,
+            path=bytes(contact.out_path),
+            path_hash_size=hash_size,
+            delay_ms=delay_ms,
+        ) == 0
+
     def _send_ack(self, pkt, contact, secret, ack_bytes, delay_ms=ACK_DELAY_MS):
         if pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD):
             return self._send_path_return(pkt, contact, secret, PAYLOAD_ACK, ack_bytes, delay_ms)
+        fresh = self.runtime.contact_find(contact.pubkey) or contact
         if getattr(self.runtime, "multi_acks", 0):
-            # MeshCore multi_ack: direct path sends a multipart ACK first, then
-            # the final normal ACK 300 ms later.
+            # MeshCore multi_ack: a multipart ACK first, then the normal ACK
+            # 300 ms later, both along the known contact route (or flood if
+            # the route is unknown).
             multi = bytes(((1 << 4) | PAYLOAD_ACK,)) + bytes(ack_bytes)
-            self.runtime.reply(
-                pkt, multi, payload_type=PAYLOAD_MULTIPART, delay_ms=delay_ms
-            )
+            self._send_direct_ack(multi, PAYLOAD_MULTIPART, fresh, delay_ms)
             delay_ms += 300
-        return self.runtime.reply(pkt, ack_bytes, payload_type=PAYLOAD_ACK, delay_ms=delay_ms) == 0
+        return self._send_direct_ack(
+            bytes(ack_bytes), PAYLOAD_ACK, fresh, delay_ms
+        )
 
     def _handle_datagram(self, pkt):
         result = self._decrypt_datagram(pkt)
@@ -1717,6 +1782,10 @@ class Messenger:
                 self._handle_response(
                     contact, extra, in_path=bytes(pkt.path), in_path_len_enc=in_path_enc
                 )
+            if is_flood:
+                self._send_return_path_teach(
+                    pkt, contact, secret, out_path, path_len_enc, 500
+                )
             return
 
         if ptype == PAYLOAD_TXT_MSG:
@@ -1734,7 +1803,10 @@ class Messenger:
                 signed_prefix = None
                 raw_text = dec[5:]
             nul = raw_text.find(b"\x00")
+            ext_attempt = 0
             if nul >= 0:
+                if nul + 1 < len(raw_text):
+                    ext_attempt = raw_text[nul + 1]
                 raw_text = raw_text[:nul]
             text = raw_text.decode("utf-8", "replace")
             self.decrypted_messages += 1
@@ -1799,7 +1871,10 @@ class Messenger:
                 self._queue_message(msg)
             if txt_type == TXT_TYPE_PLAIN:
                 ack_base = struct.pack("<IB", ts, flags) + raw_text
-                ack = hashlib.sha256(ack_base + bytes(contact.pubkey)).digest()[:4]
+                ack = (
+                    hashlib.sha256(ack_base + bytes(contact.pubkey)).digest()[:4]
+                    + bytes((ext_attempt & 0xFF, _random_byte()))
+                )
                 self._send_ack(pkt, contact, secret, ack)
             elif txt_type == TXT_TYPE_SIGNED_PLAIN:
                 ack_base = struct.pack("<IB", ts, flags) + bytes(signed_prefix) + raw_text
@@ -1837,6 +1912,12 @@ class Messenger:
             return
 
         if ptype == PAYLOAD_RESPONSE:
+            if is_flood:
+                fresh = self.runtime.contact_find(contact.pubkey) or contact
+                if fresh.out_path_len != OUT_PATH_UNKNOWN:
+                    self._send_return_path_teach(
+                        pkt, fresh, secret, fresh.out_path, fresh.out_path_len, 3000
+                    )
             self._handle_response(contact, dec)
 
     def _handle_response(self, contact, dec, in_path=b"", in_path_len_enc=0):

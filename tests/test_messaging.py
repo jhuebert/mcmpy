@@ -223,6 +223,8 @@ class MessagingTests(unittest.TestCase):
         self.sim.run_for(1000, step_ms=10)
         self.b.next_message()
         self.assertEqual(self.a.messaging.acks_received, 1)
+        # Bob learns Alice's direct route (zero-hop) before direct replies.
+        self.b.set_contact_meta(self.a.pubkey, out_path=b"", out_path_len=0)
         self.b.multi_acks = 1
         before = len(self.sim.transmissions)
         res2 = self.a.send_message(contact, "two acks", timestamp=3501)
@@ -238,12 +240,101 @@ class MessagingTests(unittest.TestCase):
             if pkt.payload_type in (mesh.PacketType.MULTIPART, mesh.PacketType.ACK):
                 tx.append((t, pkt))
         self.assertEqual([p.payload_type for _t, p in tx], [mesh.PacketType.MULTIPART, mesh.PacketType.ACK])
+        self.assertEqual(tx[0][1].route, mesh.ROUTE_DIRECT)
+        self.assertEqual(tx[1][1].route, mesh.ROUTE_DIRECT)
+        self.assertEqual(len(tx[0][1].payload), 7)
+        self.assertEqual(len(tx[1][1].payload), 6)
         self.assertEqual(tx[0][1].payload[0], (1 << 4) | mesh.PAYLOAD_ACK)
         self.assertEqual(tx[0][1].payload[1:5], tx[1][1].payload[:4])
         self.assertEqual(res2.ack, struct.unpack("<I", tx[1][1].payload[:4])[0])
         self.assertGreaterEqual(tx[1][0] - tx[0][0], 290)
         self.assertNotIn(res2.ack, self.a.messaging._pending_acks)
         self.assertEqual(self.a.messaging.acks_received, 3)
+
+    def test_direct_ack_uses_contact_path_or_flood(self):
+        b = self.b
+        a = self.a
+        # Bob holds a one-hop route to Alice. An inbound direct packet may
+        # carry a different path; the ACK must use Bob's contact route.
+        b.set_contact_meta(a.pubkey, out_path=b"\x66", out_path_len=1)
+        pkt = mesh.Packet(mesh.build_packet(
+            mesh.ROUTE_DIRECT, mesh.PAYLOAD_TXT_MSG, b"payload",
+            path=b"\xaa\xbb", path_hash_size=1,
+        ))
+        before = len(self.sim.transmissions)
+        ok = b.messaging._send_ack(pkt, b.contact_find(a.pubkey), b"\x11" * 32, b"\x01\x02\x03\x04\x05\x06")
+        self.assertTrue(ok)
+        self.sim.run_for(500, step_ms=10)
+        acks = [mesh.Packet(frame) for _t, name, frame, _air in self.sim.transmissions[before:] if name == "bob" and mesh.Packet(frame).payload_type == mesh.PAYLOAD_ACK]
+        self.assertTrue(acks)
+        self.assertEqual(acks[0].route, mesh.ROUTE_DIRECT)
+        self.assertEqual(acks[0].path, b"\x66")
+        # Unknown contact route falls back to a flooded ACK.
+        b.set_contact_meta(a.pubkey, out_path=b"", out_path_len=0xFF)
+        before = len(self.sim.transmissions)
+        ok = b.messaging._send_ack(pkt, b.contact_find(a.pubkey), b"\x11" * 32, b"\x01\x02\x03\x04\x05\x06")
+        self.assertTrue(ok)
+        self.sim.run_for(500, step_ms=10)
+        acks = [mesh.Packet(frame) for _t, name, frame, _air in self.sim.transmissions[before:] if name == "bob" and mesh.Packet(frame).payload_type == mesh.PAYLOAD_ACK]
+        self.assertTrue(acks)
+        self.assertEqual(acks[0].route, mesh.ROUTE_FLOOD)
+
+    def test_transit_direct_delivered_once_after_relay(self):
+        sim = VirtualMesh()
+        a = make_node(sim, "a")
+        relay = make_node(sim, "relay")
+        b = make_node(sim, "b")
+        a.start(0)
+        relay.start(0)
+        b.start(0)
+        a.add_contact(b.pubkey, "b", 1, 0)
+        b.add_contact(a.pubkey, "a", 1, 0)
+        a.set_contact_meta(b.pubkey, out_path=relay.pubkey[:1], out_path_len=1)
+        res = a.send_message(a.contact_find(b.pubkey), "via relay", timestamp=3700)
+        self.assertTrue(res.success)
+        self.assertFalse(res.is_flood)
+        sim.run_for(1000, step_ms=10)
+        msg = b.next_message()
+        self.assertIsNotNone(msg)
+        self.assertEqual(msg.text, "via relay")
+        self.assertIsNone(b.next_message())
+        self.assertEqual(b.messaging.decrypted_messages, 1)
+
+    def test_reciprocal_and_flood_response_return_paths(self):
+        # A flood message makes Bob send a PATH return; Alice teaches Bob her
+        # route back when she receives that PATH.
+        contact = self.a.contact_find(self.b.pubkey)
+        self.a.send_message(contact, "flood hello", timestamp=3600)
+        self.sim.run_for(2000, step_ms=10)
+        alice_paths = [
+            mesh.Packet(frame)
+            for _t, name, frame, _air in self.sim.transmissions
+            if name == "alice" and mesh.Packet(frame).payload_type == mesh.PAYLOAD_PATH
+        ]
+        self.assertTrue(alice_paths)
+        self.assertTrue(any(p.route == mesh.ROUTE_DIRECT for p in alice_paths))
+
+        # A direct request whose reply comes back flooded teaches the peer
+        # a direct return path as well.
+        sim = VirtualMesh()
+        a = make_node(sim, "alice2")
+        b = make_node(sim, "bob2")
+        a.start(0)
+        b.start(0)
+        a.add_contact(b.pubkey, "bob2", 1, 0)
+        b.add_contact(a.pubkey, "alice2", 1, 0)
+        a.set_contact_meta(b.pubkey, out_path=b"", out_path_len=0)
+        before = len(sim.transmissions)
+        res = a.send_request(b.pubkey, bytes((0x07,)), timeout_ms=2000)
+        self.assertIsNotNone(res)
+        sim.run_for(4200, step_ms=10)
+        paths = [
+            mesh.Packet(frame)
+            for _t, name, frame, _air in sim.transmissions[before:]
+            if name == "alice2" and mesh.Packet(frame).payload_type == mesh.PAYLOAD_PATH
+        ]
+        self.assertTrue(paths)
+        self.assertTrue(any(p.route == mesh.ROUTE_DIRECT for p in paths))
 
     def test_signed_text(self):
         contact = self.a.contact_find(self.b.pubkey)

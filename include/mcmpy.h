@@ -75,6 +75,7 @@ extern "C" {
 #define MCMPY_RX_FLAG_LOCAL 0x04
 #define MCMPY_RX_FLAG_DIRECT_FORWARDED 0x08
 #define MCMPY_RX_FLAG_DUPLICATE 0x10
+#define MCMPY_RX_FLAG_TRANSIT 0x20
 
 /* Gate actions. */
 #define MCMPY_ACTION_DROP 0
@@ -86,6 +87,7 @@ extern "C" {
 #define MCMPY_RX_DROPPED_GATE 0
 #define MCMPY_RX_OK 1
 #define MCMPY_RX_LOCAL 2
+#define MCMPY_RX_TRANSIT 3
 #define MCMPY_RX_QUEUE_FULL -3
 
 typedef struct {

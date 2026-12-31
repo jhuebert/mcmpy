@@ -15,11 +15,13 @@ from ._constants import (
     EVENT_TIMER,
     EVENT_TX,
     DIAG_NAMES,
+    PAYLOAD_ACK,
     PAYLOAD_RAW_CUSTOM,
     ROUTE_DIRECT,
     ROUTE_FLOOD,
     ROUTE_TRANSPORT_FLOOD,
     RX_FLAG_DUPLICATE,
+    RX_FLAG_TRANSIT,
     STAT_NAMES,
     VERSION,
 )
@@ -660,6 +662,16 @@ class Runtime(_events._HandlerDispatch):
                     except Exception as exc:
                         self._log_error("listener", exc)
             if duplicate:
+                return
+            if etype == EVENT_RX and (flags & RX_FLAG_TRANSIT):
+                # Transit direct traffic is routing-only. Raw listeners above
+                # still observe it, and a direct ACK is peeked early like
+                # MeshCore onAckRecv, but it is not delivered as local payload.
+                if payload_type == PAYLOAD_ACK:
+                    try:
+                        self.messaging.on_rx_packet(pkt)
+                    except Exception as exc:
+                        self._log_error("messaging", exc)
                 return
             if etype == EVENT_RX:
                 # Decrypt once for message handling and node/view consumers.

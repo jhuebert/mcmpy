@@ -35,6 +35,7 @@ RX_FLAG_DROPPED_GATE = 0x02
 RX_FLAG_LOCAL = 0x04
 RX_FLAG_DIRECT_FORWARDED = 0x08
 RX_FLAG_DUPLICATE = 0x10
+RX_FLAG_TRANSIT = 0x20
 
 # Stage callback return codes used between the runtime and C kernel.
 ACTION_DROP = 0
@@ -46,6 +47,7 @@ RX_DUPLICATE = -1
 RX_DROPPED_GATE = 0
 RX_OK = 1
 RX_LOCAL = 2
+RX_TRANSIT = 3
 RX_QUEUE_FULL = -3
 
 # MeshCore repeater/client ACL roles.

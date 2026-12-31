@@ -337,23 +337,42 @@ static void test_kernel_direct_and_limits(void) {
     CHECK(mcmpy_packet_parse(cap.last, cap.last_len, &fwd) == 0);
     CHECK(mcmpy_packet_path_hash_count(&fwd) == 1 && fwd.path[0] == 0xCC);
 
-    /* direct not addressed to us */
+    /* Transit direct not addressed to us: seen by raw observers, not local. */
     uint8_t path_other[2] = {0xDD, 0xEE};
     uint8_t payload_other[3] = {6, 5, 4};
     len = build_packet(raw, MCMPY_ROUTE_DIRECT, MCMPY_PAYLOAD_TXT_MSG, path_other, 2, 1, payload_other, 3);
     status = mcmpy_kernel_rx_frame(k, 200, raw, len, 0, -40);
-    CHECK(status == MCMPY_RX_LOCAL);
+    CHECK(status == MCMPY_RX_TRANSIT);
     CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
-    CHECK(ev.flags == MCMPY_RX_FLAG_LOCAL);
+    CHECK(ev.flags == MCMPY_RX_FLAG_TRANSIT);
     mcmpy_kernel_tick(k, 300);
     CHECK(cap.count == 1);
+
+    /* Overhearing a longer route variant must not poison dedup for the
+     * self-stripped copy this node is the next hop for. */
+    uint8_t path_overheard[3] = {0xEE, 0xBB, 0xCC};
+    len = build_packet(raw, MCMPY_ROUTE_DIRECT, MCMPY_PAYLOAD_TXT_MSG, path_overheard, 3, 1,
+                       payload_other, 3);
+    CHECK(mcmpy_kernel_rx_frame(k, 310, raw, len, 0, -40) == MCMPY_RX_TRANSIT);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.flags == MCMPY_RX_FLAG_TRANSIT);
+    uint8_t path_owned[2] = {0xBB, 0xCC};
+    len = build_packet(raw, MCMPY_ROUTE_DIRECT, MCMPY_PAYLOAD_TXT_MSG, path_owned, 2, 1,
+                       payload_other, 3);
+    CHECK(mcmpy_kernel_rx_frame(k, 311, raw, len, 0, -40) == MCMPY_RX_OK);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && (ev.flags & MCMPY_RX_FLAG_DIRECT_FORWARDED));
+    mcmpy_kernel_tick(k, 311);
+    CHECK(cap.count == 2);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.type == MCMPY_EVENT_TX);
+    /* A genuine duplicate of the copy we own is still suppressed. */
+    CHECK(mcmpy_kernel_rx_frame(k, 312, raw, len, 0, -40) == MCMPY_RX_DUPLICATE);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.flags == MCMPY_RX_FLAG_DUPLICATE);
 
     /* send_packet queues and transmits */
     CHECK(mcmpy_kernel_send_packet(k, 400, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM, payload, 3, NULL, 0, 1, 10) == 0);
     mcmpy_kernel_tick(k, 405);
-    CHECK(cap.count == 1);
-    mcmpy_kernel_tick(k, 410);
     CHECK(cap.count == 2);
+    mcmpy_kernel_tick(k, 410);
+    CHECK(cap.count == 3);
     CHECK(mcmpy_kernel_pop_event(k, &ev) == 1);
     CHECK(ev.type == MCMPY_EVENT_TX);
 

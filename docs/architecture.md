@@ -234,7 +234,10 @@ Planned per-port models:
   state, raw custom payloads, Ed25519 identity, X25519 ECDH, AES-128/HMAC
   encrypt-then-MAC, and the SDK message layer implements encrypted group text,
   direct messages with ACKs/path returns, signed adverts, channel data and
-  request/response futures. Companion protocol is implemented; region maps are
+  request/response futures. Routed-direct transit packets are marked seen only
+  when this node is the next hop and are never delivered as local payloads
+  (`RX_FLAG_TRANSIT`); direct ACKs route over the contact's learned `out_path`
+  or flood when unknown. Companion protocol is implemented; region maps are
   a roadmap item. ESP32 firmware OTA uses the standard A/B OTA partitions and
   ESP-IDF rollback.
 - Compatibility is a tool, not a straitjacket: anything that does not fit a

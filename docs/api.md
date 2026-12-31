@@ -514,10 +514,14 @@ Common methods on `BaseNode`:
   `manual_add_contacts` are the contact auto-add/manual-add bitmasks;
   `advert_loc_policy` controls whether adverts include position; `ble_pin`
   sets the BLE pairing PIN (`0` uses the 123456 default) and applies live to a
-  running BLE service. With `multi_acks` enabled, a direct-routed DM ACK sends
-  a MeshCore multipart ACK (`PacketType.MULTIPART` with
+  running BLE service. Direct DM ACKs use the contact's learned `out_path`,
+  falling back to a flooded ACK when no route is known; plain DM ACKs carry
+  MeshCore's 6-byte format. With `multi_acks` enabled, a direct-routed DM ACK
+  sends a MeshCore multipart ACK (`PacketType.MULTIPART` with
   `(1 << 4) | PacketType.ACK` and the ACK bytes) first and the normal final ACK
-  300 ms later; flood DMs keep a single path-return ACK.
+  300 ms later; flood DMs keep a single path-return ACK. Receiving a flood PATH
+  or a flood RESPONSE from a contact with a known route teaches the peer a
+  direct return path.
 - Diagnostics: `stats()` (per-node C kernel counters), `reset_stats()`,
   `errors()`, `now_ms()`, `now_seconds()`, `uptime_seconds()`, `sign(data)` ->
   Ed25519 signature. `mesh.get_device().diagnostics()` returns a read-only

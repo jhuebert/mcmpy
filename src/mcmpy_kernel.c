@@ -852,10 +852,22 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
         return MCMPY_RX_INVALID;
     }
 
+    uint8_t route = mcmpy_packet_route(&pkt);
+    uint8_t payload_type = mcmpy_packet_payload_type(&pkt);
+    uint8_t path_hash_size = mcmpy_packet_path_hash_size(&pkt);
+    uint8_t path_count = mcmpy_packet_path_hash_count(&pkt);
+    int is_direct = route == MCMPY_ROUTE_DIRECT || route == MCMPY_ROUTE_TRANSPORT_DIRECT;
+    int direct_transit = is_direct && payload_type != MCMPY_PAYLOAD_TRACE && path_count > 0;
+    int direct_next_hop = direct_transit && path_hash_size >= 1 && path_hash_size <= 3 &&
+                          memcmp(pkt.path, k->pubkey, path_hash_size) == 0;
+    /* MeshCore marks routed-direct packets seen only inside the next-hop
+     * branch. An overheard longer-path copy must not poison dedup for the
+     * self-stripped copy this node is later asked to relay. */
+    int skip_dedup = direct_transit && !direct_next_hop;
     uint8_t hash[MCMPY_MAX_HASH];
     mcmpy_packet_hash(&pkt, hash);
     int dedup_ok = dedup_ensure(k) == 0;
-    if (dedup_ok && dedup_seen(k, hash)) {
+    if (!skip_dedup && dedup_ok && dedup_seen(k, hash)) {
         k->stats.rx_dup++;
         /* Duplicates never forward or reach node handlers, but observers and
          * companion RX logging still see every received frame (MeshCore
@@ -864,13 +876,10 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
                           now_ms, 0);
         return MCMPY_RX_DUPLICATE;
     }
-    if (dedup_ok) {
+    if (!skip_dedup && dedup_ok) {
         dedup_mark(k, hash);
     }
     k->stats.rx_valid++;
-
-    uint8_t route = mcmpy_packet_route(&pkt);
-    uint8_t payload_type = mcmpy_packet_payload_type(&pkt);
     if (route == MCMPY_ROUTE_FLOOD || route == MCMPY_ROUTE_TRANSPORT_FLOOD) {
         k->stats.rx_flood++;
     }
@@ -971,26 +980,29 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
         return MCMPY_RX_LOCAL;
     }
 
-    if (allow_forward && payload_type != MCMPY_PAYLOAD_TRACE &&
-        (route == MCMPY_ROUTE_DIRECT || route == MCMPY_ROUTE_TRANSPORT_DIRECT)) {
-        uint8_t hash_size = mcmpy_packet_path_hash_size(&pkt);
-        if (mcmpy_packet_consume_path_hash(&pkt, k->pubkey, hash_size)) {
+    if (direct_transit) {
+        if (allow_forward && direct_next_hop &&
+            mcmpy_packet_consume_path_hash(&pkt, k->pubkey, path_hash_size)) {
             uint8_t out_raw[MCMPY_MAX_FRAME];
             int out_len = mcmpy_packet_write(&pkt, out_raw, sizeof(out_raw));
             if (out_len > 0 && queue_outbound(k, now_ms, out_raw, (size_t)out_len, 0, 0) == 0) {
                 k->stats.rx_forwarded++;
                 k->stats.rx_direct_forwarded++;
-                emit_packet_event(k, MCMPY_EVENT_RX, MCMPY_RX_FLAG_FORWARDED | MCMPY_RX_FLAG_DIRECT_FORWARDED, &pkt, frame,
-                                  len, snr_q4, rssi, now_ms, 0);
+                emit_packet_event(k, MCMPY_EVENT_RX,
+                                  MCMPY_RX_FLAG_FORWARDED | MCMPY_RX_FLAG_DIRECT_FORWARDED |
+                                      MCMPY_RX_FLAG_TRANSIT,
+                                  &pkt, frame, len, snr_q4, rssi, now_ms, 0);
                 return MCMPY_RX_OK;
             }
-            k->stats.rx_local++;
-            emit_packet_event(k, MCMPY_EVENT_RX, MCMPY_RX_FLAG_LOCAL, &pkt, frame, len, snr_q4, rssi, now_ms, 0);
+            emit_packet_event(k, MCMPY_EVENT_RX, MCMPY_RX_FLAG_TRANSIT, &pkt, frame, len, snr_q4, rssi,
+                              now_ms, 0);
             return MCMPY_RX_QUEUE_FULL;
         }
-        k->stats.rx_local++;
-        emit_packet_event(k, MCMPY_EVENT_RX, MCMPY_RX_FLAG_LOCAL, &pkt, frame, len, snr_q4, rssi, now_ms, 0);
-        return MCMPY_RX_LOCAL;
+        /* Transit direct traffic is not delivered to local payload handlers;
+         * direct ACKs are still peeked by the runtime early-ACK path. */
+        emit_packet_event(k, MCMPY_EVENT_RX, MCMPY_RX_FLAG_TRANSIT, &pkt, frame, len, snr_q4, rssi,
+                          now_ms, 0);
+        return MCMPY_RX_TRANSIT;
     }
 
     k->stats.rx_local++;
