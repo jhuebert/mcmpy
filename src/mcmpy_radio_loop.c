@@ -315,6 +315,26 @@ void mcmpy_radio_loop_deinit(mcmpy_radio_loop_t *loop) {
 #define NOISE_FLOOR_WINDOW_MS 5000u
 #define NOISE_FLOOR_SETTLE_MS 20u
 
+static int radio_loop_rx_activity(const mcmpy_radio_ops_t *ops, void *radio,
+                                  uint16_t irq) {
+    /* Terminal IRQ bits are a live event; latched preamble/header bits are
+     * stale-checked through is_receiving so a stuck flag cannot block the
+     * sampler forever. */
+    if (irq & (MCMPY_IRQ_RX_DONE | MCMPY_IRQ_TIMEOUT | MCMPY_IRQ_CRC_ERR |
+               MCMPY_IRQ_HEADER_ERR)) {
+        return 1;
+    }
+    uint16_t latched = (uint16_t)(MCMPY_IRQ_PREAMBLE_DETECTED | MCMPY_IRQ_SYNC_DETECTED |
+                                  MCMPY_IRQ_HEADER_VALID);
+    if (irq & (uint16_t)~latched) {
+        return 1;
+    }
+    if (irq && ops->is_receiving && ops->is_receiving(radio)) {
+        return 1;
+    }
+    return 0;
+}
+
 static void radio_loop_noise_floor_sample(mcmpy_radio_loop_t *loop,
                                           const mcmpy_radio_ops_t *ops) {
     int16_t rssi = 0;
@@ -364,8 +384,8 @@ static void radio_loop_sample_noise_floor(mcmpy_radio_loop_t *loop, uint32_t now
     if (loop->noise_floor_calibrating) {
         /* Activity or an RX exit aborts calibration; restore the configured
          * duty cycle before the radio loop handles TX or resumes RX. */
-        if (irq != 0 || loop->tx_in_flight || loop->tx_count > 0 ||
-            !ops->rx_active(loop->radio)) {
+        if (radio_loop_rx_activity(ops, loop->radio, irq) || loop->tx_in_flight ||
+            loop->tx_count > 0 || !ops->rx_active(loop->radio)) {
             radio_loop_noise_floor_end_calib(loop, now_ms, 0);
             return;
         }
@@ -379,7 +399,8 @@ static void radio_loop_sample_noise_floor(mcmpy_radio_loop_t *loop, uint32_t now
         }
         return;
     }
-    if (loop->tx_in_flight || loop->tx_count > 0 || irq != 0) {
+    if (loop->tx_in_flight || loop->tx_count > 0 ||
+        radio_loop_rx_activity(ops, loop->radio, irq)) {
         return;
     }
     if (!ops->rx_active(loop->radio)) {

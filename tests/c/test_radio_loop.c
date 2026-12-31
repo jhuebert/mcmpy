@@ -310,10 +310,33 @@ static void test_rxps_noise_floor_calibration(void) {
     mcmpy_kernel_destroy(k);
 }
 
+static void test_noise_floor_ignores_latched_preamble(void) {
+    fake_t f;
+    mcmpy_radio_hal_t hal;
+    mcmpy_sx1262_config_t cfg;
+    mcmpy_sx1262_t radio;
+    mcmpy_radio_loop_t loop;
+    mcmpy_kernel_t *k = NULL;
+    setup_loop_fakes(&f, &hal, &cfg, &radio, &loop, &k);
+    f.millis = 1000;
+    f.rssi_inst_raw = 210; /* -105 dBm */
+    f.irq = MCMPY_IRQ_PREAMBLE_DETECTED;
+    mcmpy_radio_loop_poll(&loop, 1000);
+    CHECK(loop.noise_floor_samples == 0);
+    f.millis += 10000; /* latched preamble expires in is_receiving() */
+    for (int i = 0; i < 70; i++) {
+        mcmpy_radio_loop_poll(&loop, 1010 + (uint32_t)i * 10);
+    }
+    CHECK(mcmpy_radio_loop_noise_floor(&loop) == -105);
+    mcmpy_radio_loop_deinit(&loop);
+    mcmpy_kernel_destroy(k);
+}
+
 int main(void) {
     test_radio_only_loop();
     test_tx_timeout_and_retry();
     test_rxps_noise_floor_calibration();
+    test_noise_floor_ignores_latched_preamble();
     fake_t f;
     memset(&f, 0, sizeof(f));
     f.status = 0xA2;
