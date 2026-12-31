@@ -339,12 +339,12 @@ include manager mode, the OTA runtime and the frozen boot hook:
 
 | Board | Flash app used / slot free | Static RAM used / free |
 |---|---|---|
-| `heltec_v3` | 2,203,696 / 417,744 B of a 2.5 MiB OTA slot (full image 2,269,232 B) | DIRAM 144,231 / 197,529 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v4` | 2,209,440 / 1,984,864 B of a 4 MiB OTA slot (full image 2,274,976 B) | DIRAM 146,787 / 194,973 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v42` | 2,209,456 / 1,984,848 B of a 4 MiB OTA slot (full image 2,274,992 B) | DIRAM 146,787 / 194,973 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v43` | 2,209,440 / 1,984,864 B of a 4 MiB OTA slot (full image 2,274,976 B) | DIRAM 146,787 / 194,973 B of 341,760 B; IRAM 16,383 / 1 B |
-| `heltec_v4_r8` | 2,212,848 / 1,981,456 B of a 4 MiB OTA slot (full image 2,278,384 B) | DIRAM 150,231 / 191,529 B of 341,760 B; IRAM 16,383 / 1 B |
-| `xiao_s3_wio` | 2,167,456 / 453,984 B of a 2.5 MiB OTA slot (full image 2,232,992 B) | DIRAM 148,695 / 193,065 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v3` | 2,208,384 / 413,056 B of a 2.5 MiB OTA slot (full image 2,273,920 B) | DIRAM 144,231 / 197,529 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4` | 2,214,128 / 1,980,176 B of a 4 MiB OTA slot (full image 2,279,664 B) | DIRAM 146,787 / 194,973 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v42` | 2,214,144 / 1,980,160 B of a 4 MiB OTA slot (full image 2,279,680 B) | DIRAM 146,787 / 194,973 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v43` | 2,214,144 / 1,980,160 B of a 4 MiB OTA slot (full image 2,279,680 B) | DIRAM 146,787 / 194,973 B of 341,760 B; IRAM 16,383 / 1 B |
+| `heltec_v4_r8` | 2,217,536 / 1,976,768 B of a 4 MiB OTA slot (full image 2,283,072 B) | DIRAM 150,231 / 191,529 B of 341,760 B; IRAM 16,383 / 1 B |
+| `xiao_s3_wio` | 2,172,144 / 449,296 B of a 2.5 MiB OTA slot (full image 2,237,680 B) | DIRAM 148,695 / 193,065 B of 341,760 B; IRAM 16,383 / 1 B |
 
 On ESP32-S3, "full image" includes bootloader + partition table and the app
 is `micropython.bin`; remaining physical flash is registered as LittleFS at
