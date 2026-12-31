@@ -67,23 +67,28 @@ def adjust(seconds):
     _offset_s += int(seconds)
 
 
+def _diff_ms(start, end):
+    if hasattr(time, "ticks_diff"):
+        try:
+            return int(time.ticks_diff(int(end), int(start)))
+        except Exception:
+            pass
+    return int(end) - int(start)
+
+
 def uptime_seconds():
     """Seconds since boot from the monotonic clock (never wall-clock steps).
 
     NTP sync and manual ``set_unix`` steps must not change uptime. When the
     device loop drives a simulated ``now_ms`` override, uptime is measured
-    from the first override value instead of the raw ticks clock.
+    from the first override value instead of the raw ticks clock. Both paths
+    use ticks_diff where available so the port's ticks wrap does not reset it.
     """
     if _now_ms_override is not None:
         base = _boot_now_ms if _boot_now_ms is not None else int(_now_ms_override)
-        return max(0, (int(_now_ms_override) - int(base)) // 1000)
+        return max(0, _diff_ms(base, _now_ms_override) // 1000)
     now = _mono_ms_raw()
-    if hasattr(time, "ticks_diff"):
-        try:
-            return max(0, int(time.ticks_diff(now, _boot_mono_ms)) // 1000)
-        except Exception:
-            pass
-    return max(0, (now - _boot_mono_ms) // 1000)
+    return max(0, _diff_ms(_boot_mono_ms, now) // 1000)
 
 
 def _gmtime(epoch):

@@ -1154,6 +1154,40 @@ class NodeApiTests(unittest.TestCase):
         battery.set_voltage_provider(lambda: 4000)
         self.assertEqual(battery.voltage_mv(), 4000)
 
+    def test_uptime_seconds_handles_tick_wrap(self):
+        period = 1 << 30
+        base = period - 1000
+        wrapped = (base + 3000) & (period - 1)
+
+        class WrapTime:
+            @classmethod
+            def ticks_ms(cls):
+                return wrapped
+
+            @staticmethod
+            def ticks_diff(end, start):
+                half = period // 2
+                return ((int(end) - int(start) + half) % period) - half
+
+        old_time = clock.time
+        old_override = clock._now_ms_override
+        old_boot_now = clock._boot_now_ms
+        old_boot_mono = clock._boot_mono_ms
+        try:
+            clock.time = WrapTime
+            clock._now_ms_override = base
+            clock._boot_now_ms = base
+            clock._set_now_ms(wrapped)
+            self.assertEqual(clock.uptime_seconds(), 3)
+            clock._now_ms_override = None
+            clock._boot_mono_ms = base
+            self.assertEqual(clock.uptime_seconds(), 3)
+        finally:
+            clock.time = old_time
+            clock._now_ms_override = old_override
+            clock._boot_now_ms = old_boot_now
+            clock._boot_mono_ms = old_boot_mono
+
 
 class CompanionServeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

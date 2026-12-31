@@ -1012,7 +1012,7 @@ int mcmpy_kernel_rx_frame(mcmpy_kernel_t *k, uint32_t now_ms, const uint8_t *fra
 static void tick_timers(mcmpy_kernel_t *k, uint32_t now_ms) {
     for (int i = 0; i < k->timer_count; i++) {
         mcmpy_timer_t *t = &k->timers[i];
-        if (!t->active || t->due_ms > now_ms) {
+        if (!t->active || (int32_t)(now_ms - t->due_ms) < 0) {
             continue;
         }
         mcmpy_event_t ev;
@@ -1059,16 +1059,17 @@ static void tick_outbound(mcmpy_kernel_t *k, uint32_t now_ms) {
         int best = -1;
         for (int i = 0; i < k->outbound_cap; i++) {
             outbound_t *o = &k->outbound[i];
-            if (!o->used || o->due_ms > now_ms) {
+            if (!o->used || (int32_t)(now_ms - o->due_ms) < 0) {
                 continue;
             }
             if (best < 0) {
                 best = i;
             } else {
                 outbound_t *b = &k->outbound[best];
-                if (o->due_ms < b->due_ms ||
-                    (o->due_ms == b->due_ms && (o->priority < b->priority ||
-                                                (o->priority == b->priority && o->seq < b->seq)))) {
+                int32_t delta = (int32_t)(o->due_ms - b->due_ms);
+                if (delta < 0 ||
+                    (delta == 0 && (o->priority < b->priority ||
+                                    (o->priority == b->priority && o->seq < b->seq)))) {
                     best = i;
                 }
             }
@@ -1125,7 +1126,7 @@ uint32_t mcmpy_kernel_next_due_delay_ms(const mcmpy_kernel_t *k, uint32_t now_ms
         if (!t->active) {
             continue;
         }
-        if (t->due_ms <= now_ms) {
+        if ((int32_t)(now_ms - t->due_ms) >= 0) {
             return 0;
         }
         uint32_t delay = t->due_ms - now_ms;
@@ -1138,7 +1139,7 @@ uint32_t mcmpy_kernel_next_due_delay_ms(const mcmpy_kernel_t *k, uint32_t now_ms
         if (!o->used) {
             continue;
         }
-        if (o->due_ms <= now_ms || outbound_expired(o, now_ms)) {
+        if ((int32_t)(now_ms - o->due_ms) >= 0 || outbound_expired(o, now_ms)) {
             return 0;
         }
         uint32_t due = o->due_ms;

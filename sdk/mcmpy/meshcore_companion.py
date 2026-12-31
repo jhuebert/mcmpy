@@ -59,6 +59,7 @@ from ._model import (
     parse_packet,
 )
 from .util import _elapsed, _mono_ms, _sleep_ms, _spawn
+from . import clock as _clock
 from . import radio as _radio
 
 FRAME_INBOUND_PREFIX = 0x3C
@@ -796,7 +797,7 @@ class MeshCoreCompanionSession:
         try:
             return int(time.time())
         except Exception:
-            return int(self.runtime.now_ms // 1000)
+            return int(_clock.uptime_seconds())
 
     def _device_time(self):
         try:
@@ -1747,7 +1748,7 @@ class MeshCoreCompanionSession:
         stats_type = data[0]
         st = self.runtime.stats()
         if stats_type == STATS_TYPE_CORE:
-            uptime = (self.runtime.now_ms // 1000) & 0xFFFFFFFF
+            uptime = int(_clock.uptime_seconds()) & 0xFFFFFFFF
             errors = min(len(self.runtime.errors()), 0xFFFF)
             frame = struct.pack(
                 "<BBHIHB",

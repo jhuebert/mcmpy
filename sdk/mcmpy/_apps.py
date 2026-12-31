@@ -661,7 +661,7 @@ def _button_gesture(wait_ms=700, hold_ms=200):
     try:
         import machine
         from . import boards
-        from .util import _mono_ms
+        from .util import _elapsed, _mono_ms
     except Exception:
         return False
     profile = boards.embedded_profile()
@@ -688,11 +688,11 @@ def _button_gesture(wait_ms=700, hold_ms=200):
         if pressed:
             if held_since is None:
                 held_since = now
-            if now - held_since >= hold_ms:
+            if _elapsed(held_since, now) >= hold_ms:
                 return True
         else:
             held_since = None
-        if now - start >= wait_ms:
+        if _elapsed(start, now) >= wait_ms:
             return False
         try:
             import time

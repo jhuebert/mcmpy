@@ -14,6 +14,7 @@ from .util import _elapsed, _mono_ms
 WIFI_BOOT_WINDOW_MS = 120000
 WIFI_IDLE_MS = 120000
 USB_HOLD_MS = 5000
+WATCHDOG_TIMEOUT_MS = 30000
 
 _power_config = None
 _booted = False
@@ -31,6 +32,8 @@ _usb_probe_override = None
 _pm_error_detail = ""
 _activity_ms = 0
 ACTIVITY_BOOST_MS = 2000
+_watchdog = None
+_watchdog_active = False
 
 _POWER_PRESETS = (
     {
@@ -189,12 +192,40 @@ def touch_activity(now_ms=None):
     _activity_ms = _mono_ms() if now_ms is None else int(now_ms)
 
 
+def _pending_radio_work():
+    try:
+        from . import radio
+
+        return radio._pending_work()
+    except Exception:
+        return False
+
+
+def _next_due_ms(device):
+    best = None
+    now = getattr(device, "now_ms", 0)
+    for node in getattr(device, "nodes", None) or ():
+        runtime = getattr(node, "runtime", None)
+        fn = getattr(runtime, "next_due_ms", None)
+        if fn is None:
+            continue
+        try:
+            delay = fn(now)
+        except Exception:
+            continue
+        if isinstance(delay, int) and delay >= 0:
+            if best is None or delay < best:
+                best = delay
+    return best
+
+
 def device_tick_ms(device=None):
     """Return the loop tick, staying responsive during recent activity.
 
     Sleep at the configured idle tick while idle, then use a 10 ms cadence for
     ACTIVITY_BOOST_MS after HTTP, companion or BLE activity so active use stays
-    quick before returning to low power.
+    quick before returning to low power. Pending radio queue/in-flight work and
+    a due kernel timer or outbound frame short-circuit the idle tick.
     """
     tick = idle_tick_ms()
     fast = 10 if tick > 10 else tick
@@ -211,6 +242,14 @@ def device_tick_ms(device=None):
                         return fast
                 except Exception:
                     pass
+        if _pending_radio_work():
+            return fast
+        due = _next_due_ms(device)
+        if due is not None:
+            if due <= 0:
+                return fast
+            if due < tick:
+                return due if due > 0 else 1
     return tick
 
 
@@ -338,6 +377,7 @@ def _reset_runtime():
     global _pm_enabled, _pm_error, _ble_sleep_applied
     global _usb_seen, _usb_last_seen, _usb_locked
     global _machine_override, _usb_probe_override, _activity_ms
+    global _watchdog, _watchdog_active
     _booted = False
     _app_mode = True
     _default_cpu_hz = None
@@ -352,6 +392,8 @@ def _reset_runtime():
     _machine_override = None
     _usb_probe_override = None
     _activity_ms = 0
+    _watchdog = None
+    _watchdog_active = False
 
 
 def _machine_module():
@@ -483,6 +525,36 @@ def _apply_usb_lock():
                 _usb_locked = want
     except Exception:
         pass
+
+
+def watchdog_begin():
+    """Start the optional port task watchdog with a 30 s hang budget."""
+    global _watchdog, _watchdog_active
+    if _watchdog_active:
+        return True
+    machine = _machine_module()
+    cls = getattr(machine, "WDT", None) if machine is not None else None
+    if cls is None:
+        return False
+    try:
+        _watchdog = cls(timeout=WATCHDOG_TIMEOUT_MS)
+    except Exception:
+        _watchdog = None
+        return False
+    _watchdog_active = True
+    return True
+
+
+def feed_watchdog():
+    """Feed the task watchdog; no-op when the port has none or it failed."""
+    wdt = _watchdog
+    if wdt is None:
+        return False
+    try:
+        wdt.feed()
+    except Exception:
+        return False
+    return True
 
 
 def boot(manager=False):

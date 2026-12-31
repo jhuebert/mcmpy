@@ -175,8 +175,11 @@ Measured from the current build:
   sleep), providing Plugged in, Battery, Minimum power, Fast response and Max
   performance presets with automatic Custom matching. Power wraps the ESP32 asyncio poller
   so idle waits use the native tickless helper, boosts the app loop to 10 ms
-  for two seconds after HTTP/companion/BLE activity, and coordinates WiFi
-  boot/idle sessions, USB/BLE/radio sleep gates. Manager mode
+  for two seconds after HTTP/companion/BLE activity, short-circuits the idle
+  tick for pending radio queue/in-flight work or a due kernel timer/outbound
+  frame, and coordinates WiFi boot/idle sessions, USB/BLE/radio sleep gates.
+  On ports with `machine.WDT` the app and manager loops arm a 30 s task
+  watchdog and feed it each pass. Manager mode
   keeps WiFi up, applies tuning live, and sleeps its loop at a 200 ms idle
   cadence with a 10 ms burst for two seconds after HTTP requests.
   Apps with manifest `network: "required"` hold a WiFi session while they run,
@@ -201,6 +204,9 @@ Measured from the current build:
 Design rules for future work:
 
 - Keep protocol state and hot paths in C; keep Python for policy/services.
+- Timer and uptime arithmetic stays valid across the port's tick wraparound:
+  kernel due times use signed differences, and Python uptime/status use
+  `ticks_diff` based elapsed helpers rather than raw tick comparisons.
 - Prefer caller-supplied time and bounded hot-path pools; variable per-node
   collections grow lazily on the heap toward fixed ceilings without per-frame
   allocation once sized, while shared immutable packet buffers stay in use.

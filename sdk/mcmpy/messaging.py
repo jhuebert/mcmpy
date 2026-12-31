@@ -45,7 +45,7 @@ from ._model import (
     split_channel_text,
 )
 from .util import _add_listener, _mono_ms as _now_ms
-from .util import _remove_listener, _sleep_ms
+from .util import _elapsed, _remove_listener, _sleep_ms
 
 TXT_TYPE_PLAIN = 0
 TXT_TYPE_CLI_DATA = 1
@@ -589,7 +589,7 @@ class Messenger:
         trip_ms = 0
         if fut is not None:
             fut.resolve(ack_bytes)
-            trip_ms = max(0, int(_now_ms() - fut.created_ms)) & 0xFFFFFFFF
+            trip_ms = max(0, int(_elapsed(fut.created_ms, _now_ms()))) & 0xFFFFFFFF
         self._emit(
             "ack",
             {
@@ -1225,7 +1225,7 @@ class Messenger:
             return None
         start = _now_ms()
         while not fut.done:
-            if _now_ms() - start >= timeout_ms:
+            if _elapsed(start, _now_ms()) >= timeout_ms:
                 self._pending_requests.pop(tag, None)
                 return None
             await _sleep_ms(10)
@@ -1497,7 +1497,7 @@ class Messenger:
 
     def _generic_status_payload(self, rt, is_room=False):
         st = rt.stats()
-        uptime = (rt.now_ms // 1000) & 0xFFFFFFFF
+        uptime = int(_clock.uptime_seconds()) & 0xFFFFFFFF
         snr_q4 = max(-32768, min(32767, int(round(self.last_snr * 4))))
         rssi = max(-32768, min(32767, int(self.last_rssi)))
         if rssi <= -200:

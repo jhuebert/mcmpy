@@ -424,6 +424,9 @@ class ProtocolUnitTests(unittest.TestCase):
             self.assertEqual(f[0], RESP_CODE_STATS)
             self.assertEqual(f[1], st_type)
             self.assertEqual(len(f), expected_len)
+        with mock.patch.object(mesh.clock, "uptime_seconds", return_value=12345):
+            f = self.cmd(CMD_GET_STATS, b"\x00")[0]
+            self.assertEqual(struct.unpack_from("<I", f, 4)[0], 12345)
         self.assertEqual(self.cmd(CMD_GET_STATS, b"\x09")[0][0], RESP_CODE_ERR)
 
         class FakeRadioMod:

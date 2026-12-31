@@ -413,6 +413,27 @@ static void test_timers_and_state(void) {
     CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
     CHECK(mcmpy_kernel_next_due_delay_ms(k, 1500) == 0xFFFFFFFFu);
 
+    /* Timers and outbound scheduling stay valid across 32-bit wrap. */
+    uint32_t tw = mcmpy_kernel_timer_add(k, 0xFFFFFFF0u, 0x40u, 200u);
+    CHECK(tw != 0);
+    CHECK(mcmpy_kernel_next_due_delay_ms(k, 0xFFFFFFF0u) == 0x40);
+    mcmpy_kernel_tick(k, 0x2Fu);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+    CHECK(mcmpy_kernel_next_due_delay_ms(k, 0x2Fu) == 1);
+    mcmpy_kernel_tick(k, 0x30u);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.detail == tw);
+    CHECK(mcmpy_kernel_next_due_delay_ms(k, 0x30u) == 200);
+    mcmpy_kernel_timer_cancel(k, tw);
+    uint8_t wrap_payload[1] = {1};
+    CHECK(mcmpy_kernel_send_packet(k, 0xFFFFFFF0u, MCMPY_ROUTE_FLOOD, MCMPY_PAYLOAD_RAW_CUSTOM,
+                                   wrap_payload, 1, NULL, 0, 1, 0x40) == 0);
+    CHECK(mcmpy_kernel_next_due_delay_ms(k, 0xFFFFFFF0u) == 0x40);
+    mcmpy_kernel_tick(k, 0x2Fu);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 0);
+    CHECK(mcmpy_kernel_next_due_delay_ms(k, 0x2Fu) == 1);
+    mcmpy_kernel_tick(k, 0x30u);
+    CHECK(mcmpy_kernel_pop_event(k, &ev) == 1 && ev.type == MCMPY_EVENT_TX);
+
     /* contacts */
     uint8_t cpub[32];
     memset(cpub, 0x12, sizeof(cpub));

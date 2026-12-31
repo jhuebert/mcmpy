@@ -334,6 +334,24 @@ def _propagate():
         pass
 
 
+def _pending_work():
+    """True when the shared radio loop has a TX in flight or queued frames."""
+    mod = _mod
+    if not _initialized or mod is None or not hasattr(mod, "radio_status"):
+        return False
+    try:
+        st = mod.radio_status()
+    except Exception:
+        return False
+    if not st or not st[0]:
+        return False
+    return bool(
+        (len(st) > 2 and st[2])
+        or (len(st) > 8 and st[8])
+        or (len(st) > 13 and st[13])
+    )
+
+
 def status():
     out = _effective()
     out["board"] = _board_id

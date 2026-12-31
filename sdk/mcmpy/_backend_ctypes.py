@@ -213,6 +213,8 @@ class CtypesBackend:
         lib.mcmpy_kernel_timer_add.restype = c.c_uint32
         lib.mcmpy_kernel_timer_cancel.argtypes = [c.c_void_p, c.c_uint32]
         lib.mcmpy_kernel_timer_cancel.restype = None
+        lib.mcmpy_kernel_next_due_delay_ms.argtypes = [c.c_void_p, c.c_uint32]
+        lib.mcmpy_kernel_next_due_delay_ms.restype = c.c_uint32
         lib.mcmpy_kernel_contact_add.argtypes = [c.c_void_p, u8p, c.c_char_p, c.c_uint8, c.c_uint8, c.c_uint32]
         lib.mcmpy_kernel_contact_add.restype = c.c_int
         lib.mcmpy_kernel_contact_count.argtypes = [c.c_void_p]
@@ -440,6 +442,10 @@ class CtypesBackend:
 
     def timer_cancel(self, timer_id):
         self.lib.mcmpy_kernel_timer_cancel(self.k, timer_id)
+
+    def next_due_ms(self, now_ms):
+        delay = int(self.lib.mcmpy_kernel_next_due_delay_ms(self.k, int(now_ms)))
+        return None if delay == 0xFFFFFFFF else delay
 
     def _contact_tuple(self, c):
         return (

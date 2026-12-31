@@ -89,7 +89,9 @@ filters, handles and (for a repeater) forwards independently.
       light sleep when FreeRTOS tasks are idle.
     - `idle_tick_ms` (default 5, 1..1000): application device loop idle tick.
       On ESP32 the asyncio scheduler's idle poll uses the native tickless wait,
-      and a BLE link in its fast profile keeps a 10 ms cadence.
+      and a BLE link in its fast profile or pending radio queue/in-flight TX
+      work keeps a 10 ms cadence. A due kernel timer or outbound frame caps
+      the sleep to its remaining delay instead of waiting a full idle tick.
     - `ble_adv_ms` (default 100, 20..10240), `ble_tx_dbm` (default 3, -12..9),
       `ble_conn_ms` (default 0, 0..2000; 0 lets the phone choose),
       `ble_lat` (default 0, 0..9), `ble_sync_ms` (default 0, 0..1000; 0
@@ -118,6 +120,9 @@ filters, handles and (for a repeater) forwards independently.
   - `power.touch_activity()` records recent HTTP, companion or BLE activity;
     the app device loop runs at a 10 ms cadence for two seconds after activity
     before returning to `idle_tick_ms`.
+  - On ports with `machine.WDT` (ESP32 MicroPython), the device and manager
+    loops arm a 30 second task watchdog once and feed it on every loop pass;
+    a loop hung for 30 seconds resets the board instead of staying silent.
   - With `wifi_auto_stop` on, WiFi starts on demand from the saved network for
     a 120 second app boot window and while HTTP/SSE or companion TCP sessions
     are active, then stops after 120 seconds idle. Apps with manifest
@@ -137,7 +142,9 @@ filters, handles and (for a repeater) forwards independently.
     live power status and tuning fields.
 - **`clock`** — shared device clock:
   - `clock.now_ms()`, `clock.now_seconds()`, `clock.set_unix(epoch)`,
-    `clock.adjust(seconds)`, `clock.uptime_seconds()`
+    `clock.adjust(seconds)`, `clock.uptime_seconds()` (`uptime_seconds` uses
+    wrap-safe tick differences, and companion/repeater status replies report
+    it instead of raw millisecond ticks)
   - `clock.iso()`, `clock.hms()`, `clock.dmy()` UTC formatters
   - `mesh.build_epoch()` / `mesh.BUILD_EPOCH` firmware build timestamp.
 - **`battery`** — `battery.voltage_mv()` (None if unsupported);
