@@ -20,10 +20,9 @@ Done:
     act as bots/sensors.
   - typed standalone `Config` plus fixed node config schemas returned by
     `node.config()`, and device-global `RadioConfig` returned by
-    `radio.config()` for shared tuning, TX duty cycle, CAD/LBT, interference
-    threshold, AGC reset interval and RX power saving. Manager mode owns the
-    WiFi and LoRa views and applies radio changes live; apps expose no radio
-    editors.
+    `radio.config()` for shared tuning, TX duty cycle, CAD/LBT and RX power
+    saving. Manager mode owns the WiFi and LoRa views and applies radio changes
+    live; apps expose no radio editors.
   - device lifecycle `@mesh.boot`, `@mesh.shutdown`, `@mesh.every`,
     `@mesh.after`; typed device/node listeners via `@mesh.listen` and
     `@node.listen` with condition matching, contexts, captures, fact providers
@@ -45,8 +44,8 @@ Done:
   config autosave with `.bak` fallback, embedded `_mcmpy_board` profile.
 - Radio defaults match MeshCore: CR 5, preamble 0 (automatic: 32 symbols for
   SF<=8, 16 for SF>8; explicit override supported), 50% global TX duty cycle,
-  CAD/LBT on, interference threshold 0, AGC reset interval 0, RX power saving
-  off and boosted RX gain on, persisted in the device-global `RadioConfig`.
+  CAD/LBT on, RX power saving off and boosted RX gain on, persisted in the
+  device-global `RadioConfig`.
   Safe RXPS presets (`off`, `conservative`, `balanced`, `max`) use the guarded
   MeshCore level calculator to derive microsecond RX awake/sleep periods from
   SF, bandwidth and preamble. Manager mode initializes the SX1262 without
@@ -141,14 +140,13 @@ Done:
   directories in `apps/` were removed; BBS room protocol work remains a
   follow-up.
 - Hardware CAD/LBT before TX (default on, OpenHop style): global
-  `RadioConfig.cad_enabled`, `int_thresh` RSSI interference deferral and
-  `agc_reset_interval` periodic AGC reset propagated to the radio loop, with
-  SX1262 scans, passive reception guard, 200 ms busy retry and 4 s force-TX
-  (upstream Dispatcher), plus
-  companion cross-transport eviction, 15 s CURR_TIME TCP heartbeat and 8 h idle
-  timeout defaults. SX1262 clear-scan TX validated on XIAO S3 WIO hardware;
-  busy-channel deferral, interference threshold and AGC reset validated against
-  simulated SPI (no second transmitter on the bench).
+  `RadioConfig.cad_enabled` propagated to the radio loop, with SX1262 scans,
+  passive reception guard, 200 ms busy retry and 4 s force-TX (upstream
+  Dispatcher), plus companion cross-transport eviction, 15 s CURR_TIME TCP
+  heartbeat and 8 h idle timeout defaults. SX1262 init applies the upstream AGC
+  lockup fix (`0x8B5` bit 0). SX1262 clear-scan TX validated on XIAO S3 WIO
+  hardware; busy-channel deferral validated against simulated SPI (no second
+  transmitter on the bench).
 
 Remaining validation and follow-ups:
 
@@ -158,8 +156,8 @@ Remaining validation and follow-ups:
   neighbor publishing to a local broker, and bench current measurements for
   the power presets. Still pending: Wi-Fi STA/AP and TLS on ESP32, SX1262 on
   Heltec V4 family boards, BLE on other boards, on-air interoperability with
-  MeshCore nodes/apps, guarded RXPS presets and interference threshold/AGC
-  reset enforcement on hardware, and the per-board recovery button gesture.
+  MeshCore nodes/apps, guarded RXPS presets on hardware, and the per-board
+  recovery button gesture.
 - App catalog in the manager UI (one-click install from release bundles) and
   optional device-wide backup; manual app bundles are implemented.
 - Verify all firmware build matrix targets in CI (Heltec V3/V4/V4.2/V4.3/V4-R8

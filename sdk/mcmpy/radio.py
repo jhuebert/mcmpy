@@ -189,8 +189,6 @@ def _effective():
         "tx_duty_cycle": duty,
         "airtime_factor": airtime_factor,
         "cad_enabled": bool(cfg.cad_enabled.get()),
-        "int_thresh": int(cfg.int_thresh.get()),
-        "agc_reset_interval": int(cfg.agc_reset_interval.get()),
         "rx_power_saving": mode,
         "rx_power_saving_rx_us": rx_us,
         "rx_power_saving_sleep_us": sleep_us,
@@ -261,16 +259,6 @@ def _apply_hardware():
             )
             if rc != 0:
                 _last_apply_error = "radio set RX power saving failed (%s)" % rc
-                return False, _last_apply_error
-        if hasattr(mod, "radio_set_int_thresh"):
-            rc = mod.radio_set_int_thresh(st["int_thresh"])
-            if rc != 0:
-                _last_apply_error = "radio set interference threshold failed (%s)" % rc
-                return False, _last_apply_error
-        if hasattr(mod, "radio_set_agc_reset_interval"):
-            rc = mod.radio_set_agc_reset_interval(st["agc_reset_interval"])
-            if rc != 0:
-                _last_apply_error = "radio set AGC reset interval failed (%s)" % rc
                 return False, _last_apply_error
         if hasattr(mod, "radio_set_rx_boost"):
             rc = mod.radio_set_rx_boost(1 if st["rx_boosted_gain"] else 0)

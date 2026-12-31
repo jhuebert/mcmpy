@@ -75,8 +75,6 @@ assert rcfg.tx_power.get() == 22
 assert rcfg.preamble.get() == 0
 assert rcfg.tx_duty_cycle.get() == 50.0
 assert rcfg.cad_enabled.get() is True
-assert rcfg.int_thresh.get() == 0
-assert rcfg.agc_reset_interval.get() == 0
 assert rcfg.rx_power_saving.get() == "off"
 assert mesh.radio.status()["sf"] == 8
 assert mesh.radio.status()["cr"] == 5
@@ -95,12 +93,6 @@ assert mesh.radio.status()["preamble_auto"] is True
 assert mesh.radio.status()["tx_duty_cycle"] == 50.0
 assert mesh.radio.status()["airtime_factor"] == 1.0
 assert mesh.radio.status()["cad_enabled"] is True
-assert mesh.radio.status()["int_thresh"] == 0
-assert mesh.radio.status()["agc_reset_interval"] == 0
-rcfg.int_thresh.set(12)
-rcfg.agc_reset_interval.set(32)
-assert mesh.radio.status()["int_thresh"] == 12
-assert mesh.radio.status()["agc_reset_interval"] == 32
 rcfg.tx_duty_cycle.set(10.0)
 assert mesh.radio.status()["airtime_factor"] == 9.0
 rcfg.cad_enabled.set(False)
@@ -112,8 +104,6 @@ assert mesh.radio.status()["rx_power_saving_sleep_us"] > 0
 rcfg.rx_power_saving.set("off")
 rcfg.tx_duty_cycle.set(50.0)
 rcfg.cad_enabled.set(True)
-rcfg.int_thresh.set(0)
-rcfg.agc_reset_interval.set(0)
 assert mesh.radio.status()["rx_power_saving"] == "off"
 assert "config.json" in os.listdir(BASE + "/radio")
 battery.set_voltage_mv(3456)
@@ -139,8 +129,6 @@ assert rep.name() == "hilltop"
 assert rep.config().name.get() == "hilltop"
 assert "airtime_factor" not in rep.config().schema()
 assert "cad_enabled" not in rep.config().schema()
-assert "int_thresh" not in rep.config().schema()
-assert "agc_reset_interval" not in rep.config().schema()
 rep.private_key(SEED)
 rep.set_position(45.5, -122.5)
 rep.add_region("#oma")

@@ -2002,10 +2002,6 @@ class Runtime(_events._HandlerDispatch):
             return "> %s" % _fw_ftoa(getattr(rt, "tx_delay_factor", 0.5))
         if key == "direct.txdelay":
             return "> %s" % _fw_ftoa(getattr(rt, "direct_tx_delay_factor", 0.2))
-        if key == "int.thresh":
-            return "> %d" % int(_radio.status()["int_thresh"])
-        if key == "agc.reset.interval":
-            return "> %d" % int(_radio.status()["agc_reset_interval"])
         if key == "cad":
             st = _radio.status()
             busy = int(st.get("cad_busy_count", 0) or 0)
@@ -2329,21 +2325,6 @@ class Runtime(_events._HandlerDispatch):
             rt.direct_tx_delay_factor = val
             rt.persist_settings()
             return "OK"
-        if key == "int.thresh":
-            thresh = max(0, min(255, _fw_parse_int(value, 0)))
-            try:
-                self._update_global_radio({"int_thresh": thresh})
-            except (TypeError, ValueError, OSError) as exc:
-                return "Error, %s" % (exc,)
-            return "OK"
-        if key == "agc.reset.interval":
-            secs = max(0, min(1020, _fw_parse_int(value, 0)))
-            secs -= secs % 4
-            try:
-                self._update_global_radio({"agc_reset_interval": secs})
-            except (TypeError, ValueError, OSError) as exc:
-                return "Error, %s" % (exc,)
-            return "OK - interval rounded to %d" % secs
         if key == "cad":
             try:
                 self._update_global_radio({"cad_enabled": bool(_fw_parse_bool(value))})

@@ -35,8 +35,6 @@ class Bus:
         self.pkt_params = None
         self.cad_count = 0
         self.cad_params = None
-        self.calibrate_count = 0
-        self.cal_image = b""
 
     def start_txn(self):
         self.have_cmd = 0
@@ -90,11 +88,6 @@ class Bus:
                 self.pkt_params = bytes(args[:6])
             elif op == 0x88:  # SetCadParams
                 self.cad_params = bytes(args[:7])
-            elif op == 0x89:  # Calibrate
-                if args and args[0] == 0x7F:
-                    self.calibrate_count += 1
-            elif op == 0x98:  # CalibrateImage
-                self.cal_image = bytes(args[:2])
             elif op == 0xC5:  # SetCad: scan completes clear on next poll
                 self.cad_count += 1
                 self.rx_active = 0
@@ -305,23 +298,6 @@ assert bus.duty_count == 1 and _mcmpy.radio_status()[1] == 1
 assert _mcmpy.radio_set_rx_duty_cycle(0, 100000) != 0
 assert _mcmpy.radio_set_rx_duty_cycle(0, 0) == 0
 assert _mcmpy.radio_status()[1] == 1
-
-# Global interference threshold and AGC reset interval module hooks.
-assert _mcmpy.radio_set_int_thresh(10) == 0
-assert _mcmpy.radio_set_int_thresh(256) == -1
-assert _mcmpy.radio_set_int_thresh(0) == 0
-assert _mcmpy.radio_set_agc_reset_interval(1021) == -1
-assert _mcmpy.radio_set_agc_reset_interval(2) == 0
-bus.calibrate_count = 0
-bus.cal_image = b""
-rt.step(5000)  # first reset is due immediately
-assert bus.calibrate_count == 1 and bus.cal_image == bytes((0xE1, 0xE9))
-assert _mcmpy.radio_status()[1] == 1
-rt.step(6999)
-assert bus.calibrate_count == 1
-rt.step(7000)
-assert bus.calibrate_count == 2
-assert _mcmpy.radio_set_agc_reset_interval(0) == 0
 
 _mcmpy.radio_deinit()
 assert _mcmpy.radio_status()[0] == 0

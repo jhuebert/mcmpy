@@ -133,8 +133,8 @@ Platform services are device-wide and shared safely. `radio`, `clock`,
 (`mode`, `sta_ssid`, `sta_password`, `sta_hostname`, `ap_ssid`, `ap_password`,
 `wifi_pm`, `wifi_tx_power`) live in `/config/network/config.json`; shared LoRa
 settings (frequency, bandwidth, spreading factor, coding rate, TX power,
-preamble, TX duty cycle, CAD/LBT, interference threshold, AGC reset interval,
-RX power saving and RX boosted gain) live in `/config/radio/config.json`;
+preamble, TX duty cycle, CAD/LBT, RX power saving and RX boosted gain) live in
+`/config/radio/config.json`;
 device power tuning (`wifi_auto_stop`, CPU, light sleep, idle tick and BLE
 settings) lives in `/config/power/config.json`. All are configured in manager
 mode. Apps do not duplicate WiFi, radio or power provisioning; they may read

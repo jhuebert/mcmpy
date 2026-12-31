@@ -66,7 +66,6 @@
       <div class="bar"><i id="sideStorageBar" style="width:0"></i></div>
       <div class="row"><span>Heap</span><b id="sideMemory">-</b></div>
       <div class="bar"><i id="sideMemoryBar" style="width:0"></i></div>
-      <div class="row"><span>Connection</span><b id="sideConn">-</b></div>
       <div class="row"><span>Version</span><b id="sideVersion">-</b></div>
     </div>
   </aside>
@@ -78,7 +77,6 @@
         <p id="viewSubtitle">Install, update and enable device apps.</p>
       </div>
       <div class="topbar-right">
-        <span class="pill" id="pillConn"><span class="dot on"></span><b id="connText">-</b></span>
         <span class="pill opt" id="pillDevice"><b id="deviceText">-</b></span>
         <span class="pill opt" id="pillStorage"><b id="storageText">-</b></span>
         <span class="pill opt" id="pillMemory"><b id="memoryText">-</b></span>
@@ -225,8 +223,6 @@
               <div class="field"><label for="loraPreamble">Preamble symbols</label><input id="loraPreamble" type="number" min="0" max="65535" step="1" required><div class="help" id="loraPreambleHint"></div></div>
               <div class="field"><label for="loraDuty">TX duty cycle (%)</label><input id="loraDuty" type="number" min="1" max="100" step="0.1" required><div class="help">Default 50%. Lower it for regional limits such as EU 868 MHz.</div></div>
               <div class="field"><label class="check"><input id="loraCad" type="checkbox"><span>CAD/LBT before TX</span></label><div class="help">Hardware channel activity detection before transmitting, applied device-wide.</div></div>
-              <div class="field"><label for="loraIntThresh">Interference threshold (dB)</label><input id="loraIntThresh" type="number" min="0" max="255" step="1" required><div class="help">RSSI threshold above noise floor for interference detection; 0 disables.</div></div>
-              <div class="field"><label for="loraAgcReset">AGC reset interval (s)</label><input id="loraAgcReset" type="number" min="0" max="1020" step="4" required><div class="help">Periodic SX1262 AGC reset interval; 0 disables.</div></div>
               <div class="field"><label for="loraRxps">RX power saving</label><select id="loraRxps"><option value="off">Off (continuous RX)</option><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="max">Max safe saving</option></select><div class="help" id="loraRxpsHint"></div></div>
               <div class="field"><label class="check"><input id="loraRxBoost" type="checkbox"><span>Boosted RX gain</span></label><div class="help">Off saves roughly 0.5 mA with 1 to 2 dB less RX sensitivity.</div></div>
             </div>

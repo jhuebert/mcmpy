@@ -205,8 +205,6 @@
     rows += row("Preamble", r.preamble != null ? r.preamble + " symbols" + (r.preamble_auto ? " (auto)" : "") : "n/a");
     rows += row("TX duty cycle", r.tx_duty_cycle != null ? fmtNum(r.tx_duty_cycle, 1) + "%" + (r.airtime_factor != null ? " (af " + fmtNum(r.airtime_factor, 2) + ")" : "") : "n/a");
     rows += row("CAD/LBT", r.cad_enabled ? "on" : "off");
-    rows += row("Interference threshold", r.int_thresh ? r.int_thresh + " dB" : "off");
-    rows += row("AGC reset interval", r.agc_reset_interval ? r.agc_reset_interval + " s" : "off");
     var rxps = r.rx_power_saving || "off";
     if (rxps !== "off" && r.rx_power_saving_rx_us) {
       rxps += " / " + fmtNum(Number(r.rx_power_saving_rx_us) / 1000, 1) + " ms awake / " + fmtNum(Number(r.rx_power_saving_sleep_us) / 1000, 1) + " ms asleep";

@@ -34,8 +34,7 @@ MeshCore clients and other nodes can join the same mesh.
 - **Configure WiFi and LoRa once.** Manager mode owns shared WiFi settings and
   mode (AP only, STA only with fallback AP, or AP + STA) plus the global LoRa
   radio config (frequency, bandwidth, SF, CR, TX power, preamble, TX duty
-  cycle, CAD/LBT, interference threshold, AGC reset interval and safe RX power
-  saving presets), and apps reuse them.
+  cycle, CAD/LBT and safe RX power saving presets), and apps reuse them.
 - **Tune power for solar and battery nodes.** Device-wide power settings
   control CPU frequency and tickless light sleep, idle loop cadence, BLE
   timing and modem sleep, WiFi power-save/TX power, and RX power saving/gain.
@@ -89,9 +88,8 @@ app.
   and rollback, manager password and reboot.
 - **WiFi**: shared WiFi mode, setup access point, home network settings,
   station modem sleep (default Min modem sleep) and WiFi TX power.
-- **LoRa**: shared radio tuning, TX duty cycle, CAD/LBT, interference
-  threshold, AGC reset interval, RX power saving and RX boosted gain, applied
-  live to the radio hardware and to every node.
+- **LoRa**: shared radio tuning, TX duty cycle, CAD/LBT, RX power saving and
+  RX boosted gain, applied live to the radio hardware and to every node.
 - **Power**: device-wide CPU, tickless light sleep, idle tick, BLE timing/TX
   power/modem sleep and WiFi-stop settings with Plugged in, Battery, Minimum
   power, Fast response and Max performance presets plus automatic Custom

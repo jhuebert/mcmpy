@@ -9,9 +9,6 @@
 #define SX1262_CMD_SET_TX 0x83
 #define SX1262_CMD_SET_RX 0x82
 #define SX1262_CMD_SET_RX_DUTY_CYCLE 0x94
-#define SX1262_CMD_CALIBRATE 0x89
-#define SX1262_CMD_CALIBRATE_IMAGE 0x98
-#define SX1262_CALIBRATE_ALL 0x7F
 #define SX1262_CMD_SET_CAD_PARAMS 0x88
 #define SX1262_CMD_SET_CAD 0xC5
 #define SX1262_CMD_SET_PACKET_TYPE 0x8A
@@ -40,6 +37,7 @@
 #define REG_SYNC_WORD_H 0x0740
 #define REG_SYNC_WORD_L 0x0741
 #define REG_RX_GAIN 0x08AC
+#define REG_AGC_LOCKUP 0x08B5
 
 /* IRQMask latches: terminal bits plus preamble/header-valid (read by
  * is_receiving()) and CAD done/detected (read by the radio loop). DIO1
@@ -125,9 +123,25 @@ static int cmd_write_u8(mcmpy_sx1262_t *dev, uint8_t opcode, uint8_t a) {
     return cmd_write(dev, opcode, &a, 1);
 }
 
+static int read_register(mcmpy_sx1262_t *dev, uint16_t addr, uint8_t *val) {
+    uint8_t hdr[3] = {SX1262_CMD_READ_REGISTER, (uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF)};
+    return spi_cmd(dev, hdr, sizeof(hdr), val, 1);
+}
+
 static int write_register(mcmpy_sx1262_t *dev, uint16_t addr, uint8_t val) {
     uint8_t args[3] = {(uint8_t)(addr >> 8), (uint8_t)(addr & 0xFF), val};
     return cmd_write(dev, SX1262_CMD_WRITE_REGISTER, args, 3);
+}
+
+/* Upstream CustomSX1262::applyAgcLockupFix: set register 0x8B5 bit 0 to
+ * prevent AGC lockup under strong off-channel interference. */
+static int apply_agc_lockup_fix(mcmpy_sx1262_t *dev) {
+    uint8_t val = 0;
+    int rc = read_register(dev, REG_AGC_LOCKUP, &val);
+    if (rc != MCMPY_RADIO_OK) {
+        return rc;
+    }
+    return write_register(dev, REG_AGC_LOCKUP, (uint8_t)(val | 0x01));
 }
 
 static int set_standby_mode(mcmpy_sx1262_t *dev, uint8_t mode) {
@@ -366,6 +380,8 @@ int mcmpy_sx1262_init(mcmpy_sx1262_t *dev, const mcmpy_radio_hal_t *hal, const m
     rc = set_irq_config(dev);
     if (rc != MCMPY_RADIO_OK) return rc;
     rc = apply_radio_config(dev);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = apply_agc_lockup_fix(dev);
     if (rc != MCMPY_RADIO_OK) return rc;
     dev->initialized = 1;
     return mcmpy_sx1262_start_rx(dev, 0);
@@ -831,67 +847,6 @@ int mcmpy_sx1262_standby(mcmpy_sx1262_t *dev) {
     return rc;
 }
 
-static void sx1262_calibrate_image_data(uint32_t freq_hz, uint8_t out[2]) {
-    double mhz = (double)freq_hz / 1000000.0;
-    int band = (int)mhz;
-    if (band >= 902 && band <= 928) {
-        out[0] = 0xE1;
-        out[1] = 0xE9;
-    } else if (band >= 863 && band <= 870) {
-        out[0] = 0xD7;
-        out[1] = 0xDB;
-    } else if (band >= 779 && band <= 787) {
-        out[0] = 0xC1;
-        out[1] = 0xC5;
-    } else if (band >= 470 && band <= 510) {
-        out[0] = 0x75;
-        out[1] = 0x81;
-    } else if (band >= 430 && band <= 440) {
-        out[0] = 0x6B;
-        out[1] = 0x6F;
-    } else {
-        /* RadioLib calibrateImageRejection fallback for unmatched bands. */
-        int lo = (int)floor((mhz - 5.0) / 4.0);
-        int hi = (int)ceil((mhz + 5.0) / 4.0);
-        if ((lo & 1) == 0) lo -= 1;
-        if ((hi & 1) == 0) hi += 1;
-        out[0] = (uint8_t)lo;
-        out[1] = (uint8_t)hi;
-    }
-}
-
-int mcmpy_sx1262_reset_agc(mcmpy_sx1262_t *dev) {
-    if (!dev || !dev->initialized) {
-        return MCMPY_RADIO_ERR_ARG;
-    }
-    int rc = mcmpy_sx1262_sleep(dev, 1);
-    if (rc != MCMPY_RADIO_OK) return rc;
-    dev->cad_active = 0;
-    dev->rx_activity_at = 0;
-    dev->rx_header_seen = 0;
-    rc = set_standby_mode(dev, 0);
-    if (rc != MCMPY_RADIO_OK) return rc;
-    rc = cmd_write_u8(dev, SX1262_CMD_CALIBRATE, SX1262_CALIBRATE_ALL);
-    if (rc != MCMPY_RADIO_OK) return rc;
-    if (dev->hal.delay_ms) {
-        dev->hal.delay_ms(dev->hal.ctx, 5);
-    }
-    rc = wait_busy(dev);
-    if (rc != MCMPY_RADIO_OK) return rc;
-    uint8_t image[2];
-    sx1262_calibrate_image_data(dev->cfg.freq_hz, image);
-    rc = cmd_write(dev, SX1262_CMD_CALIBRATE_IMAGE, image, sizeof(image));
-    if (rc != MCMPY_RADIO_OK) return rc;
-    if (dev->cfg.dio2_rf_switch) {
-        rc = cmd_write_u8(dev, SX1262_CMD_SET_DIO2_RF_SWITCH, 1);
-        if (rc != MCMPY_RADIO_OK) return rc;
-    }
-    rc = set_rx_gain(dev);
-    if (rc != MCMPY_RADIO_OK) return rc;
-    set_antenna(dev, 0);
-    return MCMPY_RADIO_OK;
-}
-
 int mcmpy_sx1262_get_status(mcmpy_sx1262_t *dev, uint8_t *status) {
     if (!dev || !status) {
         return MCMPY_RADIO_ERR_ARG;
@@ -956,9 +911,6 @@ static int sx_op_set_tx_power(void *ctx, int8_t dbm) {
 static int sx_op_set_rx_duty_cycle(void *ctx, uint32_t rx_us, uint32_t sleep_us) {
     return mcmpy_sx1262_set_rx_duty_cycle((mcmpy_sx1262_t *)ctx, rx_us, sleep_us);
 }
-static int sx_op_reset_agc(void *ctx) {
-    return mcmpy_sx1262_reset_agc((mcmpy_sx1262_t *)ctx);
-}
 static int sx_op_start_tx(void *ctx, const uint8_t *data, size_t len) {
     return mcmpy_sx1262_start_tx((mcmpy_sx1262_t *)ctx, data, len);
 }
@@ -1012,7 +964,6 @@ const mcmpy_radio_ops_t mcmpy_sx1262_radio_ops = {
     .set_preamble = sx_op_set_preamble,
     .set_tx_power = sx_op_set_tx_power,
     .set_rx_duty_cycle = sx_op_set_rx_duty_cycle,
-    .reset_agc = sx_op_reset_agc,
     .start_tx = sx_op_start_tx,
     .poll_irq = sx_op_poll_irq,
     .read_rx = sx_op_read_rx,

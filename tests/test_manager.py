@@ -202,6 +202,11 @@ class ManagerAuthAndFileTests(ManagerBase):
             self.assertIn(marker, html)
         self.assertNotIn(b'data-nav="configs"', html)
         self.assertNotIn(b"<style>", html)
+        for removed in (
+            b'id="sideConn"', b'id="pillConn"', b'id="connText"',
+            b'id="loraIntThresh"', b'id="loraAgcReset"',
+        ):
+            self.assertNotIn(removed, html)
         status, ctype, css, css_headers = self.call("GET", "/style.css", auth=False)
         self.assertEqual((status, ctype), (200, "text/css"))
         self.assertEqual(css_headers["Cache-Control"], "public, no-cache")
@@ -212,6 +217,8 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertEqual((status, css304), (304, b""))
         self.assertEqual(css304_headers["ETag"], css_headers["ETag"])
         self.assertIn(b".file-shell", css)
+        self.assertIn(b"input[type=number]", css)
+        self.assertIn(b"color-scheme:dark", css)
         self.assertIn(b".editor-body:focus-within::after", css)
         self.assertIn(b".editor-body.wrap textarea", css)
         self.assertIn(b".file-row:hover .name-rename", css)
@@ -804,8 +811,6 @@ class ManagerAppTests(ManagerBase):
         self.assertTrue(radio["preamble_auto"])
         self.assertEqual(radio["tx_duty_cycle"], 50.0)
         self.assertTrue(radio["cad_enabled"])
-        self.assertEqual(radio["int_thresh"], 0)
-        self.assertEqual(radio["agc_reset_interval"], 0)
         self.assertEqual(radio["rx_power_saving"], "off")
         self.assertEqual(radio["rx_power_saving_rx_us"], 0)
         self.assertEqual(radio["rx_power_saving_sleep_us"], 0)
@@ -819,8 +824,6 @@ class ManagerAppTests(ManagerBase):
             "preamble": 16,
             "tx_duty_cycle": 10.0,
             "cad_enabled": False,
-            "int_thresh": 12,
-            "agc_reset_interval": 32,
             "rx_power_saving": "conservative",
         })
         self.assertTrue(res["ok"])
@@ -838,8 +841,6 @@ class ManagerAppTests(ManagerBase):
         self.assertFalse(radio["preamble_auto"])
         self.assertEqual(radio["tx_duty_cycle"], 10.0)
         self.assertFalse(radio["cad_enabled"])
-        self.assertEqual(radio["int_thresh"], 12)
-        self.assertEqual(radio["agc_reset_interval"], 32)
         self.assertEqual(radio["rx_power_saving"], "conservative")
         self.assertGreater(radio["rx_power_saving_rx_us"], 0)
         self.assertGreater(radio["rx_power_saving_sleep_us"], 0)
@@ -854,14 +855,10 @@ class ManagerAppTests(ManagerBase):
         self.assertEqual(doc["preamble"], 16)
         self.assertEqual(doc["tx_duty_cycle"], 10.0)
         self.assertFalse(doc["cad_enabled"])
-        self.assertEqual(doc["int_thresh"], 12)
-        self.assertEqual(doc["agc_reset_interval"], 32)
         self.assertEqual(doc["rx_power_saving"], "conservative")
         # Validation rejects bad values and invalid RXPS geometry unchanged.
         self.json_call("POST", "/api/radio", {"sf": 99}, expect=400)
         self.json_call("POST", "/api/radio", {"tx_duty_cycle": 0}, expect=400)
-        self.json_call("POST", "/api/radio", {"int_thresh": 256}, expect=400)
-        self.json_call("POST", "/api/radio", {"agc_reset_interval": 1024}, expect=400)
         self.json_call("POST", "/api/radio", {"rx_power_saving": "bogus"}, expect=400)
         self.json_call(
             "POST", "/api/radio", {"preamble": 8, "rx_power_saving": "balanced"}, expect=400
@@ -869,8 +866,6 @@ class ManagerAppTests(ManagerBase):
         radio = self.json_call("GET", "/api/state")["radio"]
         self.assertEqual(radio["sf"], 9)
         self.assertEqual(radio["preamble"], 16)
-        self.assertEqual(radio["int_thresh"], 12)
-        self.assertEqual(radio["agc_reset_interval"], 32)
         self.assertEqual(radio["rx_power_saving"], "conservative")
 
 

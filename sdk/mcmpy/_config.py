@@ -661,18 +661,6 @@ _RADIO_FIELDS = {
         help="TX duty cycle percent 1..100; lower for regional limits",
     ),
     "cad_enabled": Bool(True, help="hardware CAD/LBT before TX (OpenHop default on)"),
-    "int_thresh": Int(
-        0,
-        min=0,
-        max=255,
-        help="RSSI interference threshold above noise floor in dB (0 disables)",
-    ),
-    "agc_reset_interval": Int(
-        0,
-        min=0,
-        max=1020,
-        help="AGC reset interval seconds (0 disables)",
-    ),
     "rx_power_saving": _Choice(
         "off",
         ("off", "conservative", "balanced", "max"),

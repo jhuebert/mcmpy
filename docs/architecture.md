@@ -140,10 +140,10 @@ Measured from the current build:
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
   hook:
-  - `xiao_s3_wio`: app 2,156,224 B of a 2.5 MiB OTA slot (465,216 B free);
-    DIRAM 148,407 B used / 193,353 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 2,198,224 B of a 4 MiB OTA slot (1,996,080 B free);
-    DIRAM 146,499 B used / 195,261 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `xiao_s3_wio`: app 2,153,904 B of a 2.5 MiB OTA slot (467,536 B free);
+    DIRAM 148,399 B used / 193,361 B free of 341,760 B; IRAM 16,383 / 1 B.
+  - `heltec_v42`: app 2,195,888 B of a 4 MiB OTA slot (1,998,416 B free);
+    DIRAM 146,491 B used / 195,269 B free of 341,760 B; IRAM 16,383 / 1 B.
   See [docs/radio.md](radio.md#measured-image-footprints) for the full board
   table.
 - Frozen modules execute from flash and use little heap; images store the
@@ -180,8 +180,8 @@ Measured from the current build:
   Apps with manifest `network: "required"` hold a WiFi session while they run,
   including when `wifi_auto_stop` is enabled. Manager mode owns the global radio
   configuration (`/config/radio/config.json`: radio tuning, TX duty cycle,
-  CAD/LBT, interference threshold, AGC reset interval, safe RX power saving
-  presets and RX boosted gain) and initializes the SX1262 at startup so
+  CAD/LBT, safe RX power saving presets and RX boosted gain) and initializes
+  the SX1262 at startup so
   changes apply live, sleeping it until an app starts. Apps do not expose radio
   editors; diagnostics remain read-only in Stats. `auth` owns the manager-set salted password hash in
   `/config/manager/config.json` and issues stateless HMAC-signed session tokens;
@@ -250,8 +250,8 @@ files are flat JSON key/value documents (unknown/deleted keys ignored on load,
 new fields saved with defaults) and autosave dirty changes with atomic write +
 `.bak` fallback. The device-global `RadioConfig` at
 `/config/radio/config.json` is the authoritative persisted radio tuning,
-global TX duty cycle, CAD enable, interference threshold, AGC reset interval
-and RX power saving preset; node startup applies it over any radio fields
+global TX duty cycle, CAD enable and RX power saving preset; node startup
+applies it over any radio fields
 carried in a kernel snapshot. Manager mode
 edits it through its LoRa view and applies it live without a kernel.
 `/config/firmware/state.json` is a narrow sidecar for OTA current/previous slot
@@ -269,9 +269,8 @@ The SX1262 driver (`src/mcmpy_sx1262.c`) sits behind a tiny HAL of
 SPI/CS/BUSY/reset/clock/antenna callbacks and a generic `mcmpy_radio_ops_t`
 vtable. `mcmpy_radio_loop` wires the kernel's TX callback to the radio TX
 queue, feeds RX_DONE frames into `mcmpy_kernel_rx_frame()`, and returns to the
-configured RX mode when idle. It also samples the idle noise floor, defers TX
-for RSSI interference above the global `int_thresh`, and runs periodic AGC
-resets from `agc_reset_interval`. It supports zero-kernel initialization so
+configured RX mode when idle. It also samples the idle noise floor. It supports
+zero-kernel initialization so
 manager mode can initialize and tune the radio live; kernels attach
 dynamically when apps start. See [radio.md](radio.md).
 

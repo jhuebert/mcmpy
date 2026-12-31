@@ -160,10 +160,6 @@ configuration; apps do not expose separate radio editors.
   lower it for limits such as EU 868 MHz.
 - **CAD/LBT before TX** enables hardware channel activity detection for every
   node.
-- **Interference threshold (dB)** sets the RSSI margin above the sampled noise
-  floor used for interference detection (`0` disables it).
-- **AGC reset interval (s)** sets the periodic SX1262 AGC reset interval (`0`
-  disables it; the CLI rounds values down to a multiple of 4 seconds).
 - **RX power saving** offers safe guarded presets: `off` (continuous RX),
   `conservative`, `balanced` and `max`. Their awake/asleep periods are derived
   from SF, bandwidth and the configured preamble, and the card shows the
