@@ -66,7 +66,7 @@ without splitting a codepoint.
 | 19 | REBOOT | persists and reboots (requires `reboot` argument) |
 | 20 | GET_BATT_AND_STORAGE | BATT_AND_STORAGE frame (battery/storage) |
 | 21 / 43 | SET/GET_TUNING_PARAMS | stores the node's rx delay tuning and updates the global TX duty/airtime setting (affects all nodes), returns current values |
-| 22 | DEVICE_QUERY | DEVICE_INFO (fw code 14, max contacts/channels, BLE PIN, model/version, repeat, path hash mode; model is `mcmpy` plus the embedded board name when available; advertises up to 254 contacts and the MeshCore 40 channel slots); records app protocol version for V3 message frames |
+| 22 | DEVICE_QUERY | DEVICE_INFO (fw code 14, max contacts/channels, BLE PIN, model/version, repeat, path hash mode; model is `mcmpy` plus the embedded board name when available; advertises 100 contacts and the MeshCore 40 channel slots); records app protocol version for V3 message frames |
 | 23 / 24 | EXPORT/IMPORT_PRIVATE_KEY | 64-byte Ed25519 private key export/import with MeshCore key validation |
 | 25 | SEND_RAW_DATA | sends raw custom payload with an encoded direct path, OK |
 | 26 | SEND_LOGIN | anonymous login (room contacts use stored sync_since); pushes LOGIN_SUCCESS/LOGIN_FAIL |
@@ -144,8 +144,8 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
 - `GET_CHANNEL` returns channel secrets, matching MeshCore/OpenHop behavior.
   Companion endpoints expose the MeshCore 40-slot channel range (0..39, matching
   upstream `MAX_GROUP_CHANNELS=40`); the kernel can still hold up to 255 channels
-  through the SDK. DEVICE_INFO encodes the 255-contact kernel ceiling as the
-  half-count byte 127, which clients read as 254. A no-argument `GET_CHANNEL`
+  through the SDK. DEVICE_INFO encodes the 100-contact kernel ceiling as the
+  half-count byte 50, which clients read as 100. A no-argument `GET_CHANNEL`
   returns all 40 slot frames at once. Companion endpoints are disabled by
   default (`port=None, ble=False`).
   Radio tuning, TX duty cycle, CAD and RX power saving live in the

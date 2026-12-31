@@ -93,7 +93,7 @@ class BackendTests(unittest.TestCase):
             d["memory"]["total_bytes"],
             d["memory"]["kernel_bytes"] + d["memory"]["table_bytes"],
         )
-        self.assertEqual(d["resources"]["contacts"]["limit"], 255)
+        self.assertEqual(d["resources"]["contacts"]["limit"], 100)
         self.assertEqual(d["resources"]["channels"]["limit"], 255)
         self.assertEqual(d["resources"]["kv"]["limit"], 48)
         self.assertEqual(d["resources"]["timers"]["limit"], 32)

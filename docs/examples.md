@@ -709,7 +709,7 @@ messages and unblocking reports skipped-message catch-up IDs. `.ER` and
 
 Senders enter the BBS contact table from signed chat adverts; the app configures
 the node to auto-add chat adverts only and prunes the oldest non-account
-contact when the kernel's 255-contact table is full. The app never advertises
+contact when the kernel's 100-contact table is full. The app never advertises
 automatically; use **Send chat advert now** in the console or call
 `send_advert()` explicitly. Replies longer than one DM are split at 156 UTF-8
 bytes and paced one chunk at a time with ACK or timeout, using normal MeshCore

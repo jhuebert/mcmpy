@@ -259,7 +259,7 @@ class SystemAndNodeadminTests(unittest.TestCase):
             regions_list = [("#oma", b"\x00" * 16)]
 
         node = Node()
-        contacts, by_pub = nodeadmin.contacts_snapshot(node, 256)
+        contacts, by_pub = nodeadmin.contacts_snapshot(node, 100)
         self.assertEqual(len(contacts), 1)
         self.assertEqual(contacts[0]["pubkey"], "01" * 32)
         self.assertEqual(contacts[0]["name"], "Alice")

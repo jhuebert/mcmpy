@@ -39,7 +39,7 @@ def contact_dict(contact):
     }
 
 
-def contacts_snapshot(node, limit=256):
+def contacts_snapshot(node, limit=100):
     """Return ``(contact_dicts, raw_contacts_by_hex_pubkey)``."""
     contacts = []
     by_pub = {}
