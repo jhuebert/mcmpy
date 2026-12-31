@@ -16,28 +16,20 @@ import struct
 import time
 
 from ._constants import (
-    ACK,
-    ADVERT,
-    FLOOD,
-    GRP_DATA,
-    GRP_TXT,
     PAYLOAD_ACK,
     PAYLOAD_ADVERT,
     PAYLOAD_GRP_DATA,
     PAYLOAD_GRP_TXT,
     PAYLOAD_MULTIPART,
     PAYLOAD_PATH,
+    PAYLOAD_RAW_CUSTOM,
     PAYLOAD_REQ,
     PAYLOAD_RESPONSE,
     PAYLOAD_TRACE,
     PAYLOAD_TXT_MSG,
-    PATH,
-    REQ,
-    RESPONSE,
     ROUTE_DIRECT,
     ROUTE_FLOOD,
     ROUTE_TRANSPORT_FLOOD,
-    TXT,
 )
 from ._model import (
     OUT_PATH_UNKNOWN,
@@ -614,19 +606,19 @@ class Messenger:
         if sig is None:
             raise RuntimeError("identity has no private key")
         payload = bytes(rt.pubkey) + struct.pack("<I", ts) + bytes(sig) + appdata
-        route = FLOOD if flood else ROUTE_DIRECT
+        route = ROUTE_FLOOD if flood else ROUTE_DIRECT
         if flood:
             # MeshCore self-adverts always use the default flood scope (not
             # the temporary per-message scope override).
             rc = rt.send(
                 payload,
                 route=route,
-                payload_type=ADVERT,
+                payload_type=PAYLOAD_ADVERT,
                 delay_ms=delay_ms,
                 scope_key=bytes(getattr(rt, "default_scope_key", b"") or b""),
             )
         else:
-            rc = rt.send(payload, route=route, payload_type=ADVERT, delay_ms=delay_ms)
+            rc = rt.send(payload, route=route, payload_type=PAYLOAD_ADVERT, delay_ms=delay_ms)
         return SendResult(rc == 0, is_flood=bool(flood), payload=payload, timeout_ms=0)
 
     def _advert_allowed(self, adv_type, path_count):
@@ -831,7 +823,7 @@ class Messenger:
             raise RuntimeError("encryption failed")
         payload = bytes((contact.pubkey[0], rt.pubkey[0])) + enc
         is_flood, path, hash_size = self._contact_route(contact)
-        route = FLOOD if is_flood else 2  # DIRECT
+        route = ROUTE_FLOOD if is_flood else 2  # DIRECT
         rc = rt.send(
             payload,
             route=route,
@@ -893,7 +885,7 @@ class Messenger:
             contact = _ContactView(contact, b"", OUT_PATH_UNKNOWN)
         try:
             rc, payload, is_flood, path, hash_size, secret = self._send_encrypted(
-                contact, TXT, plaintext, delay_ms
+                contact, PAYLOAD_TXT_MSG, plaintext, delay_ms
             )
         except Exception:
             return SendResult(False)
@@ -924,7 +916,7 @@ class Messenger:
         payload = bytes((chash,)) + enc
         is_flood = path is None
         if is_flood:
-            rc = rt.send(payload, route=FLOOD, payload_type=payload_type, delay_ms=delay_ms)
+            rc = rt.send(payload, route=ROUTE_FLOOD, payload_type=payload_type, delay_ms=delay_ms)
             path = b""
             hash_size = 1
         else:
@@ -973,7 +965,7 @@ class Messenger:
         content = prefix + text[:room]
         plaintext = struct.pack("<IB", ts, 0) + content
         return self._send_channel_payload(
-            info, GRP_TXT, plaintext, path, path_hash_size, delay_ms
+            info, PAYLOAD_GRP_TXT, plaintext, path, path_hash_size, delay_ms
         )
 
     def send_channel_data(
@@ -993,7 +985,7 @@ class Messenger:
             return SendResult(False)
         plaintext = struct.pack("<HB", data_type, len(data)) + data
         return self._send_channel_payload(
-            info, GRP_DATA, plaintext, path, path_hash_size, delay_ms
+            info, PAYLOAD_GRP_DATA, plaintext, path, path_hash_size, delay_ms
         )
 
     # -- requests / responses --------------------------------------------
@@ -1014,7 +1006,7 @@ class Messenger:
             contact = _ContactView(contact, b"", OUT_PATH_UNKNOWN)
         try:
             rc, payload, is_flood, path, hash_size, secret = self._send_encrypted(
-                contact, REQ, plaintext, delay_ms
+                contact, PAYLOAD_REQ, plaintext, delay_ms
             )
         except Exception:
             return None
@@ -1046,7 +1038,7 @@ class Messenger:
         return rt.send(
             payload,
             route=route,
-            payload_type=RESPONSE,
+            payload_type=PAYLOAD_RESPONSE,
             path=bytes(path),
             path_hash_size=hash_size,
             delay_ms=delay_ms,
@@ -1149,7 +1141,7 @@ class Messenger:
                     if secret is not None:
                         return SendResult(
                             self._send_path_return(
-                                pkt, contact, secret, RESPONSE, plaintext, delay_ms
+                                pkt, contact, secret, PAYLOAD_RESPONSE, plaintext, delay_ms
                             )
                         )
             rpe = request.get("reply_path_enc")
@@ -1173,7 +1165,7 @@ class Messenger:
                 scope_key = None
         try:
             rc, payload, is_flood, path, hash_size, secret = self._send_encrypted(
-                contact, RESPONSE, plaintext, delay_ms, scope_key=scope_key
+                contact, PAYLOAD_RESPONSE, plaintext, delay_ms, scope_key=scope_key
             )
         except Exception:
             return SendResult(False)
@@ -1218,7 +1210,7 @@ class Messenger:
         )
         try:
             rc, _payload, _flood, _path, _hs, _secret = self._send_encrypted(
-                contact, RESPONSE, plaintext, delay_ms=delay_ms, scope_key=scope_key
+                contact, PAYLOAD_RESPONSE, plaintext, delay_ms=delay_ms, scope_key=scope_key
             )
         except Exception:
             return False
@@ -1276,7 +1268,7 @@ class Messenger:
             is_flood = False
             path = b""
             hash_size = 1
-        route = FLOOD if is_flood else 2
+        route = ROUTE_FLOOD if is_flood else 2
         rc = rt.send(
             payload,
             route=route,
@@ -1493,12 +1485,12 @@ class Messenger:
 
     def _send_plain_response(self, pkt, peer, secret, plaintext, delay_ms=RESPONSE_DELAY_MS):
         if pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD):
-            return self._send_path_return(pkt, peer, secret, RESPONSE, plaintext, delay_ms)
+            return self._send_path_return(pkt, peer, secret, PAYLOAD_RESPONSE, plaintext, delay_ms)
         contact = self.runtime.contact_find(peer.pubkey)
         target = contact if contact is not None else peer
         try:
             rc, _payload, _flood, _path, _hs, _secret = self._send_encrypted(
-                target, RESPONSE, plaintext, delay_ms, scope_key=self._reply_scope_key(pkt)
+                target, PAYLOAD_RESPONSE, plaintext, delay_ms, scope_key=self._reply_scope_key(pkt)
             )
             return rc == 0
         except Exception:
@@ -1529,7 +1521,7 @@ class Messenger:
                 ack_int = struct.unpack_from("<I", pkt.payload, 0)[0]
                 self._resolve_ack(ack_int, pkt.payload[:4], b"")
         elif ptype == PAYLOAD_MULTIPART:
-            # Multipart ACK: first byte is (remaining << 4) | PAYLOAD_TYPE_ACK,
+            # Multipart ACK: first byte is (remaining << 4) | PAYLOAD_ACK,
             # followed by the ACK bytes.
             payload = pkt.payload
             if len(payload) >= 5 and (payload[0] & 0x0F) == PAYLOAD_ACK:
@@ -1655,8 +1647,8 @@ class Messenger:
         payload = bytes((contact.pubkey[0], rt.pubkey[0])) + enc
         return rt.send(
             payload,
-            route=FLOOD,
-            payload_type=PATH,
+            route=ROUTE_FLOOD,
+            payload_type=PAYLOAD_PATH,
             path_hash_size=pkt.path_hash_size,
             delay_ms=delay_ms,
             scope_key=self._reply_scope_key(pkt),
@@ -1664,7 +1656,7 @@ class Messenger:
 
     def _send_ack(self, pkt, contact, secret, ack_bytes, delay_ms=ACK_DELAY_MS):
         if pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD):
-            return self._send_path_return(pkt, contact, secret, ACK, ack_bytes, delay_ms)
+            return self._send_path_return(pkt, contact, secret, PAYLOAD_ACK, ack_bytes, delay_ms)
         if getattr(self.runtime, "multi_acks", 0):
             # MeshCore multi_ack: direct path sends a multipart ACK first, then
             # the final normal ACK 300 ms later.
@@ -1673,7 +1665,7 @@ class Messenger:
                 pkt, multi, payload_type=PAYLOAD_MULTIPART, delay_ms=delay_ms
             )
             delay_ms += 300
-        return self.runtime.reply(pkt, ack_bytes, payload_type=ACK, delay_ms=delay_ms) == 0
+        return self.runtime.reply(pkt, ack_bytes, payload_type=PAYLOAD_ACK, delay_ms=delay_ms) == 0
 
     def _handle_datagram(self, pkt):
         result = self._decrypt_datagram(pkt)
@@ -1684,7 +1676,7 @@ class Messenger:
         is_flood = pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD)
         path_len = _packet_path_len(pkt, is_flood)
 
-        if ptype == PATH:
+        if ptype == PAYLOAD_PATH:
             if len(dec) < 2:
                 return
             path_len_enc = dec[0]
@@ -1717,17 +1709,17 @@ class Messenger:
                     "extra": bytes(extra),
                 },
             )
-            if extra_type == ACK and len(extra) >= 4:
+            if extra_type == PAYLOAD_ACK and len(extra) >= 4:
                 ack_int = struct.unpack_from("<I", extra, 0)[0]
                 self._resolve_ack(ack_int, extra[:4], contact.pubkey)
-            elif extra_type == RESPONSE and len(extra) >= 4:
+            elif extra_type == PAYLOAD_RESPONSE and len(extra) >= 4:
                 in_path_enc = encode_path_len(pkt.path_hash_size, pkt.path_hash_count)
                 self._handle_response(
                     contact, extra, in_path=bytes(pkt.path), in_path_len_enc=in_path_enc
                 )
             return
 
-        if ptype == TXT:
+        if ptype == PAYLOAD_TXT_MSG:
             if len(dec) < 5:
                 return
             ts, flags = struct.unpack_from("<IB", dec, 0)
@@ -1815,7 +1807,7 @@ class Messenger:
                 self._send_ack(pkt, contact, secret, ack)
             return
 
-        if ptype == REQ:
+        if ptype == PAYLOAD_REQ:
             if len(dec) < 4:
                 return
             tag = struct.unpack_from("<I", dec, 0)[0]
@@ -1839,12 +1831,12 @@ class Messenger:
             )
             if reply is not None:
                 if is_flood:
-                    self._send_path_return(pkt, contact, secret, RESPONSE, reply, RESPONSE_DELAY_MS)
+                    self._send_path_return(pkt, contact, secret, PAYLOAD_RESPONSE, reply, RESPONSE_DELAY_MS)
                 else:
                     self._send_plain_response(pkt, contact, secret, reply, RESPONSE_DELAY_MS)
             return
 
-        if ptype == RESPONSE:
+        if ptype == PAYLOAD_RESPONSE:
             self._handle_response(contact, dec)
 
     def _handle_response(self, contact, dec, in_path=b"", in_path_len_enc=0):
@@ -1972,7 +1964,7 @@ class Messenger:
         idx, name, h, psk, dec = matched
         is_flood = pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD)
         path_len = _packet_path_len(pkt, is_flood)
-        if pkt.payload_type == GRP_TXT:
+        if pkt.payload_type == PAYLOAD_GRP_TXT:
             if len(dec) < 5:
                 return
             ts, flags = struct.unpack_from("<IB", dec, 0)
@@ -1995,7 +1987,7 @@ class Messenger:
                 )
             )
             return
-        if pkt.payload_type == GRP_DATA:
+        if pkt.payload_type == PAYLOAD_GRP_DATA:
             if len(dec) < 3:
                 return
             data_type, dlen = struct.unpack_from("<HB", dec, 0)

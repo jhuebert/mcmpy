@@ -617,16 +617,6 @@ async def start_sta(ssid, password=None, hostname=None, timeout_ms=15000, sync_n
     return cfg[0] if cfg else ""
 
 
-async def connect_wifi(ssid, password=None, hostname=None, timeout_ms=15000, iface=None, sync_ntp=True):
-    """Connect WiFi STA (backward-compatible alias for ``start_sta``)."""
-    if iface is None:
-        return await start_sta(ssid, password, hostname, timeout_ms, sync_ntp=sync_ntp)
-    network = _import_network()
-    global _sta_iface
-    _sta_iface = iface
-    return await start_sta(ssid, password, hostname, timeout_ms, sync_ntp=sync_ntp)
-
-
 def _configure_ap_iface(ap, network, ssid, password, channel):
     auth_open = getattr(network, "AUTH_OPEN", None)
     auth_wpa = getattr(network, "AUTH_WPA_WPA2_PSK", None)

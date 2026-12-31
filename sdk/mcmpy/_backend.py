@@ -262,11 +262,6 @@ class MicroPythonBackend:
             return self._m.radio_set_tx_power(dbm) == 0
         return True
 
-    def set_rx_duty_cycle(self, rx_us, sleep_us):
-        if self._m.radio_status()[0]:
-            return self._m.radio_set_rx_duty_cycle(int(rx_us), int(sleep_us)) == 0
-        return False
-
     def kv_set(self, key, value):
         return self._m.kv_set(key, value)
 

@@ -23,14 +23,13 @@ except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
 import mcmpy as mesh
-from mcmpy import auth, clock, filtering as flt, http, net, storage
+from mcmpy import auth, clock, filtering as flt, http, net, nodeadmin, storage, system, util, web
 
 APP_ID = "repeater"
 APP_NAME = "Repeater"
 APP_VERSION = "1.0.0"
 REPEATER_PORT = 8000
 MAX_BODY = 65536
-UNAUTHORIZED_BODY = b'{"error":"Sign in required","auth":"required"}'
 AUTH_RETRY_MS = 30000
 STATE_VERSION = 1
 MAX_PACKETS = 96
@@ -40,21 +39,6 @@ MAX_HISTORY = 72
 MAX_TRACES = 32
 MAX_CONTACTS_SHOWN = 256
 ASSET_DIR = "/repeater"
-STATIC_FILES = {
-    "/": ("index.html", "text/html"),
-    "/index.html": ("index.html", "text/html"),
-    "/style.css": ("style.css", "text/css"),
-    "/app.js": ("app.js", "application/javascript"),
-    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
-    "/favicon.ico": ("favicon.svg", "image/svg+xml"),
-    "/fonts/instrument-sans.woff2": ("fonts/instrument-sans.woff2", "font/woff2"),
-    "/fonts/plex-mono-400.woff2": ("fonts/plex-mono-400.woff2", "font/woff2"),
-    "/fonts/plex-mono-500.woff2": ("fonts/plex-mono-500.woff2", "font/woff2"),
-}
-
-
-class _AuthError(Exception):
-    """Sign-in or session failure that maps to HTTP 401."""
 
 
 # -- state -------------------------------------------------------------------
@@ -106,70 +90,7 @@ def _boot_id():
         return "%08x" % (int(clock.now_ms()) & 0xFFFFFFFF)
 
 
-# -- assets --------------------------------------------------------------------
-
-
-def _default_asset_dir():
-    here = ""
-    try:
-        here = os.path.dirname(__file__)
-    except Exception:
-        here = ""
-    for cand in (ASSET_DIR, here, "/apps/repeater", "."):
-        if not cand:
-            continue
-        base = cand.rstrip("/")
-        if storage.exists(base + "/index.html") or storage.exists(base + "/index.html.gz"):
-            return base
-    return ASSET_DIR
-
-
 # -- validation helpers ----------------------------------------------------------
-
-
-def _default_reset():
-    try:
-        import machine
-
-        machine.reset()
-    except Exception:
-        pass
-
-
-def _hex(value):
-    try:
-        return bytes(value or b"").hex().upper()
-    except Exception:
-        return ""
-
-
-def _hex_bytes(value, label, length=None, allow_empty=False, error=None):
-    text = str(value or "").strip()
-    if not text and allow_empty:
-        return b""
-    try:
-        raw = bytes.fromhex(text)
-    except Exception:
-        raise ValueError(error or ("%s must be valid hex" % label))
-    if length is not None and len(raw) != length:
-        raise ValueError(error or ("%s must be %d bytes" % (label, length)))
-    return raw
-
-
-def _ring_append(items, item, limit):
-    items.append(item)
-    while len(items) > limit:
-        items.pop(0)
-
-
-def _error_dicts(errors):
-    out = []
-    for err in errors or []:
-        if isinstance(err, (list, tuple)) and len(err) >= 2:
-            out.append({"where": str(err[0]), "error": str(err[1])})
-        else:
-            out.append({"where": "error", "error": str(err)})
-    return out[-16:]
 
 
 # -- manager -----------------------------------------------------------------------
@@ -184,11 +105,13 @@ class RepeaterManager:
         self.app = app
         root = state_path.rsplit("/", 1)[0] if "/" in state_path else ""
         self.config_root = app.config_dir() if app is not None else (root + "/" if root else "/")
-        self.reset_fn = reset_fn or _default_reset
+        self.reset_fn = reset_fn or system.reset
         self.port = int(port)
         self.webui_port = self.port
-        self.asset_dir = asset_dir or _default_asset_dir()
-        self._static = http.StaticFiles(self.asset_dir, STATIC_FILES)
+        self.asset_dir = asset_dir or web.default_asset_dir(
+            ASSET_DIR, globals().get("__file__"), extra=("/apps/repeater",)
+        )
+        self._static = http.StaticFiles(self.asset_dir)
         self.repeater = None
         self.nodes = {}
         self.pending_reboot = False
@@ -197,17 +120,15 @@ class RepeaterManager:
         self.messages = []
         self.packets = []
         self.adverts = []
-        self.events = []
+        self.events = util.EventLog(MAX_EVENTS, time_fn=clock.iso)
         self.history = []
         self.traces = []
         self.path_discoveries = {}
-        self._event_seq = 0
         self._msg_seq = 0
         self._pkt_seq = 0
         self._pending_acks = {}
         self._observers_registered = False
-        self._auth_failures = 0
-        self._auth_blocked_until = 0
+        self.web_session = web.SessionGate()
         self.reboot_required = False
         self._filter_handles = {}
         self._filter_services = {}
@@ -422,9 +343,7 @@ class RepeaterManager:
         self.pending_manager = False
         self.reboot_required = False
         if to_manager:
-            from mcmpy import _apps
-
-            _apps.request_manager_boot(reset=False)
+            system.request_manager_boot(reset=False)
         self.reset_fn()
 
     # -- observers / rings -------------------------------------------------------
@@ -435,7 +354,7 @@ class RepeaterManager:
         self._observers_registered = True
         for node_id, node, kind, _entry in self._all_nodes():
             def on_path(ctx, _id=node_id):
-                self._emit_event("path", {"node_id": _id, "peer": _hex((ctx.source or {}).get("peer"))})
+                self._emit_event("path", {"node_id": _id, "peer": util.hex_value((ctx.source or {}).get("peer"))})
 
             def on_response(ctx, _id=node_id):
                 self._capture_response(_id, ctx.source)
@@ -466,27 +385,23 @@ class RepeaterManager:
             pass
 
     def _emit_event(self, etype, data):
-        self._event_seq += 1
-        event = {"seq": self._event_seq, "type": etype, "time": clock.iso(), "data": data}
-        _ring_append(self.events, event, MAX_EVENTS)
-        return event
+        return self.events.emit(etype, data)
 
     def events_after(self, seq, limit=64):
-        out = [e for e in self.events if e.get("seq", 0) > int(seq or 0)]
-        return out[-int(limit):]
+        return self.events.after(seq, limit, latest=True)
 
     def _capture_response(self, node_id, obj):
         try:
             if not isinstance(obj, dict) or obj.get("kind") != "path_discovery":
                 return
-            peer = _hex(obj.get("peer"))
+            peer = util.hex_value(obj.get("peer"))
             item = {
                 "node_id": node_id,
                 "peer": peer,
                 "tag": int(obj.get("tag", 0) or 0),
-                "data_hex": _hex(obj.get("data")),
+                "data_hex": util.hex_value(obj.get("data")),
                 "in_path": mesh.format_path(obj.get("in_path"), ((int(obj.get("in_path_len_enc", 0) or 0) >> 6) + 1)),
-                "in_path_hex": _hex(obj.get("in_path")),
+                "in_path_hex": util.hex_value(obj.get("in_path")),
                 "in_path_len_enc": int(obj.get("in_path_len_enc", 0) or 0),
                 "time": clock.iso(),
             }
@@ -500,7 +415,7 @@ class RepeaterManager:
                     break
             if contact is not None:
                 item["out_path"] = mesh.format_path(contact.out_path, ((int(contact.out_path_len) >> 6) + 1) if contact.out_path_len != 0xFF else 1)
-                item["out_path_hex"] = _hex(contact.out_path)
+                item["out_path_hex"] = util.hex_value(contact.out_path)
                 item["out_path_len"] = int(contact.out_path_len)
             self.path_discoveries[node_id + ":" + peer] = item
             self._emit_event("path_discovery", item)
@@ -520,14 +435,14 @@ class RepeaterManager:
                 "tag": int(obj.get("tag", 0) or 0),
                 "auth": int(obj.get("auth", 0) or 0),
                 "flags": int(obj.get("flags", 0) or 0),
-                "path_hashes_hex": _hex(hashes),
+                "path_hashes_hex": util.hex_value(hashes),
                 "path_snrs": snrs,
                 "final_snr": float(obj.get("snr", 0.0) or 0.0),
                 "final_snr_q4": int(obj.get("final_snr_q4", 0) or 0),
                 "rssi": int(obj.get("rssi", 0) or 0),
                 "time": clock.iso(),
             }
-            _ring_append(self.traces, item, MAX_TRACES)
+            util.ring_append(self.traces, item, MAX_TRACES)
             self._emit_event("trace", item)
         except Exception:
             pass
@@ -558,19 +473,19 @@ class RepeaterManager:
                 "rssi": int(getattr(pkt, "rssi", 0) or 0),
                 "hops": int(getattr(pkt, "hops", 0) or 0),
                 "path": mesh.format_path(getattr(pkt, "path", b""), getattr(pkt, "path_hash_size", 1)),
-                "path_hex": _hex(getattr(pkt, "path", b"")),
+                "path_hex": util.hex_value(getattr(pkt, "path", b"")),
                 "path_hash_size": int(getattr(pkt, "path_hash_size", 1) or 1),
                 "channel_hash": getattr(pkt, "channel_hash", None),
                 "src_hash": getattr(pkt, "src_hash", None),
-                "packet_hash": _hex(getattr(pkt, "packet_hash", b""))[:16],
+                "packet_hash": util.hex_value(getattr(pkt, "packet_hash", b""))[:16],
                 "flags": int(getattr(pkt, "flags", 0) or 0),
                 "forwarded": bool(getattr(pkt, "forwarded", False)),
                 "dropped": bool(getattr(pkt, "dropped", False)),
                 "timestamp_ms": int(clock.now_seconds()) * 1000,
-                "payload_hex": _hex(getattr(pkt, "payload", b""))[:384],
-                "raw_hex": _hex(raw)[:384],
+                "payload_hex": util.hex_value(getattr(pkt, "payload", b""))[:384],
+                "raw_hex": util.hex_value(raw)[:384],
             }
-            _ring_append(self.packets, item, MAX_PACKETS)
+            util.ring_append(self.packets, item, MAX_PACKETS)
             self._emit_event("packet", item)
         except Exception:
             pass
@@ -580,7 +495,7 @@ class RepeaterManager:
             if not isinstance(adv, dict):
                 return
             item = {
-                "pubkey": _hex(adv.get("pubkey")),
+                "pubkey": util.hex_value(adv.get("pubkey")),
                 "name": adv.get("name", "") or "",
                 "adv_type": int(adv.get("adv_type", 0) or 0),
                 "timestamp": int(adv.get("timestamp", 0) or 0),
@@ -591,7 +506,7 @@ class RepeaterManager:
                 "verified": bool(adv.get("verified", False)),
                 "time": clock.iso(),
             }
-            _ring_append(self.adverts, item, MAX_ADVERTS)
+            util.ring_append(self.adverts, item, MAX_ADVERTS)
             self._emit_event("advert", item)
         except Exception:
             pass
@@ -610,7 +525,7 @@ class RepeaterManager:
                 "tx_total": totals["tx_total"],
                 "rx_forwarded": totals["rx_forwarded"],
             }
-            _ring_append(self.history, item, MAX_HISTORY)
+            util.ring_append(self.history, item, MAX_HISTORY)
             return item
         except Exception:
             return None
@@ -618,31 +533,10 @@ class RepeaterManager:
     # -- snapshot ------------------------------------------------------------
 
     def _stats_dict(self, node):
-        try:
-            stats = node.stats() or {}
-        except Exception:
-            return {}
-        return {k: int(v) for k, v in stats.items() if isinstance(v, int)}
+        return nodeadmin.stats_dict(node)
 
     def _contact_dict(self, contact):
-        out_len = int(getattr(contact, "out_path_len", 0xFF))
-        if out_len == 0xFF:
-            hops = None
-            hash_size = 1
-        else:
-            hash_size = (out_len >> 6) + 1
-            hops = out_len & 0x3F
-        return {
-            "pubkey": _hex(contact.pubkey),
-            "name": contact.name or "",
-            "type": int(getattr(contact, "type", 0) or 0),
-            "last_seen": int(getattr(contact, "last_seen", 0) or 0),
-            "last_advert": int(getattr(contact, "last_advert", 0) or 0),
-            "out_path": mesh.format_path(contact.out_path, hash_size),
-            "out_path_len": out_len,
-            "out_hops": hops,
-            "path_hash_size": hash_size,
-        }
+        return nodeadmin.contact_dict(contact)
 
     def _node_snapshot(self, node_id, node, kind, entry, compact=False):
         entry = entry or {}
@@ -666,37 +560,17 @@ class RepeaterManager:
             return snap
         contacts = []
         contact_by_pub = {}
-        if not compact:
-            try:
-                raw_contacts = list(node.contacts())[:MAX_CONTACTS_SHOWN]
-                contacts = [self._contact_dict(c) for c in raw_contacts]
-                contact_by_pub = {_hex(c.pubkey): c for c in raw_contacts}
-            except Exception:
-                contacts = []
         neighbors = []
-        if not compact:
-            try:
-                for info in node.neighbors():
-                    pub = _hex(info.get("pubkey"))
-                    known = contact_by_pub.get(pub)
-                    neighbors.append(
-                        {
-                            "pubkey": pub,
-                            "name": info.get("name") or (known.name if known else ""),
-                            "snr": float(info.get("snr", 0.0) or 0.0),
-                            "heard_timestamp": int(info.get("heard_timestamp", 0) or 0),
-                            "advert_timestamp": int(info.get("advert_timestamp", 0) or 0),
-                            "latitude": float(getattr(known, "latitude", 0) or 0) / 1000000.0 if known else 0.0,
-                            "longitude": float(getattr(known, "longitude", 0) or 0) / 1000000.0 if known else 0.0,
-                        }
-                    )
-            except Exception:
-                neighbors = []
         acl = []
+        regions = []
         if not compact:
+            contacts, contact_by_pub = nodeadmin.contacts_snapshot(
+                node, MAX_CONTACTS_SHOWN
+            )
+            neighbors = nodeadmin.neighbors_snapshot(node, contact_by_pub)
             try:
                 for client in node.acl_clients():
-                    pub = _hex(client.get("pubkey"))
+                    pub = util.hex_value(client.get("pubkey"))
                     known = contact_by_pub.get(pub)
                     acl.append(
                         {
@@ -711,36 +585,19 @@ class RepeaterManager:
                     )
             except Exception:
                 acl = []
-        regions = []
-        if not compact:
-            try:
-                regions = [{"name": r[0]} for r in node.regions_list]
-            except Exception:
-                regions = []
+            regions = nodeadmin.regions_snapshot(node)
         pos = node.position()
         snap = {
             "id": node_id,
             "kind": "repeater",
             "config_name": entry.get("config_name") or "",
-            "name": node.name(),
-            "pubkey": _hex(node.pubkey),
-            "live": True,
-            "pending": False,
             "position": list(pos),
             "latitude": pos[0],
             "longitude": pos[1],
             "status": "repeater core",
-            "stats": self._stats_dict(node),
-            "errors": _error_dicts(node.errors()),
-            "repeat": bool(node.repeat()) if hasattr(node, "repeat") else False,
             "owner_info": node.owner_info() or "",
-            "guest_password": node.guest_password() or "",
-            "read_only_password": node.read_only_password() or "",
-            "allow_read_only": bool(node.allow_read_only()),
-            "advert_loc_policy": int(node.advert_loc_policy()),
-            "path_hash_mode": int(node.path_hash_mode()),
-            "multi_acks": bool(node.multi_acks()),
         }
+        snap.update(nodeadmin.node_fields(node))
         if not compact:
             snap["regions"] = regions
             snap["neighbors"] = neighbors
@@ -762,12 +619,7 @@ class RepeaterManager:
             "repeater", self.repeater, "repeater", rpt_entry, compact
         )
         repeater_snap["enabled"] = repeater_snap.get("live", False)
-        try:
-            device_errors = _error_dicts(
-                self.app.errors() if self.app is not None else mesh.get_device().errors()
-            )
-        except Exception:
-            device_errors = []
+        device_errors = system.recent_errors(self.app)
         needs_setup = (
             not bool(self.state.get("setup_done"))
             and repeater_snap.get("name") in ("", rpt_entry.get("config_name") or "repeater")
@@ -784,7 +636,7 @@ class RepeaterManager:
                 "manager_managed_auth": True,
                 "reboot_required": bool(self.reboot_required or self.pending_reboot),
                 "needs_setup": bool(needs_setup),
-                "event_seq": self._event_seq,
+                "event_seq": self.events.seq,
             },
             "compact": bool(compact),
             "nodes": [repeater_snap],
@@ -792,7 +644,7 @@ class RepeaterManager:
                 "packets": len(self.packets),
                 "adverts": len(self.adverts),
                 "traces": len(self.traces),
-                "events": self._event_seq,
+                "events": self.events.seq,
             },
             "history": list(self.history[-MAX_HISTORY:]),
             "adverts": list(self.adverts[-16:]),
@@ -898,7 +750,7 @@ class RepeaterManager:
         if action == "add":
             psk_hex = data.get("psk_hex")
             if psk_hex:
-                node.add_region(name, psk=_hex_bytes(psk_hex, "psk_hex"))
+                node.add_region(name, psk=util.hex_bytes(psk_hex, "psk_hex"))
             else:
                 node.add_region(name)
         elif action == "remove":
@@ -931,7 +783,7 @@ class RepeaterManager:
         pubkey_hex = http.want_str(data, "pubkey", max_len=128, allow_empty=False)
         if pubkey_hex is None:
             raise ValueError("pubkey must be 64 hex characters")
-        pubkey = _hex_bytes(
+        pubkey = util.hex_bytes(
             pubkey_hex, "pubkey", length=32, error="pubkey must be 64 hex characters"
         )
         node.add_contact(
@@ -1027,67 +879,7 @@ class RepeaterManager:
 
     # -- messages ---------------------------------------------------------------
 
-    # -- auth and HTTP dispatch ----------------------------------------------------
-
-    def _header(self, headers, name):
-        return str(http._header(headers, name) or "")
-
-    def _token_from(self, headers):
-        return http.cookie(headers or {}, auth.cookie_name) or self._header(
-            headers, "x-mcmpy-session"
-        )
-
-    def _authorized(self, headers):
-        if not auth.required():
-            return True
-        token = self._token_from(headers)
-        return bool(token and auth.verify_session(token))
-
-    def session_status(self, headers=None):
-        required = auth.required()
-        status = auth.status()
-        status.update({
-            "ok": True,
-            "authenticated": (not required) or self._authorized(headers),
-        })
-        return status
-
-    def session_login(self, data):
-        if not auth.required():
-            return {"ok": True, "token": None, "expires_in_s": 0}
-        now = int(clock.now_seconds())
-        if now < self._auth_blocked_until:
-            raise _AuthError(
-                "Too many attempts. Try again in %d seconds."
-                % ((self._auth_blocked_until - now + 999) // 1000)
-            )
-        supplied = data.get("password") if isinstance(data, dict) else None
-        if not auth.verify_password(supplied):
-            self._auth_failures += 1
-            if self._auth_failures >= 5:
-                self._auth_failures = 0
-                self._auth_blocked_until = int(clock.now_seconds()) + 30
-                raise _AuthError("Too many attempts. Try again in 30 seconds.")
-            raise _AuthError("Incorrect password")
-        self._auth_failures = 0
-        self._auth_blocked_until = 0
-        return {
-            "ok": True,
-            "token": auth.issue_session(),
-            "expires_in_s": auth.session_ttl_s,
-        }
-
-    def session_logout(self, headers=None):
-        return {"ok": True}
-
-    def _session_headers(self, token):
-        if not token:
-            return {}
-        return {
-            "Set-Cookie": http.set_cookie_header(
-                auth.cookie_name, token, max_age=auth.session_ttl_s
-            )
-        }
+    # -- HTTP dispatch ----------------------------------------------------------
 
     def _dispatch(self, method, path, body=b"", headers=None):
         """Route one request. Returns (status, content_type, body_bytes)."""
@@ -1097,25 +889,13 @@ class RepeaterManager:
         if response is not None:
             return response
         try:
-            if path_only == "/api/session":
-                if method == "GET":
-                    return http.json_response(200, self.session_status(headers))
-                if method == "POST":
-                    data = http.parse_json_body(body)
-                    result = self.session_login(data)
-                    return http.json_response(
-                        200, result, headers=self._session_headers(result.get("token"))
-                    )
-                if method == "DELETE":
-                    headers_out = {
-                        "Set-Cookie": http.clear_cookie_header(auth.cookie_name)
-                    }
-                    return http.json_response(
-                        200, self.session_logout(headers), headers=headers_out
-                    )
-                return http.json_response(405, {"error": "method not allowed"})
-            if not self._authorized(headers):
-                return 401, "application/json", UNAUTHORIZED_BODY
+            session = self.web_session.session_route(
+                method, path_only, body, headers
+            )
+            if session is not None:
+                return session
+            if not self.web_session.authorized(headers):
+                return 401, "application/json", web.UNAUTHORIZED_BODY
             if method == "GET" and path_only == "/api/state":
                 compact = query.get("compact") in ("1", "true", "yes")
                 return http.json_response(200, self.snapshot(compact))
@@ -1123,8 +903,7 @@ class RepeaterManager:
                 return http.json_response(200, self._list_packets(query))
             if method == "GET" and path_only == "/api/events":
                 since = int(query.get("since", 0) or 0)
-                payload = "".join(http.sse_event(e) for e in self.events_after(since, 128))
-                return 200, "text/event-stream", payload.encode()
+                return web.sse_payload(self.events_after, since)
             if method == "GET" and path_only == "/api/filters":
                 return http.json_response(200, self.filter_snapshot())
             if method == "GET" and path_only == "/api/filters/catalog":
@@ -1145,7 +924,7 @@ class RepeaterManager:
             return http.json_response(404, {"error": "not found: " + path_only})
         except KeyError as exc:
             return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
-        except _AuthError as exc:
+        except web.AuthError as exc:
             return http.json_response(401, {"error": str(exc), "auth": "required"})
         except ValueError as exc:
             return http.json_response(400, {"error": str(exc)})
@@ -1154,18 +933,7 @@ class RepeaterManager:
 
     def dispatch(self, method, path, body=b"", headers=None):
         result = self._dispatch(method, path, body, headers)
-        token = self._token_from(headers or {})
-        fresh = auth.refresh_session(token) if token and auth.required() else None
-        if not fresh:
-            return result
-        if len(result) == 4 and "Set-Cookie" in result[3]:
-            return result
-        extra = self._session_headers(fresh)
-        if len(result) == 4:
-            merged = dict(result[3])
-            merged.update(extra)
-            return result[0], result[1], result[2], merged
-        return result[0], result[1], result[2], extra
+        return self.web_session.refresh(result, headers)
 
     def _list_packets(self, query):
         try:
@@ -1230,24 +998,6 @@ class RepeaterManager:
         return http.json_response(404, {"error": "not found: " + path})
 
 
-def _sse_events(manager, method, path, headers, writer):
-    path_only, query = http.split_path(path)
-    if method == "GET" and path_only == "/api/events":
-        if not manager._authorized(headers):
-            return http.write_response(
-                writer,
-                401,
-                "application/json",
-                UNAUTHORIZED_BODY,
-            )
-        try:
-            since = int(query.get("since", 0) or 0)
-        except Exception:
-            since = 0
-        return http.stream_events(writer, manager.events_after, since)
-    return None
-
-
 def make_repeater(state_path=None, reset_fn=None, port=REPEATER_PORT, asset_dir=None, app=None):
     """Load desired state and build the live repeater node."""
     path = state_path or _state_path(app)
@@ -1262,55 +1012,18 @@ def make_repeater(state_path=None, reset_fn=None, port=REPEATER_PORT, asset_dir=
 
 
 async def handle_client(manager, reader, writer):
-    async def _stream(method, path, headers, w):
-        result = _sse_events(manager, method, path, headers, w)
-        if result is not None:
-            await result
-            return True
-        return False
-
-    async def _on_close():
-        if manager.pending_reboot:
-            try:
-                await asyncio.sleep(1)
-            except Exception:
-                pass
-            manager.reboot_now()
-
-    await http.handle_client(
-        manager.dispatch,
+    await web.app_client(
+        manager,
         reader,
         writer,
         max_body=MAX_BODY,
-        stream=_stream,
-        on_close=_on_close,
+        events_after=manager.events_after,
+        reboot_delay_ms=1000,
     )
 
 
 async def start_web(manager):
-    if asyncio is None:
-        print("mcmpy Repeater: asyncio unavailable on this port")
-        return None
-    try:
-        await net.ensure_started(timeout_ms=20000)
-    except Exception as exc:
-        print("mcmpy Repeater: WiFi start failed (%s)" % (exc,))
-    handler = lambda r, w: handle_client(manager, r, w)
-    if manager.app is not None:
-        server = await manager.app.start_server("0.0.0.0", manager.port, handler)
-    else:
-        server = await asyncio.start_server(handler, "0.0.0.0", manager.port)
-    status = net.wifi_status()
-    sta = status.get("sta") or {}
-    ap = status.get("ap") or {}
-    shown_ip = (
-        (sta.get("ip") if sta.get("connected") else "")
-        or ap.get("ip")
-        or sta.get("ip")
-        or "?"
-    )
-    print("mcmpy Repeater ready: http://%s:%d/ (WiFi %s)" % (shown_ip, manager.port, status.get("mode", "off")))
-    return server
+    return await web.start_web(APP_NAME, manager, handle_client)
 
 
 def setup(app):

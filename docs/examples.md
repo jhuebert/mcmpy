@@ -223,7 +223,7 @@ rules = [
     flt.Rule(
         "drop-weak-advert",
         flt.All([
-            flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.ADVERT),
+            flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.ADVERT),
             flt.Any([
                 flt.ValueMatch(flt.Field.SNR, flt.Operator.INTERVAL, [None, -15.0]),
                 flt.ValueMatch(flt.Field.HOPS, flt.Operator.INTERVAL, [4, None]),
@@ -243,7 +243,7 @@ rules = [
         "drop-bad-source",
         flt.All([
             flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IN,
-                           [mesh.REQ, mesh.RESPONSE, mesh.PATH]),
+                           [mesh.PacketType.REQ, mesh.PacketType.RESPONSE, mesh.PacketType.PATH]),
             flt.ValueMatch(flt.Field.SRC_HASH, flt.Operator.IN, list(BAD_SRC)),
         ]),
         flt.Action(flt.ActionKind.DROP),
@@ -252,7 +252,7 @@ rules = [
         "drop-oversize",
         flt.All([
             flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IN,
-                           [mesh.GRP_DATA, mesh.RAW_CUSTOM]),
+                           [mesh.PacketType.GRP_DATA, mesh.PacketType.RAW_CUSTOM]),
             flt.ValueMatch(flt.Field.LENGTH, flt.Operator.INTERVAL, [121, None]),
         ]),
         flt.Action(flt.ActionKind.DROP),
@@ -274,8 +274,8 @@ SETTINGS = mesh.Config(
     label=mesh.Str("node", max_len=16),
 )
 # Standalone Config objects are not implicitly attached to a node's CLI;
-# register explicitly on the node's low-level runtime for get/set commands:
-rpt.runtime.register_config(SETTINGS)
+# register explicitly on the node for get/set commands:
+rpt.register_config(SETTINGS)
 
 STATE = {"maintenance": False}
 
@@ -336,23 +336,19 @@ verification choices, bounded shared capture with independent broker cursors,
 keepalive and reconnect backoff. See the app README for the documents, topics
 and limits.
 
-Connected images include `mcmpy.net`/`mcmpy.mqtt` plus the frozen
-micropython-lib networking bundle (`umqtt.simple`/`umqtt.robust`, `ntptime`,
-`requests`, `webrepl`).
+Connected images include `mcmpy.net`/`mcmpy.mqtt` plus frozen micropython-lib
+`ssl`, `requests` and `mip` modules.
 
 ## 7. Home Assistant over MQTT
 
-Using the standard MicroPython `network`, `ntptime` and `umqtt.robust` modules
-(frozen into mcmpy ESP32 images). For a non-blocking asyncio version see
-section 12 (`mcmpy.net`/`mcmpy.mqtt`):
+Using the nonblocking `mcmpy.net` and `mcmpy.mqtt` helpers (frozen into mcmpy
+ESP32 images). Use an `mqtts://` URL for TLS; `verify_tls=False` disables
+certificate and hostname checks explicitly.
 
 ```python
-import asyncio
 import json
-import network
-import ntptime
-from umqtt.robust import MQTTClient
 import mcmpy as mesh
+from mcmpy import filtering as flt, mqtt, net
 
 HA = mesh.Config(
     "home_assistant",
@@ -373,40 +369,36 @@ COMMAND_TOPIC = BASE + "/send"
 client = None
 
 
-def on_ha_command(topic, payload):
-    if topic != COMMAND_TOPIC.encode():
-        return
-    try:
-        text = json.loads(payload).get("text", "")
-    except Exception:
-        text = payload.decode()
-    if text:
-        node.send_channel_message(HA.channel.get(), text)
+@node.listen(
+    flt.Events.MESSAGE,
+    when=flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "home"),
+)
+async def on_mesh_message(ctx):
+    msg = ctx.source
+    if client is not None:
+        await client.publish_async(STATE_TOPIC, json.dumps({
+            "sender": msg.sender, "text": msg.text, "channel": msg.channel,
+            "snr": msg.snr, "rssi": msg.rssi, "timestamp": msg.timestamp,
+        }))
 
 
 @mesh.boot
 async def start_ha():
     global client
-    network.hostname("mcmpy-ha")      # mcmpy-ha.local via ESP32 mDNS
-    wlan = network.WLAN(network.STA_IF)
-    wlan.active(True)
-    wlan.connect(HA.wifi_ssid.get(), HA.wifi_pwd.get())
-    while not wlan.isconnected():
-        await asyncio.sleep_ms(100)
-    ntptime.settime()
-
-    client = MQTTClient(
-        "mcmpy-" + node.pubkey.hex()[:8],
-        HA.broker.get(),
-        port=1883,                    # 8883 + ssl=True for TLS
-        user=HA.username.get() or None,
+    await net.start_sta(
+        HA.wifi_ssid.get(), HA.wifi_pwd.get() or None, hostname="mcmpy-ha"
+    )
+    await net.sync_time()
+    client = mqtt.Client(
+        "mqtt://%s:1883" % HA.broker.get(),
+        client_id="mcmpy-" + node.pubkey.hex()[:8],
+        username=HA.username.get() or None,
         password=HA.password.get() or None,
     )
-    client.set_callback(on_ha_command)
-    client.connect()
-    client.subscribe(COMMAND_TOPIC)
+    await client.connect()
+    await client.subscribe(COMMAND_TOPIC)
     node_id = node.pubkey.hex()
-    client.publish(
+    await client.publish_async(
         "homeassistant/sensor/%s/last_message/config" % node_id,
         json.dumps({
             "name": "MeshCore last message",
@@ -417,46 +409,37 @@ async def start_ha():
         }),
         retain=True,
     )
-
-
-@node.listen(
-    flt.Events.MESSAGE,
-    when=flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IS, "home"),
-)
-def on_mesh_message(ctx):
-    msg = ctx.source
-    if client is not None:
-        client.publish(STATE_TOPIC, json.dumps({
-            "sender": msg.sender, "text": msg.text, "channel": msg.channel,
-            "snr": msg.snr, "rssi": msg.rssi, "timestamp": msg.timestamp,
-        }))
-
-
-@mesh.every(seconds=1)
-def poll_ha():
-    if client is not None:
+    while True:
+        message = await client.next_message(timeout_ms=25000)
+        if message is None:
+            await client.ping(timeout_ms=5000)
+            continue
+        if message.topic != COMMAND_TOPIC:
+            continue
         try:
-            client.check_msg()
-        except OSError:
-            pass
+            text = json.loads(message.payload).get("text", "")
+        except Exception:
+            text = message.payload.decode()
+        if text:
+            node.send_channel_message(HA.channel.get(), text)
 ```
 
 HA sends into the mesh by publishing `{"text":"..."}` to the command topic
 (via an automation, script, or MQTT text entity). Mesh messages update the
-discovered sensor. For an async/nonblocking broker client, use an asyncio
-wrapper so blocking `umqtt` calls do not stall LoRa processing.
+discovered sensor. Both publishing and the subscription loop use the shared
+asyncio device loop without blocking LoRa processing.
 
 ## 8. Web server and mDNS
 
-ESP32 MicroPython builds include the Wi-Fi `network.WLAN` and ESP-IDF mDNS
-hostname responder/query support (`.local`). `mcmpy.http` provides the small
-HTTP server, request parsing, JSON responses, validation, auth, static file
-and SSE helpers. Set the hostname before connecting WiFi:
+ESP32 MicroPython builds include WiFi and ESP-IDF mDNS hostname
+responder/query support (`.local`). `mcmpy.http` provides the small HTTP
+server, request parsing, JSON responses, validation, static file and SSE
+helpers, and `mcmpy.web` supplies the shared session/SSE app helpers. Set the
+hostname through `net.start_sta(..., hostname=...)` or `net.hostname(...)`:
 
 ```python
-import network
 import mcmpy as mesh
-from mcmpy import battery, clock, http
+from mcmpy import battery, clock, http, net
 
 PAGE = b"""<!doctype html><html><body><h1>mcmpy node</h1>
 <pre id="s">loading...</pre><script>
@@ -482,10 +465,7 @@ def dispatch(method, path, body, headers):
 
 @mesh.boot
 async def start_web():
-    network.hostname("mcmpy-node")    # http://mcmpy-node.local/
-    wlan = network.WLAN(network.STA_IF)
-    wlan.active(True)
-    # wlan.connect(ssid, password); wait until connected ...
+    await net.start_sta("ssid", "password", hostname="mcmpy-node")
     await http.start_server(dispatch, "0.0.0.0", 80)
 ```
 
@@ -495,16 +475,17 @@ you supply your own `asyncio.start_server(...)`; static UI files can be served
 through `http.StaticFiles` and live updates through `http.stream_events`. A
 dispatch response may include a fourth headers dictionary, and
 `http.write_response` streams file-backed bodies in chunks and handles `304`
-responses without a body. `http.StaticFiles` prefers a sibling `<name>.gz` file
-for each whitelisted asset, serves it with `Content-Encoding: gzip`, adds a
-content ETag and `Cache-Control: public, no-cache`, and answers matching
-`If-None-Match` requests with `304 Not Modified`. JSON request fields are
-validated with the strict `http.want_int`/`want_str`/`want_float`/`want_bool`
-helpers, and `http.check_auth` covers Basic/password-header auth. Device web
-apps use the manager-owned `mesh.auth` service plus `http.cookie`,
-`http.set_cookie_header` and `http.clear_cookie_header` for shared `mcmpy_session`
-SSO cookies. `webrepl` (micropython-lib) is a separate REPL service, not a
-website server.
+responses without a body. `http.StaticFiles(root)` derives its whitelist from
+`root/app.json` and serves each listed non-Python file at `/<path>` (plus `/`
+for `index.html` and `/favicon.ico` for `favicon.svg`), preferring a sibling
+`<name>.gz` file with `Content-Encoding: gzip`, adding a content ETag and
+`Cache-Control: public, no-cache`, and answering matching `If-None-Match`
+requests with `304 Not Modified`. JSON request fields are validated with the
+strict `http.want_int`/`want_str`/`want_float`/`want_bool` helpers. Device web
+apps use the manager-owned `mesh.auth` service through `mesh.web.SessionGate`
+(shared `mcmpy_session` SSO cookie for browsers and
+`Authorization: Bearer <token>` for non-browser clients), plus `http.cookie`,
+`http.set_cookie_header` and `http.clear_cookie_header`.
 
 ## 9. Sensor telemetry companion
 
@@ -646,7 +627,7 @@ node.add_channel("house", psk=bytes.fromhex("..."))
 
 @mesh.boot
 async def bridge():
-    await net.connect_wifi("ssid", "password")
+    await net.start_sta("ssid", "password")
     await net.sync_time()
     client = mqtt.Client("mqtts://broker.example:8883",
                          client_id=node.pubkey.hex(),
@@ -679,7 +660,7 @@ beacon.position(47.6, -122.3)
 
 @mesh.boot
 async def sync_clock():
-    await net.connect_wifi("ssid", "password")
+    await net.start_sta("ssid", "password")
     await net.sync_time()          # updates the shared device clock
 
 
@@ -814,7 +795,8 @@ share one radio and one manager-owned web password:
 
 Both apps use the same manager-owned password and `mcmpy_session` SSO cookie.
 Manager mode sets the salted hash in `/config/manager/config.json`; apps call
-`mesh.auth` read-only and accept the cookie. One sign-in covers manager and all
+`mesh.auth` read-only and accept the cookie (or an `Authorization: Bearer
+<token>` header from a non-browser client). One sign-in covers manager and all
 apps on the same host, signing out clears it for all apps in that browser, and
 changing the password invalidates every session. Both apps use shared WiFi
 credentials and the saved hostname from `/config/network/config.json`.
@@ -884,24 +866,26 @@ config under `/config/apps/bot/station/`. The app has CPython tests in
 ## MicroPython networking notes
 
 - **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use
-  `await net.connect_wifi(ssid, password, hostname=...)` or the raw
-  `network` module.
+  `await net.start_sta(ssid, password, hostname=...)` or the raw `network`
+  module; apps use `await net.ensure_started()` to honor the saved manager
+  network configuration.
 - **MQTT**: `mcmpy.mqtt` is the optional async MQTT 3.1.1 client
   (`Client`/`Message`, QoS 0 publish/subscribe, async `connect`, `subscribe`,
   `next_message`, `publish_async`). URLs may use `mqtt://`, `mqtts://`,
   `ws://` or `wss://` for MQTT over WebSocket binary frames; `verify_tls=False`
   explicitly disables certificate and hostname validation, and `ping()` sends
-  a keepalive that also detects a stalled connection. Firmware images also
-  freeze `umqtt.simple`/`umqtt.robust` (synchronous clients) and `ntptime`
-  from micropython-lib.
+  a keepalive that also detects a stalled connection. Firmware images freeze
+  micropython-lib `ssl`, `requests` and `mip` (`ssl` also supports `requests`
+  and TLS clients).
 - **NTP**: `mcmpy.net.sync_time()` performs SNTP over UDP and steps the shared
-  device clock; `ntptime` is also frozen into firmware images.
+  device clock; `net.start_sta(..., sync_ntp=True)` starts background time
+  sync automatically.
 - **mDNS**: ESP32 MicroPython ports have the ESP-IDF mDNS responder/`.local`
-  query support built in; `network.hostname("name")` before WLAN connect
-  advertises `name.local`, and `socket.getaddrinfo("peer.local", ...)` performs
-  mDNS queries. Arbitrary service discovery (e.g. `_meshcore._tcp`) is not a
-  core API.
-- **Web server**: `mcmpy.http` provides the small server, validation, auth,
-  static-file and SSE helpers; `socket` and `asyncio.start_server` remain
-  available for custom transports. `webrepl` is available from micropython-lib
-  for REPL access.
+  query support built in; `net.start_sta(hostname="name")` (or
+  `network.hostname("name")` before WLAN connect) advertises `name.local`, and
+  `socket.getaddrinfo("peer.local", ...)` performs mDNS queries. Arbitrary
+  service discovery (e.g. `_meshcore._tcp`) is not a core API.
+- **Web server**: `mcmpy.http` provides the small server, validation,
+  manifest-driven static-file and SSE helpers, and `mcmpy.web` adds shared
+  session/cookie/Bearer auth and app server helpers; `socket` and
+  `asyncio.start_server` remain available for custom transports.

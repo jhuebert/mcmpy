@@ -462,18 +462,6 @@ def deinit():
     _last_apply_error = "radio not initialized"
 
 
-def set_rx_duty_cycle(rx_ms, sleep_ms):
-    """Raw low-power RX duty-cycle override (0, 0 = continuous RX)."""
-    if rx_ms < 0 or sleep_ms < 0 or (rx_ms == 0) != (sleep_ms == 0):
-        return False
-    if _initialized and _mod is not None:
-        try:
-            return _mod.radio_set_rx_duty_cycle(int(rx_ms * 1000), int(sleep_ms * 1000)) == 0
-        except Exception:
-            return False
-    return False
-
-
 def sleep(warm=True):
     """Put the initialized radio into sleep (manager has no listening nodes)."""
     if _initialized and _mod is not None:

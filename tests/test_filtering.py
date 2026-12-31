@@ -19,7 +19,7 @@ class FilteringTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             flt.FilterPolicy(default="drop")
         match = flt.ValueMatch(
-            flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_TXT
+            flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.GRP_TXT
         )
         self.assertEqual(
             match.to_dict(),
@@ -30,7 +30,7 @@ class FilteringTest(unittest.TestCase):
             },
         )
         decoded = flt.ValueMatch.from_dict(match.to_dict())
-        self.assertEqual(decoded.value, mesh.GRP_TXT)
+        self.assertEqual(decoded.value, mesh.PacketType.GRP_TXT)
         with self.assertRaises(ValueError):
             flt.ValueMatch(flt.Field.SENDER, flt.Operator.REGEX, "(unclosed")
         catalog = flt.FieldCatalog()
@@ -113,7 +113,7 @@ class FilteringTest(unittest.TestCase):
                 flt.Rule(
                     "drop-sales",
                     flt.All([
-                        flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_TXT),
+                        flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.GRP_TXT),
                         flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IN, ["#trade", "#ads"]),
                         flt.Any([
                             flt.ValueMatch(flt.Field.SENDER, flt.Operator.REGEX, "^(Bot|Promo)"),
@@ -187,7 +187,7 @@ class FilteringTest(unittest.TestCase):
         shadow = flt.FilterPolicy(mode=flt.Mode.SHADOW, rules=[
             flt.Rule(
                 "shadow:advert",
-                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.ADVERT),
+                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.ADVERT),
                 flt.Action(flt.ActionKind.DROP),
             )
         ])
@@ -221,12 +221,12 @@ class FilteringTest(unittest.TestCase):
         self.assertTrue(decision.is_allow())
         self.assertTrue(decision.adaptive_exempt)
         facts = flt.Facts()
-        facts.set(flt.Field.PAYLOAD_TYPE, mesh.ADVERT).set(flt.Field.TEXT, "bad")
+        facts.set(flt.Field.PAYLOAD_TYPE, mesh.PacketType.ADVERT).set(flt.Field.TEXT, "bad")
         decision = plan.evaluate(facts)
         self.assertEqual(decision.rule_id, "user:drop")
         self.assertTrue(decision.is_drop())
         facts = flt.Facts()
-        facts.set(flt.Field.PAYLOAD_TYPE, mesh.ADVERT)
+        facts.set(flt.Field.PAYLOAD_TYPE, mesh.PacketType.ADVERT)
         decision = plan.evaluate(facts)
         self.assertEqual(decision.rule_id, "shadow:advert")
         self.assertEqual(decision.verdict, flt.Verdict.DROP)
@@ -252,7 +252,7 @@ class FilteringTest(unittest.TestCase):
         self.assertEqual(decision.errors[0][0], "broken")
 
     def test_packet_facts_wire_and_unknown_content(self):
-        raw = mesh.build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"abc", path=b"\x01\x02", path_hash_size=1)
+        raw = mesh.build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"abc", path=b"\x01\x02", path_hash_size=1)
         from mcmpy._model import Packet
         pkt = Packet(raw, snr_q4=-40, rssi=-90, timestamp_ms=10)
         facts = flt.Facts.from_packet(pkt)

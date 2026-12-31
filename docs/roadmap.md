@@ -106,8 +106,11 @@ Done:
   recorded in `docs/radio.md` and summarized in `docs/architecture.md` for
   `xiao_s3_wio` and `heltec_v42`.
 - Shared SDK helpers: `mcmpy.http` (HTTP server/dispatch, strict JSON field
-  validation, cookie/session header helpers, static files, SSE, gzip
-  precompressed static responses and ETag validation), the device-global
+  validation, cookie helpers, manifest-driven static files, SSE, gzip
+  precompressed static responses and ETag validation), `mcmpy.web` (shared
+  session gate, cookie/Bearer auth, SSE and app server helpers),
+  `mcmpy.system` (board/memory/storage/WiFi snapshots and reset/boot helpers)
+  and `mcmpy.nodeadmin` (shared node-admin snapshot helpers), the device-global
   `mcmpy.auth` shared password and stateless signed SSO cookie service
   (manager-owned salted SHA-256 credential, read-only app verification and
   sliding sessions), saved WiFi helpers
@@ -132,8 +135,8 @@ Done:
   explicit manifest `files` lists with optional gzip static assets,
   `tools/package_app.py` (compiles app zips to `.mpy` by default with a source
   option) and `tools/build_app_bundles.py`. Manager mode owns the shared web
-  password; manager and all web apps use one `mcmpy_session` SSO cookie across
-  ports. Every app under `apps/` ships an offline web UI with local fonts and
+  password; manager and all web apps use one `mcmpy_session` SSO cookie (or a
+  Bearer token for non-browser clients) across ports. Every app under `apps/` ships an offline web UI with local fonts and
   **Return to manager**. The old monolithic WebUI, room server and starter app
   directories in `apps/` were removed; BBS room protocol work remains a
   follow-up.

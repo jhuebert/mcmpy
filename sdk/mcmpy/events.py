@@ -7,7 +7,40 @@ request effects through explicit methods on the context.
 
 from . import filtering as flt
 from ._model import Packet
-from .util import _is_coroutine_like
+from .util import (
+    _drain_coro_queue,
+    _is_coroutine_like,
+    _launch_coro,
+)
+
+_NOARG = object()
+
+
+class _HandlerDispatch:
+    """Shared handler invocation and async-coroutine scheduling."""
+
+    def _init_dispatch(self, defer=False):
+        self._pending_coros = []
+        self._defer_coros = defer
+
+    def _invoke(self, fn, arg=_NOARG):
+        try:
+            res = fn() if arg is _NOARG else fn(arg)
+        except Exception as exc:
+            self._log_error(getattr(fn, "__name__", "handler"), exc)
+            return None
+        if _is_coroutine_like(res):
+            self._schedule_coro(res)
+        return res
+
+    def _schedule_coro(self, coro):
+        if getattr(self, "_defer_coros", False):
+            self._pending_coros.append(coro)
+            return
+        _launch_coro(coro, self._pending_coros)
+
+    def _drain_pending(self):
+        _drain_coro_queue(self._pending_coros)
 
 
 def validate_condition(event, when):
@@ -173,6 +206,66 @@ def listener_fields(subscriptions, event):
     return fields
 
 
+def active_subscriptions(subscriptions, event=None):
+    return [
+        sub for sub in list(subscriptions)
+        if sub.active and (event is None or sub.event == event)
+    ]
+
+
+def remove_subscription(subscriptions, sub):
+    try:
+        subscriptions.remove(sub)
+        return True
+    except ValueError:
+        return False
+
+
+def register_lifecycle(lifecycle, event, fn=None):
+    if event not in ("boot", "shutdown"):
+        raise ValueError("lifecycle event must be boot or shutdown")
+    if fn is None:
+        return lambda f: register_lifecycle(lifecycle, event, f)
+    if (event, fn) not in lifecycle:
+        lifecycle.append((event, fn))
+    return fn
+
+
+def remove_lifecycle(lifecycle, event, fn):
+    try:
+        lifecycle.remove((event, fn))
+        return True
+    except ValueError:
+        return False
+
+
+def add_provider(providers, event, fields, fn=None, name=None, scope=None):
+    if isinstance(fields, int):
+        fields = (fields,)
+    if fn is None:
+        return lambda f: add_provider(
+            providers, event, fields, f, name=name, scope=scope
+        )
+    if scope is not None and flt.event_descriptor(event).scope != scope:
+        raise ValueError("%s provider requires a %s event" % (scope, scope))
+    provider = FactProvider(event, fields, fn, name=name)
+    providers.append(provider)
+    return provider
+
+
+def remove_provider(providers, provider):
+    if getattr(provider, "active", True):
+        try:
+            provider.active = False
+        except Exception:
+            pass
+    try:
+        providers.remove(provider)
+        return True
+    except ValueError:
+        return False
+
+
 def apply_provider_value(provider, value, facts):
     if isinstance(value, dict):
         for field, val in value.items():
@@ -180,6 +273,29 @@ def apply_provider_value(provider, value, facts):
                 facts.set(field, val)
     elif len(provider.fields) == 1:
         facts.set(provider.fields[0], value)
+
+
+def dispatch_providers(providers, event, source, facts, needed_fn=None, on_error=None):
+    needed = None
+    for provider in list(providers):
+        if not provider.active or provider.event != event:
+            continue
+        if needed is None and needed_fn is not None:
+            needed = needed_fn()
+        if needed is not None and not any(f in needed for f in provider.fields):
+            continue
+        try:
+            value = provider.fn(source)
+        except Exception as exc:
+            if on_error is not None:
+                on_error("provider", exc)
+            continue
+        try:
+            apply_provider_value(provider, value, facts)
+        except Exception as exc:
+            if on_error is not None:
+                on_error("provider_value", exc)
+    return facts
 
 
 def dispatch_subscriptions(
@@ -355,6 +471,9 @@ class FactProvider:
             raise TypeError("fact provider must be callable")
         if not fields:
             raise ValueError("fact provider must declare at least one field")
+        for field in tuple(fields):
+            if not flt.DEFAULT_FIELDS.has(field):
+                raise ValueError("unknown field id: %r" % (field,))
         self.event = event
         self.fields = tuple(fields)
         self.fn = fn

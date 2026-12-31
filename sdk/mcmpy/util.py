@@ -19,10 +19,22 @@ except ImportError:  # pragma: no cover
     random = None
 
 
-def _mono_ms():
+def mono_ms():
+    """Return monotonic milliseconds (ticks_ms on MicroPython)."""
     if hasattr(time, "ticks_ms"):
         return time.ticks_ms()
     return int(time.monotonic() * 1000)
+
+
+def elapsed_ms(start, now=None):
+    """Return elapsed milliseconds since ``start`` (defaulting to now)."""
+    if now is None:
+        now = mono_ms()
+    return _elapsed(start, now)
+
+
+def _mono_ms():
+    return mono_ms()
 
 
 def _now_ms():
@@ -44,13 +56,18 @@ def _elapsed(start, end):
     return end - start
 
 
-async def _sleep_ms(ms):
+async def sleep_ms(ms):
+    """Await an asyncio millisecond delay in a port-compatible way."""
     if asyncio is None:
         return
     if hasattr(asyncio, "sleep_ms"):
         await asyncio.sleep_ms(ms)
     else:
         await asyncio.sleep(ms / 1000.0)
+
+
+async def _sleep_ms(ms):
+    await sleep_ms(ms)
 
 
 async def _yield():
@@ -108,6 +125,15 @@ def _launch_coro(coro, pending):
     return None
 
 
+def _drain_coro_queue(pending):
+    if not pending or asyncio is None:
+        return
+    queued = list(pending)
+    del pending[:]
+    for coro in queued:
+        _spawn(coro)
+
+
 def _run_until_complete(coro):
     try:
         asyncio.run(coro)
@@ -147,6 +173,37 @@ def _record_error(errors, where, exc, limit=16, prefix="mcmpy error"):
             print("%s in %s: %r" % (prefix, where, exc))
         except Exception:
             pass
+
+
+def hex_value(value):
+    """Return uppercase hex text for bytes, or an empty string on error."""
+    try:
+        return bytes(value or b"").hex().upper()
+    except Exception:
+        return ""
+
+
+def hex_bytes(value, label, length=None, allow_empty=False, error=None, clean=False):
+    """Parse a hex string into bytes with optional length/empty validation."""
+    text = str(value or "").strip()
+    if clean:
+        text = text.replace(" ", "").replace(":", "")
+    if not text and allow_empty:
+        return b""
+    try:
+        raw = bytes.fromhex(text)
+    except Exception:
+        raise ValueError(error or ("%s must be valid hex" % label))
+    if length is not None and len(raw) != length:
+        raise ValueError(error or ("%s must be %d bytes" % (label, length)))
+    return raw
+
+
+def ring_append(items, item, limit):
+    """Append to a bounded list, dropping the oldest items past ``limit``."""
+    items.append(item)
+    while len(items) > limit:
+        items.pop(0)
 
 
 def _b64e(data):
@@ -264,6 +321,61 @@ class Hysteresis:
         self.active = False
         self._low_count = 0
         self._high_count = 0
+
+
+class EventLog:
+    """Bounded RAM-only event ring with monotonically increasing sequence."""
+
+    __slots__ = ("limit", "seq", "_events", "_time_fn")
+
+    def __init__(self, limit=64, time_fn=None):
+        if limit < 1:
+            raise ValueError("limit must be >= 1")
+        self.limit = int(limit)
+        self.seq = 0
+        self._events = []
+        self._time_fn = time_fn
+
+    def emit(self, kind, data):
+        self.seq += 1
+        event = {"seq": self.seq, "type": kind}
+        if self._time_fn is not None:
+            event["time"] = self._time_fn()
+        event["data"] = data
+        self._events.append(event)
+        while len(self._events) > self.limit:
+            self._events.pop(0)
+        return event
+
+    def after(self, since=0, limit=64, latest=False):
+        since = int(since or 0)
+        out = []
+        for event in self._events:
+            if int(event.get("seq", 0)) <= since:
+                continue
+            out.append(event)
+            if not latest and limit and len(out) >= int(limit):
+                break
+        if latest and limit:
+            out = out[-int(limit):]
+        return out
+
+    def snapshot(self, limit=None):
+        if limit is None:
+            return list(self._events)
+        return list(self._events[-int(limit):])
+
+    def clear(self):
+        self._events = []
+
+    def __getitem__(self, index):
+        return self._events[index]
+
+    def __iter__(self):
+        return iter(self._events)
+
+    def __len__(self):
+        return len(self._events)
 
 
 class Queue:

@@ -141,7 +141,7 @@ rebuild.
 
 All routes are JSON except static files and SSE. When the shared password is
 set, every `/api/*` route except `/api/session` requires the shared session
-cookie (or a valid `X-Mcmpy-Session` token from a non-browser client).
+cookie (or an `Authorization: Bearer <token>` header from a non-browser client).
 
 - `GET/POST/DELETE /api/session`
 - `GET /api/state`, `GET/DELETE /api/activity`, `GET /api/events` (SSE)

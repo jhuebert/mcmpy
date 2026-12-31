@@ -25,10 +25,10 @@ def make_rt(name, **kwargs):
 
 class PacketModelTests(unittest.TestCase):
     def test_roundtrip(self):
-        raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"hello", path=b"\x01\x02", path_hash_size=1)
+        raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"hello", path=b"\x01\x02", path_hash_size=1)
         p = parse_packet(raw)
-        self.assertEqual(p["route"], mesh.FLOOD)
-        self.assertEqual(p["payload_type"], mesh.RAW_CUSTOM)
+        self.assertEqual(p["route"], mesh.Route.FLOOD)
+        self.assertEqual(p["payload_type"], mesh.PacketType.RAW_CUSTOM)
         self.assertEqual(p["payload"], b"hello")
         self.assertEqual(p["path"], b"\x01\x02")
         self.assertEqual(p["path_hash_count"], 2)
@@ -39,13 +39,13 @@ class PacketModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_packet(b"\x01\xc0\x00")  # reserved hash size
         with self.assertRaises(ValueError):
-            build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"x", path=b"\x01", path_hash_size=2)
+            build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"x", path=b"\x01", path_hash_size=2)
 
     def test_channel_hash(self):
-        raw = build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x42rest")
+        raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.GRP_TXT, b"\x42rest")
         p = mesh.Packet(raw)
         self.assertEqual(p.channel_hash, 0x42)
-        self.assertIsNone(mesh.Packet(build_packet(mesh.FLOOD, mesh.TXT, b"x")).channel_hash)
+        self.assertIsNone(mesh.Packet(build_packet(mesh.Route.FLOOD, mesh.PacketType.TXT, b"x")).channel_hash)
 
 
 class BackendTests(unittest.TestCase):
@@ -181,14 +181,14 @@ class BackendTests(unittest.TestCase):
             ),
         )
         rt.start()
-        raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"drop")
+        raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"drop")
         self.assertEqual(rt.backend.inject_rx(raw, -40, -50, 100), mesh.RX_DROPPED_GATE)
         rt.step(100)
         self.assertEqual(len(decisions), 0)
         self.assertEqual(len(tx), 0)
         self.assertEqual(rt.stats()["rx_dropped_gate"], 1)
 
-        raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"keep")
+        raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"keep")
         self.assertEqual(rt.backend.inject_rx(raw, -40, -50, 200), mesh.RX_OK)
         rt.step(200)
         self.assertEqual(decisions, [b"keep"])
@@ -211,10 +211,10 @@ class BackendTests(unittest.TestCase):
             raise RuntimeError("boom")
 
         rt.start()
-        raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"x")
+        raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"x")
         rt.backend.inject_rx(raw, 0, -50, 0)
         rt.step(0)
-        raw2 = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"y")
+        raw2 = build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"y")
         rt.backend.inject_rx(raw2, 0, -50, 10)
         rt.step(10)
         self.assertEqual(len(calls), 2)
@@ -225,7 +225,7 @@ class BackendTests(unittest.TestCase):
         rt.start(0)
         # No RAW_CUSTOM handler and no tx hook: RAW_CUSTOM RX and TX events are
         # suppressed in C, but forwarding still happens.
-        rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"quiet"), -20, -50, 0)
+        rt.backend.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"quiet"), -20, -50, 0)
         self.assertIsNone(rt.backend.pop_event())
         tx = []
         rt.set_tx_hook(lambda frame, airtime: tx.append(frame))
@@ -236,25 +236,25 @@ class BackendTests(unittest.TestCase):
 
         @rt.listen(
             flt.Events.RX,
-            when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+            when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM),
         )
         def on_raw(ctx):
             seen.append(ctx.source.payload)
 
-        rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"loud"), -20, -50, 1000)
+        rt.backend.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"loud"), -20, -50, 1000)
         rt.step(1000)
         self.assertEqual(seen, [b"loud"])
         # A raw event listener requests all RX types; removing it narrows again.
         all_seen = []
         listener = lambda kind, pkt: all_seen.append((kind, pkt.payload_type))
         rt.add_event_listener(listener)
-        rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.CONTROL, b"ctl"), -20, -50, 2000)
+        rt.backend.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.CONTROL, b"ctl"), -20, -50, 2000)
         rt.step(2000)
-        self.assertIn(("rx", mesh.CONTROL), all_seen)
+        self.assertIn(("rx", mesh.PacketType.CONTROL), all_seen)
         rt.remove_event_listener(listener)
-        rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.CONTROL, b"ctl2"), -20, -50, 3000)
+        rt.backend.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.CONTROL, b"ctl2"), -20, -50, 3000)
         rt.step(3000)
-        self.assertEqual(all_seen.count(("rx", mesh.CONTROL)), 1)
+        self.assertEqual(all_seen.count(("rx", mesh.PacketType.CONTROL)), 1)
 
     def test_timers(self):
         rt = make_rt("timer")
@@ -333,7 +333,7 @@ class RuntimeTests(unittest.TestCase):
         @rt.listen(
             flt.Events.RX,
             when=flt.All([
-                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_TXT),
+                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.GRP_TXT),
                 flt.ValueMatch(flt.Field.CHANNEL_HASH, flt.Operator.IS, 0x2B),
             ]),
         )
@@ -341,8 +341,8 @@ class RuntimeTests(unittest.TestCase):
             seen.append(ctx.source.payload)
 
         rt.start()
-        rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x2bhi"), 0, -50, 0)
-        rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x99no"), 0, -50, 1)
+        rt.backend.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.GRP_TXT, b"\x2bhi"), 0, -50, 0)
+        rt.backend.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.GRP_TXT, b"\x99no"), 0, -50, 1)
         rt.step(1)
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0], b"\x2bhi")
@@ -366,7 +366,7 @@ class RuntimeTests(unittest.TestCase):
         seen = {"b": [], "c": []}
 
         raw_condition = flt.ValueMatch(
-            flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM
+            flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM
         )
 
         @b.listen(flt.Events.RX, when=raw_condition)
@@ -377,7 +377,7 @@ class RuntimeTests(unittest.TestCase):
         def on_c(ctx):
             seen["c"].append(ctx.source)
 
-        a.send(b"hello", payload_type=mesh.RAW_CUSTOM)
+        a.send(b"hello", payload_type=mesh.PacketType.RAW_CUSTOM)
         sim.run_for(3000, step_ms=10)
         self.assertEqual(len(seen["b"]), 1)
         self.assertEqual(len(seen["c"]), 1)
@@ -412,13 +412,13 @@ class RuntimeTests(unittest.TestCase):
 
         @c.listen(
             flt.Events.RX,
-            when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+            when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM),
         )
         def on_c(ctx):
             seen.append(ctx.source.payload)
 
-        a.send(b"spam", payload_type=mesh.RAW_CUSTOM)
-        a.send(b"good", payload_type=mesh.RAW_CUSTOM)
+        a.send(b"spam", payload_type=mesh.PacketType.RAW_CUSTOM)
+        a.send(b"good", payload_type=mesh.PacketType.RAW_CUSTOM)
         sim.run_for(3000, step_ms=10)
         self.assertEqual(seen, [b"good"])
         self.assertEqual(b.stats()["rx_dropped_gate"], 1)
@@ -431,7 +431,7 @@ class RuntimeTests(unittest.TestCase):
         replies = []
 
         raw_condition = flt.ValueMatch(
-            flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM
+            flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM
         )
 
         @b.listen(flt.Events.RX, when=raw_condition)
@@ -443,7 +443,7 @@ class RuntimeTests(unittest.TestCase):
         def on_reply(ctx):
             replies.append(ctx.source.payload)
 
-        a.send(b"ping", payload_type=mesh.RAW_CUSTOM)
+        a.send(b"ping", payload_type=mesh.PacketType.RAW_CUSTOM)
         asyncio.run(sim.run_for_async(3000, step_ms=10))
         self.assertEqual(replies, [b"re:ping"])
 
@@ -452,13 +452,13 @@ class RuntimeTests(unittest.TestCase):
         tx = []
         rt.set_tx_hook(lambda frame, airtime: tx.append(frame))
         rt.start()
-        raw = build_packet(mesh.DIRECT, mesh.RAW_CUSTOM, b"hi", path=b"\x01\x02\x03", path_hash_size=1)
+        raw = build_packet(mesh.Route.DIRECT, mesh.PacketType.RAW_CUSTOM, b"hi", path=b"\x01\x02\x03", path_hash_size=1)
         pkt = mesh.Packet(raw)
         rt.reply(pkt, b"yo")
         rt.step(0)
         self.assertEqual(len(tx), 1)
         out = parse_packet(tx[0])
-        self.assertEqual(out["route"], mesh.DIRECT)
+        self.assertEqual(out["route"], mesh.Route.DIRECT)
         self.assertEqual(out["path"], b"\x03\x02\x01")
         self.assertEqual(out["payload"], b"yo")
 

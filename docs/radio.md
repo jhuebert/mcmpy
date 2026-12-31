@@ -219,10 +219,10 @@ configured periods so frequency/modem changes, `RX_DONE`/timeout handling and
 TX completion re-enter the duty cycle via `mcmpy_sx1262_resume_rx()`. Passing
 `(0, 0)` restores continuous RX. While RX duty cycling is armed and the SX1262
 BUSY line marks its sleep phase, the driver skips SPI IRQ probes and
-reception checks so polling cannot wake the chip or break the cycle. The raw
-MicroPython wrapper `radio.set_rx_duty_cycle(rx_ms, sleep_ms)` converts
-milliseconds to microseconds for programmatic overrides; manager and persisted
-config use the safe RXPS presets above. Device tickless light sleep waits in
+reception checks so polling cannot wake the chip or break the cycle. The
+`_mcmpy.radio_set_rx_duty_cycle(rx_us, sleep_us)` hook remains the low-level
+MicroPython binding for this primitive; manager mode and `RadioConfig` use the
+guarded RXPS presets above. Device tickless light sleep waits in
 the asyncio scheduler's idle poll through the native helper (waking on task
 notifications such as BLE IRQs and timers) while the radio loop polls the
 SX1262 IRQ on device ticks; deep sleep wake-on-radio remains future work.
@@ -322,9 +322,8 @@ The script is pinned to the exact MicroPython tag in `micropython.version`
 needed, builds with `_mcmpy`, the frozen SDK, the embedded `_mcmpy_board`
 profile and `micropython/manifest.py`, copies the USB image to
 `dist/mcmpy-<board>.bin`, and runs `tools/package_ota.py` over
-`micropython.bin` to write `dist/mcmpy-<board>.ota`. Images freeze the full SDK plus
-`bundle-networking`, `umqtt.simple`, `umqtt.robust`, `ntptime` and
-`webrepl`/`requests`. `.github/workflows/release.yml` builds the ESP32-S3
+`micropython.bin` to write `dist/mcmpy-<board>.ota`. Images freeze the full SDK
+plus micropython-lib `ssl`, `requests` and `mip`. `.github/workflows/release.yml` builds the ESP32-S3
 matrix (Heltec V3/V4/V4.2/V4.3/V4-R8 + XIAO S3 WIO) on manual release
 dispatch, bumps the version and attaches the board images to a GitHub release.
 

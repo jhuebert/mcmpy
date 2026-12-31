@@ -364,13 +364,15 @@ class ToolTests(unittest.TestCase):
         self.assertIn("tools/deploy.sh", res.stdout)
         self.assertNotIn("set -euo", res.stdout)
         self.assertNotIn("--main", res.stdout)
+        self.assertIn("apps/companions/main.py:apps/companions/main.py", res.stdout)
+        self.assertNotIn("examples/repeater/main.py", res.stdout)
         res = subprocess.run(
-            [script, "heltec_v3", "--file", "examples/repeater/main.py:apps/repeater/main.py",
+            [script, "heltec_v3", "--file", "apps/companions/main.py:apps/companions/main.py",
              "--port", "/dev/ttyUSB0", "--no-flash", "--dry-run"],
             capture_output=True, text=True, cwd=ROOT,
         )
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("cp examples/repeater/main.py :apps/repeater/main.py", res.stdout)
+        self.assertIn("cp apps/companions/main.py :apps/companions/main.py", res.stdout)
         self.assertIn("mpremote connect /dev/ttyUSB0 reset", res.stdout)
         res = subprocess.run(
             [
@@ -413,6 +415,17 @@ class ToolTests(unittest.TestCase):
         self.assertNotIn('"rp2"', manifest)
         self.assertIn('"_backend_ctypes.py"', manifest)
         self.assertNotIn('freeze(SDK_DIR, "mcmpy")', manifest)
+        self.assertIn('require("ssl")', manifest)
+        self.assertIn('require("requests")', manifest)
+        self.assertIn('require("mip")', manifest)
+        for stale in ("bundle-networking", "umqtt", "ntptime", "webrepl"):
+            self.assertNotIn(stale, manifest)
+        with open(os.path.join(ROOT, "tools", "package_app.py"), "r") as f:
+            packer = f.read()
+        for allowed in ('"ssl"', '"tls"', '"requests"', '"mip"'):
+            self.assertIn(allowed, packer)
+        for stale in ('"ntptime"', '"urequests"', '"websocket"', '"webreq"'):
+            self.assertNotIn(stale, packer)
         with open(os.path.join(ROOT, "tools", "build_image.sh"), "r") as f:
             build = f.read()
         self.assertIn('export MCMPY_PORT="$port"', build)

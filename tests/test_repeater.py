@@ -243,12 +243,13 @@ class RepeaterAppTests(unittest.TestCase):
         # Gzip packaged assets and offline markers.
         asset_dir = os.path.join(self.tmp, "packaged")
         os.makedirs(asset_dir)
+        shutil.copy(os.path.join(REPEATER_DIR, "app.json"), asset_dir)
         for name in ("index.html", "style.css", "app.js"):
             with open(os.path.join(REPEATER_DIR, name), "rb") as f:
                 raw = f.read()
             with open(os.path.join(asset_dir, name + ".gz"), "wb") as f:
                 f.write(gzip.compress(raw, mtime=0))
-        self.mgr._static = http.StaticFiles(asset_dir, self.mod.STATIC_FILES)
+        self.mgr._static = http.StaticFiles(asset_dir)
         status, ctype, payload, headers = self.static("/style.css")
         self.assertEqual((status, ctype), (200, "text/css"))
         self.assertEqual(headers["Content-Encoding"], "gzip")

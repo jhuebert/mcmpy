@@ -5,11 +5,6 @@ import os
 import struct
 import time
 
-try:
-    import asyncio
-except ImportError:  # pragma: no cover - minimal ports
-    asyncio = None
-
 from ._backend import make_backend
 from . import clock as _clock
 from . import radio as _radio
@@ -20,8 +15,7 @@ from ._constants import (
     EVENT_TIMER,
     EVENT_TX,
     DIAG_NAMES,
-    FLOOD,
-    RAW_CUSTOM,
+    PAYLOAD_RAW_CUSTOM,
     ROUTE_DIRECT,
     ROUTE_FLOOD,
     ROUTE_TRANSPORT_FLOOD,
@@ -36,13 +30,9 @@ from . import filtering as _flt
 from . import events as _events
 from . import storage as _storage
 
-from .util import _is_coroutine_like, _launch_coro
-from .util import _mono_ms as _now_ms
+from .util import _is_coroutine_like
 from .util import _record_error
-from .util import _run_background, _run_until_complete
-from .util import _sleep_ms, _spawn, _yield
-
-_NOARG = object()
+from .util import _yield
 
 
 def _fw_ftoa(value):
@@ -80,7 +70,7 @@ _MESSAGING_RX_MASK = 0x0FFF
 _ALL_RX_MASK = 0xFFFF
 
 
-class Runtime:
+class Runtime(_events._HandlerDispatch):
     """One node runtime: a C kernel backend plus app registrations."""
 
     def __init__(
@@ -203,13 +193,11 @@ class Runtime:
         self._commands = {}  # name -> CommandSubscription
         self._configs = {}  # app name -> Config
         self._channel_cache = {}
-        self._running = False
-        self._pending_coros = []
+        self._init_dispatch(False)
         self._errors = []
         self._tx_hook = None
         self._companion_session = None
         self._listeners = []
-        self._defer_coros = False
         self.messaging = Messenger(self)
         self.telemetry = TelemetryService(self)
 
@@ -234,44 +222,29 @@ class Runtime:
         return sub
 
     def _remove_subscription(self, sub):
-        try:
-            self._subscriptions.remove(sub)
-        except ValueError:
+        if not _events.remove_subscription(self._subscriptions, sub):
             return False
         if sub.event in (_flt.Events.RX, _flt.Events.TX):
             self._sync_event_mask()
         return True
 
     def subscriptions(self, event=None):
-        return [
-            s for s in list(self._subscriptions)
-            if s.active and (event is None or s.event == event)
-        ]
+        return _events.active_subscriptions(self._subscriptions, event)
 
     def lifecycle(self, event, fn=None):
         """Register a node lifecycle callback (boot or shutdown)."""
-        if event not in ("boot", "shutdown"):
-            raise ValueError("lifecycle event must be boot or shutdown")
         if fn is None:
-            return lambda f: self.lifecycle(event, f)
-        if (event, fn) not in self._lifecycle:
-            self._lifecycle.append((event, fn))
+            return _events.register_lifecycle(self._lifecycle, event)
+        _events.register_lifecycle(self._lifecycle, event, fn)
         if event == "boot" and self.started:
             self._invoke(fn)
         return fn
 
     def add_provider(self, event, fields, fn=None, name=None):
         """Register a read-only fact provider for one event or stage."""
-        if isinstance(fields, int):
-            fields = (fields,)
-        if fn is None:
-            return lambda f: self.add_provider(event, fields, f, name=name)
-        provider = _events.FactProvider(event, fields, fn, name=name)
-        for field in provider.fields:
-            if not _flt.DEFAULT_FIELDS.has(field):
-                raise ValueError("unknown field id: %r" % (field,))
-        self._providers.append(provider)
-        return provider
+        return _events.add_provider(
+            self._providers, event, fields, fn=fn, name=name
+        )
 
     def every(self, seconds=None, fn=None):
         if fn is None:
@@ -535,30 +508,6 @@ class Runtime:
     def _log_error(self, where, exc):
         _record_error(self._errors, where, exc)
 
-    def _invoke(self, fn, arg=_NOARG):
-        try:
-            res = fn() if arg is _NOARG else fn(arg)
-        except Exception as exc:
-            self._log_error(getattr(fn, "__name__", "handler"), exc)
-            return None
-        if _is_coroutine_like(res):
-            self._schedule_coro(res)
-        return res
-
-    def _schedule_coro(self, coro):
-        if self._defer_coros:
-            self._pending_coros.append(coro)
-            return
-        _launch_coro(coro, self._pending_coros)
-
-    def _drain_pending(self):
-        if not self._pending_coros or asyncio is None:
-            return
-        pending = self._pending_coros
-        self._pending_coros = []
-        for coro in pending:
-            _spawn(coro)
-
     def _add_node_facts(self, facts):
         self.refresh_battery()
         try:
@@ -616,24 +565,14 @@ class Runtime:
         return fields
 
     def _apply_providers(self, event, source, facts):
-        needed = None
-        for provider in list(self._providers):
-            if not provider.active or provider.event != event:
-                continue
-            if needed is None:
-                needed = self._context_fields(event)
-            if not any(f in needed for f in provider.fields):
-                continue
-            try:
-                value = provider.fn(source)
-            except Exception as exc:
-                self._log_error("provider", exc)
-                continue
-            try:
-                _events.apply_provider_value(provider, value, facts)
-            except Exception as exc:
-                self._log_error("provider_value", exc)
-        return facts
+        return _events.dispatch_providers(
+            self._providers,
+            event,
+            source,
+            facts,
+            lambda: self._context_fields(event),
+            self._log_error,
+        )
 
     def _apply_context_effect(self, ctx):
         if ctx.event != _flt.Events.MESSAGE or not ctx.replies:
@@ -803,21 +742,8 @@ class Runtime:
         self._drain_pending()
         await _yield()
 
-    async def _main_forever(self, step_ms):
-        self.start()
-        while self._running:
-            self.now_ms = _now_ms()
-            self.step(self.now_ms)
-            self._drain_pending()
-            await _sleep_ms(step_ms)
-
-    def stop(self):
-        """Ask a running/background runtime loop to stop."""
-        self._running = False
-
     def dispose(self):
         """Release every registration and kernel resource owned by this node."""
-        self._running = False
         for sub in list(self._subscriptions):
             try:
                 sub.close()
@@ -877,31 +803,6 @@ class Runtime:
         self._channel_cache = {}
         self._companion_session = None
         self.backend.close()
-
-    def is_running(self):
-        return bool(self._running)
-
-    def run(self, step_ms=5):
-        self._running = True
-        if asyncio is None:
-            self.start()
-            while self._running:
-                self.now_ms = _now_ms()
-                self.step(self.now_ms)
-                if hasattr(time, "sleep_ms"):
-                    time.sleep_ms(step_ms)
-                else:
-                    time.sleep(step_ms / 1000.0)
-        else:
-            _run_until_complete(self._main_forever(step_ms))
-
-    def run_background(self, step_ms=5):
-        """Run the runtime loop in a _thread background thread.
-
-        Raises ImportError when the port has no _thread module; callers can
-        fall back to a foreground run() / maintenance REPL.
-        """
-        return _run_background(self, step_ms)
 
     # -- packet views / forwarding gates ---------------------------------
 
@@ -1150,9 +1051,6 @@ class Runtime:
             raise TypeError("state provider must be callable")
         self._state_fns[field] = fn
         return fn
-
-    def remove_state_provider(self, field):
-        return self._state_fns.pop(field, None) is not None
 
     def _state_values(self):
         values = {}
@@ -1406,7 +1304,7 @@ class Runtime:
             code = 0xFFFE
         return code
 
-    def send(self, payload, route=FLOOD, payload_type=RAW_CUSTOM, path=b"", path_hash_size=None, delay_ms=0, scope_key=None):
+    def send(self, payload, route=ROUTE_FLOOD, payload_type=PAYLOAD_RAW_CUSTOM, path=b"", path_hash_size=None, delay_ms=0, scope_key=None):
         payload = bytes(payload)
         path = bytes(path)
         if route == ROUTE_FLOOD:
@@ -1446,9 +1344,9 @@ class Runtime:
             route, payload_type, payload, path, path_hash_size or 1, self.now_ms, delay_ms
         )
 
-    def reply(self, pkt, payload, payload_type=RAW_CUSTOM, delay_ms=0):
+    def reply(self, pkt, payload, payload_type=PAYLOAD_RAW_CUSTOM, delay_ms=0):
         if pkt.route in (ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD):
-            return self.send(payload, route=FLOOD, payload_type=payload_type, delay_ms=delay_ms)
+            return self.send(payload, route=ROUTE_FLOOD, payload_type=payload_type, delay_ms=delay_ms)
         size = pkt.path_hash_size
         chunks = [pkt.path[i : i + size] for i in range(0, len(pkt.path), size)]
         chunks.reverse()
@@ -1935,14 +1833,6 @@ class Runtime:
         self.tx_power = dbm
         self.mark_dirty()
         return True
-
-    def set_rx_duty_cycle(self, rx_ms, sleep_ms):
-        """Configure raw SX1262 low-power RX duty cycle (0, 0 = continuous)."""
-        if rx_ms < 0 or sleep_ms < 0 or (rx_ms == 0) != (sleep_ms == 0):
-            return False
-        return bool(
-            self.backend.set_rx_duty_cycle(int(rx_ms) * 1000, int(sleep_ms) * 1000)
-        )
 
     def kv_set(self, key, value):
         if isinstance(value, str):
@@ -2475,8 +2365,8 @@ class Runtime:
             pin = _fw_parse_int(value, -1)
             if pin != 0 and not (100000 <= pin <= 999999):
                 return "Error, pin must be 0 or 6 digits"
-            if node is not None and hasattr(node, "set_ble_pin"):
-                node.set_ble_pin(pin)
+            if node is not None and hasattr(node, "ble_pin"):
+                node.ble_pin(pin)
             else:
                 rt.ble_pin = pin
             rt.persist_settings()

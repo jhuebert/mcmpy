@@ -14,9 +14,10 @@ import os
 from . import _apps
 from . import _ota
 from . import auth as _auth
-from . import clock as _clock
 from . import http
 from . import storage as _storage
+from . import system as _system
+from . import web
 from ._config import ManagerConfig
 from ._constants import API_VERSION, VERSION
 from .util import _b64e, _elapsed, _mono_ms, _run_until_complete, _sleep_ms
@@ -66,76 +67,6 @@ def _sha256_file(path):
         return h.digest().hex()
     except Exception:
         return ""
-
-
-def _default_reset():
-    try:
-        import machine
-
-        machine.reset()
-        return
-    except Exception:
-        pass
-    raise SystemExit(0)
-
-
-def _board_info():
-    board = ""
-    profile = None
-    try:
-        from . import radio
-
-        board = radio.status().get("board") or ""
-    except Exception:
-        pass
-    try:
-        from . import boards
-
-        profile = boards.embedded_profile()
-        if profile and not board:
-            board = profile.get("id", "")
-    except Exception:
-        pass
-    machine_name = ""
-    try:
-        machine_name = os.uname().machine  # noqa: B018 - MicroPython uname
-    except Exception:
-        pass
-    flash_mb = int(profile.get("flash_mb") or 0) if profile else 0
-    ram_kb = int(profile.get("ram_kb") or 0) if profile else 0
-    psram_mb = int(profile.get("psram_mb") or 0) if profile else 0
-    try:
-        import esp
-
-        detected_mb = int(esp.flash_size()) // (1024 * 1024)
-        if detected_mb > 0:
-            flash_mb = detected_mb
-    except Exception:
-        pass
-    return {
-        "board": board,
-        "machine": machine_name,
-        "version": VERSION,
-        "api_version": API_VERSION,
-        "flash_mb": flash_mb,
-        "ram_kb": ram_kb,
-        "psram_mb": psram_mb,
-    }
-
-
-def _memory_info():
-    free = None
-    used = None
-    try:
-        import gc
-
-        free = int(gc.mem_free())
-        if hasattr(gc, "mem_alloc"):
-            used = int(gc.mem_alloc())
-    except Exception:
-        pass
-    total = free + used if free is not None and used is not None else None
-    return {"free_bytes": free, "used_bytes": used, "total_bytes": total}
 
 
 def _load_assets():
@@ -234,13 +165,12 @@ class ManagerService:
         ota=None,
     ):
         self.root = "/" if root in ("", "/", None) else root.rstrip("/")
-        self.reset_fn = reset_fn or _default_reset
+        self.reset_fn = reset_fn or _system.reset
         self.manager_port = int(manager_port)
         self.pending_reboot = False
         self._config = config
         self._firmware_ota = ota
-        self._auth_failures = 0
-        self._auth_blocked_until = 0
+        self.web_session = web.SessionGate()
         self._activity_ms = 0
 
     # -- config ---------------------------------------------------------------
@@ -252,15 +182,6 @@ class ManagerService:
 
     def initialized(self):
         return _auth.required()
-
-    def _session_headers(self, token):
-        if not token:
-            return {}
-        return {
-            "Set-Cookie": http.set_cookie_header(
-                _auth.cookie_name, token, max_age=_auth.session_ttl_s
-            )
-        }
 
     # -- paths / files --------------------------------------------------------
 
@@ -584,7 +505,16 @@ class ManagerService:
             }
 
     def info(self, authenticated=False):
-        board = _board_info()
+        specs = _system.board_info()
+        board = {
+            "board": specs.get("board", ""),
+            "machine": specs.get("machine", ""),
+            "version": VERSION,
+            "api_version": API_VERSION,
+            "flash_mb": specs.get("flash_mb", 0),
+            "ram_kb": specs.get("ram_kb", 0),
+            "psram_mb": specs.get("psram_mb", 0),
+        }
         try:
             used_kb, total_kb = _storage.statvfs_kb(self.actual("/"))
         except Exception:
@@ -619,7 +549,7 @@ class ManagerService:
             "authenticated": bool(authenticated),
             "device": board,
             "storage": {"used_kb": used_kb, "total_kb": total_kb},
-            "memory": _memory_info(),
+            "memory": _system.memory_info(),
             "network": {"status": self._network_status()},
             "manager_port": self.manager_port,
         }
@@ -857,16 +787,10 @@ class ManagerService:
 
     # -- session / dispatch ----------------------------------------------------
 
-    def _authed(self, headers):
-        token = http.cookie(headers, _auth.cookie_name) or http._header(
-            headers, "x-mcmpy-session"
-        ) or ""
-        return bool(token and _auth.verify_session(token))
-
     def _authorized(self, headers):
         if not self.initialized():
             return False
-        return self._authed(headers)
+        return self.web_session.authorized(headers)
 
     def session_status(self, headers=None):
         required = self.initialized()
@@ -878,31 +802,6 @@ class ManagerService:
             "manager_managed": True,
             "expires_in_s": _auth.session_ttl_s if required else 0,
         }
-
-    def session_login(self, data):
-        if not self.initialized():
-            return {"ok": True, "token": None, "expires_in_s": 0}
-        now = int(_clock.now_seconds())
-        if now < self._auth_blocked_until:
-            raise ValueError(
-                "Too many attempts. Try again in %d seconds."
-                % ((self._auth_blocked_until - now + 999) // 1000)
-            )
-        supplied = data.get("password") if isinstance(data, dict) else None
-        if not _auth.verify_password(supplied):
-            self._auth_failures += 1
-            if self._auth_failures >= 5:
-                self._auth_failures = 0
-                self._auth_blocked_until = int(_clock.now_seconds()) + 30
-                raise ValueError("Too many attempts. Try again in 30 seconds.")
-            raise ValueError("Incorrect password")
-        self._auth_failures = 0
-        self._auth_blocked_until = 0
-        token = _auth.issue_session()
-        return {"ok": True, "token": token, "expires_in_s": _auth.session_ttl_s}
-
-    def session_logout(self):
-        return {"ok": True}
 
     def _dispatch(self, method, path, body=b"", headers=None):
         method = (method or "GET").upper()
@@ -927,14 +826,16 @@ class ManagerService:
             return http.json_response(200, self.session_status(headers))
         if method == "DELETE" and path_only == "/api/session":
             headers_out = {"Set-Cookie": http.clear_cookie_header(_auth.cookie_name)}
-            return http.json_response(200, self.session_logout(), headers=headers_out)
+            return http.json_response(
+                200, self.web_session.logout(), headers=headers_out
+            )
         if method == "POST" and path_only == "/api/session":
             try:
                 data = http.parse_json_body(body)
-                result = self.session_login(data)
-                headers_out = self._session_headers(result.get("token"))
+                result = self.web_session.login(data)
+                headers_out = self.web_session.headers(result.get("token"))
                 return http.json_response(200, result, headers=headers_out)
-            except ValueError as exc:
+            except (ValueError, web.AuthError) as exc:
                 return http.json_response(
                     401, {"error": str(exc), "auth": "required"}
                 )
@@ -953,7 +854,7 @@ class ManagerService:
                 return http.json_response(
                     200,
                     {"ok": True, "initialized": True, "token": token},
-                    headers=self._session_headers(token),
+                    headers=self.web_session.headers(token),
                 )
             if not self.initialized():
                 return http.json_response(401, {"error": "setup required", "initialized": False})
@@ -1046,7 +947,7 @@ class ManagerService:
             if path_only == "/api/security":
                 result = self.change_password(data)
                 return http.json_response(
-                    200, result, headers=self._session_headers(result.get("token"))
+                    200, result, headers=self.web_session.headers(result.get("token"))
                 )
             if path_only == "/api/wifi":
                 return http.json_response(200, self.save_wifi(data))
@@ -1079,18 +980,7 @@ class ManagerService:
     def dispatch(self, method, path, body=b"", headers=None):
         self._activity_ms = _mono_ms()
         result = self._dispatch(method, path, body, headers)
-        token = http.cookie(headers or {}, _auth.cookie_name)
-        fresh = _auth.refresh_session(token) if self.initialized() and token else None
-        if not fresh:
-            return result
-        if len(result) == 4 and "Set-Cookie" in result[3]:
-            return result
-        extra = self._session_headers(fresh)
-        if len(result) == 4:
-            merged = dict(result[3])
-            merged.update(extra)
-            return result[0], result[1], result[2], merged
-        return result[0], result[1], result[2], extra
+        return self.web_session.refresh(result, headers)
 
     def reboot_now(self):
         if self.pending_reboot:
@@ -1118,7 +1008,6 @@ async def start_manager_http(service, host="0.0.0.0", port=None):
         host,
         int(port),
         max_body=MAX_BODY,
-        auth_realm="mcmpy manager",
         on_close=_after_close,
     )
 
@@ -1126,6 +1015,10 @@ async def start_manager_http(service, host="0.0.0.0", port=None):
 async def run_manager(service=None):
     """Run manager mode until the device reboots (async)."""
     service = service or ManagerService()
+    try:
+        _apps.clear_boot_record()
+    except Exception:
+        pass
     try:
         from . import power
 

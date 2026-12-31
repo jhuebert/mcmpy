@@ -547,6 +547,10 @@ class NodeApiTests(unittest.TestCase):
         self.assertIsInstance(r, mesh.BaseNode)
         r.private_key(SEED)
         r.set_position(45.5, -122.5)
+        self.assertIs(r.autoadd_config(0x1F), r)
+        self.assertIs(r.manual_add_contacts(3), r)
+        self.assertEqual(r.autoadd_config(), 0x1F)
+        self.assertEqual(r.manual_add_contacts(), 3)
         self.assertIs(r.add_region("#oma"), r)
         self.assertIs(r.add_channel("#test"), r)
         r.add_contact("alice", b"\xaa" * 32)
@@ -570,6 +574,8 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(r2.pubkey, pub)
         self.assertEqual(r2.name(), "hilltop")
         self.assertEqual(r2.position(), (45.5, -122.5))
+        self.assertEqual(r2.autoadd_config(), 0x1F)
+        self.assertEqual(r2.manual_add_contacts(), 3)
         self.assertIsNotNone(r2.channel("#oma"))
         self.assertIsNotNone(r2.channel("#test"))
         self.assertEqual(r2.regions, [("#oma", key)])
@@ -618,7 +624,7 @@ class NodeApiTests(unittest.TestCase):
             interval=mesh.Int(30, min=5, max=3600),
             label=mesh.Str("node"),
         )
-        r.runtime.register_config(APP)
+        r.register_config(APP)
 
         @r.command("show")
         def show(ctx):
@@ -644,6 +650,19 @@ class NodeApiTests(unittest.TestCase):
                          "interval=9")
         self.assertEqual(APP.interval.get(), 9)
         self.assertEqual(r.runtime.run_command("op x", role="operator"), "op:x")
+
+    def test_companion_public_channel_and_ble_pin_api(self):
+        bare = mesh.Companion("bare", port=None, ble=False, public_channel=False, lib_path=LIB)
+        self.assertEqual(bare.channels(), [])
+        bare.ble_pin(654321)
+        self.assertEqual(bare.ble_pin(), 654321)
+        self.assertEqual(bare.config().ble_pin.get(), 654321)
+        self.assertIs(bare.ble_pin(0), bare)
+        self.assertEqual(bare.ble_pin(), 0)
+        with self.assertRaises(ValueError):
+            bare.ble_pin(1000000)
+        public = mesh.Companion("public-default", port=None, ble=False, lib_path=LIB)
+        self.assertEqual([c.name for c in public.channels()], ["Public"])
 
     def test_dm_decorator_and_send_dm(self):
         def make(name, seed):
@@ -816,7 +835,7 @@ class NodeApiTests(unittest.TestCase):
         src, frame = tx_local[0][1], tx_local[0][2]
         self.assertIs(src, rpt)
         pkt = mesh.Packet(frame)
-        self.assertEqual(pkt.payload_type, mesh.ADVERT)
+        self.assertEqual(pkt.payload_type, mesh.PacketType.ADVERT)
         self.assertTrue(pkt.is_direct)  # zero-hop
         from mcmpy.messaging import Messenger
         self.assertEqual(Messenger.parse_advert(pkt.payload)["adv_type"], 2)
@@ -970,7 +989,7 @@ class NodeApiTests(unittest.TestCase):
         self.assertTrue(state["maintenance"])
         # A public flood during maintenance is not forwarded by the repeater.
         before_tx = len(mesh.get_device().transmissions)
-        raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"public")
+        raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"public")
         mesh.get_device().inject_rx(raw, -5, -60)
         mesh.get_device().run_for(2500, step_ms=50)
         # Only ops reply TX happened before; after maintenance injection no relay.
@@ -1001,7 +1020,7 @@ class NodeApiTests(unittest.TestCase):
             ),
         )
         mesh.get_device().start(0)
-        mesh.get_device().inject_rx(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"x"), 0, -50)
+        mesh.get_device().inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"x"), 0, -50)
         mesh.get_device().run_for(3000, step_ms=100)
         self.assertEqual(calls, [("allow", b"x")])
         self.assertEqual(len(mesh.get_device().transmissions), 1)
@@ -1030,7 +1049,7 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(hits.count("once"), 1)
 
     def test_packet_helpers_and_immutability(self):
-        raw = build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x2b11223344data", path=b"\x01\x02\x03", path_hash_size=1)
+        raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.GRP_TXT, b"\x2b11223344data", path=b"\x01\x02\x03", path_hash_size=1)
         p = mesh.Packet(raw, -20, -80, 5)
         self.assertEqual(p.hops, 3)
         self.assertTrue(p.is_flood)
@@ -1045,7 +1064,7 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(p.path_tokens()[1], b"\x02")
         with self.assertRaises(AttributeError):
             p.raw = b"new"
-        plain = mesh.Packet(build_packet(mesh.DIRECT, mesh.TXT, b"\xaa\x11hello"))
+        plain = mesh.Packet(build_packet(mesh.Route.DIRECT, mesh.PacketType.TXT, b"\xaa\x11hello"))
         self.assertTrue(plain.is_direct)
         self.assertEqual(plain.route_char, "D")
         self.assertEqual(plain.src_hash, 0x11)

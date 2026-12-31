@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build/find a firmware image, flash it, and optionally copy files to the device.
 #
-#   tools/deploy.sh heltec_v3 --file examples/repeater/main.py:apps/repeater/main.py --port /dev/ttyUSB0
+#   tools/deploy.sh heltec_v3 --file apps/companions/main.py:apps/companions/main.py --port /dev/ttyUSB0
 #   tools/deploy.sh xiao_s3_wio --firmware mcmpy-xiao_s3_wio.bin --port /dev/ttyACM0
 #   tools/deploy.sh xiao_s3_wio --port /dev/ttyACM0   # flash only; then manager mode
 #

@@ -52,7 +52,7 @@ class NetTests(unittest.IsolatedAsyncioTestCase):
         old = sys.modules.get("network")
         sys.modules["network"] = fake
         try:
-            ip = await net.connect_wifi(
+            ip = await net.start_sta(
                 "test-ssid", "pw", hostname="mcmpy-test", timeout_ms=1000, sync_ntp=False
             )
             self.assertEqual(ip, "192.0.2.10")
@@ -1235,13 +1235,19 @@ class FakeWebSocketBroker:
 
 
 class MqttTests(unittest.IsolatedAsyncioTestCase):
-    def test_parse_url_and_remaining_length(self):
-        self.assertEqual(mqtt.parse_url("mqtt://host"), ("host", 1883, False))
-        self.assertEqual(mqtt.parse_url("mqtts://host:8883"), ("host", 8883, True))
-        self.assertEqual(mqtt.parse_url("host:1884"), ("host", 1884, False))
-        self.assertEqual(mqtt.parse_url("[::1]:1883"), ("::1", 1883, False))
+    def test_parse_endpoint_and_remaining_length(self):
+        self.assertEqual(
+            mqtt.parse_endpoint("mqtt://host"),
+            {"host": "host", "port": 1883, "tls": False, "websocket": False, "path": "/"},
+        )
+        self.assertEqual(
+            mqtt.parse_endpoint("mqtts://host:8883"),
+            {"host": "host", "port": 8883, "tls": True, "websocket": False, "path": "/"},
+        )
+        self.assertEqual(mqtt.parse_endpoint("host:1884")["port"], 1884)
+        self.assertEqual(mqtt.parse_endpoint("[::1]:1883")["host"], "::1")
         with self.assertRaises(ValueError):
-            mqtt.parse_url("http://host")
+            mqtt.parse_endpoint("http://host")
         self.assertEqual(mqtt._remaining_length(0), b"\x00")
         self.assertEqual(mqtt._remaining_length(127), b"\x7f")
         self.assertEqual(mqtt._remaining_length(128), b"\x80\x01")

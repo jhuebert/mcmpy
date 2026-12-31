@@ -91,7 +91,7 @@ MeshCore's `companion_protocol.md` and implemented by OpenHop.
 | 62 | SEND_CHANNEL_DATA | encrypted GRP_DATA datagram (flood or direct path), OK |
 | 63 / 64 | SET/GET_DEFAULT_FLOOD_SCOPE | stores name (31 bytes) + 16-byte key or returns it (empty frame when unset) |
 | 65 | SEND_RAW_PACKET | priority + raw frame → `send_raw` |
-| 66 | RUN_CLI_COMMAND | runs `runtime.run_command` (admin sessions) including compatible firmware-style commands (`get/set radio`, `tx`, `af`, `dutycycle`, `rxdelay`, `int.thresh`, `agc.reset.interval`, `name`, `ver`, `board`, `clock`, `reboot`, `get/set wifi.*`, `mcmpy power`, `mcmpy manager boot`, ...), returns CLI_REPLY (truncated to 168 bytes). Mismatched firmware commands such as `powersaving`, `poweroff`, placeholder `stats-*`, `log` and `tempradio` are not exposed |
+| 66 | RUN_CLI_COMMAND | runs the node CLI command dispatcher (`node.run_command`, admin sessions) including compatible firmware-style commands (`get/set radio`, `tx`, `af`, `dutycycle`, `rxdelay`, `int.thresh`, `agc.reset.interval`, `name`, `ver`, `board`, `clock`, `reboot`, `get/set wifi.*`, `mcmpy power`, `mcmpy manager boot`, ...), returns CLI_REPLY (truncated to 168 bytes). Mismatched firmware commands such as `powersaving`, `poweroff`, placeholder `stats-*`, `log` and `tempradio` are not exposed |
 
 Unknown commands return `RESP_CODE_ERR` with `ERR_CODE_UNSUPPORTED_CMD`;
 command argument/length validation follows MeshCore firmware error codes.
@@ -165,7 +165,7 @@ nodes only when the sender contact has the remote-CLI flag (`0x10`).
   ACK followed 300 ms later by the final ACK; multipart ACKs are accepted on
   receive.
 - `CMD_RUN_CLI_COMMAND` is disabled unless `companion.admin` is true. It
-  dispatches `runtime.run_command` with the session role; `examples/python_cli/main.py`
+  dispatches `node.run_command` with the session role; `examples/python_cli/main.py`
   registers an admin-only `py` eval/exec command (see docs/examples.md §17).
   `Companion(..., adv_type=ADV_TYPE_ROOM)` reports and advertises the room type.
   As an exception matching the binary private-key commands, direct-client

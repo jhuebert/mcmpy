@@ -79,9 +79,10 @@ with an empty companion list and add onboarding. Existing WebUI data under
 ## Access, WiFi and ports
 
 Manager mode owns the shared web password. Apps read it through `mesh.auth`
-read-only and use the shared `mcmpy_session` SSO cookie. With no password set,
-the app runs in open access and shows a warning. Signing out clears the shared
-cookie for all apps on this host. WiFi credentials and mode come from
+read-only and use the shared `mcmpy_session` SSO cookie (or an
+`Authorization: Bearer <token>` header for non-browser clients). With no
+password set, the app runs in open access and shows a warning. Signing out
+clears the shared cookie for all apps on this host. WiFi credentials and mode come from
 `/config/network/config.json` and are configured in manager mode; the app does
 not duplicate provisioning or override the saved hostname.
 

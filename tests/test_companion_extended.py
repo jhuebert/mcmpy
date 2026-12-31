@@ -184,7 +184,7 @@ class ExtendedCompanionTests(unittest.IsolatedAsyncioTestCase):
         appdata = b.messaging.encode_advert_data(1, "bob", 0, 0, has_location=False)
         body = b.pubkey + struct.pack("<I", 556) + appdata
         payload = b.pubkey + struct.pack("<I", 556) + b.backend.sign(body) + appdata
-        raw = mesh.build_packet(mesh.FLOOD, mesh.ADVERT, payload, b"\x11\x22", 1)
+        raw = mesh.build_packet(mesh.Route.FLOOD, mesh.PacketType.ADVERT, payload, b"\x11\x22", 1)
         sim.inject("alice", raw)
         f = session.handle_payload(bytes((CMD_GET_ADVERT_PATH, 0)) + b.pubkey)[0]
         self.assertEqual(f[0], RESP_CODE_ADVERT_PATH)
@@ -316,7 +316,7 @@ class ExtendedCompanionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(push[2:8], b.pubkey[:6])
 
             # Control data from bob -> CONTROL_DATA push on alice's session.
-            b.send(bytes((0x80, 9, 8, 7)), route=2, payload_type=mesh.CONTROL)
+            b.send(bytes((0x80, 9, 8, 7)), route=2, payload_type=mesh.PacketType.CONTROL)
             sim.run_for(1000, step_ms=10)
             push = await read_non_log_frame(client_t)
             self.assertEqual(push[0], PUSH_CODE_CONTROL_DATA)

@@ -28,7 +28,7 @@ def gate(frame, snr, rssi, route, ptype, ts):
 
 
 _mcmpy.set_gate(gate)
-_mcmpy.inject_rx(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"hi"), -20, -50, 0)
+_mcmpy.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"hi"), -20, -50, 0)
 assert len(seen) == 1
 
 # Release a kernel, reject its stale handle, and reuse its slot safely.
@@ -63,7 +63,7 @@ try:
 except ValueError:
     pass
 _mcmpy.kernel_select(new_handle)
-_mcmpy.inject_rx(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"new"), -20, -50, 0)
+_mcmpy.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"new"), -20, -50, 0)
 assert old_seen == []
 
 # Releasing the non-active replacement and the rest works idempotently by handle.

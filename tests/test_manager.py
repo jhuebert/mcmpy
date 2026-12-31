@@ -1025,6 +1025,7 @@ class ManagerHttpTests(ManagerBase):
                 body_doc = json.dumps({"password": "secret123"}).encode()
                 status, body, head = await request("POST", "/api/setup", body_doc)
                 self.assertEqual(status, 200, body)
+                token = json.loads(body)["token"]
                 cookie = [
                     line.split(b": ", 1)[1].decode().split(";", 1)[0]
                     for line in head.split(b"\r\n")
@@ -1035,6 +1036,12 @@ class ManagerHttpTests(ManagerBase):
                 status, body, head = await request(
                     "GET", "/api/state",
                     headers={"Cookie": cookie},
+                )
+                self.assertEqual(status, 200, body)
+                self.assertTrue(json.loads(body)["authenticated"])
+                status, body, head = await request(
+                    "GET", "/api/state",
+                    headers={"Authorization": "Bearer " + token},
                 )
                 self.assertEqual(status, 200, body)
                 self.assertTrue(json.loads(body)["authenticated"])

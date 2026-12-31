@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
 import mcmpy as mesh
-from mcmpy import auth, clock, filtering as flt, http, net, storage
+from mcmpy import auth, clock, filtering as flt, http, net, nodeadmin, storage, system, util, web
 
 APP_ID = "companions"
 APP_NAME = "Companions"
@@ -32,7 +32,6 @@ COMPANIONS_PORT = 8100
 COMPANION_PORT_MIN = 8101
 COMPANION_PORT_MAX = 8199
 MAX_BODY = 65536
-UNAUTHORIZED_BODY = b'{"error":"Sign in required","auth":"required"}'
 AUTH_RETRY_MS = 30000
 STATE_VERSION = 1
 INBOX_LIMIT = 128
@@ -44,21 +43,6 @@ COMPANION_ADV_TYPE = 1
 COMPANION_IDLE_TIMEOUT_S = 28800
 COMPANION_HEARTBEAT_S = 15
 ASSET_DIR = "/companions"
-STATIC_FILES = {
-    "/": ("index.html", "text/html"),
-    "/index.html": ("index.html", "text/html"),
-    "/style.css": ("style.css", "text/css"),
-    "/app.js": ("app.js", "application/javascript"),
-    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
-    "/favicon.ico": ("favicon.svg", "image/svg+xml"),
-    "/fonts/instrument-sans.woff2": ("fonts/instrument-sans.woff2", "font/woff2"),
-    "/fonts/plex-mono-400.woff2": ("fonts/plex-mono-400.woff2", "font/woff2"),
-    "/fonts/plex-mono-500.woff2": ("fonts/plex-mono-500.woff2", "font/woff2"),
-}
-
-
-class _AuthError(Exception):
-    """Sign-in or session failure that maps to HTTP 401."""
 
 
 # -- state -------------------------------------------------------------------
@@ -125,24 +109,6 @@ def _boot_id():
         return "%08x" % (int(clock.now_ms()) & 0xFFFFFFFF)
 
 
-# -- assets --------------------------------------------------------------------
-
-
-def _default_asset_dir():
-    here = ""
-    try:
-        here = os.path.dirname(__file__)
-    except Exception:
-        here = ""
-    for cand in (ASSET_DIR, here, "/apps/companions", "."):
-        if not cand:
-            continue
-        base = cand.rstrip("/")
-        if storage.exists(base + "/index.html") or storage.exists(base + "/index.html.gz"):
-            return base
-    return ASSET_DIR
-
-
 # -- validation helpers ----------------------------------------------------------
 
 
@@ -172,51 +138,6 @@ def _next_free_port(companions):
     return None
 
 
-def _default_reset():
-    try:
-        import machine
-
-        machine.reset()
-    except Exception:
-        pass
-
-
-def _hex(value):
-    try:
-        return bytes(value or b"").hex().upper()
-    except Exception:
-        return ""
-
-
-def _hex_bytes(value, label, length=None, allow_empty=False, error=None):
-    text = str(value or "").strip()
-    if not text and allow_empty:
-        return b""
-    try:
-        raw = bytes.fromhex(text)
-    except Exception:
-        raise ValueError(error or ("%s must be valid hex" % label))
-    if length is not None and len(raw) != length:
-        raise ValueError(error or ("%s must be %d bytes" % (label, length)))
-    return raw
-
-
-def _ring_append(items, item, limit):
-    items.append(item)
-    while len(items) > limit:
-        items.pop(0)
-
-
-def _error_dicts(errors):
-    out = []
-    for err in errors or []:
-        if isinstance(err, (list, tuple)) and len(err) >= 2:
-            out.append({"where": str(err[0]), "error": str(err[1])})
-        else:
-            out.append({"where": "error", "error": str(err)})
-    return out[-16:]
-
-
 # -- manager -----------------------------------------------------------------------
 
 
@@ -229,26 +150,26 @@ class CompanionsManager:
         self.app = app
         root = state_path.rsplit("/", 1)[0] if "/" in state_path else ""
         self.config_root = app.config_dir() if app is not None else (root + "/" if root else "/")
-        self.reset_fn = reset_fn or _default_reset
+        self.reset_fn = reset_fn or system.reset
         self.port = int(port)
         self.webui_port = self.port
-        self.asset_dir = asset_dir or _default_asset_dir()
-        self._static = http.StaticFiles(self.asset_dir, STATIC_FILES)
+        self.asset_dir = asset_dir or web.default_asset_dir(
+            ASSET_DIR, globals().get("__file__"), extra=("/apps/companions",)
+        )
+        self._static = http.StaticFiles(self.asset_dir)
         self.nodes = {}
         self.node_errors = {}
         self.pending_reboot = False
         self.pending_manager = False
         self.boot_id = _boot_id()
         self.messages = []
-        self.events = []
+        self.events = util.EventLog(MAX_EVENTS, time_fn=clock.iso)
         self.traces = []
         self.path_discoveries = {}
-        self._event_seq = 0
         self._msg_seq = 0
         self._pending_acks = {}
         self._observers_registered = False
-        self._auth_failures = 0
-        self._auth_blocked_until = 0
+        self.web_session = web.SessionGate()
         self.reboot_required = False
 
     # -- persistence / boot ----------------------------------------------------
@@ -315,9 +236,7 @@ class CompanionsManager:
         self.pending_manager = False
         self.reboot_required = False
         if to_manager:
-            from mcmpy import _apps
-
-            _apps.request_manager_boot(reset=False)
+            system.request_manager_boot(reset=False)
         self.reset_fn()
 
     # -- observers / rings -------------------------------------------------------
@@ -339,7 +258,7 @@ class CompanionsManager:
                 self._capture_ack(_id, ctx.source)
 
             def on_path(ctx, _id=node_id):
-                self._emit_event("path", {"node_id": _id, "peer": _hex((ctx.source or {}).get("peer"))})
+                self._emit_event("path", {"node_id": _id, "peer": util.hex_value((ctx.source or {}).get("peer"))})
 
             def on_response(ctx, _id=node_id):
                 self._capture_response(_id, ctx.source)
@@ -360,14 +279,10 @@ class CompanionsManager:
                     pass
 
     def _emit_event(self, etype, data):
-        self._event_seq += 1
-        event = {"seq": self._event_seq, "type": etype, "time": clock.iso(), "data": data}
-        _ring_append(self.events, event, MAX_EVENTS)
-        return event
+        return self.events.emit(etype, data)
 
     def events_after(self, seq, limit=64):
-        out = [e for e in self.events if e.get("seq", 0) > int(seq or 0)]
-        return out[-int(limit):]
+        return self.events.after(seq, limit, latest=True)
 
     def _capture_message(self, node_id, msg):
         try:
@@ -379,7 +294,7 @@ class CompanionsManager:
             item = self._message_dict(node_id, node_name, msg, "in", "received", 0)
             if any(m.get("key") == item["key"] for m in self.messages):
                 return
-            _ring_append(self.messages, item, MAX_MESSAGES)
+            util.ring_append(self.messages, item, MAX_MESSAGES)
             self._emit_event("message", item)
         except Exception:
             pass
@@ -392,7 +307,7 @@ class CompanionsManager:
         path = bytes(getattr(msg, "path", b"") or b"")
         is_flood = bool(getattr(msg, "is_flood", True))
         hops = len(path) // hash_size if hash_size else 0
-        pubkey = _hex(getattr(msg, "pubkey", b""))
+        pubkey = util.hex_value(getattr(msg, "pubkey", b""))
         channel_name = getattr(msg, "channel_name", "") or getattr(msg, "channel", "") or ""
         text = getattr(msg, "text", "") or ""
         sender = getattr(msg, "sender", "") or getattr(msg, "contact_name", "") or ""
@@ -427,7 +342,7 @@ class CompanionsManager:
             "raw_text": getattr(msg, "raw_text", text) or text,
             "txt_type": int(getattr(msg, "txt_type", 0) or 0),
             "data_type": int(getattr(msg, "data_type", 0) or 0),
-            "data_hex": _hex(data) if kind == "channel_data" or data else "",
+            "data_hex": util.hex_value(data) if kind == "channel_data" or data else "",
             "attempt": int(getattr(msg, "attempt", 0) or 0),
             "timestamp": timestamp,
             "timestamp_ms": int(getattr(msg, "timestamp_ms", 0) or 0),
@@ -435,11 +350,11 @@ class CompanionsManager:
             "rssi": int(getattr(msg, "rssi", 0) or 0),
             "hops": hops,
             "path": mesh.format_path(path, hash_size),
-            "path_hex": _hex(path),
+            "path_hex": util.hex_value(path),
             "path_hash_size": hash_size,
             "is_flood": is_flood,
             "ack": int(ack or 0),
-            "raw_hex": _hex(raw)[:512],
+            "raw_hex": util.hex_value(raw)[:512],
         }
 
     def _capture_ack(self, node_id, obj):
@@ -459,7 +374,7 @@ class CompanionsManager:
                     "node_id": node_id,
                     "ack": ack,
                     "trip_ms": int(obj.get("trip_ms", 0) or 0),
-                    "peer": _hex(obj.get("peer")),
+                    "peer": util.hex_value(obj.get("peer")),
                     "message_seq": seq,
                 },
             )
@@ -470,14 +385,14 @@ class CompanionsManager:
         try:
             if not isinstance(obj, dict) or obj.get("kind") != "path_discovery":
                 return
-            peer = _hex(obj.get("peer"))
+            peer = util.hex_value(obj.get("peer"))
             item = {
                 "node_id": node_id,
                 "peer": peer,
                 "tag": int(obj.get("tag", 0) or 0),
-                "data_hex": _hex(obj.get("data")),
+                "data_hex": util.hex_value(obj.get("data")),
                 "in_path": mesh.format_path(obj.get("in_path"), ((int(obj.get("in_path_len_enc", 0) or 0) >> 6) + 1)),
-                "in_path_hex": _hex(obj.get("in_path")),
+                "in_path_hex": util.hex_value(obj.get("in_path")),
                 "in_path_len_enc": int(obj.get("in_path_len_enc", 0) or 0),
                 "time": clock.iso(),
             }
@@ -491,7 +406,7 @@ class CompanionsManager:
                     break
             if contact is not None:
                 item["out_path"] = mesh.format_path(contact.out_path, ((int(contact.out_path_len) >> 6) + 1) if contact.out_path_len != 0xFF else 1)
-                item["out_path_hex"] = _hex(contact.out_path)
+                item["out_path_hex"] = util.hex_value(contact.out_path)
                 item["out_path_len"] = int(contact.out_path_len)
             self.path_discoveries[node_id + ":" + peer] = item
             self._emit_event("path_discovery", item)
@@ -511,14 +426,14 @@ class CompanionsManager:
                 "tag": int(obj.get("tag", 0) or 0),
                 "auth": int(obj.get("auth", 0) or 0),
                 "flags": int(obj.get("flags", 0) or 0),
-                "path_hashes_hex": _hex(hashes),
+                "path_hashes_hex": util.hex_value(hashes),
                 "path_snrs": snrs,
                 "final_snr": float(obj.get("snr", 0.0) or 0.0),
                 "final_snr_q4": int(obj.get("final_snr_q4", 0) or 0),
                 "rssi": int(obj.get("rssi", 0) or 0),
                 "time": clock.iso(),
             }
-            _ring_append(self.traces, item, MAX_TRACES)
+            util.ring_append(self.traces, item, MAX_TRACES)
             self._emit_event("trace", item)
         except Exception:
             pass
@@ -526,31 +441,10 @@ class CompanionsManager:
     # -- snapshot ------------------------------------------------------------
 
     def _stats_dict(self, node):
-        try:
-            stats = node.stats() or {}
-        except Exception:
-            return {}
-        return {k: int(v) for k, v in stats.items() if isinstance(v, int)}
+        return nodeadmin.stats_dict(node)
 
     def _contact_dict(self, contact):
-        out_len = int(getattr(contact, "out_path_len", 0xFF))
-        if out_len == 0xFF:
-            hops = None
-            hash_size = 1
-        else:
-            hash_size = (out_len >> 6) + 1
-            hops = out_len & 0x3F
-        return {
-            "pubkey": _hex(contact.pubkey),
-            "name": contact.name or "",
-            "type": int(getattr(contact, "type", 0) or 0),
-            "last_seen": int(getattr(contact, "last_seen", 0) or 0),
-            "last_advert": int(getattr(contact, "last_advert", 0) or 0),
-            "out_path": mesh.format_path(contact.out_path, hash_size),
-            "out_path_len": out_len,
-            "out_hops": hops,
-            "path_hash_size": hash_size,
-        }
+        return nodeadmin.contact_dict(contact)
 
     def _node_snapshot(self, node_id, node, kind, entry, compact=False):
         entry = entry or {}
@@ -585,85 +479,37 @@ class CompanionsManager:
             return snap
         contacts = []
         contact_by_pub = {}
-        if not compact:
-            try:
-                raw_contacts = list(node.contacts())[:MAX_CONTACTS_SHOWN]
-                contacts = [self._contact_dict(c) for c in raw_contacts]
-                contact_by_pub = {_hex(c.pubkey): c for c in raw_contacts}
-            except Exception:
-                contacts = []
         neighbors = []
-        if not compact:
-            try:
-                for info in node.neighbors():
-                    pub = _hex(info.get("pubkey"))
-                    known = contact_by_pub.get(pub)
-                    neighbors.append(
-                        {
-                            "pubkey": pub,
-                            "name": info.get("name") or (known.name if known else ""),
-                            "snr": float(info.get("snr", 0.0) or 0.0),
-                            "heard_timestamp": int(info.get("heard_timestamp", 0) or 0),
-                            "advert_timestamp": int(info.get("advert_timestamp", 0) or 0),
-                            "latitude": float(getattr(known, "latitude", 0) or 0) / 1000000.0 if known else 0.0,
-                            "longitude": float(getattr(known, "longitude", 0) or 0) / 1000000.0 if known else 0.0,
-                        }
-                    )
-            except Exception:
-                neighbors = []
         channels = []
-        if not compact:
-            try:
-                channels = [
-                    {"name": c.name, "hash": int(c.hash) if c.hash is not None else None}
-                    for c in node.channels()
-                ]
-            except Exception:
-                channels = []
         regions = []
         if not compact:
-            try:
-                regions = [{"name": r[0]} for r in node.regions_list]
-            except Exception:
-                regions = []
-        ble_pin = 0
-        try:
-            ble_pin = int(getattr(node.runtime, "ble_pin", 0) or 0)
-        except Exception:
-            ble_pin = 0
+            contacts, contact_by_pub = nodeadmin.contacts_snapshot(
+                node, MAX_CONTACTS_SHOWN
+            )
+            neighbors = nodeadmin.neighbors_snapshot(node, contact_by_pub)
+            channels = nodeadmin.channels_snapshot(node)
+            regions = nodeadmin.regions_snapshot(node)
         pos = node.position()
         snap = {
             "id": node_id,
             "kind": "companion",
             "config_name": entry.get("config_name") or "",
-            "name": node.name(),
-            "pubkey": _hex(node.pubkey),
-            "live": True,
-            "pending": False,
             "latitude": pos[0],
             "longitude": pos[1],
             "port": getattr(node, "port", None),
             "ble": bool(getattr(node, "ble", False)),
             "ble_name": getattr(node, "ble_name", "") or "",
-            "ble_pin": ble_pin,
+            "ble_pin": node.ble_pin() if hasattr(node, "ble_pin") else 0,
             "admin": bool(getattr(node, "admin", True)),
             "read_only": bool(getattr(node, "read_only", False)),
             "allow_secrets": bool(getattr(node, "allow_secrets", True)),
             "role": getattr(node, "role", "") or "",
             "tls": bool(getattr(node, "tls_cert", "") or getattr(node, "tls_key", "")),
             "status": node.status(),
-            "stats": self._stats_dict(node),
-            "errors": _error_dicts(node.errors()),
             "pending_inbox": int(node.pending_messages()),
-            "repeat": bool(node.repeat()) if hasattr(node, "repeat") else False,
-            "guest_password": node.guest_password() or "",
-            "read_only_password": node.read_only_password() or "",
-            "allow_read_only": bool(node.allow_read_only()),
-            "advert_loc_policy": int(node.advert_loc_policy()),
-            "path_hash_mode": int(node.path_hash_mode()),
-            "multi_acks": bool(node.multi_acks()),
             "enabled": True,
         }
+        snap.update(nodeadmin.node_fields(node))
         if not compact:
             snap["regions"] = regions
             snap["neighbors"] = neighbors
@@ -678,12 +524,7 @@ class CompanionsManager:
             snap = self._node_snapshot(entry["id"], self.nodes.get(entry["id"]), "companion", entry, compact)
             snap["ble"] = bool(ble_id and entry["id"] == ble_id)
             nodes.append(snap)
-        try:
-            device_errors = _error_dicts(
-                self.app.errors() if self.app is not None else mesh.get_device().errors()
-            )
-        except Exception:
-            device_errors = []
+        device_errors = system.recent_errors(self.app)
         needs_setup = not bool(self.state.get("setup_done")) and not self.state.get("companions")
         return {
             "app": {"id": APP_ID, "name": APP_NAME, "version": APP_VERSION, "port": self.port},
@@ -697,7 +538,7 @@ class CompanionsManager:
                 "manager_managed_auth": True,
                 "reboot_required": bool(self.reboot_required or self.pending_reboot),
                 "needs_setup": bool(needs_setup),
-                "event_seq": self._event_seq,
+                "event_seq": self.events.seq,
             },
             "compact": bool(compact),
             "nodes": nodes,
@@ -706,7 +547,7 @@ class CompanionsManager:
             "counts": {
                 "messages": len(self.messages),
                 "traces": len(self.traces),
-                "events": self._event_seq,
+                "events": self.events.seq,
             },
             "traces": list(self.traces[-16:]),
             "path_discoveries": list(self.path_discoveries.values())[-16:],
@@ -798,11 +639,7 @@ class CompanionsManager:
             if "name" in clean and clean["name"] != node.name():
                 node.name(clean["name"])
             if ble_pin is not None:
-                node.set_ble_pin(ble_pin)
-                try:
-                    node.save()
-                except Exception:
-                    pass
+                node.ble_pin(ble_pin)
         self.save()
         if reboot_required:
             self.reboot_required = True
@@ -844,11 +681,7 @@ class CompanionsManager:
             pin = http.want_int(data, "ble_pin", min=0, max=999999)
         if pin is None:
             raise ValueError("pin is required")
-        node.set_ble_pin(pin)
-        try:
-            node.save()
-        except Exception:
-            pass
+        node.ble_pin(pin)
         return {"ok": True, "reboot_required": False, "ble_pin": int(pin)}
 
     # -- backup / setup ----------------------------------------------------------------
@@ -910,7 +743,7 @@ class CompanionsManager:
             if psk_hex:
                 if not isinstance(psk_hex, str):
                     raise ValueError("psk_hex must be a hex string")
-                node.add_channel(name, psk=_hex_bytes(psk_hex, "psk_hex"))
+                node.add_channel(name, psk=util.hex_bytes(psk_hex, "psk_hex"))
             else:
                 node.add_channel(name)
         elif action == "remove":
@@ -928,7 +761,7 @@ class CompanionsManager:
         if action == "add":
             psk_hex = data.get("psk_hex")
             if psk_hex:
-                node.add_region(name, psk=_hex_bytes(psk_hex, "psk_hex"))
+                node.add_region(name, psk=util.hex_bytes(psk_hex, "psk_hex"))
             else:
                 node.add_region(name)
         elif action == "remove":
@@ -963,7 +796,7 @@ class CompanionsManager:
         pubkey_hex = http.want_str(data, "pubkey", max_len=128, allow_empty=False)
         if pubkey_hex is None:
             raise ValueError("pubkey must be 64 hex characters")
-        pubkey = _hex_bytes(
+        pubkey = util.hex_bytes(
             pubkey_hex, "pubkey", length=32, error="pubkey must be 64 hex characters"
         )
         node.add_contact(
@@ -1022,7 +855,7 @@ class CompanionsManager:
             contact = node.contact(text)
             if contact is not None:
                 return bytes(contact.pubkey)
-            return _hex_bytes(
+            return util.hex_bytes(
                 text,
                 "pubkey",
                 length=32,
@@ -1038,10 +871,10 @@ class CompanionsManager:
         result = node.send_path_discovery(pub)
         if result is None:
             raise ValueError("path discovery could not be sent (unknown contact?)")
-        key = node_id + ":" + _hex(pub)
+        key = node_id + ":" + util.hex_value(pub)
         self.path_discoveries[key] = {
             "node_id": node_id,
-            "peer": _hex(pub),
+            "peer": util.hex_value(pub),
             "tag": int(result.tag),
             "status": "sent",
             "time": clock.iso(),
@@ -1105,7 +938,7 @@ class CompanionsManager:
             if data_type is None:
                 raise ValueError("data_type is required")
             data_hex = http.want_str(data, "data_hex", max_len=512) or ""
-            payload = _hex_bytes(data_hex, "data_hex", allow_empty=True)
+            payload = util.hex_bytes(data_hex, "data_hex", allow_empty=True)
             result = node.send_channel_data(channel_name, data_type, payload)
         elif kind in ("contact", "dm", "direct"):
             peer = data.get("pubkey") or data.get("contact") or data.get("target")
@@ -1124,13 +957,13 @@ class CompanionsManager:
         hash_size = int(getattr(result, "path_hash_size", 1) or 1)
         item = {
             "seq": self._msg_seq,
-            "key": "|".join([node_id, "out", kind, channel_name, _hex(pubkey), node.name(), str(int(clock.now_seconds())), text[:160]]),
+            "key": "|".join([node_id, "out", kind, channel_name, util.hex_value(pubkey), node.name(), str(int(clock.now_seconds())), text[:160]]),
             "node_id": node_id,
             "node_name": node.name(),
             "direction": "out",
             "status": status,
             "kind": "channel_data" if kind == "channel_data" else kind,
-            "pubkey": _hex(pubkey),
+            "pubkey": util.hex_value(pubkey),
             "contact_name": "",
             "channel_name": channel_name,
             "channel_idx": 0,
@@ -1147,7 +980,7 @@ class CompanionsManager:
             "rssi": 0,
             "hops": len(path) // hash_size if hash_size else 0,
             "path": mesh.format_path(path, hash_size),
-            "path_hex": _hex(path),
+            "path_hex": util.hex_value(path),
             "path_hash_size": hash_size,
             "is_flood": bool(getattr(result, "is_flood", True)),
             "ack": ack,
@@ -1156,71 +989,11 @@ class CompanionsManager:
         }
         if ack:
             self._pending_acks[(node_id, ack)] = item["seq"]
-        _ring_append(self.messages, item, MAX_MESSAGES)
+        util.ring_append(self.messages, item, MAX_MESSAGES)
         self._emit_event("message", item)
         return {"ok": True, "message": item, "success": True, "is_flood": item["is_flood"], "ack": ack, "timeout_ms": item["timeout_ms"]}
 
-    # -- auth and HTTP dispatch ----------------------------------------------------
-
-    def _header(self, headers, name):
-        return str(http._header(headers, name) or "")
-
-    def _token_from(self, headers):
-        return http.cookie(headers or {}, auth.cookie_name) or self._header(
-            headers, "x-mcmpy-session"
-        )
-
-    def _authorized(self, headers):
-        if not auth.required():
-            return True
-        token = self._token_from(headers)
-        return bool(token and auth.verify_session(token))
-
-    def session_status(self, headers=None):
-        required = auth.required()
-        status = auth.status()
-        status.update({
-            "ok": True,
-            "authenticated": (not required) or self._authorized(headers),
-        })
-        return status
-
-    def session_login(self, data):
-        if not auth.required():
-            return {"ok": True, "token": None, "expires_in_s": 0}
-        now = int(clock.now_seconds())
-        if now < self._auth_blocked_until:
-            raise _AuthError(
-                "Too many attempts. Try again in %d seconds."
-                % ((self._auth_blocked_until - now + 999) // 1000)
-            )
-        supplied = data.get("password") if isinstance(data, dict) else None
-        if not auth.verify_password(supplied):
-            self._auth_failures += 1
-            if self._auth_failures >= 5:
-                self._auth_failures = 0
-                self._auth_blocked_until = int(clock.now_seconds()) + 30
-                raise _AuthError("Too many attempts. Try again in 30 seconds.")
-            raise _AuthError("Incorrect password")
-        self._auth_failures = 0
-        self._auth_blocked_until = 0
-        return {
-            "ok": True,
-            "token": auth.issue_session(),
-            "expires_in_s": auth.session_ttl_s,
-        }
-
-    def session_logout(self, headers=None):
-        return {"ok": True}
-
-    def _session_headers(self, token):
-        if not token:
-            return {}
-        return {
-            "Set-Cookie": http.set_cookie_header(
-                auth.cookie_name, token, max_age=auth.session_ttl_s
-            )
-        }
+    # -- HTTP dispatch ----------------------------------------------------------
 
     def _dispatch(self, method, path, body=b"", headers=None):
         """Route one request. Returns (status, content_type, body_bytes)."""
@@ -1230,25 +1003,13 @@ class CompanionsManager:
         if response is not None:
             return response
         try:
-            if path_only == "/api/session":
-                if method == "GET":
-                    return http.json_response(200, self.session_status(headers))
-                if method == "POST":
-                    data = http.parse_json_body(body)
-                    result = self.session_login(data)
-                    return http.json_response(
-                        200, result, headers=self._session_headers(result.get("token"))
-                    )
-                if method == "DELETE":
-                    headers_out = {
-                        "Set-Cookie": http.clear_cookie_header(auth.cookie_name)
-                    }
-                    return http.json_response(
-                        200, self.session_logout(headers), headers=headers_out
-                    )
-                return http.json_response(405, {"error": "method not allowed"})
-            if not self._authorized(headers):
-                return 401, "application/json", UNAUTHORIZED_BODY
+            session = self.web_session.session_route(
+                method, path_only, body, headers
+            )
+            if session is not None:
+                return session
+            if not self.web_session.authorized(headers):
+                return 401, "application/json", web.UNAUTHORIZED_BODY
             if method == "GET" and path_only == "/api/state":
                 compact = query.get("compact") in ("1", "true", "yes")
                 return http.json_response(200, self.snapshot(compact))
@@ -1256,8 +1017,7 @@ class CompanionsManager:
                 return http.json_response(200, self._list_messages(query))
             if method == "GET" and path_only == "/api/events":
                 since = int(query.get("since", 0) or 0)
-                payload = "".join(http.sse_event(e) for e in self.events_after(since, 128))
-                return 200, "text/event-stream", payload.encode()
+                return web.sse_payload(self.events_after, since)
             if method == "GET" and path_only == "/api/backup":
                 include = query.get("include_secrets") in ("1", "true", "yes")
                 return http.json_response(200, self.backup_export(include))
@@ -1271,7 +1031,7 @@ class CompanionsManager:
             return http.json_response(404, {"error": "not found: " + path_only})
         except KeyError as exc:
             return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
-        except _AuthError as exc:
+        except web.AuthError as exc:
             return http.json_response(401, {"error": str(exc), "auth": "required"})
         except ValueError as exc:
             return http.json_response(400, {"error": str(exc)})
@@ -1280,18 +1040,7 @@ class CompanionsManager:
 
     def dispatch(self, method, path, body=b"", headers=None):
         result = self._dispatch(method, path, body, headers)
-        token = self._token_from(headers or {})
-        fresh = auth.refresh_session(token) if token and auth.required() else None
-        if not fresh:
-            return result
-        if len(result) == 4 and "Set-Cookie" in result[3]:
-            return result
-        extra = self._session_headers(fresh)
-        if len(result) == 4:
-            merged = dict(result[3])
-            merged.update(extra)
-            return result[0], result[1], result[2], merged
-        return result[0], result[1], result[2], extra
+        return self.web_session.refresh(result, headers)
 
     def _list_messages(self, query):
         node_id = query.get("node") or ""
@@ -1368,24 +1117,6 @@ class CompanionsManager:
         return http.json_response(404, {"error": "not found: " + path})
 
 
-def _sse_events(manager, method, path, headers, writer):
-    path_only, query = http.split_path(path)
-    if method == "GET" and path_only == "/api/events":
-        if not manager._authorized(headers):
-            return http.write_response(
-                writer,
-                401,
-                "application/json",
-                UNAUTHORIZED_BODY,
-            )
-        try:
-            since = int(query.get("since", 0) or 0)
-        except Exception:
-            since = 0
-        return http.stream_events(writer, manager.events_after, since)
-    return None
-
-
 def make_companions(state_path=None, reset_fn=None, port=COMPANIONS_PORT, asset_dir=None, app=None):
     """Load desired state and build live companion nodes."""
     path = state_path or _state_path(app)
@@ -1400,55 +1131,18 @@ def make_companions(state_path=None, reset_fn=None, port=COMPANIONS_PORT, asset_
 
 
 async def handle_client(manager, reader, writer):
-    async def _stream(method, path, headers, w):
-        result = _sse_events(manager, method, path, headers, w)
-        if result is not None:
-            await result
-            return True
-        return False
-
-    async def _on_close():
-        if manager.pending_reboot:
-            try:
-                await asyncio.sleep(1)
-            except Exception:
-                pass
-            manager.reboot_now()
-
-    await http.handle_client(
-        manager.dispatch,
+    await web.app_client(
+        manager,
         reader,
         writer,
         max_body=MAX_BODY,
-        stream=_stream,
-        on_close=_on_close,
+        events_after=manager.events_after,
+        reboot_delay_ms=1000,
     )
 
 
 async def start_web(manager):
-    if asyncio is None:
-        print("mcmpy Companions: asyncio unavailable on this port")
-        return None
-    try:
-        await net.ensure_started(timeout_ms=20000)
-    except Exception as exc:
-        print("mcmpy Companions: WiFi start failed (%s)" % (exc,))
-    handler = lambda r, w: handle_client(manager, r, w)
-    if manager.app is not None:
-        server = await manager.app.start_server("0.0.0.0", manager.port, handler)
-    else:
-        server = await asyncio.start_server(handler, "0.0.0.0", manager.port)
-    status = net.wifi_status()
-    sta = status.get("sta") or {}
-    ap = status.get("ap") or {}
-    shown_ip = (
-        (sta.get("ip") if sta.get("connected") else "")
-        or ap.get("ip")
-        or sta.get("ip")
-        or "?"
-    )
-    print("mcmpy Companions ready: http://%s:%d/ (WiFi %s)" % (shown_ip, manager.port, status.get("mode", "off")))
-    return server
+    return await web.start_web(APP_NAME, manager, handle_client)
 
 
 def setup(app):

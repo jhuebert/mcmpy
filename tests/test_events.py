@@ -164,14 +164,14 @@ class EventTests(unittest.TestCase):
                     flt.Rule(
                         "drop-raw",
                         flt.ValueMatch(
-                            flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM
+                            flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM
                         ),
                         flt.Action(flt.ActionKind.DROP, reason="test drop"),
                     )
                 ]))
             ),
         )
-        raw = mesh.build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"x")
+        raw = mesh.build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"x")
         self.assertEqual(rt.backend.inject_rx(raw, -20, -50, 10), mesh.RX_DROPPED_GATE)
         self.assertEqual(decisions, [("drop-raw", "drop", "admit", True)])
         rec = rt.decision_records()[-1]

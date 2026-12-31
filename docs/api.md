@@ -68,8 +68,7 @@ filters, handles and (for a repeater) forwards independently.
     `mcmpy_radio_loop_init()` also accepts a NULL kernel.
     Supported profiles include Heltec V3/V4/V4.2/V4.3/V4-R8 and Seeed XIAO
     S3 WIO; see [radio.md](radio.md).
-  - `radio.set_rx_duty_cycle(rx_ms, sleep_ms)` raw non-persisted duty-cycle
-    override (0, 0 restores continuous RX), `radio.deinit()`.
+  - `radio.deinit()` releases the initialized radio.
   - Companion `SET_RADIO_PARAMS`/`SET_RADIO_TX_POWER` and repeater CLI
     `set radio`/`set freq`/`set tx`/`set dutycycle`/`set af`/`set cad`/
     `set int.thresh`/`set agc.reset.interval` update the same global
@@ -177,7 +176,7 @@ filters, handles and (for a repeater) forwards independently.
     after STA connects; if the link drops or the device moves, the fallback AP
     returns while the supervisor retries the saved network.
   - STA: `await net.start_sta(ssid, password=None, hostname=None,
-    timeout_ms=15000)` (alias `connect_wifi(...)`), `net.stop_sta()`
+    timeout_ms=15000)`, `net.stop_sta()`
   - AP: `net.start_ap(ssid, password=None, channel=None)` (open when password
     omitted), `net.stop_ap()`
   - Declarative: `net.configure(..., mode="sta")` applies the mode and starts
@@ -242,56 +241,93 @@ filters, handles and (for a repeater) forwards independently.
   Avoids blocking the radio/companion loop.
 - **`http`**: small HTTP server and request helpers for app web UIs and APIs:
   - `await http.start_server(dispatch, host="0.0.0.0", port=80,
-    max_body=131072, stream=None, auth_realm=None, on_close=None, ssl=None)`
-    and `await http.handle_client(dispatch, reader, writer, ...)` accept
+    max_body=131072, stream=None, on_close=None, ssl=None)` and
+    `await http.handle_client(dispatch, reader, writer, ...)` accept
     `dispatch(method, path, body, headers)` returning
     `(status, content_type, body)`. They parse requests, handle `HEAD` and
     body limits, write responses with chunked drains and close connections.
     Optional `stream(method, path, headers, writer)` can return True after
     writing a long-lived response (SSE); `on_close()` runs after the socket
     closes. `await http.write_response(writer, status, ctype, payload=b"",
-    head=False, auth_realm=None)` writes a response directly.
+    head=False, headers=None)` writes a response directly.
   - Request/response helpers: `http.split_path(path)` ->
     `(path_only, query_dict)`, `http.parse_json_body(body)` -> dict,
     `http.json_response(status, doc, headers=None)` -> response tuple (adds a
-    fourth headers mapping when given).
+    fourth headers mapping when given), `http.header(headers, name)` for a
+    case-insensitive request header lookup, and `http.bearer_token(headers)`
+    for `Authorization: Bearer <token>`.
   - Strict JSON validation: `http.want_str(data, key, default=None,
     max_len=None, allow_empty=True, required=False)`, `http.want_int(...,
     default=None, min=None, max=None, required=False)`, `http.want_float(...)`
     and `http.want_bool(...)`. Native JSON types are required; numeric strings
     and booleans-as-ints are rejected with `ValueError`.
-  - Password/session helpers: `http.cookie(headers, name)`,
-    `http.set_cookie_header(...)`, `http.clear_cookie_header(...)`, and the
-    simpler `http.check_auth(headers, password, header="x-mcmpy-password")`
-    for Basic or header checks. Shared web apps use `mesh.auth` cookies and
-    present a valid session via the `Cookie` header (the old
-    `X-Mcmpy-Session` header remains accepted as a non-browser fallback).
-  - Static files: `http.StaticFiles(root, files, cache=False)` takes a
-    whitelist mapping request paths to a filename or `(filename, content_type)`
-    pair; `.response(method, path, headers=None)` returns a four-item response
-    tuple for matching `GET`/`HEAD` requests or `None`. It prefers a sibling
+  - Cookie helpers: `http.cookie(headers, name)` reads a request cookie;
+    `http.set_cookie_header(...)` and `http.clear_cookie_header(...)` build
+    `Set-Cookie` values. Shared web apps use `mesh.auth` sessions presented
+    via the shared `mcmpy_session` cookie for browsers or
+    `Authorization: Bearer <token>` for non-browser clients; see `mesh.web`.
+  - Static files: `http.StaticFiles(root, files=None, cache=False)`. With
+    `files` omitted, the whitelist is derived from the `app.json` manifest
+    in `root`: every non-Python listed file is served at `/<path>`, with `/`
+    and `/index.html` for `index.html` and `/favicon.ico` for `favicon.svg`.
+    An explicit `files` mapping of request paths to a filename or a
+    `(filename, content_type)` pair is also accepted.
+    `.response(method, path, headers=None)` returns a four-item response tuple
+    for matching `GET`/`HEAD` requests or `None`. It prefers a sibling
     `<filename>.gz` file with `Content-Encoding: gzip`, streams file-backed
     bodies with `http.FileBody`, and includes a content ETag and
     `Cache-Control: public, no-cache`; matching `If-None-Match` requests
     return `304 Not Modified`. `http.content_type(filename)` maps common
-    extensions. Dispatch responses may add a fourth headers dictionary;
-    `http.write_response(..., headers=None)` emits it and omits body headers
-    for `204`/`304` responses.
+    extensions (including `.woff2`). Dispatch responses may add a fourth
+    headers dictionary; `http.write_response(..., headers=None)` emits it and
+    omits body headers for `204`/`304` responses.
   - SSE: `http.sse_event(event)` formats one event; `await http.stream_events(
     writer, events_after, since=0, limit=64, interval_ms=500, ping_polls=30)`
     writes the SSE response and polls `events_after(since, limit)` with
     keepalive comments until the stream closes.
-- **`util`** — generic non-MeshCore helpers:
+- **`web`**: shared installed-app web helpers built on `http` and `auth`:
+  - `web.AuthError` maps sign-in/session failures to HTTP 401. `web.SessionGate`
+    owns per-app login lockout, `login(data)`, `logout`, `status(headers)`,
+    `headers(token)`, `session_route(method, path_only, body, headers)` and
+    `refresh(result, headers)` for near-expiry sliding cookies.
+  - `web.request_token(headers)` returns the shared cookie or Bearer token;
+    `web.authorized(headers)` and `web.session_status(headers)` evaluate and
+    report shared authentication for a request.
+  - `web.UNAUTHORIZED_BODY`, `web.sse_payload(events_after, since=0,
+    limit=128)` and `await web.stream_events_request(gate, events_after,
+    method, path, headers, writer)` serve the standard authenticated SSE
+    endpoint. `await web.app_client(manager, reader, writer, max_body=...,
+    events_after=None, reboot_delay_ms=1000)` handles one app connection with
+    optional SSE and delayed reboot close; `await web.start_web(title,
+    manager, handle_client_fn)` starts the app server and prints its URL.
+    `web.default_asset_dir(...)` resolves installed and development asset
+    directories.
+- **`system`**: shared device diagnostics and lifecycle helpers:
+  - `system.board_info()`, `system.memory_info()`, `system.storage_info()`,
+    `system.wifi_info()`, `system.network_snapshot()`, `system.recent_errors(app=None)`
+    and `system.error_dicts(errors)` produce the JSON shapes used by manager
+    mode and the Stats/Observer apps.
+  - `system.reset()` resets the device (or exits on a host without `machine`);
+    `system.request_manager_boot(reset=False)` sets the manager boot flag.
+- **`nodeadmin`**: reusable read-only JSON snapshot helpers for node-admin apps:
+  `hex_value`, `stats_dict`, `contact_dict`, `contacts_snapshot`,
+  `neighbors_snapshot`, `regions_snapshot`, `channels_snapshot` and
+  `node_fields`.
+- **`util`**: generic non-MeshCore helpers:
+  - `util.EventLog(limit=64, time_fn=None)` -> `.emit(kind, data)` returns
+    `{seq, type, [time], data}`, `.after(since=0, limit=64, latest=False)`,
+    `.snapshot(limit=None)`, `.clear()`, `.seq`, and list-like access.
   - `util.RateLimiter(seconds, max_keys=None)` -> `.allow(key=None)`, `.reset()`
   - `util.Hysteresis(low, high, samples=3)` -> `.update(value) -> changed`,
     `.active`, `.reset()`
   - `util.Queue(limit=8)` -> `.push/.append` (drops oldest), `.pop()`,
     `.peek()`, `.empty()`, `len()`
   - `util.median(values)` (upper-middle for even counts), `util.average(values)`
-    (always returns a float; None for empty), `util.jitter_ms(lo, hi)`.
-    Python/MicroPython built-ins `min(values)` and `max(values)` cover the
-    extrema.
-
+    (always returns a float; None for empty), `util.jitter_ms(lo, hi)`,
+    `util.ring_append(items, item, limit)`, `util.hex_value(value)`,
+    `util.hex_bytes(value, label, length=None, allow_empty=False, error=None,
+    clean=False)`, `util.mono_ms()`, `util.elapsed_ms(start, now=None)` and
+    `await util.sleep_ms(ms)`.
 ### Config
 
 `Config` is a generic, schema-backed persistent JSON document. There is no
@@ -344,9 +380,9 @@ wrapper or metadata header:
   trailing `/` and `app.config_dir("name")` for a named directory; there is no
   global current-app state.
 - `cfg` standalone does not require any node. A node's CLI/companion `get`/
-  `set` config commands only see configs explicitly registered on the low-level
-  runtime (for example `rpt.runtime.register_config(SETTINGS)`); device-level
-  `Config` objects are not implicitly attached to any node.
+  `set` config commands only see configs explicitly registered on the node
+  with `node.register_config(SETTINGS)`; device-level `Config` objects are not
+  implicitly attached to any node.
 
 **Fixed configs**:
 - `Repeater` and `Companion` create a fixed-schema config internally from the
@@ -381,7 +417,8 @@ rpt = mesh.Repeater("rpt_config")       # one Repeater per device
 c1 = mesh.Companion("c_config", port=5000, ble=False,
                     admin=True, read_only=False, allow_secrets=True,
                     idle_timeout_s=28800, heartbeat_s=15, tls_cert="", tls_key="",
-                    role=None, adv_type=None)  # TCP binds 0.0.0.0 only; no host arg
+                    role=None, adv_type=None,
+                    public_channel=True)  # TCP binds 0.0.0.0 only; no host arg
 bot = mesh.Companion("bot_config")      # headless defaults
 cfg = bot.config()                      # fixed-schema config object
 ```
@@ -400,8 +437,10 @@ cfg = bot.config()                      # fixed-schema config object
   BLE-enabled companion per device; one companion connection slot exists per
   companion across transports. `adv_type` defaults to Chat
   (`ADV_TYPE_CHAT`); pass `adv_type=mesh.ADV_TYPE_ROOM` for a room-server
-  companion (SELF_INFO and the built-in `advert` CLI command use it).
-  Companions never auto-advertise.
+  companion (SELF_INFO and the built-in `advert` CLI command use it). A fresh
+  companion auto-creates MeshCore's `Public` channel; pass `public_channel=False`
+  to start with no channels and free all kernel channel slots. Companions
+  never auto-advertise.
 - Construction loads persisted node state from the config (`state` snapshot,
   position, identity, regions, contacts, channels); missing fields take their
   defaults. Autosave persists mutations; `node.start()` flushes
@@ -410,6 +449,8 @@ cfg = bot.config()                      # fixed-schema config object
 Common methods on `BaseNode`:
 
 - `config()` returns the node's fixed-schema config object.
+- `register_config(config)` attaches a generic `Config` so the node's CLI and
+  companion `get`/`set` commands can read and update it.
 - Identity: `name()` getter / `name("hilltop")` setter; `private_key(key)`
   setter only (32-byte seed or 64-byte MeshCore Ed25519 private key);
   `pubkey` read-only bytes property; `position()` getter returning
@@ -469,14 +510,19 @@ Common methods on `BaseNode`:
   `REQ_TYPE_GET_STATUS/KEEP_ALIVE/GET_TELEMETRY_DATA/GET_OWNER_INFO`,
   `RESP_SERVER_LOGIN_OK`.
 - Companion/repeater settings: `node.multi_acks(bool)`,
-  `node.repeat(bool)`, `node.path_hash_mode(0..2)`, and
-  `node.advert_loc_policy(0..2)` get/set persisted core fields. `repeat`
-  toggles companion forwarding; `path_hash_mode` selects the flood path hash
-  size (1/2/3 bytes); `advert_loc_policy` controls whether adverts include
-  position. With `multi_acks` enabled, a direct-routed DM ACK sends a MeshCore
-  multipart ACK (`PAYLOAD_TYPE_MULTIPART` with `(1<<4)|PAYLOAD_TYPE_ACK` and
-  the ACK bytes) first and the normal final ACK 300 ms later; flood DMs keep a
-  single path-return ACK.
+  `node.repeat(bool)`, `node.path_hash_mode(0..2)`,
+  `node.autoadd_config(0..255)`, `node.manual_add_contacts(0..255)`,
+  `node.advert_loc_policy(0..2)` and (on `Companion`) `node.ble_pin(0..999999)`
+  get/set persisted core fields and keep the runtime synced with the node
+  config. `repeat` toggles companion forwarding; `path_hash_mode` selects the
+  flood path hash size (1/2/3 bytes); `autoadd_config` and
+  `manual_add_contacts` are the contact auto-add/manual-add bitmasks;
+  `advert_loc_policy` controls whether adverts include position; `ble_pin`
+  sets the BLE pairing PIN (`0` uses the 123456 default) and applies live to a
+  running BLE service. With `multi_acks` enabled, a direct-routed DM ACK sends
+  a MeshCore multipart ACK (`PacketType.MULTIPART` with
+  `(1 << 4) | PacketType.ACK` and the ACK bytes) first and the normal final ACK
+  300 ms later; flood DMs keep a single path-return ACK.
 - Diagnostics: `stats()` (per-node C kernel counters), `reset_stats()`,
   `errors()`, `now_ms()`, `now_seconds()`, `uptime_seconds()`, `sign(data)` ->
   Ed25519 signature. `mesh.get_device().diagnostics()` returns a read-only
@@ -495,9 +541,10 @@ Common methods on `BaseNode`:
   or `node.add_raw_telemetry(...)` registers a callback returning complete LPP
   bytes. See the telemetry service section below.
 - Lifecycle: `start(now_ms=None)` starts the node runtime (normally
-  `mesh.run()` starts all nodes); `stop()` syncs config and stops runtime.
-  `node.runtime` is the low-level `Runtime` escape hatch; `node.save()` forces
-  config snapshot/save.
+  `mesh.run()` starts all nodes); `stop()` syncs config.
+  `node.save()` forces a config snapshot/save. Register app-facing settings
+  with `node.register_config(config)` and use the documented node methods
+  rather than accessing runtime internals.
 
 ### Telemetry service
 
@@ -536,7 +583,7 @@ listeners, responders or policies.
   `TELEM_MODE_*`, `TELEM_CHANNEL_SELF`, `LPP_*`). `channel` 0..255 is accepted
   by the low-level codec; node registrations require 2..255.
 - The unified payload builder emits the built-in channel 1 voltage first from
-  the shared battery refresh (`runtime.battery_mv`), then permitted providers
+  the shared `battery.voltage_mv()` service, then permitted providers
   in registration order, skipping entries that exceed the caller's LPP budget.
 - `Companion` request telemetry derives base/location/environment grants from
   `telemetry_modes` (deny, honour sender contact flags, or allow all),
@@ -585,7 +632,7 @@ from mcmpy import filtering as flt
 
 @mesh.listen(
     flt.Events.DEVICE_RX,
-    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM),
 )
 def on_raw(ctx):
     frame = ctx.source          # shared immutable Packet
@@ -847,6 +894,13 @@ node.set_policy(
 
 ### Packet, Message and Advert helpers
 
+Wire route and payload constants are named by the `mesh.Route`
+(`TRANSPORT_FLOOD`, `FLOOD`, `DIRECT`, `TRANSPORT_DIRECT`) and
+`mesh.PacketType` (`REQ`, `RESPONSE`, `TXT`, `ACK`, `ADVERT`, `GRP_TXT`,
+`GRP_DATA`, `ANON_REQ`, `PATH`, `TRACE`, `MULTIPART`, `CONTROL`,
+`RAW_CUSTOM`) namespaces; the canonical `ROUTE_*` and `PAYLOAD_*` constants are
+also exported from `mcmpy`.
+
 - **`Packet`** is **immutable read-only** (attribute assignment raises). Fields:
   `raw`, `route`, `payload_type`, `payload_version`, `transport`, `path`,
   `path_hash_size`, `path_hash_count`, `payload`, `snr`, `snr_q4`, `rssi`,
@@ -1021,16 +1075,15 @@ CLI command. Ordinary restarts of healthy apps stay with the enabled apps. See `
   also grow dynamically within their own ceilings.
 - Firmware images freeze the selected board profile as `_mcmpy_board`; a single
   `/boards/*.json` file overrides it. ESP32 images freeze the full SDK plus
-  `umqtt.simple`, `umqtt.robust`, `ntptime`, `webrepl` and `requests`, the
-  boot hook and manager mode, and the manager UI HTML, CSS and JS as gzip byte
-  constants. The legacy `supervisor`, signed `bundle`/`distribution`, legacy
+  micropython-lib `ssl`, `requests` and `mip`, the boot hook and manager mode,
+  and the manager UI HTML, CSS and JS as gzip byte constants. The legacy `supervisor`, signed `bundle`/`distribution`, legacy
   `companion` app helpers and `sim` modules have been removed.
 
 ## Internal runtime engine
 
 The low-level `mcmpy._runtime.Runtime` engine wraps one C kernel handle and
-backs `node.runtime` and the CPython ctypes/virtual-mesh tests; it is not part
-of the public SDK exported by `mcmpy.__init__`. The supported public surface
+backs the public node classes and the CPython ctypes/virtual-mesh tests; it is
+not part of the public SDK exported by `mcmpy.__init__`. The supported public surface
 is the device/node API above. The CPython virtual-mesh test helper lives in
 `tests/virtual_mesh.py`. There is no Supervisor or signed app-bundle
 distribution layer, and no legacy JSON-lines companion session; apps and

@@ -212,8 +212,6 @@ class BleByteTransport:
         self.rx_frames = 0
         self.tx_frames = 0
         self.mtu_splits = 0
-        self.rx_seq = []
-        self.tx_seq = []
 
     # -- power tuning ------------------------------------------------------
 
@@ -314,15 +312,6 @@ class BleByteTransport:
             self._apply_conn_profile(False)
         elif self._burst and quiet_ms > 2000:
             self._burst = 0
-
-    @staticmethod
-    def _record_seq(seq, kind, length):
-        seq.append("%d:%d" % (int(kind) & 0xFF, int(length)))
-        if len(seq) > 12:
-            seq.pop(0)
-
-    def seq_diag(self):
-        return "%s|%s" % (",".join(self.rx_seq), ",".join(self.tx_seq))
 
     def poll_ms(self):
         if self._fast:
@@ -694,7 +683,6 @@ class BleByteTransport:
             self._rx.extend(incoming)
             self.rx_bytes += len(chunk)
             self.rx_frames += 1
-            self._record_seq(self.rx_seq, chunk[0], len(chunk))
             if self.on_write is not None:
                 try:
                     self.on_write(chunk)
@@ -817,7 +805,6 @@ class BleByteTransport:
             # Fallback for clients that never negotiate a MeshCore MTU.
             self.mtu_splits += 1
             chunks = [payload[i : i + limit] for i in range(0, len(payload), limit)]
-        self._record_seq(self.tx_seq, payload[0] if payload else 0, len(payload))
         for chunk in chunks:
             if self._last_notify_ms:
                 wait = NOTIFY_MIN_INTERVAL_MS - _elapsed(self._last_notify_ms, _mono_ms())

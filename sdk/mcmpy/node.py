@@ -168,6 +168,10 @@ class BaseNode:
         """Return this node's fixed-schema config object."""
         return self._config
 
+    def register_config(self, config):
+        """Attach a generic app Config to node CLI/companion get/set commands."""
+        return self.runtime.register_config(config)
+
     # -- internal config sync --------------------------------------------
 
     def _mark_runtime_dirty(self):
@@ -474,6 +478,26 @@ class BaseNode:
             return bool(self.runtime.repeat_en)
         self.runtime.repeat_en = 1 if enabled else 0
         self.runtime.set_forwarding(bool(self.runtime.repeat_en))
+        self._sync_config()
+        return self
+
+    def autoadd_config(self, value=_UNSET):
+        """Get/set the contact auto-add bitmask (0..255)."""
+        if value is _UNSET:
+            return int(self.runtime.autoadd_config)
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 255:
+            raise ValueError("autoadd_config must be an integer 0..255")
+        self.runtime.autoadd_config = value
+        self._sync_config()
+        return self
+
+    def manual_add_contacts(self, value=_UNSET):
+        """Get/set the manual contact-add flags (0..255)."""
+        if value is _UNSET:
+            return int(self.runtime.manual_add_contacts)
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 255:
+            raise ValueError("manual_add_contacts must be an integer 0..255")
+        self.runtime.manual_add_contacts = value
         self._sync_config()
         return self
 
@@ -983,7 +1007,6 @@ class BaseNode:
 
     def stop(self):
         self._sync_config(save=True, include_state=True)
-        self.runtime.stop()
         return self
 
     def _dispose(self):
@@ -1145,6 +1168,7 @@ class Companion(BaseNode):
         role=None,
         lib_path=None,
         adv_type=None,
+        public_channel=True,
         _app_id=None,
     ):
         if adv_type is not None:
@@ -1165,7 +1189,7 @@ class Companion(BaseNode):
         self._ble_task = None
         super().__init__(config_name, lib_path=lib_path, _app_id=_app_id)
         self.runtime.set_forwarding(bool(self.runtime.repeat_en))
-        if not self.runtime.channels():
+        if public_channel and not self.runtime.channels():
             self.runtime.add_channel(
                 "Public", psk=bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72")
             )
@@ -1209,7 +1233,7 @@ class Companion(BaseNode):
             config_path = getattr(self.runtime, "config_path", None)
             transport = BleByteTransport(
                 name=self.ble_name,
-                passkey=int(getattr(self.runtime, "ble_pin", 0) or 0) or 123456,
+                passkey=self.ble_pin() or 123456,
                 secrets_path=config_file_path(config_path, BLE_SECRETS_FILENAME)
                 if config_path
                 else None,
@@ -1224,18 +1248,23 @@ class Companion(BaseNode):
             )
             self._ble_task = _spawn(self._ble_service.run())
 
-    def set_ble_pin(self, pin):
-        """Set the BLE pairing PIN (0 restores the 123456 default).
+    def ble_pin(self, value=_UNSET):
+        """Get or set the BLE pairing PIN (0 restores the 123456 default).
 
         Takes effect for the next pairing immediately when the BLE service
-        is running; callers persist via the node config (ble_pin field).
+        is running and persists through the node config.
         """
-        pin = int(pin) & 0xFFFFFFFF
-        self.runtime.ble_pin = pin
+        if value is _UNSET:
+            return int(getattr(self.runtime, "ble_pin", 0) or 0)
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 999999:
+            raise ValueError("ble_pin must be an integer 0..999999")
+        self.runtime.ble_pin = value
         service = getattr(self, "_ble_service", None)
         transport = getattr(service, "transport", None) if service is not None else None
         if transport is not None:
-            transport.passkey = pin or 123456
+            transport.passkey = value or 123456
+        self._sync_config()
+        return self
 
     def stop(self):
         if self._ble_service is not None:

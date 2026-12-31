@@ -167,7 +167,7 @@ class RepeaterProtocolTests(unittest.TestCase):
             out = []
             for _t, _src, frame, _a in dev.transmissions:
                 pkt = mesh.Packet(frame)
-                if pkt.route == mesh.DIRECT:
+                if pkt.route == mesh.Route.DIRECT:
                     out.append(pkt)
             return out
 
@@ -235,7 +235,7 @@ class RepeaterProtocolTests(unittest.TestCase):
         txt_tx = [
             mesh.Packet(frame)
             for _t, _src, frame, _air in dev.transmissions
-            if mesh.Packet(frame).payload_type == mesh.TXT
+            if mesh.Packet(frame).payload_type == mesh.PacketType.TXT
         ]
         self.assertEqual(txt_tx, [])
 
@@ -387,10 +387,11 @@ class RepeaterProtocolTests(unittest.TestCase):
             transport = _Transport()
 
         comp._ble_service = _Service()
-        comp.set_ble_pin(234567)
-        self.assertEqual(comp.runtime.ble_pin, 234567)
+        comp.ble_pin(234567)
+        self.assertEqual(comp.ble_pin(), 234567)
+        self.assertEqual(comp.config().ble_pin.get(), 234567)
         self.assertEqual(comp._ble_service.transport.passkey, 234567)
-        comp.set_ble_pin(0)
+        comp.ble_pin(0)
         self.assertEqual(comp._ble_service.transport.passkey, 123456)
 
     def test_app_config_persists_across_reload(self):

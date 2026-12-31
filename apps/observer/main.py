@@ -4,8 +4,6 @@
 # across up to six independently configured MQTT/WebSocket brokers, and serves
 # a local web UI for identity, broker, status and neighbour settings.
 # WiFi, TLS trust and the shared web password belong to manager mode.
-import os
-
 try:
     import asyncio
 except ImportError:  # pragma: no cover
@@ -16,10 +14,8 @@ try:
 except ImportError:  # pragma: no cover
     import ujson as json
 
-import time
-
 import mcmpy as mesh
-from mcmpy import auth, battery, clock, filtering as flt, http, mqtt, net, storage
+from mcmpy import auth, battery, clock, filtering as flt, http, mqtt, net, storage, system, util, web
 
 from . import observer_protocol as proto
 
@@ -37,23 +33,7 @@ PING_INTERVAL_MS = 25000
 PING_TIMEOUT_MS = 6000
 CONNECT_TIMEOUT_MS = 15000
 AUTH_RETRY_MS = 30000
-UNAUTHORIZED_BODY = b'{"error":"Sign in required","auth":"required"}'
 ASSET_DIR = "/observer"
-STATIC_FILES = {
-    "/": ("index.html", "text/html"),
-    "/index.html": ("index.html", "text/html"),
-    "/style.css": ("style.css", "text/css"),
-    "/app.js": ("app.js", "application/javascript"),
-    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
-    "/favicon.ico": ("favicon.svg", "image/svg+xml"),
-    "/fonts/instrument-sans.woff2": ("fonts/instrument-sans.woff2", "font/woff2"),
-    "/fonts/plex-mono-400.woff2": ("fonts/plex-mono-400.woff2", "font/woff2"),
-    "/fonts/plex-mono-500.woff2": ("fonts/plex-mono-500.woff2", "font/woff2"),
-}
-
-
-class _AuthError(Exception):
-    pass
 
 
 # -- persistence ---------------------------------------------------------------
@@ -151,32 +131,6 @@ def _save_state(path, state):
     storage.save_json(path, state)
 
 
-# -- small helpers -------------------------------------------------------------
-
-
-def _sleep_ms(ms):
-    if hasattr(asyncio, "sleep_ms"):
-        return asyncio.sleep_ms(ms)
-    return asyncio.sleep(ms / 1000.0)
-
-
-def _mono_ms():
-    if hasattr(time, "ticks_ms"):
-        return int(time.ticks_ms())
-    return int(time.monotonic() * 1000)
-
-
-def _elapsed_ms(start, now=None):
-    if now is None:
-        now = _mono_ms()
-    if hasattr(time, "ticks_diff"):
-        try:
-            return int(time.ticks_diff(now, start))
-        except Exception:
-            pass
-    return int(now - start)
-
-
 def _clock_valid():
     return int(clock.now_seconds()) >= MIN_VALID_TIME
 
@@ -199,15 +153,6 @@ def _model_name():
     except Exception:
         pass
     return "mcmpy"
-
-
-def _default_reset():
-    try:
-        import machine
-
-        machine.reset()
-    except Exception:
-        pass
 
 
 def _is_hex_letters(value):
@@ -278,10 +223,10 @@ class ObserverManager:
         self.config_root = (
             app.config_dir() if app is not None else (root + "/" if root else "/")
         )
-        self.reset_fn = reset_fn or _default_reset
+        self.reset_fn = reset_fn or system.reset
         self.port = int(port)
         self.asset_dir = asset_dir or ASSET_DIR
-        self._static = http.StaticFiles(self.asset_dir, STATIC_FILES)
+        self._static = http.StaticFiles(self.asset_dir)
 
         settings = self.state["settings"]
         try:
@@ -321,8 +266,7 @@ class ObserverManager:
         self._time_sync = {"state": "idle", "error": "", "last_ok": 0}
         self.pending_reboot = False
         self.pending_manager = False
-        self._auth_failures = 0
-        self._auth_blocked_until = 0
+        self.web_session = web.SessionGate()
 
     def _new_runtime(self):
         return {
@@ -470,7 +414,7 @@ class ObserverManager:
 
     async def _wait_broker_event(self, event, wait_ms):
         if event is None:
-            await _sleep_ms(wait_ms)
+            await util.sleep_ms(wait_ms)
             return
         wait_for_ms = getattr(asyncio, "wait_for_ms", None)
         if wait_for_ms is not None:
@@ -498,7 +442,7 @@ class ObserverManager:
             if not _clock_valid():
                 rt["state"] = "waiting_clock"
                 rt["connected"] = False
-                await _sleep_ms(1000)
+                await util.sleep_ms(1000)
                 continue
             rt["state"] = "connecting"
             rt["last_error"] = ""
@@ -512,7 +456,7 @@ class ObserverManager:
                 rt["connected"] = True
                 rt["last_error"] = ""
                 backoff = 1
-                now = _mono_ms()
+                now = util.mono_ms()
                 last_status = now
                 last_neighbors = now
                 last_ping = now
@@ -529,31 +473,31 @@ class ObserverManager:
                     if cfg["auth"] == "jwt" and refresh_at is not None and wall >= refresh_at:
                         reauth = True
                         break
-                    now = _mono_ms()
+                    now = util.mono_ms()
                     settings = self.state["settings"]
-                    if _elapsed_ms(last_status, now) >= int(settings["status_interval_s"]) * 1000:
+                    if util.elapsed_ms(last_status, now) >= int(settings["status_interval_s"]) * 1000:
                         await self._publish_status(client, cfg, index)
-                        last_status = _mono_ms()
-                    if settings["neighbors_enabled"] and _elapsed_ms(last_neighbors, now) >= int(
+                        last_status = util.mono_ms()
+                    if settings["neighbors_enabled"] and util.elapsed_ms(last_neighbors, now) >= int(
                         settings["neighbors_interval_s"]
                     ) * 1000:
                         await self._publish_neighbors(client, cfg, index)
-                        last_neighbors = _mono_ms()
+                        last_neighbors = util.mono_ms()
                     cursor = await self._publish_packets(client, cfg, index, cursor)
-                    now = _mono_ms()
-                    if _elapsed_ms(last_ping, now) >= PING_INTERVAL_MS:
+                    now = util.mono_ms()
+                    if util.elapsed_ms(last_ping, now) >= PING_INTERVAL_MS:
                         await client.ping(timeout_ms=PING_TIMEOUT_MS)
-                        last_ping = _mono_ms()
-                    now = _mono_ms()
+                        last_ping = util.mono_ms()
+                    now = util.mono_ms()
                     settings = self.state["settings"]
-                    wait_ms = max(1, PING_INTERVAL_MS - _elapsed_ms(last_ping, now))
-                    status_wait = int(settings["status_interval_s"]) * 1000 - _elapsed_ms(
+                    wait_ms = max(1, PING_INTERVAL_MS - util.elapsed_ms(last_ping, now))
+                    status_wait = int(settings["status_interval_s"]) * 1000 - util.elapsed_ms(
                         last_status, now
                     )
                     if status_wait < wait_ms:
                         wait_ms = status_wait
                     if settings["neighbors_enabled"]:
-                        neighbors_wait = int(settings["neighbors_interval_s"]) * 1000 - _elapsed_ms(
+                        neighbors_wait = int(settings["neighbors_interval_s"]) * 1000 - util.elapsed_ms(
                             last_neighbors, now
                         )
                         if neighbors_wait < wait_ms:
@@ -582,7 +526,7 @@ class ObserverManager:
                 rt["state"] = "connecting"
                 continue
             if failed:
-                await _sleep_ms(backoff * 1000)
+                await util.sleep_ms(backoff * 1000)
                 backoff = min(backoff * 2, 60)
             else:
                 break
@@ -989,67 +933,7 @@ class ObserverManager:
             "reboot_required": self.pending_reboot,
         }
 
-    # -- auth and HTTP dispatch --------------------------------------------
-
-    def _header(self, headers, name):
-        return str(http._header(headers, name) or "")
-
-    def _token_from(self, headers):
-        return http.cookie(headers or {}, auth.cookie_name) or self._header(
-            headers, "x-mcmpy-session"
-        )
-
-    def _authorized(self, headers):
-        if not auth.required():
-            return True
-        token = self._token_from(headers)
-        return bool(token and auth.verify_session(token))
-
-    def session_status(self, headers=None):
-        required = auth.required()
-        status = auth.status()
-        status.update({
-            "ok": True,
-            "authenticated": (not required) or self._authorized(headers),
-        })
-        return status
-
-    def session_login(self, data):
-        if not auth.required():
-            return {"ok": True, "token": None, "expires_in_s": 0}
-        now = int(clock.now_seconds())
-        if now < self._auth_blocked_until:
-            raise _AuthError(
-                "Too many attempts. Try again in %d seconds."
-                % ((self._auth_blocked_until - now + 999) // 1000)
-            )
-        supplied = data.get("password") if isinstance(data, dict) else None
-        if not auth.verify_password(supplied):
-            self._auth_failures += 1
-            if self._auth_failures >= 5:
-                self._auth_failures = 0
-                self._auth_blocked_until = int(clock.now_seconds()) + 30
-                raise _AuthError("Too many attempts. Try again in 30 seconds.")
-            raise _AuthError("Incorrect password")
-        self._auth_failures = 0
-        self._auth_blocked_until = 0
-        return {
-            "ok": True,
-            "token": auth.issue_session(),
-            "expires_in_s": auth.session_ttl_s,
-        }
-
-    def session_logout(self, headers=None):
-        return {"ok": True}
-
-    def _session_headers(self, token):
-        if not token:
-            return {}
-        return {
-            "Set-Cookie": http.set_cookie_header(
-                auth.cookie_name, token, max_age=auth.session_ttl_s
-            )
-        }
+    # -- HTTP dispatch -----------------------------------------------------
 
     def _dispatch(self, method, path, body=b"", headers=None):
         method = (method or "GET").upper()
@@ -1058,27 +942,13 @@ class ObserverManager:
         if response is not None:
             return response
         try:
-            if path_only == "/api/session":
-                if method == "GET":
-                    return http.json_response(200, self.session_status(headers))
-                if method == "POST":
-                    data = http.parse_json_body(body)
-                    result = self.session_login(data)
-                    return http.json_response(
-                        200,
-                        result,
-                        headers=self._session_headers(result.get("token")),
-                    )
-                if method == "DELETE":
-                    headers_out = {
-                        "Set-Cookie": http.clear_cookie_header(auth.cookie_name)
-                    }
-                    return http.json_response(
-                        200, self.session_logout(headers), headers=headers_out
-                    )
-                return http.json_response(405, {"error": "method not allowed"})
-            if not self._authorized(headers):
-                return 401, "application/json", UNAUTHORIZED_BODY
+            session = self.web_session.session_route(
+                method, path_only, body, headers
+            )
+            if session is not None:
+                return session
+            if not self.web_session.authorized(headers):
+                return 401, "application/json", web.UNAUTHORIZED_BODY
             if method == "GET" and path_only == "/api/state":
                 return http.json_response(200, self.snapshot())
             if method == "POST" and path_only == "/api/manager":
@@ -1112,7 +982,7 @@ class ObserverManager:
             return http.json_response(404, {"error": "not found: " + path_only})
         except KeyError as exc:
             return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
-        except _AuthError as exc:
+        except web.AuthError as exc:
             return http.json_response(401, {"error": str(exc), "auth": "required"})
         except ValueError as exc:
             return http.json_response(400, {"error": str(exc)})
@@ -1121,27 +991,14 @@ class ObserverManager:
 
     def dispatch(self, method, path, body=b"", headers=None):
         result = self._dispatch(method, path, body, headers)
-        token = self._token_from(headers or {})
-        fresh = auth.refresh_session(token) if token and auth.required() else None
-        if not fresh:
-            return result
-        if len(result) == 4 and "Set-Cookie" in result[3]:
-            return result
-        extra = self._session_headers(fresh)
-        if len(result) == 4:
-            merged = dict(result[3])
-            merged.update(extra)
-            return result[0], result[1], result[2], merged
-        return result[0], result[1], result[2], extra
+        return self.web_session.refresh(result, headers)
 
     def reboot_now(self):
         to_manager = self.pending_manager
         self.pending_reboot = False
         self.pending_manager = False
         if to_manager:
-            from mcmpy import _apps
-
-            _apps.request_manager_boot(reset=False)
+            system.request_manager_boot(reset=False)
         self.reset_fn()
 
 
@@ -1171,50 +1028,11 @@ def make_observer(
 
 
 async def handle_client(manager, reader, writer):
-    async def _on_close():
-        if manager.pending_reboot:
-            try:
-                await asyncio.sleep(1)
-            except Exception:
-                pass
-            manager.reboot_now()
-
-    await http.handle_client(
-        manager.dispatch,
-        reader,
-        writer,
-        max_body=MAX_BODY,
-        on_close=_on_close,
-    )
+    await web.app_client(manager, reader, writer, max_body=MAX_BODY)
 
 
 async def start_web(manager):
-    if asyncio is None:
-        print("mcmpy Observer: asyncio unavailable on this port")
-        return None
-    try:
-        await net.ensure_started(timeout_ms=20000)
-    except Exception as exc:
-        print("mcmpy Observer: WiFi start failed (%s)" % (exc,))
-    handler = lambda r, w: handle_client(manager, r, w)
-    if manager.app is not None:
-        server = await manager.app.start_server("0.0.0.0", manager.port, handler)
-    else:
-        server = await asyncio.start_server(handler, "0.0.0.0", manager.port)
-    status = net.wifi_status()
-    sta = status.get("sta") or {}
-    ap = status.get("ap") or {}
-    shown_ip = (
-        (sta.get("ip") if sta.get("connected") else "")
-        or ap.get("ip")
-        or sta.get("ip")
-        or "?"
-    )
-    print(
-        "mcmpy Observer ready: http://%s:%d/ (WiFi %s)"
-        % (shown_ip, manager.port, status.get("mode", "off"))
-    )
-    return server
+    return await web.start_web(APP_NAME, manager, handle_client)
 
 
 def setup(app):

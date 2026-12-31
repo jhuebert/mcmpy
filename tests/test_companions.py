@@ -188,7 +188,7 @@ class CompanionsAppTests(unittest.TestCase):
         self.assertEqual(self.mgr.nodes["c1"].heartbeat_s, 15)
 
         self.json_call("POST", "/api/nodes/c1/ble-pin", {"pin": 654321})
-        self.assertEqual(int(self.mgr.nodes["c1"].runtime.ble_pin), 654321)
+        self.assertEqual(int(self.mgr.nodes["c1"].ble_pin()), 654321)
 
         renamed = self.json_call("POST", "/api/companions/c2", {"name": "Renamed"})
         self.assertFalse(renamed["reboot_required"])
@@ -321,12 +321,13 @@ class CompanionsAppTests(unittest.TestCase):
 
         asset_dir = os.path.join(self.tmp, "packaged")
         os.makedirs(asset_dir)
+        shutil.copy(os.path.join(COMPANIONS_DIR, "app.json"), asset_dir)
         for name in ("index.html", "style.css", "app.js"):
             with open(os.path.join(COMPANIONS_DIR, name), "rb") as f:
                 raw = f.read()
             with open(os.path.join(asset_dir, name + ".gz"), "wb") as f:
                 f.write(gzip.compress(raw, mtime=0))
-        self.mgr._static = http.StaticFiles(asset_dir, self.mod.STATIC_FILES)
+        self.mgr._static = http.StaticFiles(asset_dir)
         status, ctype, payload, headers = self.static("/app.js")
         self.assertEqual((status, ctype), (200, "application/javascript"))
         self.assertEqual(headers["Content-Encoding"], "gzip")

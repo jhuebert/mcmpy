@@ -235,9 +235,9 @@ class MessagingTests(unittest.TestCase):
             if name != "bob":
                 continue
             pkt = mesh.Packet(frame)
-            if pkt.payload_type in (mesh.MULTIPART, mesh.ACK):
+            if pkt.payload_type in (mesh.PacketType.MULTIPART, mesh.PacketType.ACK):
                 tx.append((t, pkt))
-        self.assertEqual([p.payload_type for _t, p in tx], [mesh.MULTIPART, mesh.ACK])
+        self.assertEqual([p.payload_type for _t, p in tx], [mesh.PacketType.MULTIPART, mesh.PacketType.ACK])
         self.assertEqual(tx[0][1].payload[0], (1 << 4) | mesh.PAYLOAD_ACK)
         self.assertEqual(tx[0][1].payload[1:5], tx[1][1].payload[:4])
         self.assertEqual(res2.ack, struct.unpack("<I", tx[1][1].payload[:4])[0])
@@ -539,7 +539,7 @@ class CompanionMessagingTests(unittest.IsolatedAsyncioTestCase):
 
         @rt.listen(
             flt.Events.RX,
-            when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+            when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM),
         )
         def on_raw(ctx):
             seen.append(ctx.source.raw)
@@ -552,7 +552,7 @@ class CompanionMessagingTests(unittest.IsolatedAsyncioTestCase):
             await client_t.write(frame(bytes((CMD_APP_START, 3)) + b"\x00" * 6))
             self.assertEqual((await read_frame(client_t))[0], 5)
             raw = mesh.build_packet(
-                mesh.FLOOD, mesh.RAW_CUSTOM, b"repeat-me",
+                mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"repeat-me",
                 path=b"\x11", path_hash_size=1,
             )
             self.assertEqual(rt.backend.inject_rx(raw, -20, -50, 10), mesh.RX_OK)

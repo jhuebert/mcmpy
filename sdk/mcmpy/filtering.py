@@ -56,6 +56,13 @@ MAX_REPLY_LEN = 512
 FILE_FORMAT = 1
 
 
+def _name_ids(names):
+    ids = {}
+    for value, name in names.items():
+        ids[name] = value
+    return ids
+
+
 class MatchResult:
     FALSE = 0
     TRUE = 1
@@ -69,9 +76,9 @@ class Operator:
     REGEX = 4
     CONTAINS = 5
 
-    ALL = (IS, IN, INTERVAL, REGEX, CONTAINS)
     NAMES = {IS: "is", IN: "in", INTERVAL: "interval", REGEX: "regex", CONTAINS: "contains"}
-    IDS = {"is": IS, "in": IN, "interval": INTERVAL, "regex": REGEX, "contains": CONTAINS}
+    ALL = tuple(NAMES)
+    IDS = _name_ids(NAMES)
 
 
 class ActionKind:
@@ -91,14 +98,7 @@ class ActionKind:
         PASS: "pass",
         CLAIM: "claim",
     }
-    IDS = {
-        "drop": DROP,
-        "forward": FORWARD,
-        "allow": ALLOW,
-        "reply": REPLY,
-        "pass": PASS,
-        "claim": CLAIM,
-    }
+    IDS = _name_ids(NAMES)
 
 
 
@@ -119,10 +119,6 @@ class Events:
     COMMAND = 14
     DECISION = 15
 
-    ALL = (
-        DEVICE_RX, DEVICE_TX, DEVICE_ADVERT, RX, TX, MESSAGE, ADVERT,
-        REQUEST, RESPONSE, ACK, PATH, TRACE, CONTROL, COMMAND, DECISION,
-    )
     NAMES = {
         DEVICE_RX: "device.rx",
         DEVICE_TX: "device.tx",
@@ -140,18 +136,17 @@ class Events:
         COMMAND: "command",
         DECISION: "decision",
     }
-    IDS = {}
-    for _value, _name in NAMES.items():
-        IDS[_name] = _value
+    ALL = tuple(NAMES)
+    IDS = _name_ids(NAMES)
 
 
 class Stages:
     ADMIT = 101
     RELAY = 102
 
-    ALL = (ADMIT, RELAY)
     NAMES = {ADMIT: "admit", RELAY: "relay"}
-    IDS = {"admit": ADMIT, "relay": RELAY}
+    ALL = tuple(NAMES)
+    IDS = _name_ids(NAMES)
 
 
 class ValueType:
@@ -167,9 +162,9 @@ class DefaultAction:
     FORWARD = 1
     DROP = 2
 
-    ALL = (FORWARD, DROP)
     NAMES = {FORWARD: "forward", DROP: "drop"}
-    IDS = {"forward": FORWARD, "drop": DROP}
+    ALL = tuple(NAMES)
+    IDS = _name_ids(NAMES)
 
 
 class Verdict:
@@ -181,9 +176,9 @@ class Mode:
     ENFORCE = 1
     SHADOW = 2
 
-    ALL = (ENFORCE, SHADOW)
     NAMES = {ENFORCE: "enforce", SHADOW: "shadow"}
-    IDS = {"enforce": ENFORCE, "shadow": SHADOW}
+    ALL = tuple(NAMES)
+    IDS = _name_ids(NAMES)
 
 
 class PartKind:
@@ -192,19 +187,14 @@ class PartKind:
     CAPTURE = 3
     NODE_STATE = 4
 
-    ALL = (LITERAL, MESSAGE_FIELD, CAPTURE, NODE_STATE)
     NAMES = {
         LITERAL: "literal",
         MESSAGE_FIELD: "message_field",
         CAPTURE: "capture",
         NODE_STATE: "node_state",
     }
-    IDS = {
-        "literal": LITERAL,
-        "message_field": MESSAGE_FIELD,
-        "capture": CAPTURE,
-        "node_state": NODE_STATE,
-    }
+    ALL = tuple(NAMES)
+    IDS = _name_ids(NAMES)
 
 
 class Field:
@@ -263,20 +253,6 @@ class Field:
     PACKET_PAYLOAD = 53
     MESSAGE_DATA = 54
 
-    ALL = (
-        PAYLOAD_TYPE, ROUTE, HOPS, LENGTH, SNR, RSSI, CHANNEL, CHANNEL_HASH,
-        SENDER, TEXT, SRC_HASH, PATH, REGION, IS_GROUP, IS_FLOOD,
-        PAYLOAD_VERSION, MESSAGE_KIND, MESSAGE_PUBKEY, MESSAGE_TXT_TYPE,
-        MESSAGE_CONTACT, ADVERT_VERIFIED, ADVERT_TYPE, ADVERT_NAME,
-        ADVERT_PUBKEY, ADVERT_HAS_LOCATION, REQUEST_TYPE, REQUEST_DATA,
-        REQUEST_ANON, REQUEST_PEER, RESPONSE_KIND, RESPONSE_DATA,
-        RESPONSE_MATCHED, ACK_MATCHED, ACK_PEER, PATH_PEER, CONTROL_TYPE,
-        CONTROL_DATA, TRACE_TAG, COMMAND_NAME, COMMAND_ARGS, COMMAND_ROLE,
-        DECISION_STAGE, DECISION_RULE, DECISION_SOURCE, DECISION_VERDICT,
-        DECISION_EFFECT, DECISION_ENFORCE, NODE_BATTERY_MV, NODE_UPTIME_S,
-        NODE_NOW_S, NODE_NOW_MIN, PACKET_ORIGIN, PACKET_PAYLOAD,
-        MESSAGE_DATA,
-    )
     NAMES = {
         PAYLOAD_TYPE: "packet.payload_type",
         ROUTE: "packet.route",
@@ -333,9 +309,8 @@ class Field:
         PACKET_PAYLOAD: "packet.payload",
         MESSAGE_DATA: "message.data",
     }
-    IDS = {}
-    for _value, _name in NAMES.items():
-        IDS[_name] = _value
+    ALL = tuple(NAMES)
+    IDS = _name_ids(NAMES)
 
 
 class NodeField:
@@ -344,19 +319,14 @@ class NodeField:
     NOW_S = 3
     NODE_NAME = 4
 
-    ALL = (BATTERY_MV, UPTIME_S, NOW_S, NODE_NAME)
     NAMES = {
         BATTERY_MV: "battery_mv",
         UPTIME_S: "uptime_s",
         NOW_S: "now_s",
         NODE_NAME: "node_name",
     }
-    IDS = {
-        "battery_mv": BATTERY_MV,
-        "uptime_s": UPTIME_S,
-        "now_s": NOW_S,
-        "node_name": NODE_NAME,
-    }
+    ALL = tuple(NAMES)
+    IDS = _name_ids(NAMES)
 
 
 _PAYLOAD_TYPE_NAMES = {
@@ -396,51 +366,98 @@ _PACKET_EVENTS = (
 _DECODED_EVENTS = (Events.RX, Events.TX, Stages.RELAY)
 
 
-def _field_events(field):
-    if field in (
-        Field.PAYLOAD_TYPE, Field.ROUTE, Field.HOPS, Field.LENGTH,
-        Field.SNR, Field.RSSI, Field.CHANNEL_HASH, Field.SRC_HASH,
-        Field.PAYLOAD_VERSION, Field.PATH, Field.REGION, Field.IS_GROUP,
-        Field.IS_FLOOD, Field.PACKET_ORIGIN, Field.PACKET_PAYLOAD,
-    ):
-        return _PACKET_EVENTS
-    if field in (Field.CHANNEL, Field.SENDER, Field.TEXT):
-        return _DECODED_EVENTS + (Events.MESSAGE,)
-    if field in (
-        Field.MESSAGE_KIND, Field.MESSAGE_PUBKEY, Field.MESSAGE_TXT_TYPE,
-        Field.MESSAGE_CONTACT, Field.MESSAGE_DATA,
-    ):
-        return (Events.MESSAGE,)
-    if field in (
-        Field.ADVERT_VERIFIED, Field.ADVERT_TYPE, Field.ADVERT_NAME,
-        Field.ADVERT_PUBKEY, Field.ADVERT_HAS_LOCATION,
-    ):
-        return (Events.ADVERT, Events.DEVICE_ADVERT)
-    if field in (Field.REQUEST_TYPE, Field.REQUEST_DATA, Field.REQUEST_ANON, Field.REQUEST_PEER):
-        return (Events.REQUEST,)
-    if field in (Field.RESPONSE_KIND, Field.RESPONSE_DATA, Field.RESPONSE_MATCHED):
-        return (Events.RESPONSE,)
-    if field in (Field.ACK_MATCHED, Field.ACK_PEER):
-        return (Events.ACK,)
-    if field == Field.PATH_PEER:
-        return (Events.PATH,)
-    if field in (Field.CONTROL_TYPE, Field.CONTROL_DATA):
-        return (Events.CONTROL,)
-    if field == Field.TRACE_TAG:
-        return (Events.TRACE,)
-    if field in (Field.COMMAND_NAME, Field.COMMAND_ARGS, Field.COMMAND_ROLE):
-        return (Events.COMMAND,)
-    if field in (
-        Field.DECISION_STAGE, Field.DECISION_RULE, Field.DECISION_SOURCE,
-        Field.DECISION_VERDICT, Field.DECISION_EFFECT, Field.DECISION_ENFORCE,
-    ):
-        return (Events.DECISION,)
-    if field in (
-        Field.NODE_BATTERY_MV, Field.NODE_UPTIME_S, Field.NODE_NOW_S,
-        Field.NODE_NOW_MIN,
-    ):
-        return None  # available wherever a node supplies state
-    return None
+_BUILTIN_FIELD_GROUPS = (
+    (
+        (
+            Field.PAYLOAD_TYPE, Field.ROUTE, Field.HOPS, Field.LENGTH,
+            Field.SNR, Field.RSSI, Field.CHANNEL_HASH, Field.SRC_HASH,
+            Field.PAYLOAD_VERSION,
+        ),
+        ValueType.NUMBER,
+        _PACKET_EVENTS,
+    ),
+    ((Field.PATH, Field.REGION), ValueType.STRING, _PACKET_EVENTS),
+    ((Field.IS_GROUP, Field.IS_FLOOD), ValueType.BOOLEAN, _PACKET_EVENTS),
+    (
+        (Field.PACKET_ORIGIN, Field.PACKET_PAYLOAD),
+        ValueType.BYTES,
+        _PACKET_EVENTS,
+    ),
+    (
+        (Field.CHANNEL, Field.SENDER, Field.TEXT),
+        ValueType.STRING,
+        _DECODED_EVENTS + (Events.MESSAGE,),
+    ),
+    (
+        (Field.MESSAGE_KIND, Field.MESSAGE_CONTACT),
+        ValueType.STRING,
+        (Events.MESSAGE,),
+    ),
+    ((Field.MESSAGE_TXT_TYPE,), ValueType.NUMBER, (Events.MESSAGE,)),
+    (
+        (Field.MESSAGE_PUBKEY, Field.MESSAGE_DATA),
+        ValueType.BYTES,
+        (Events.MESSAGE,),
+    ),
+    (
+        (Field.ADVERT_TYPE,),
+        ValueType.NUMBER,
+        (Events.ADVERT, Events.DEVICE_ADVERT),
+    ),
+    (
+        (Field.ADVERT_NAME,),
+        ValueType.STRING,
+        (Events.ADVERT, Events.DEVICE_ADVERT),
+    ),
+    (
+        (Field.ADVERT_PUBKEY,),
+        ValueType.BYTES,
+        (Events.ADVERT, Events.DEVICE_ADVERT),
+    ),
+    (
+        (Field.ADVERT_VERIFIED, Field.ADVERT_HAS_LOCATION),
+        ValueType.BOOLEAN,
+        (Events.ADVERT, Events.DEVICE_ADVERT),
+    ),
+    ((Field.REQUEST_TYPE,), ValueType.ANY, (Events.REQUEST,)),
+    (
+        (Field.REQUEST_DATA, Field.REQUEST_PEER),
+        ValueType.BYTES,
+        (Events.REQUEST,),
+    ),
+    ((Field.REQUEST_ANON,), ValueType.BOOLEAN, (Events.REQUEST,)),
+    ((Field.RESPONSE_KIND,), ValueType.STRING, (Events.RESPONSE,)),
+    ((Field.RESPONSE_DATA,), ValueType.BYTES, (Events.RESPONSE,)),
+    ((Field.RESPONSE_MATCHED,), ValueType.BOOLEAN, (Events.RESPONSE,)),
+    ((Field.ACK_MATCHED,), ValueType.BOOLEAN, (Events.ACK,)),
+    ((Field.ACK_PEER,), ValueType.BYTES, (Events.ACK,)),
+    ((Field.PATH_PEER,), ValueType.BYTES, (Events.PATH,)),
+    ((Field.CONTROL_TYPE,), ValueType.ANY, (Events.CONTROL,)),
+    ((Field.CONTROL_DATA,), ValueType.BYTES, (Events.CONTROL,)),
+    ((Field.TRACE_TAG,), ValueType.NUMBER, (Events.TRACE,)),
+    (
+        (Field.COMMAND_NAME, Field.COMMAND_ARGS, Field.COMMAND_ROLE),
+        ValueType.STRING,
+        (Events.COMMAND,),
+    ),
+    (
+        (
+            Field.DECISION_STAGE, Field.DECISION_RULE, Field.DECISION_SOURCE,
+            Field.DECISION_VERDICT, Field.DECISION_EFFECT,
+        ),
+        ValueType.STRING,
+        (Events.DECISION,),
+    ),
+    ((Field.DECISION_ENFORCE,), ValueType.BOOLEAN, (Events.DECISION,)),
+    (
+        (
+            Field.NODE_BATTERY_MV, Field.NODE_UPTIME_S, Field.NODE_NOW_S,
+            Field.NODE_NOW_MIN,
+        ),
+        ValueType.NUMBER,
+        None,
+    ),
+)
 
 
 class FieldCatalog:
@@ -452,48 +469,17 @@ class FieldCatalog:
         self._specs = {}
         self._names = {}
         self._next = 1000
+        for fields, value_type, events in _BUILTIN_FIELD_GROUPS:
+            for field in fields:
+                value_names = None
+                if field == Field.PAYLOAD_TYPE:
+                    value_names = (_PAYLOAD_TYPE_NAMES, _PAYLOAD_TYPE_IDS)
+                elif field == Field.ROUTE:
+                    value_names = (_ROUTE_NAMES, _ROUTE_IDS)
+                self._specs[field] = (
+                    Field.NAMES[field], value_type, value_names, events,
+                )
         for field in Field.ALL:
-            value_type = ValueType.ANY
-            value_names = None
-            if field in (
-                Field.PAYLOAD_TYPE, Field.ROUTE, Field.HOPS, Field.LENGTH,
-                Field.SNR, Field.RSSI, Field.CHANNEL_HASH, Field.SRC_HASH,
-                Field.PAYLOAD_VERSION, Field.MESSAGE_TXT_TYPE,
-                Field.ADVERT_TYPE, Field.NODE_BATTERY_MV, Field.NODE_UPTIME_S,
-                Field.NODE_NOW_S, Field.NODE_NOW_MIN,
-            ):
-                value_type = ValueType.NUMBER
-            elif field in (
-                Field.CHANNEL, Field.SENDER, Field.TEXT, Field.PATH,
-                Field.REGION, Field.MESSAGE_KIND, Field.MESSAGE_CONTACT,
-                Field.ADVERT_NAME, Field.RESPONSE_KIND, Field.COMMAND_NAME,
-                Field.COMMAND_ARGS, Field.COMMAND_ROLE, Field.DECISION_STAGE,
-                Field.DECISION_RULE, Field.DECISION_SOURCE, Field.DECISION_VERDICT,
-                Field.DECISION_EFFECT,
-            ):
-                value_type = ValueType.STRING
-            elif field in (
-                Field.IS_GROUP, Field.IS_FLOOD, Field.ADVERT_VERIFIED,
-                Field.ADVERT_HAS_LOCATION, Field.REQUEST_ANON,
-                Field.RESPONSE_MATCHED, Field.ACK_MATCHED, Field.DECISION_ENFORCE,
-            ):
-                value_type = ValueType.BOOLEAN
-            elif field in (
-                Field.MESSAGE_PUBKEY, Field.ADVERT_PUBKEY, Field.REQUEST_PEER,
-                Field.ACK_PEER, Field.PATH_PEER, Field.PACKET_ORIGIN,
-                Field.PACKET_PAYLOAD, Field.REQUEST_DATA, Field.RESPONSE_DATA,
-                Field.CONTROL_DATA, Field.MESSAGE_DATA,
-            ):
-                value_type = ValueType.BYTES
-            elif field == Field.TRACE_TAG:
-                value_type = ValueType.NUMBER
-            if field == Field.PAYLOAD_TYPE:
-                value_names = (_PAYLOAD_TYPE_NAMES, _PAYLOAD_TYPE_IDS)
-            elif field == Field.ROUTE:
-                value_names = (_ROUTE_NAMES, _ROUTE_IDS)
-            self._specs[field] = (
-                Field.NAMES[field], value_type, value_names, _field_events(field),
-            )
             self._names[Field.NAMES[field]] = field
 
     def define(self, name, value_type=ValueType.ANY, value_names=None, events=None):

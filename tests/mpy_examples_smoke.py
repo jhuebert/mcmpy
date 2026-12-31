@@ -52,7 +52,8 @@ assert node.runtime.run_command("py 1 + 1", role="admin") == "2"
 mesh.reset()
 mesh.clock.set_unix(1700000000)
 mesh.clock._set_now_ms(0)
-bbs_node = bbs["make_bbs"](data_dir=ROOT + "/bbs_data")
+bbs_mgr = bbs["make_bbs"](data_dir=ROOT + "/bbs_data")
+bbs_node = bbs_mgr.node
 dev = mesh.get_device()
 dev.simulate_air = True
 alice = mesh.Companion("alice", port=None, ble=False)

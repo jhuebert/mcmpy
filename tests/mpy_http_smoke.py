@@ -1,6 +1,5 @@
 # MicroPython unix-port smoke test for the public mcmpy.http helpers.
 import asyncio
-import binascii
 import json
 import os
 import sys
@@ -41,11 +40,10 @@ for call in (
     except ValueError:
         pass
 
-token = binascii.b2a_base64(b"admin:secret").decode().strip()
-assert http.check_auth({"authorization": "Basic " + token}, "secret")
-assert http.check_auth({"X-Mcmpy-Password": "secret"}, "secret")
-assert not http.check_auth({"X-Mcmpy-Password": "bad"}, "secret")
-assert not http.check_auth({}, "secret")
+assert http.header({"X-Test": "yes"}, "x-test") == "yes"
+assert http.header({}, "x-test") is None
+assert http.bearer_token({"Authorization": "Bearer tok"}) == "tok"
+assert http.bearer_token({"authorization": "Basic abc"}) == ""
 assert http.cookie({"Cookie": "a=1; session=abc"}, "session") == "abc"
 assert http.cookie({}, "session") == ""
 cookie_header = http.set_cookie_header("session", "tok", max_age=60)
@@ -61,6 +59,15 @@ except OSError:
     pass
 with open(root + "/index.html", "wb") as f:
     f.write(b"<h1>ok</h1>")
+with open(root + "/app.json", "w") as f:
+    f.write('{"id":"demo","files":[{"path":"__init__.py"},{"path":"main.py"},{"path":"index.html","compress":true},{"path":"favicon.svg"}]}')
+with open(root + "/favicon.svg", "wb") as f:
+    f.write(b"<svg></svg>")
+manifest_statics = http.StaticFiles(root)
+assert manifest_statics.response("GET", "/")[0] == 200
+assert manifest_statics.response("GET", "/index.html")[1] == "text/html"
+assert manifest_statics.response("GET", "/favicon.ico")[1] == "image/svg+xml"
+assert manifest_statics.response("GET", "/main.py") is None
 statics = http.StaticFiles(
     root,
     {"/": ("index.html", "text/html"), "/static": ("index.html", "text/html")},

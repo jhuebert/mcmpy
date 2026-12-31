@@ -42,7 +42,6 @@ from .util import _sleep_ms
 
 MAX_BODY = 131072
 CHUNK_SIZE = 4096
-AUTH_HEADER = "x-mcmpy-password"
 
 REASONS = {
     200: "OK",
@@ -62,6 +61,7 @@ CONTENT_TYPES = {
     "js": "application/javascript",
     "json": "application/json",
     "svg": "image/svg+xml",
+    "woff2": "font/woff2",
     "txt": "text/plain",
     "ico": "image/x-icon",
 }
@@ -191,37 +191,28 @@ def want_bool(data, key, default=None, required=False):
     return value
 
 
-def _header(headers, name):
+def header(headers, name):
+    """Return one request header value case-insensitively, or None."""
     if not headers or not name:
         return None
-    wanted = name.lower()
+    wanted = str(name).lower()
     for key, value in headers.items():
         if str(key).lower() == wanted:
             return value
     return None
 
 
-def check_auth(headers, password, header=AUTH_HEADER):
-    """Check HTTP Basic auth or the manager ``X-Mcmpy-Password`` header."""
-    if not password:
-        return False
-    given = _header(headers, header) or ""
-    if not given:
-        auth = str(_header(headers, "authorization") or "")
-        if auth.lower().startswith("basic "):
-            try:
-                decoded = binascii.a2b_base64(auth[6:].strip().encode()).decode()
-            except Exception:
-                decoded = ""
-            _user, sep, password_part = decoded.partition(":")
-            if sep:
-                given = password_part
-    return given == password
+def bearer_token(headers):
+    """Return the token from an ``Authorization: Bearer <token>`` header."""
+    value = str(header(headers, "authorization") or "")
+    if len(value) < 7 or value[:7].lower() != "bearer ":
+        return ""
+    return value[7:].strip()
 
 
 def cookie(headers, name):
     """Return one cookie value from request headers, or an empty string."""
-    raw = str(_header(headers, "cookie") or "")
+    raw = str(header(headers, "cookie") or "")
     if not raw or not name:
         return ""
     for part in raw.split(";"):
@@ -319,7 +310,7 @@ def etag_matches(headers, etag):
     """Return True when ``If-None-Match`` matches ``etag``."""
     if not etag:
         return False
-    value = _header(headers, "if-none-match")
+    value = header(headers, "if-none-match")
     if value is None:
         return False
     value = str(value).strip()
@@ -342,19 +333,49 @@ def static_headers(etag, encoding=None):
     return headers
 
 
+def _manifest_files(root):
+    """Build a static file map from ``<root>/app.json`` manifest files."""
+    path = (root or "").rstrip("/") + "/app.json"
+    try:
+        doc = json.loads(_storage.read_file(path).decode())
+    except Exception:
+        return {}
+    items = doc.get("files") if isinstance(doc, dict) else None
+    if not isinstance(items, list):
+        return {}
+    files = {}
+    for item in items:
+        name = item.get("path") if isinstance(item, dict) else item
+        if not isinstance(name, str) or not name or name.startswith("/"):
+            continue
+        if name.endswith(".py") or name.endswith(".mpy") or name == "app.json":
+            continue
+        files["/" + name] = (name, content_type(name))
+    if "/index.html" in files:
+        files["/"] = ("index.html", "text/html")
+    if "/favicon.svg" in files and "/favicon.ico" not in files:
+        files["/favicon.ico"] = ("favicon.svg", "image/svg+xml")
+    return files
+
+
 class StaticFiles:
     """Whitelisted static file map served from a directory.
 
     ``files`` maps request paths to a filename or a ``(filename, content_type)``
-    pair.  ``response(method, path, headers=None)`` returns a response tuple for
-    matching ``GET`` or ``HEAD`` requests and ``None`` otherwise.  A sibling
+    pair. When ``files`` is omitted, the map is derived from the ``app.json``
+    manifest in ``root``: every non-Python listed file is served at
+    ``/<path>``, with ``/`` and ``/favicon.ico`` aliases when available.
+    ``response(method, path, headers=None)`` returns a response tuple for
+    matching ``GET`` or ``HEAD`` requests and ``None`` otherwise. A sibling
     ``<filename>.gz`` is preferred when present and served with
     ``Content-Encoding: gzip``.
     """
 
-    def __init__(self, root, files, cache=False):
+    def __init__(self, root, files=None, cache=False):
         self.root = (root or "").rstrip("/")
         self.cache = bool(cache)
+        if files is None:
+            files = _manifest_files(self.root)
         self.files = {}
         for path, entry in files.items():
             if isinstance(entry, (list, tuple)):
@@ -519,7 +540,7 @@ def _close_writer(writer):
 
 
 async def write_response(
-    writer, status, ctype, payload=b"", head=False, auth_realm=None, headers=None
+    writer, status, ctype, payload=b"", head=False, headers=None
 ):
     """Write one complete HTTP response and drain it to the client."""
     file_body = isinstance(payload, FileBody)
@@ -546,8 +567,6 @@ async def write_response(
         lines.append("%s: %s\r\n" % (key, value))
     if not has_cache_control:
         lines.append("Cache-Control: no-store\r\n")
-    if status == 401 and auth_realm:
-        lines.append('WWW-Authenticate: Basic realm="%s"\r\n' % auth_realm)
     lines.append("Connection: close\r\n")
     lines.append("\r\n")
     writer.write("".join(lines).encode())
@@ -578,7 +597,6 @@ async def handle_client(
     writer,
     max_body=MAX_BODY,
     stream=None,
-    auth_realm=None,
     on_close=None,
 ):
     """Serve one HTTP request from ``reader``/``writer`` and close the socket.
@@ -643,7 +661,6 @@ async def handle_client(
             ctype,
             payload,
             head=(method == "HEAD"),
-            auth_realm=auth_realm,
             headers=extra_headers,
         )
     except Exception:
@@ -663,7 +680,6 @@ async def start_server(
     port=80,
     max_body=MAX_BODY,
     stream=None,
-    auth_realm=None,
     on_close=None,
     ssl=None,
 ):
@@ -678,7 +694,6 @@ async def start_server(
             writer,
             max_body=max_body,
             stream=stream,
-            auth_realm=auth_realm,
             on_close=on_close,
         )
 

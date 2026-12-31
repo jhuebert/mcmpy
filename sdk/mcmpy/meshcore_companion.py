@@ -1478,8 +1478,8 @@ class MeshCoreCompanionSession:
         if pin != 0 and not (100000 <= pin <= 999999):
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         node = getattr(self.runtime, "_node", None)
-        if node is not None and hasattr(node, "set_ble_pin"):
-            node.set_ble_pin(pin)
+        if node is not None and hasattr(node, "ble_pin"):
+            node.ble_pin(pin)
         else:
             self.runtime.ble_pin = pin
         self._persist()

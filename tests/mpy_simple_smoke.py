@@ -146,6 +146,11 @@ rep.set_position(45.5, -122.5)
 rep.add_region("#oma")
 rep.add_channel("#test")
 rep.add_contact("alice", b"\xaa" * 32)
+rep.autoadd_config(0x1F)
+rep.manual_add_contacts(3)
+assert rep.autoadd_config() == 0x1F
+assert rep.manual_add_contacts() == 3
+assert rep.config().autoadd_config.get() == 0x1F
 assert rep.name() == "hilltop"
 assert rep.pubkey == rep.runtime.backend.ed25519_public(SEED)
 key = hashlib.sha256(b"#oma").digest()[:16]
@@ -160,6 +165,8 @@ rep2 = mesh.Repeater("hilltop")
 assert rep2.pubkey == pub
 assert rep2.name() == "hilltop"
 assert rep2.position() == (45.5, -122.5)
+assert rep2.autoadd_config() == 0x1F
+assert rep2.manual_add_contacts() == 3
 assert rep2.channel("#oma") is not None
 assert rep2.contact("alice") is not None
 
@@ -168,6 +175,9 @@ mesh.reset()
 comp = mesh.Companion("comp")  # defaults: port=None, ble=False (headless)
 assert comp.port is None and comp.ble is False
 assert "headless" in comp.status()
+comp.ble_pin(654321)
+assert comp.ble_pin() == 654321
+assert comp.config().ble_pin.get() == 654321
 comp.name("my-node")
 comp.private_key(SEED)
 comp.add_channel("home", psk=b"public shared secret")
@@ -218,7 +228,7 @@ assert msg2.path_text() == "01 02" and msg2.hops == 2
 
 # Packet helper surface + immutability.
 pkt = mesh.Packet(
-    mesh.build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x2bhello", path=b"\x01\x02"),
+    mesh.build_packet(mesh.Route.FLOOD, mesh.PacketType.GRP_TXT, b"\x2bhello", path=b"\x01\x02"),
     -20, -80, 0,
 )
 assert pkt.is_flood and pkt.is_group and pkt.hops == 2

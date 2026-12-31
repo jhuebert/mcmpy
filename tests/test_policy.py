@@ -19,7 +19,7 @@ def make_rt(name="policy"):
     return rt
 
 
-def inject(rt, now, payload, ptype=mesh.RAW_CUSTOM, route=mesh.DIRECT):
+def inject(rt, now, payload, ptype=mesh.PacketType.RAW_CUSTOM, route=mesh.Route.DIRECT):
     raw = build_packet(route, ptype, payload)
     return rt.backend.inject_rx(raw, -20, -70, now)
 
@@ -81,7 +81,7 @@ class PolicyTests(unittest.TestCase):
                         "home-channel",
                         flt.All([
                             flt.ValueMatch(
-                                flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_TXT
+                                flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.GRP_TXT
                             ),
                             flt.ValueMatch(
                                 flt.Field.CHANNEL_HASH, flt.Operator.IS, home.hash or 0x2B
@@ -91,8 +91,8 @@ class PolicyTests(unittest.TestCase):
                 )
             ),
         )
-        self.assertEqual(inject(self.rt, 10, b"\x2bhello", mesh.GRP_TXT), mesh.RX_DROPPED_GATE)
-        self.assertEqual(inject(self.rt, 11, b"\x41hello", mesh.GRP_TXT), mesh.RX_LOCAL)
+        self.assertEqual(inject(self.rt, 10, b"\x2bhello", mesh.PacketType.GRP_TXT), mesh.RX_DROPPED_GATE)
+        self.assertEqual(inject(self.rt, 11, b"\x41hello", mesh.PacketType.GRP_TXT), mesh.RX_LOCAL)
         self.rt.set_policy(
             flt.Stages.ADMIT,
             flt.AdmissionPolicy(
@@ -100,14 +100,14 @@ class PolicyTests(unittest.TestCase):
                     drop_rule(
                         "raw-only",
                         flt.ValueMatch(
-                            flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM
+                            flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM
                         ),
                     )
                 )
             ),
         )
-        self.assertEqual(inject(self.rt, 20, b"x", mesh.RAW_CUSTOM), mesh.RX_DROPPED_GATE)
-        self.assertEqual(inject(self.rt, 21, b"x", mesh.CONTROL), mesh.RX_LOCAL)
+        self.assertEqual(inject(self.rt, 20, b"x", mesh.PacketType.RAW_CUSTOM), mesh.RX_DROPPED_GATE)
+        self.assertEqual(inject(self.rt, 21, b"x", mesh.PacketType.CONTROL), mesh.RX_LOCAL)
 
     def test_rate_limit_commits_accepted_only(self):
         check = flt.RateLimitCheck(2, window_ms=1000)
@@ -148,18 +148,18 @@ class PolicyTests(unittest.TestCase):
         guard = policy(
             drop_rule(
                 "builtin:guard",
-                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_TXT),
+                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.GRP_TXT),
             )
         )
         operator = policy(
             flt.Rule(
                 "user:allow",
-                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_TXT),
+                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.GRP_TXT),
                 flt.Action(flt.ActionKind.ALLOW),
             ),
             flt.Rule(
                 "user:raw-drop",
-                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM),
                 flt.Action(flt.ActionKind.DROP),
             ),
         )
@@ -169,12 +169,12 @@ class PolicyTests(unittest.TestCase):
         )
         self.rt.set_policy(flt.Stages.RELAY, relay)
         before = self.rt.stats()["rx_forwarded"]
-        self.assertEqual(inject(self.rt, 10, b"g1", mesh.GRP_TXT), mesh.RX_LOCAL)
-        self.assertEqual(inject(self.rt, 11, b"g2", mesh.RAW_CUSTOM), mesh.RX_LOCAL)
+        self.assertEqual(inject(self.rt, 10, b"g1", mesh.PacketType.GRP_TXT), mesh.RX_LOCAL)
+        self.assertEqual(inject(self.rt, 11, b"g2", mesh.PacketType.RAW_CUSTOM), mesh.RX_LOCAL)
         self.assertEqual(self.rt.stats()["rx_forwarded"], before)
         # A flood packet not matched by operator/guards forwards normally.
         self.assertEqual(
-            inject(self.rt, 20, b"ok", mesh.CONTROL, route=mesh.FLOOD), mesh.RX_OK
+            inject(self.rt, 20, b"ok", mesh.PacketType.CONTROL, route=mesh.Route.FLOOD), mesh.RX_OK
         )
         self.assertEqual(self.rt.stats()["rx_forwarded"], before + 1)
         recs = self.rt.decision_records()
@@ -206,7 +206,7 @@ class PolicyTests(unittest.TestCase):
         )
         self.rt.add_channel("#safe", psk=b"safe-key")
         from mcmpy._model import Packet
-        pkt = Packet(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"x"))
+        pkt = Packet(build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"x"))
         facts = flt.Facts.from_packet(pkt)
         # Channel facts only exist after decryption; emulate decoded facts.
         facts.set(flt.Field.CHANNEL, "#safe")
@@ -222,7 +222,7 @@ class PolicyTests(unittest.TestCase):
 
     def test_atomic_replacement_and_validation(self):
         good = policy(drop_rule(
-            "r1", flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM)
+            "r1", flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM)
         ))
         h = self.rt.set_policy(flt.Stages.ADMIT, flt.AdmissionPolicy(operator=good))
         rev = self.rt.stage_revision(flt.Stages.ADMIT)
@@ -243,11 +243,11 @@ class PolicyTests(unittest.TestCase):
         self.rt.set_policy(flt.Stages.ADMIT, flt.AdmissionPolicy(adaptive=[limiter]))
         # Advert payload starts with a 32-byte origin pubkey.
         adv = bytes(range(32)) + b"body"
-        self.assertEqual(inject(self.rt, 10, adv, mesh.ADVERT), mesh.RX_LOCAL)
+        self.assertEqual(inject(self.rt, 10, adv, mesh.PacketType.ADVERT), mesh.RX_LOCAL)
         settle(self.rt, 10)
-        self.assertEqual(inject(self.rt, 20, adv + b"2", mesh.ADVERT), mesh.RX_DROPPED_GATE)
+        self.assertEqual(inject(self.rt, 20, adv + b"2", mesh.PacketType.ADVERT), mesh.RX_DROPPED_GATE)
         settle(self.rt, 2000)
-        self.assertEqual(inject(self.rt, 2010, adv + b"3", mesh.ADVERT), mesh.RX_LOCAL)
+        self.assertEqual(inject(self.rt, 2010, adv + b"3", mesh.PacketType.ADVERT), mesh.RX_LOCAL)
 
 
 if __name__ == "__main__":

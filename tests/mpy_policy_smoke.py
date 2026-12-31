@@ -4,8 +4,8 @@ from mcmpy import filtering as flt
 from mcmpy._runtime import Runtime
 
 
-def inject(rt, now, payload, ptype=mesh.RAW_CUSTOM):
-    raw = mesh.build_packet(mesh.DIRECT, ptype, payload)
+def inject(rt, now, payload, ptype=mesh.PacketType.RAW_CUSTOM):
+    raw = mesh.build_packet(mesh.Route.DIRECT, ptype, payload)
     return rt.backend.inject_rx(raw, -20, -70, now)
 
 
@@ -16,7 +16,7 @@ seen = []
 
 @rt.listen(
     flt.Events.RX,
-    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM),
 )
 def on_raw(ctx):
     seen.append(ctx.source.payload)
@@ -53,7 +53,7 @@ rt.set_policy(
             flt.Rule(
                 "home-channel",
                 flt.All([
-                    flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_TXT),
+                    flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.GRP_TXT),
                     flt.ValueMatch(flt.Field.CHANNEL_HASH, flt.Operator.IS, 0x2B),
                 ]),
                 flt.Action(flt.ActionKind.DROP),
@@ -61,8 +61,8 @@ rt.set_policy(
         ]))
     ),
 )
-assert inject(rt, 30, b"\x2bgrp", mesh.GRP_TXT) == mesh.RX_DROPPED_GATE
-assert inject(rt, 31, b"\x41grp", mesh.GRP_TXT) == mesh.RX_LOCAL
+assert inject(rt, 30, b"\x2bgrp", mesh.PacketType.GRP_TXT) == mesh.RX_DROPPED_GATE
+assert inject(rt, 31, b"\x41grp", mesh.PacketType.GRP_TXT) == mesh.RX_LOCAL
 rt.remove_policy(flt.Stages.ADMIT)
 
 # Adaptive rate limit commits only accepted traffic.

@@ -195,7 +195,7 @@ rt.set_tx_hook(lambda frame, airtime: tx_seen.append((bytes(frame), airtime)))
 
 @rt.listen(
     flt.Events.RX,
-    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM),
 )
 def on_raw(ctx):
     pkt = ctx.source
@@ -238,7 +238,7 @@ _mcmpy.timer_cancel(_tid)
 assert _mcmpy.next_due_ms(0) == -1
 
 # RX frame -> kernel -> handler, then delayed forwarding through fake SX1262.
-frame = mesh.build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"hello")
+frame = mesh.build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"hello")
 bus.set_rx(frame)
 rt.step(1000)
 assert len(seen) == 1, seen
@@ -270,7 +270,7 @@ bus.tx_buf = bytearray()
 bus.tx_len = 0
 bus.tx_count = 0
 rt.step(2000)
-assert rt.send(b"ping", payload_type=mesh.RAW_CUSTOM) == 0
+assert rt.send(b"ping", payload_type=mesh.PacketType.RAW_CUSTOM) == 0
 rt.step(2000)  # starts CAD scan
 rt.step(2000)  # CAD clear -> TX
 st = _mcmpy.radio_status()
@@ -284,7 +284,7 @@ assert _mcmpy.radio_status()[1] == 1
 
 # CRC error frame is ignored.
 seen[:] = []
-bus.set_rx(mesh.build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"bad"))
+bus.set_rx(mesh.build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"bad"))
 bus.irq |= 0x0040  # CRC_ERR
 rt.step(3000)
 assert seen == []
@@ -299,11 +299,11 @@ assert _mcmpy.radio_set_preamble(16) == 0
 assert bus.pkt_params[0:2] == bytes((0, 16)), bus.pkt_params
 assert _mcmpy.radio_set_tx_power(14) == 0
 
-# Low-power RX duty cycle.
-assert rt.set_rx_duty_cycle(100, 900)
+# Low-power RX duty cycle primitive.
+assert _mcmpy.radio_set_rx_duty_cycle(100000, 900000) == 0
 assert bus.duty_count == 1 and _mcmpy.radio_status()[1] == 1
-assert not rt.set_rx_duty_cycle(0, 100)
-assert rt.set_rx_duty_cycle(0, 0)
+assert _mcmpy.radio_set_rx_duty_cycle(0, 100000) != 0
+assert _mcmpy.radio_set_rx_duty_cycle(0, 0) == 0
 assert _mcmpy.radio_status()[1] == 1
 
 # Global interference threshold and AGC reset interval module hooks.

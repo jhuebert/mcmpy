@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import gzip
 import json
 import os
@@ -84,20 +83,21 @@ class HttpHelperTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             http.want_bool(data, "missing", required=True)
 
-    def test_auth_helpers(self):
-        token = base64.b64encode(b"admin:secret").decode()
-        self.assertTrue(
-            http.check_auth({"authorization": "Basic " + token}, "secret")
+    def test_header_bearer_and_cookie_helpers(self):
+        self.assertEqual(
+            http.header({"X-Test": "yes"}, "x-test"), "yes"
         )
-        self.assertTrue(
-            http.check_auth({"X-Mcmpy-Password": "secret"}, "secret")
+        self.assertIsNone(http.header({}, "x-test"))
+        self.assertEqual(
+            http.bearer_token({"Authorization": "Bearer abc.def"}), "abc.def"
         )
-        self.assertFalse(
-            http.check_auth({"authorization": "Basic " + token}, "other")
+        self.assertEqual(
+            http.bearer_token({"authorization": "bearer token"}), "token"
         )
-        self.assertFalse(http.check_auth({"authorization": "Basic !!!"}, "secret"))
-        self.assertFalse(http.check_auth({}, "secret"))
-        self.assertFalse(http.check_auth({"X-Mcmpy-Password": "secret"}, ""))
+        self.assertEqual(http.bearer_token({"authorization": "Basic abc"}), "")
+        self.assertEqual(http.bearer_token({}), "")
+        self.assertEqual(http.cookie({"Cookie": "a=1; session=abc"}, "session"), "abc")
+        self.assertEqual(http.cookie({}, "session"), "")
 
     def test_static_files_whitelist_and_cache(self):
         tmp = tempfile.mkdtemp(prefix="mcmpy-http-")
@@ -161,6 +161,53 @@ class HttpHelperTests(unittest.TestCase):
             self.assertEqual(http.content_type("archive.bin"), "application/octet-stream")
             missing = http.StaticFiles(tmp, {"/gone": "gone.html"})
             self.assertIsNone(missing.response("GET", "/gone"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_static_files_from_manifest(self):
+        tmp = tempfile.mkdtemp(prefix="mcmpy-http-manifest-")
+        try:
+            os.makedirs(os.path.join(tmp, "fonts"))
+            with open(os.path.join(tmp, "app.json"), "w") as f:
+                json.dump(
+                    {
+                        "id": "demo",
+                        "abstract": True,
+                        "files": [
+                            {"path": "__init__.py"},
+                            {"path": "main.py"},
+                            {"path": "index.html", "compress": True},
+                            {"path": "style.css", "compress": True},
+                            {"path": "favicon.svg"},
+                            {"path": "fonts/test.woff2"},
+                            {"path": "fonts/LICENSE.txt"},
+                        ],
+                    },
+                    f,
+                )
+            for name, data in (
+                ("index.html", b"<h1>demo</h1>"),
+                ("style.css", b"body{}"),
+                ("favicon.svg", b"<svg></svg>"),
+                ("fonts/test.woff2", b"wOF2"),
+                ("fonts/LICENSE.txt", b"license"),
+                ("main.py", b"def setup(app): pass"),
+                ("__init__.py", b""),
+            ):
+                with open(os.path.join(tmp, name), "wb") as f:
+                    f.write(data)
+            files = http.StaticFiles(tmp)
+            self.assertEqual(files.response("GET", "/")[0], 200)
+            self.assertEqual(files.response("GET", "/")[2].read(), b"<h1>demo</h1>")
+            self.assertEqual(files.response("GET", "/index.html")[1], "text/html")
+            self.assertEqual(files.response("GET", "/style.css")[1], "text/css")
+            self.assertEqual(files.response("GET", "/favicon.svg")[1], "image/svg+xml")
+            self.assertEqual(files.response("GET", "/favicon.ico")[1], "image/svg+xml")
+            self.assertEqual(files.response("GET", "/fonts/test.woff2")[1], "font/woff2")
+            self.assertEqual(files.response("GET", "/fonts/LICENSE.txt")[1], "text/plain")
+            self.assertIsNone(files.response("GET", "/main.py"))
+            self.assertIsNone(files.response("GET", "/app.json"))
+            self.assertIsNone(files.response("GET", "/missing"))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -278,7 +325,6 @@ class HttpHelperTests(unittest.TestCase):
                 0,
                 max_body=16,
                 stream=stream,
-                auth_realm="test realm",
                 on_close=on_close,
             )
             port = server.sockets[0].getsockname()[1]
@@ -303,7 +349,7 @@ class HttpHelperTests(unittest.TestCase):
 
                 data = await exchange(b"GET /auth HTTP/1.1\r\nHost: x\r\n\r\n")
                 self.assertIn(b"401 Unauthorized", data)
-                self.assertIn(b'WWW-Authenticate: Basic realm="test realm"', data)
+                self.assertNotIn(b"WWW-Authenticate", data)
 
                 payload = b"hello"
                 data = await exchange(

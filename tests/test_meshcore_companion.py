@@ -422,7 +422,7 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(self.cmd(CMD_LOGOUT, pub)[0], b"\x00")
 
     def test_raw_cli_custom_vars_unsupported(self):
-        raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"raw")
+        raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"raw")
         self.assertEqual(self.cmd(CMD_SEND_RAW_PACKET, b"\x00" + raw)[0], b"\x00")
         self.rt.step(0)  # queued raw packet is transmitted
         self.assertEqual(self.cmd(CMD_SEND_RAW_PACKET, b"\x00\x01")[0][0], RESP_CODE_ERR)
@@ -512,7 +512,7 @@ class ProtocolTransportTests(unittest.IsolatedAsyncioTestCase):
 
             # Raw RX log push (0x88) is emitted for every received frame.
             pub = b"\xAB" * 32
-            raw = build_packet(mesh.FLOOD, mesh.ADVERT, pub + b"\x00" * 8)
+            raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.ADVERT, pub + b"\x00" * 8)
             rt.backend.inject_rx(raw, 0, -50, 0)
             rt.step(0)
             push = await read_frame(client_t)

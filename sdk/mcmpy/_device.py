@@ -27,15 +27,14 @@ from ._model import Packet
 from .messaging import Messenger
 from . import filtering as _flt
 from . import events as _events
-from .util import _is_coroutine_like, _launch_coro, _mono_ms, _record_error
+from .util import _mono_ms, _record_error
 from .util import _run_background, _run_until_complete
 from .util import _sleep_ms
 
-_NOARG = object()
 DEVICE_ERROR_LIMIT = 32
 
 
-class Device:
+class Device(_events._HandlerDispatch):
     def __init__(self):
         self.reset()
 
@@ -55,7 +54,7 @@ class Device:
         self._started = False
         self._running = False
         self._errors = []
-        self._pending_coros = []
+        self._init_dispatch(False)
         self._global_rx_wanted = False
         self._last_global_rx = None
         self.simulate_air = False
@@ -143,59 +142,24 @@ class Device:
         return sub
 
     def _remove_subscription(self, sub):
-        try:
-            self._subscriptions.remove(sub)
-            return True
-        except ValueError:
-            return False
+        return _events.remove_subscription(self._subscriptions, sub)
 
     def subscriptions(self, event=None):
-        return [
-            s for s in list(self._subscriptions)
-            if s.active and (event is None or s.event == event)
-        ]
+        return _events.active_subscriptions(self._subscriptions, event)
 
     def lifecycle(self, event, fn=None):
-        if event not in ("boot", "shutdown"):
-            raise ValueError("lifecycle event must be boot or shutdown")
-        if fn is None:
-            return lambda f: self.lifecycle(event, f)
-        if (event, fn) not in self._lifecycle:
-            self._lifecycle.append((event, fn))
-        return fn
+        return _events.register_lifecycle(self._lifecycle, event, fn)
 
     def remove_lifecycle(self, event, fn):
-        try:
-            self._lifecycle.remove((event, fn))
-            return True
-        except ValueError:
-            return False
+        return _events.remove_lifecycle(self._lifecycle, event, fn)
 
     def add_provider(self, event, fields, fn=None, name=None):
-        if isinstance(fields, int):
-            fields = (fields,)
-        if fn is None:
-            return lambda f: self.add_provider(event, fields, f, name=name)
-        if _flt.event_descriptor(event).scope != "device":
-            raise ValueError("device provider requires a device event")
-        provider = _events.FactProvider(event, fields, fn, name=name)
-        for field in provider.fields:
-            if not _flt.DEFAULT_FIELDS.has(field):
-                raise ValueError("unknown field id: %r" % (field,))
-        self._providers.append(provider)
-        return provider
+        return _events.add_provider(
+            self._providers, event, fields, fn=fn, name=name, scope="device"
+        )
 
     def remove_provider(self, provider):
-        if getattr(provider, "active", True):
-            try:
-                provider.active = False
-            except Exception:
-                pass
-        try:
-            self._providers.remove(provider)
-            return True
-        except ValueError:
-            return False
+        return _events.remove_provider(self._providers, provider)
 
     def _facts_for_device(self, event, source):
         if event in (_flt.Events.DEVICE_RX, _flt.Events.DEVICE_TX):
@@ -207,23 +171,14 @@ class Device:
     def _dispatch_event(self, event, source, facts=None):
         if facts is None:
             facts = self._facts_for_device(event, source)
-        needed = None
-        for provider in list(self._providers):
-            if not provider.active or provider.event != event:
-                continue
-            if needed is None:
-                needed = _events.listener_fields(self._subscriptions, event)
-            if not any(f in needed for f in provider.fields):
-                continue
-            try:
-                value = provider.fn(source)
-            except Exception as exc:
-                self._log_error("provider", exc)
-                continue
-            try:
-                _events.apply_provider_value(provider, value, facts)
-            except Exception as exc:
-                self._log_error("provider_value", exc)
+        _events.dispatch_providers(
+            self._providers,
+            event,
+            source,
+            facts,
+            lambda: _events.listener_fields(self._subscriptions, event),
+            self._log_error,
+        )
         _events.dispatch_subscriptions(
             self._subscriptions,
             event,
@@ -362,27 +317,6 @@ class Device:
                 "node_used": node_errors,
             },
         }
-
-    def _invoke(self, fn, arg=_NOARG):
-        try:
-            res = fn() if arg is _NOARG else fn(arg)
-        except Exception as exc:
-            self._log_error(getattr(fn, "__name__", "handler"), exc)
-            return None
-        if _is_coroutine_like(res):
-            self._schedule_coro(res)
-        return res
-
-    def _schedule_coro(self, coro):
-        _launch_coro(coro, self._pending_coros)
-
-    def _drain_pending(self):
-        if not self._pending_coros or asyncio is None:
-            return
-        pending = self._pending_coros
-        self._pending_coros = []
-        for coro in pending:
-            _spawn(coro)
 
     # -- lifecycle --------------------------------------------------------
 
@@ -612,35 +546,6 @@ class Device:
             self.now_ms += step_ms
             self.step(self.now_ms)
         return self.now_ms
-
-    def _next_due_ms(self, now_ms):
-        """Return milliseconds until the next device step work, or None."""
-        best = None
-        for tid in list(self._timers.keys()):
-            entry = self._timers.get(tid)
-            if entry is None:
-                continue
-            due = entry[1]
-            delay = due - now_ms
-            if delay <= 0:
-                return 0
-            if best is None or delay < best:
-                best = delay
-        for node in list(self.nodes):
-            fn = getattr(node.runtime, "next_due_ms", None)
-            if fn is None:
-                continue
-            try:
-                delay = fn(now_ms)
-            except Exception:
-                delay = None
-            if delay is None:
-                continue
-            if delay <= 0:
-                return 0
-            if best is None or delay < best:
-                best = delay
-        return best
 
     async def _loop_after_started(self, step_ms):
         try:

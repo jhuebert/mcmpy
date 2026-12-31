@@ -10,7 +10,6 @@ sys.path.insert(0, os.path.join(ROOT, "sdk"))
 
 import mcmpy as mesh  # noqa: E402
 from mcmpy import filtering as flt  # noqa: E402
-from mcmpy import repl  # noqa: E402
 from mcmpy._model import build_packet  # noqa: E402
 
 LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
@@ -36,14 +35,13 @@ class ReplTests(unittest.TestCase):
         mesh.reset()
         os.chdir(self.cwd)
         shutil.rmtree(self.tmp, ignore_errors=True)
-        sys.modules.pop("webrepl", None)
 
     def test_background_device_keeps_main_thread_free(self):
         seen = []
 
         @mesh.listen(
             flt.Events.DEVICE_RX,
-            when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+            when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM),
         )
         def on_raw(ctx):
             seen.append(ctx.source.payload)
@@ -51,7 +49,7 @@ class ReplTests(unittest.TestCase):
         mesh.run_background(step_ms=2)
         dev = mesh.get_device()
         self.assertTrue(wait_for(lambda: dev._started and dev.is_running()))
-        raw = build_packet(mesh.DIRECT, mesh.RAW_CUSTOM, b"background")
+        raw = build_packet(mesh.Route.DIRECT, mesh.PacketType.RAW_CUSTOM, b"background")
         dev.inject_rx(raw, -20, -50)
         self.assertTrue(wait_for(lambda: seen == [b"background"]))
         mesh.stop()
@@ -59,33 +57,11 @@ class ReplTests(unittest.TestCase):
 
         mesh.reset()
         before = len(mesh.get_device().transmissions)
-        self.assertTrue(repl.run_with_repl(mesh.get_device(), step_ms=2))
+        self.assertTrue(mesh.run_with_repl(step_ms=2))
         dev = mesh.get_device()
         self.assertTrue(wait_for(lambda: dev._started and dev.is_running()))
         mesh.stop()
         self.assertTrue(wait_for(lambda: not dev.is_running()))
-
-    def test_webrepl_helpers_with_fake_module(self):
-        calls = []
-
-        class FakeWebRepl:
-            @staticmethod
-            def start(port=8266):
-                calls.append(port)
-
-        sys.modules["webrepl"] = FakeWebRepl
-        repl.start_webrepl("s3cret", port=8267)
-        self.assertEqual(calls, [8267])
-        with open(os.path.join(self.tmp, "webrepl_cfg.py")) as f:
-            content = f.read()
-        self.assertIn("PASS = 's3cret'", content)
-        repl.start_webrepl(None, port=8268, cfg_path="other_cfg.py")
-        self.assertEqual(calls, [8267, 8268])
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "other_cfg.py")))
-        with self.assertRaises(ValueError):
-            repl.write_webrepl_config("")
-        with self.assertRaises(ValueError):
-            repl.write_webrepl_config(None)
 
 
 if __name__ == "__main__":

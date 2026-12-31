@@ -46,7 +46,7 @@ rt.set_policy(
 
 @rt.listen(
     flt.Events.RX,
-    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM),
 )
 def on_raw(ctx):
     pkt = ctx.source
@@ -58,7 +58,7 @@ def on_raw(ctx):
 @rt.listen(
     flt.Events.RX,
     when=flt.All([
-        flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_TXT),
+        flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.GRP_TXT),
         flt.ValueMatch(flt.Field.CHANNEL_HASH, flt.Operator.IS, 0x2B),
     ]),
 )
@@ -69,7 +69,7 @@ def on_home(ctx):
 @rt.listen(
     flt.Events.RX,
     when=flt.All([
-        flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_DATA),
+        flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.GRP_DATA),
         flt.ValueMatch(flt.Field.CHANNEL_HASH, flt.Operator.IS, 0x2B),
     ]),
 )
@@ -77,7 +77,7 @@ async def on_async(ctx):
     pkt = ctx.source
     await asyncio.sleep_ms(0)
     async_seen.append(pkt.payload)
-    rt.reply(pkt, b"async-ack", payload_type=mesh.RAW_CUSTOM)
+    rt.reply(pkt, b"async-ack", payload_type=mesh.PacketType.RAW_CUSTOM)
 
 
 @rt.every(seconds=0.1)
@@ -98,14 +98,14 @@ def ping(ctx):
 rt.start(0)
 
 # Gate drops a packet and does not forward it.
-status = rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"drop"), -20, -50, 0)
+status = rt.backend.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"drop"), -20, -50, 0)
 assert status == mesh.RX_DROPPED_GATE
 rt.step(0)
 assert len(tx) == 0
 assert gate_seen == [b"drop"]
 
 # A passing packet is forwarded and delivered to the handler, which replies.
-status = rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"hello"), -20, -50, 10)
+status = rt.backend.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"hello"), -20, -50, 10)
 assert status == mesh.RX_OK
 rt.step(10)
 assert seen == [b"hello"]
@@ -117,8 +117,8 @@ assert timer_hits.count("tick") >= 1
 
 # Channel filtering: only the matching channel hash reaches the handler.
 rt.step(2100)
-rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x2bhello"), 0, -50, 2100)
-rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.GRP_TXT, b"\x99no"), 0, -50, 2100)
+rt.backend.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.GRP_TXT, b"\x2bhello"), 0, -50, 2100)
+rt.backend.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.GRP_TXT, b"\x99no"), 0, -50, 2100)
 rt.step(2100)
 assert seen[-1] == ("home", b"\x2bhello")
 assert seen.count(("home", b"\x2bhello")) == 1
@@ -138,7 +138,7 @@ assert "stats" in rt.run_command("help")
 rt.step(5000)
 async_seen[:] = []
 before_tx = len(tx)
-rt.backend.inject_rx(build_packet(mesh.FLOOD, mesh.GRP_DATA, b"\x2bdata"), 0, -50, 5000)
+rt.backend.inject_rx(build_packet(mesh.Route.FLOOD, mesh.PacketType.GRP_DATA, b"\x2bdata"), 0, -50, 5000)
 asyncio.run(rt.run_for(100, 5))
 assert async_seen == [b"\x2bdata"], async_seen
 rt.step(6000)

@@ -71,6 +71,7 @@ class AppContext:
         role=None,
         lib_path=None,
         adv_type=None,
+        public_channel=True,
     ):
         from .node import Companion
 
@@ -93,6 +94,7 @@ class AppContext:
             role=role,
             lib_path=lib_path,
             adv_type=adv_type,
+            public_channel=public_channel,
             _app_id=self.id,
         )
         return self._track_node(node)

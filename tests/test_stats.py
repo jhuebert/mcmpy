@@ -84,9 +84,9 @@ class StatsAppTests(unittest.TestCase):
         result = self.call("POST", "/api/session", {"password": "stats-secret"})
         self.assertEqual(result[0], 200)
         token = json.loads(result[2])["token"]
-        session = self.json_call("GET", "/api/session", headers={"x-mcmpy-session": token})
+        session = self.json_call("GET", "/api/session", headers={"authorization": "Bearer " + token})
         self.assertTrue(session["authenticated"])
-        state = self.json_call("GET", "/api/state", headers={"x-mcmpy-session": token})
+        state = self.json_call("GET", "/api/state", headers={"authorization": "Bearer " + token})
         self.assertEqual(state["app"]["id"], "stats")
         self.assertEqual(state["app"]["port"], 8500)
         self.assertTrue(state["webui_auth"])
@@ -145,7 +145,7 @@ class StatsAppTests(unittest.TestCase):
         try:
             self.assertEqual(mesh.get_device().nodes, [])
             self.assertTrue(mesh.get_device()._subscriptions)
-            raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"stats")
+            raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"stats")
             device = mesh.get_device()
             device.inject_rx(raw, -5, -60)
             device.inject_rx(raw, -5, -60)

@@ -114,7 +114,7 @@ assert state["brokers"][0]["verify_tls"] is False
 assert state["brokers"][0]["enabled"] is True
 
 assert mqtt.parse_endpoint("wss://broker.example/mqtt")["websocket"] is True
-raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"x")
+raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"x")
 doc = proto.packet_document(mesh.Packet(raw, -4, -80, 1), "rx", "Hilltop", "AABB", 1800000000)
 assert doc["type"] == "PACKET" and doc["route"] == "F"
 assert doc["timestamp"].endswith(".000000+00:00")

@@ -10,18 +10,8 @@
 import hashlib
 import os
 
-try:
-    import asyncio
-except ImportError:  # pragma: no cover - minimal ports without asyncio
-    asyncio = None
-
-try:
-    import json
-except ImportError:  # pragma: no cover - older MicroPython builds
-    import ujson as json
-
 import mcmpy as mesh
-from mcmpy import auth, clock, filtering as flt, http, net, storage
+from mcmpy import auth, clock, filtering as flt, http, storage, system, util, web
 
 APP_ID = "bbs"
 APP_NAME = "BBS"
@@ -30,20 +20,7 @@ BBS_PORT = 8300
 MAX_BODY = 65536
 MAX_ACTIVITY = 64
 MAX_EVENTS = 96
-SESSION_HEADER = "x-mcmpy-session"
-UNAUTHORIZED_BODY = b'{"error":"Sign in required","auth":"required"}'
 ASSET_DIR = "/apps/bbs"
-STATIC_FILES = {
-    "/": ("index.html", "text/html"),
-    "/index.html": ("index.html", "text/html"),
-    "/style.css": ("style.css", "text/css"),
-    "/app.js": ("app.js", "application/javascript"),
-    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
-    "/favicon.ico": ("favicon.svg", "image/svg+xml"),
-    "/fonts/instrument-sans.woff2": ("fonts/instrument-sans.woff2", "font/woff2"),
-    "/fonts/plex-mono-400.woff2": ("fonts/plex-mono-400.woff2", "font/woff2"),
-    "/fonts/plex-mono-500.woff2": ("fonts/plex-mono-500.woff2", "font/woff2"),
-}
 
 # Bounded storage and protocol limits.
 MAX_USERS = 32
@@ -442,42 +419,8 @@ def _rand_hex(nbytes):
     return raw.hex()
 
 
-class _AuthError(Exception):
-    """Sign-in or session failure that maps to HTTP 401."""
-
-
 class _Forbidden(Exception):
     """Permission or invariant failure that maps to HTTP 403."""
-
-
-def _default_reset():
-    try:
-        import machine
-
-        machine.reset()
-    except Exception:
-        pass
-
-
-def _default_asset_dir():
-    here = ""
-    try:
-        here = os.path.dirname(__file__)
-    except Exception:
-        here = ""
-    for cand in (ASSET_DIR, here, "/apps/bbs", "apps/bbs"):
-        if not cand:
-            continue
-        base = cand.rstrip("/")
-        if storage.exists(base + "/index.html") or storage.exists(base + "/index.html.gz"):
-            return base
-    return ASSET_DIR
-
-
-def _ring_append(items, item, limit):
-    items.append(item)
-    while len(items) > limit:
-        items.pop(0)
 
 
 def _session_state_label(session):
@@ -631,11 +574,13 @@ class _Bbs:
         self.app = app
         self.port = int(port)
         self.version = version
-        self.reset_fn = reset_fn or _default_reset
+        self.reset_fn = reset_fn or system.reset
         if asset_dir is None and app is not None:
             asset_dir = getattr(app, "app_dir", None)
-        self.asset_dir = asset_dir or _default_asset_dir()
-        self._static = http.StaticFiles(self.asset_dir, STATIC_FILES)
+        self.asset_dir = asset_dir or web.default_asset_dir(
+            ASSET_DIR, globals().get("__file__"), extra=("apps/bbs",)
+        )
+        self._static = http.StaticFiles(self.asset_dir)
         if not data_dir.endswith("/"):
             data_dir += "/"
         self.data_dir = data_dir
@@ -645,10 +590,8 @@ class _Bbs:
         self.sessions = {}
         self.activity = []
         self._activity_seq = 0
-        self._event_seq = 0
-        self.events = []
-        self._auth_failures = 0
-        self._auth_blocked_until = 0
+        self.events = util.EventLog(MAX_EVENTS)
+        self.web_session = web.SessionGate()
         self.pending_reboot = False
         self.pending_manager = False
         self._setup_contacts()
@@ -849,21 +792,15 @@ class _Bbs:
 
     def _setup_contacts(self):
         try:
-            cfg = self.node.config()
-        except Exception:
-            return
-        try:
-            manual = int(cfg.manual_add_contacts.get())
+            manual = int(self.node.manual_add_contacts())
             wanted_manual = manual | 1
-            current = int(cfg.autoadd_config.get())
+            current = int(self.node.autoadd_config())
             # Enable chat advert auto-add only; leave non-type bits alone.
             wanted_cfg = (current & ~0x1E) | 0x02
             if wanted_manual != manual:
-                cfg.manual_add_contacts.set(wanted_manual)
-                self.node.runtime.manual_add_contacts = wanted_manual
+                self.node.manual_add_contacts(wanted_manual)
             if wanted_cfg != current:
-                cfg.autoadd_config.set(wanted_cfg)
-                self.node.runtime.autoadd_config = wanted_cfg
+                self.node.autoadd_config(wanted_cfg)
         except Exception:
             pass
 
@@ -3257,21 +3194,10 @@ class _Bbs:
     # -- shared state operations -------------------------------------------
 
     def _emit_event(self, kind, data):
-        self._event_seq += 1
-        event = {"seq": self._event_seq, "type": kind, "data": data}
-        _ring_append(self.events, event, MAX_EVENTS)
-        return event
+        return self.events.emit(kind, data)
 
     def events_after(self, since, limit=64):
-        since = int(since or 0)
-        out = []
-        for event in self.events:
-            if int(event.get("seq", 0)) <= since:
-                continue
-            out.append(event)
-            if limit and len(out) >= limit:
-                break
-        return out
+        return self.events.after(since, limit)
 
     def _record_activity(self, kind, text):
         self._activity_seq += 1
@@ -3281,7 +3207,7 @@ class _Bbs:
             "kind": kind,
             "text": text,
         }
-        _ring_append(self.activity, entry, MAX_ACTIVITY)
+        util.ring_append(self.activity, entry, MAX_ACTIVITY)
         self._emit_event("activity", {"entry": entry})
         return entry
 
@@ -3755,102 +3681,10 @@ class _Bbs:
                 ids.append(item["id"])
         return ids
 
-    # -- shared web authentication -----------------------------------------
-
-    def _header(self, headers, name):
-        return str(http._header(headers, name) or "")
-
-    def _token_from(self, headers):
-        return http.cookie(headers or {}, auth.cookie_name) or self._header(
-            headers, SESSION_HEADER
-        )
-
-    def password_set(self):
-        return auth.required()
-
-    def _authorized(self, headers):
-        if not self.password_set():
-            return True
-        token = self._token_from(headers)
-        return bool(token and auth.verify_session(token))
-
-    def session_status(self, headers=None):
-        required = self.password_set()
-        status = auth.status()
-        status.update(
-            {
-                "ok": True,
-                "authenticated": (not required) or self._authorized(headers),
-            }
-        )
-        return status
-
-    def session_login(self, data):
-        if not self.password_set():
-            return {"ok": True, "token": None, "expires_in_s": 0}
-        now = int(clock.now_seconds())
-        if now < self._auth_blocked_until:
-            seconds = max(1, self._auth_blocked_until - now)
-            raise _AuthError("Too many attempts. Try again in %d seconds." % seconds)
-        supplied = data.get("password") if isinstance(data, dict) else None
-        if not auth.verify_password(supplied):
-            self._auth_failures += 1
-            if self._auth_failures >= 5:
-                self._auth_failures = 0
-                self._auth_blocked_until = now + 30
-                raise _AuthError("Too many attempts. Try again in 30 seconds.")
-            raise _AuthError("Incorrect password")
-        self._auth_failures = 0
-        self._auth_blocked_until = 0
-        return {
-            "ok": True,
-            "token": auth.issue_session(now),
-            "expires_in_s": auth.session_ttl_s,
-        }
-
-    def session_logout(self, headers=None):
-        return {"ok": True}
-
-    def _session_headers(self, token):
-        if not token:
-            return {}
-        return {
-            "Set-Cookie": http.set_cookie_header(
-                auth.cookie_name, token, max_age=auth.session_ttl_s
-            )
-        }
-
     # -- snapshots and console views --------------------------------------
 
     def _network_snapshot(self):
-        try:
-            status = net.wifi_status()
-        except Exception:
-            return {
-                "mode": "unavailable",
-                "sta": {},
-                "ap": {},
-                "configured_mode": "sta_ap",
-                "fallback": False,
-            }
-        sta = status.get("sta") or {}
-        ap = status.get("ap") or {}
-        return {
-            "mode": status.get("mode", "off"),
-            "configured_mode": status.get("configured_mode", "sta_ap"),
-            "fallback": bool(status.get("fallback")),
-            "sta": {
-                "present": bool(sta.get("present")),
-                "active": bool(sta.get("active")),
-                "connected": bool(sta.get("connected")),
-                "ip": sta.get("ip") or "",
-            },
-            "ap": {
-                "present": bool(ap.get("present")),
-                "active": bool(ap.get("active")),
-                "ip": ap.get("ip") or "",
-            },
-        }
+        return system.network_snapshot()
 
     def _room_summary(self, room):
         rid = int(room["id"])
@@ -4021,15 +3855,15 @@ class _Bbs:
                 ),
                 "guest_room": self.state["policy"].get("guest_room", ""),
             },
-            "open_access": not self.password_set(),
-            "password_set": self.password_set(),
+            "open_access": not auth.required(),
+            "password_set": auth.required(),
             "manager_managed_auth": True,
             "stats": self._stats_snapshot(),
             "rooms": rooms,
             "users": users,
             "sessions": sessions,
             "activity": [dict(item) for item in self.activity],
-            "event_seq": self._event_seq,
+            "event_seq": self.events.seq,
             "limits": {
                 "max_users": MAX_USERS,
                 "max_rooms": MAX_ROOMS,
@@ -4083,7 +3917,7 @@ class _Bbs:
         return {
             "ok": True,
             "activity": [dict(item) for item in self.activity],
-            "event_seq": self._event_seq,
+            "event_seq": self.events.seq,
             "stats": self._stats_snapshot(),
         }
 
@@ -4108,25 +3942,13 @@ class _Bbs:
         if response is not None:
             return response
         try:
-            if path_only == "/api/session":
-                if method == "GET":
-                    return http.json_response(200, self.session_status(headers))
-                if method == "POST":
-                    data = http.parse_json_body(body)
-                    result = self.session_login(data)
-                    return http.json_response(
-                        200, result, headers=self._session_headers(result.get("token"))
-                    )
-                if method == "DELETE":
-                    headers_out = {
-                        "Set-Cookie": http.clear_cookie_header(auth.cookie_name)
-                    }
-                    return http.json_response(
-                        200, self.session_logout(headers), headers=headers_out
-                    )
-                return http.json_response(405, {"error": "method not allowed"})
-            if not self._authorized(headers):
-                return 401, "application/json", UNAUTHORIZED_BODY
+            session = self.web_session.session_route(
+                method, path_only, body, headers
+            )
+            if session is not None:
+                return session
+            if not self.web_session.authorized(headers):
+                return 401, "application/json", web.UNAUTHORIZED_BODY
             if method == "GET" and path_only == "/api/state":
                 return http.json_response(200, self.snapshot())
             if method == "GET" and path_only == "/api/activity":
@@ -4135,10 +3957,7 @@ class _Bbs:
                 return http.json_response(200, self.clear_activity())
             if method == "GET" and path_only == "/api/events":
                 since = int(query.get("since", 0) or 0)
-                payload = "".join(
-                    http.sse_event(event) for event in self.events_after(since, 128)
-                )
-                return 200, "text/event-stream", payload.encode()
+                return web.sse_payload(self.events_after, since)
             if path_only.startswith("/api/rooms/") and method == "GET" and path_only.endswith("/messages"):
                 rest = path_only[len("/api/rooms/") : -len("/messages")]
                 rid = _parse_int(rest)
@@ -4155,7 +3974,7 @@ class _Bbs:
             return http.json_response(404, {"error": "not found: " + path_only})
         except KeyError as exc:
             return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
-        except _AuthError as exc:
+        except web.AuthError as exc:
             return http.json_response(401, {"error": str(exc), "auth": "required"})
         except _Forbidden as exc:
             return http.json_response(403, {"error": str(exc)})
@@ -4170,18 +3989,7 @@ class _Bbs:
 
     def dispatch(self, method, path, body=b"", headers=None):
         result = self._dispatch(method, path, body, headers)
-        token = self._token_from(headers or {})
-        fresh = auth.refresh_session(token) if token and self.password_set() else None
-        if not fresh:
-            return result
-        if len(result) == 4 and "Set-Cookie" in result[3]:
-            return result
-        extra = self._session_headers(fresh)
-        if len(result) == 4:
-            merged = dict(result[3])
-            merged.update(extra)
-            return result[0], result[1], result[2], merged
-        return result[0], result[1], result[2], extra
+        return self.web_session.refresh(result, headers)
 
     def _find_user_or_404(self, uid):
         user = self._user_by_id(uid)
@@ -4343,9 +4151,7 @@ class _Bbs:
         self.pending_manager = False
         if to_manager:
             try:
-                from mcmpy import _apps
-
-                _apps.request_manager_boot(reset=False)
+                system.request_manager_boot(reset=False)
             except Exception:
                 pass
         self.reset_fn()
@@ -4376,87 +4182,33 @@ def make_bbs(
         reset_fn=reset_fn,
         version=version,
     )
-    node._bbs = manager
-    return node
+    return manager
 
 
 # -- HTTP server ---------------------------------------------------------------
 
 
 async def handle_client(manager, reader, writer):
-    async def _stream(method, path, headers, w):
-        path_only, query = http.split_path(path)
-        if method == "GET" and path_only == "/api/events":
-            if not manager._authorized(headers):
-                await http.write_response(
-                    writer, 401, "application/json", UNAUTHORIZED_BODY
-                )
-                return True
-            try:
-                since = int(query.get("since", 0) or 0)
-            except Exception:
-                since = 0
-            await http.stream_events(w, manager.events_after, since)
-            return True
-        return False
-
-    async def _on_close():
-        if manager.pending_reboot:
-            try:
-                await asyncio.sleep(0.6)
-            except Exception:
-                pass
-            manager.reboot_now()
-
-    await http.handle_client(
-        manager.dispatch,
+    await web.app_client(
+        manager,
         reader,
         writer,
         max_body=MAX_BODY,
-        stream=_stream,
-        on_close=_on_close,
+        events_after=manager.events_after,
+        reboot_delay_ms=600,
     )
 
 
 async def start_web(manager):
-    if asyncio is None:
-        print("mcmpy BBS: asyncio unavailable on this port")
-        return None
-    try:
-        await net.ensure_started(timeout_ms=20000)
-    except Exception as exc:
-        print("mcmpy BBS: WiFi start failed (%s)" % (exc,))
-    handler = lambda r, w: handle_client(manager, r, w)
-    if manager.app is not None:
-        server = await manager.app.start_server("0.0.0.0", manager.port, handler)
-    else:
-        server = await asyncio.start_server(handler, "0.0.0.0", manager.port)
-    try:
-        status = net.wifi_status()
-        sta = status.get("sta") or {}
-        ap = status.get("ap") or {}
-        shown_ip = (
-            (sta.get("ip") if sta.get("connected") else "")
-            or ap.get("ip")
-            or sta.get("ip")
-            or "?"
-        )
-        print(
-            "mcmpy BBS ready: http://%s:%d/ (WiFi %s)"
-            % (shown_ip, manager.port, status.get("mode", "off"))
-        )
-    except Exception:
-        print("mcmpy BBS ready on port %d" % manager.port)
-    return server
+    return await web.start_web(APP_NAME, manager, handle_client)
 
 
 def setup(app):
-    node = make_bbs(
+    manager = make_bbs(
         app=app,
         asset_dir=app.app_dir,
         version=getattr(app, "version", APP_VERSION),
     )
-    manager = node._bbs
 
     @app.boot
     async def start_bbs():

@@ -13,18 +13,8 @@
 import os
 import re
 
-try:
-    import asyncio
-except ImportError:  # pragma: no cover - minimal ports without asyncio
-    asyncio = None
-
-try:
-    import json
-except ImportError:  # pragma: no cover - older MicroPython builds
-    import ujson as json
-
 import mcmpy as mesh
-from mcmpy import auth, clock, filtering as flt, http, net, storage
+from mcmpy import auth, clock, filtering as flt, http, storage, system, util, web
 
 APP_ID = "bot"
 APP_NAME = "Bots"
@@ -50,21 +40,7 @@ WIRE_MESSAGE_BYTES = 160  # MeshCore channel text payload including sender prefi
 AUTH_RETRY_MS = 30000
 
 STATE_VERSION = 1
-SESSION_HEADER = "x-mcmpy-session"
-UNAUTHORIZED_BODY = b'{"error":"Sign in required","auth":"required"}'
-
 ASSET_DIR = "/bots"
-STATIC_FILES = {
-    "/": ("index.html", "text/html"),
-    "/index.html": ("index.html", "text/html"),
-    "/style.css": ("style.css", "text/css"),
-    "/app.js": ("app.js", "application/javascript"),
-    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
-    "/favicon.ico": ("favicon.svg", "image/svg+xml"),
-    "/fonts/instrument-sans.woff2": ("fonts/instrument-sans.woff2", "font/woff2"),
-    "/fonts/plex-mono-400.woff2": ("fonts/plex-mono-400.woff2", "font/woff2"),
-    "/fonts/plex-mono-500.woff2": ("fonts/plex-mono-500.woff2", "font/woff2"),
-}
 
 REPLY_TOKENS = (
     {"token": "match", "label": "Matched text", "hint": "The whole regex match"},
@@ -76,10 +52,6 @@ REPLY_TOKENS = (
 
 _FACT_TOKENS = ("sender", "message", "hops", "path")
 _SENDER_MODES = ("any", "only")
-
-
-class _AuthError(Exception):
-    """Sign-in or session failure that maps to HTTP 401."""
 
 
 class _Conflict(Exception):
@@ -151,49 +123,6 @@ def _int_value(raw, key, default, minimum, maximum):
     if value < minimum or value > maximum:
         raise ValueError("%s must be %d..%d" % (key, minimum, maximum))
     return value
-
-
-def _hex_bytes(value, label, length=None, allow_empty=False):
-    text = str(value or "").strip().replace(" ", "").replace(":", "")
-    if not text and allow_empty:
-        return b""
-    try:
-        raw = bytes.fromhex(text)
-    except Exception:
-        raise ValueError("%s must be valid hex" % label)
-    if length is not None and len(raw) != length:
-        raise ValueError("%s must be %d bytes" % (label, length))
-    return raw
-
-
-def _ring_append(items, item, limit):
-    items.append(item)
-    while len(items) > limit:
-        items.pop(0)
-
-
-def _default_reset():
-    try:
-        import machine
-
-        machine.reset()
-    except Exception:
-        pass
-
-
-def _default_asset_dir():
-    here = ""
-    try:
-        here = os.path.dirname(__file__)
-    except Exception:
-        here = ""
-    for cand in (ASSET_DIR, here, "/apps/bot", "."):
-        if not cand:
-            continue
-        base = cand.rstrip("/")
-        if storage.exists(base + "/index.html") or storage.exists(base + "/index.html.gz"):
-            return base
-    return ASSET_DIR
 
 
 # -- regex and reply template compilation -------------------------------------
@@ -616,11 +545,13 @@ class BotsManager:
     ):
         self.state_path = state_path
         self.app = app
-        self.reset_fn = reset_fn or _default_reset
+        self.reset_fn = reset_fn or system.reset
         self.port = int(port)
         self.version = version
-        self.asset_dir = asset_dir or _default_asset_dir()
-        self._static = http.StaticFiles(self.asset_dir, STATIC_FILES)
+        self.asset_dir = asset_dir or web.default_asset_dir(
+            ASSET_DIR, globals().get("__file__"), extra=("/apps/bot",)
+        )
+        self._static = http.StaticFiles(self.asset_dir)
 
         create = app.Companion if app is not None else mesh.Companion
         self.node = create(
@@ -630,18 +561,10 @@ class BotsManager:
             admin=False,
             read_only=True,
             allow_secrets=False,
+            public_channel=False,
         )
         if self.node.name() != STATION_NAME:
             self.node.name(STATION_NAME)
-        # Companion auto-creates MeshCore's public channel on a fresh node. A
-        # headless Bots station starts with no channels, so remove that default
-        # to free all kernel channel slots for hashtag and private channels.
-        channels = self.node.channels()
-        if len(channels) == 1 and str(channels[0].name) == "Public":
-            psks = self.node.runtime._channel_psks()
-            default_psk = bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72")
-            if psks.get("Public") == default_psk:
-                self.node.remove_channel("Public")
         # Listeners observe without retaining a companion inbox copy.
         self.node.inbox_limit(0)
         self._subscription = self.node.listen(
@@ -657,14 +580,12 @@ class BotsManager:
 
         self.activity = []
         self._activity_seq = 0
-        self._event_seq = 0
-        self.events = []
+        self.events = util.EventLog(MAX_EVENTS)
         self._last_reply_ms = {}
         self._last_reply_at = {}
         self._observed = 0
         self._replies_sent = 0
-        self._auth_failures = 0
-        self._auth_blocked_until = 0
+        self.web_session = web.SessionGate()
         try:
             self.boot_id = bytes(os.urandom(4)).hex()
         except Exception:
@@ -734,76 +655,10 @@ class BotsManager:
         doc["bots"] = list(self.state.get("bots", []))
         return doc
 
-    # -- shared manager-owned auth ---------------------------------------------
-
-    def _header(self, headers, name):
-        return str(http._header(headers, name) or "")
-
-    def _token_from(self, headers):
-        return http.cookie(headers or {}, auth.cookie_name) or self._header(
-            headers, SESSION_HEADER
-        )
-
-    def password_set(self):
-        return auth.required()
-
-    def _authorized(self, headers):
-        if not self.password_set():
-            return True
-        token = self._token_from(headers)
-        return bool(token and auth.verify_session(token))
-
-    def session_status(self, headers=None):
-        required = self.password_set()
-        status = auth.status()
-        status.update({
-            "ok": True,
-            "authenticated": (not required) or self._authorized(headers),
-        })
-        return status
-
-    def session_login(self, data):
-        if not self.password_set():
-            return {"ok": True, "token": None, "expires_in_s": 0}
-        now = int(clock.now_seconds())
-        if now < self._auth_blocked_until:
-            seconds = (self._auth_blocked_until - now + 999) // 1000
-            raise _AuthError("Too many attempts. Try again in %d seconds." % seconds)
-        supplied = data.get("password") if isinstance(data, dict) else None
-        if not auth.verify_password(supplied):
-            self._auth_failures += 1
-            if self._auth_failures >= 5:
-                self._auth_failures = 0
-                self._auth_blocked_until = int(clock.now_seconds()) + 30
-                raise _AuthError("Too many attempts. Try again in 30 seconds.")
-            raise _AuthError("Incorrect password")
-        self._auth_failures = 0
-        self._auth_blocked_until = 0
-        return {
-            "ok": True,
-            "token": auth.issue_session(),
-            "expires_in_s": auth.session_ttl_s,
-        }
-
-    def session_logout(self, headers=None):
-        return {"ok": True}
-
-    def _session_headers(self, token):
-        if not token:
-            return {}
-        return {
-            "Set-Cookie": http.set_cookie_header(
-                auth.cookie_name, token, max_age=auth.session_ttl_s
-            )
-        }
-
     # -- events and activity ---------------------------------------------------
 
     def _emit_event(self, kind, data):
-        self._event_seq += 1
-        event = {"seq": self._event_seq, "type": kind, "data": data}
-        _ring_append(self.events, event, MAX_EVENTS)
-        return event
+        return self.events.emit(kind, data)
 
     def events_after(self, since, limit=64):
         since = int(since or 0)
@@ -901,7 +756,7 @@ class BotsManager:
             "route": view["route"],
             "outcomes": outcomes,
         }
-        _ring_append(self.activity, entry, MAX_ACTIVITY)
+        util.ring_append(self.activity, entry, MAX_ACTIVITY)
         # The event ring stores only a pointer and stats, not a second copy of
         # the entry. events_after enriches live notifications from the activity
         # ring so the bounded RAM footprint stays small on MCU builds.
@@ -975,7 +830,7 @@ class BotsManager:
         else:
             if name.startswith("#"):
                 raise ValueError("private channel names must not start with '#'")
-            psk = _hex_bytes(data.get("psk_hex", ""), "channel key")
+            psk = util.hex_bytes(data.get("psk_hex", ""), "channel key", clean=True)
             if len(psk) not in (16, 32):
                 raise ValueError("channel key must be 16 or 32 bytes (32 or 64 hex characters)")
         names = self._channel_names()
@@ -1000,7 +855,7 @@ class BotsManager:
             raise KeyError("channel %r does not exist" % name)
         if name.startswith("#"):
             raise ValueError("hashtag channels derive their key from the name")
-        psk = _hex_bytes(data.get("psk_hex", ""), "channel key")
+        psk = util.hex_bytes(data.get("psk_hex", ""), "channel key", clean=True)
         if len(psk) not in (16, 32):
             raise ValueError("channel key must be 16 or 32 bytes (32 or 64 hex characters)")
         try:
@@ -1209,35 +1064,14 @@ class BotsManager:
         return {
             "ok": True,
             "activity": items[-limit:],
-            "event_seq": self._event_seq,
+            "event_seq": self.events.seq,
             "stats": self._stats(),
         }
 
     # -- snapshot --------------------------------------------------------------
 
     def _network_snapshot(self):
-        try:
-            status = net.wifi_status()
-        except Exception:
-            return {"mode": "unavailable", "sta": {}, "ap": {}, "configured_mode": "sta_ap", "fallback": False}
-        sta = status.get("sta") or {}
-        ap = status.get("ap") or {}
-        return {
-            "mode": status.get("mode", "off"),
-            "configured_mode": status.get("configured_mode", "sta_ap"),
-            "fallback": bool(status.get("fallback")),
-            "sta": {
-                "present": bool(sta.get("present")),
-                "active": bool(sta.get("active")),
-                "connected": bool(sta.get("connected")),
-                "ip": sta.get("ip") or "",
-            },
-            "ap": {
-                "present": bool(ap.get("present")),
-                "active": bool(ap.get("active")),
-                "ip": ap.get("ip") or "",
-            },
-        }
+        return system.network_snapshot()
 
     def snapshot(self):
         channels = []
@@ -1278,10 +1112,10 @@ class BotsManager:
             "channels": channels,
             "bots": bots,
             "paused": bool(self.state.get("paused")),
-            "open_access": not self.password_set(),
-            "password_set": self.password_set(),
+            "open_access": not auth.required(),
+            "password_set": auth.required(),
             "manager_managed_auth": True,
-            "event_seq": self._event_seq,
+            "event_seq": self.events.seq,
             "activity": list(self.activity),
             "stats": self._stats(),
             "config_errors": list(self.config_errors),
@@ -1313,33 +1147,20 @@ class BotsManager:
         if response is not None:
             return response
         try:
-            if path_only == "/api/session":
-                if method == "GET":
-                    return http.json_response(200, self.session_status(headers))
-                if method == "POST":
-                    data = http.parse_json_body(body)
-                    result = self.session_login(data)
-                    return http.json_response(
-                        200, result, headers=self._session_headers(result.get("token"))
-                    )
-                if method == "DELETE":
-                    headers_out = {
-                        "Set-Cookie": http.clear_cookie_header(auth.cookie_name)
-                    }
-                    return http.json_response(
-                        200, self.session_logout(headers), headers=headers_out
-                    )
-                return http.json_response(405, {"error": "method not allowed"})
-            if not self._authorized(headers):
-                return 401, "application/json", UNAUTHORIZED_BODY
+            session = self.web_session.session_route(
+                method, path_only, body, headers
+            )
+            if session is not None:
+                return session
+            if not self.web_session.authorized(headers):
+                return 401, "application/json", web.UNAUTHORIZED_BODY
             if method == "GET" and path_only == "/api/state":
                 return http.json_response(200, self.snapshot())
             if method == "GET" and path_only == "/api/activity":
                 return http.json_response(200, self.activity_list(query))
             if method == "GET" and path_only == "/api/events":
                 since = int(query.get("since", 0) or 0)
-                payload = "".join(http.sse_event(e) for e in self.events_after(since, 128))
-                return 200, "text/event-stream", payload.encode()
+                return web.sse_payload(self.events_after, since)
             if method == "DELETE" and path_only == "/api/activity":
                 return http.json_response(200, self.clear_activity())
             if path_only.startswith("/api/"):
@@ -1348,7 +1169,7 @@ class BotsManager:
             return http.json_response(404, {"error": "not found: " + path_only})
         except KeyError as exc:
             return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
-        except _AuthError as exc:
+        except web.AuthError as exc:
             return http.json_response(401, {"error": str(exc), "auth": "required"})
         except _Conflict as exc:
             return http.json_response(409, {"error": str(exc)})
@@ -1360,18 +1181,7 @@ class BotsManager:
 
     def dispatch(self, method, path, body=b"", headers=None):
         result = self._dispatch(method, path, body, headers)
-        token = self._token_from(headers or {})
-        fresh = auth.refresh_session(token) if token and self.password_set() else None
-        if not fresh:
-            return result
-        if len(result) == 4 and "Set-Cookie" in result[3]:
-            return result
-        extra = self._session_headers(fresh)
-        if len(result) == 4:
-            merged = dict(result[3])
-            merged.update(extra)
-            return result[0], result[1], result[2], merged
-        return result[0], result[1], result[2], extra
+        return self.web_session.refresh(result, headers)
 
     def _dispatch_api(self, method, path, data):
         if method == "POST" and path == "/api/bots":
@@ -1414,9 +1224,7 @@ class BotsManager:
         self.pending_manager = False
         if to_manager:
             try:
-                from mcmpy import _apps
-
-                _apps.request_manager_boot(reset=False)
+                system.request_manager_boot(reset=False)
             except Exception:
                 pass
         self.reset_fn()
@@ -1446,65 +1254,18 @@ def make_bots(state_path=None, app=None, reset_fn=None, port=BOT_PORT, asset_dir
 
 
 async def handle_client(manager, reader, writer):
-    async def _stream(method, path, headers, w):
-        path_only, query = http.split_path(path)
-        if method == "GET" and path_only == "/api/events":
-            if not manager._authorized(headers):
-                await http.write_response(writer, 401, "application/json", UNAUTHORIZED_BODY)
-                return True
-            try:
-                since = int(query.get("since", 0) or 0)
-            except Exception:
-                since = 0
-            await http.stream_events(w, manager.events_after, since)
-            return True
-        return False
-
-    async def _on_close():
-        if manager.pending_reboot:
-            try:
-                await asyncio.sleep(0.6)
-            except Exception:
-                pass
-            manager.reboot_now()
-
-    await http.handle_client(
-        manager.dispatch,
+    await web.app_client(
+        manager,
         reader,
         writer,
         max_body=MAX_BODY,
-        stream=_stream,
-        on_close=_on_close,
+        events_after=manager.events_after,
+        reboot_delay_ms=600,
     )
 
 
 async def start_web(manager):
-    if asyncio is None:
-        print("mcmpy Bots: asyncio unavailable on this port")
-        return None
-    try:
-        await net.ensure_started(timeout_ms=20000)
-    except Exception as exc:
-        print("mcmpy Bots: WiFi start failed (%s)" % (exc,))
-    handler = lambda r, w: handle_client(manager, r, w)
-    if manager.app is not None:
-        server = await manager.app.start_server("0.0.0.0", manager.port, handler)
-    else:
-        server = await asyncio.start_server(handler, "0.0.0.0", manager.port)
-    try:
-        status = net.wifi_status()
-        sta = status.get("sta") or {}
-        ap = status.get("ap") or {}
-        shown_ip = (
-            (sta.get("ip") if sta.get("connected") else "")
-            or ap.get("ip")
-            or sta.get("ip")
-            or "?"
-        )
-        print("mcmpy Bots ready: http://%s:%d/ (WiFi %s)" % (shown_ip, manager.port, status.get("mode", "off")))
-    except Exception:
-        print("mcmpy Bots ready on port %d" % manager.port)
-    return server
+    return await web.start_web(APP_NAME, manager, handle_client)
 
 
 def setup(app):

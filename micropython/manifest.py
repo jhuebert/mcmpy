@@ -50,11 +50,10 @@ freeze(_frozen_root, ("mcmpy/_manager_assets.py",))
 # failure fallback before MicroPython tries /main.py.
 freeze(SDK_DIR, ("boot.py",))
 
-# Standard micropython-lib networking modules (umqtt, ntptime, webrepl,
-# requests/urequests, mip, ssl helpers).
-require("bundle-networking")
-require("umqtt.simple")
-require("umqtt.robust")
+# Standard micropython-lib TLS, HTTP requests and on-device package installer.
+require("ssl")
+require("requests")
+require("mip")
 
 # Hardware image builds freeze the selected board profile as _mcmpy_board so
 # the device does not need a /boards/*.json file copied to LittleFS.

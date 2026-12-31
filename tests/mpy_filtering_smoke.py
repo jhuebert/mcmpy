@@ -19,7 +19,7 @@ policy = flt.FilterPolicy(
         flt.Rule(
             "drop-sales",
             flt.All([
-                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_TXT),
+                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.GRP_TXT),
                 flt.ValueMatch(flt.Field.CHANNEL, flt.Operator.IN, ["#trade", "#ads"]),
                 flt.Any([
                     flt.ValueMatch(flt.Field.SENDER, flt.Operator.REGEX, "^(Bot|Promo)", capture="who"),
@@ -55,7 +55,7 @@ store.save(policy)
 assert store.load().to_dict() == policy.to_dict()
 
 facts = flt.Facts()
-facts.set(flt.Field.PAYLOAD_TYPE, mesh.GRP_TXT)
+facts.set(flt.Field.PAYLOAD_TYPE, mesh.PacketType.GRP_TXT)
 facts.set(flt.Field.CHANNEL, "#trade")
 facts.set(flt.Field.SENDER, "PromoBot")
 facts.set(flt.Field.TEXT, "cheap")
@@ -117,7 +117,7 @@ def on_decision(ctx):
 
 
 rt.start(0)
-raw = mesh.build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"plain")
+raw = mesh.build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"plain")
 assert rt.backend.inject_rx(raw, -20, -60, 10) == mesh.RX_OK
 rt.step(10)
 assert seen and seen[-1][1] is None

@@ -17,7 +17,7 @@ Supports QoS 0 publish/subscribe and incoming PUBLISH of any QoS (QoS 1/2
 messages are acknowledged minimally with PUBACK/PUBREC/PUBCOMP). MQTT can run
 over TCP (``mqtt://``, ``mqtts://``) or WebSocket binary frames (``ws://``,
 ``wss://``) for brokers that require the MQTT WebSocket transport. It avoids
-the blocking ``umqtt`` API so it can share the device event loop with radio and
+a single asyncio loop so it can share the device event loop with radio and
 companion work.
 """
 
@@ -151,12 +151,6 @@ def parse_endpoint(url):
         "websocket": websocket,
         "path": path,
     }
-
-
-def parse_url(url):
-    """Return (host, port, use_tls) for mqtt, mqtts, ws or wss URLs."""
-    endpoint = parse_endpoint(url)
-    return endpoint["host"], endpoint["port"], endpoint["tls"]
 
 
 async def _read_exact(reader, n):

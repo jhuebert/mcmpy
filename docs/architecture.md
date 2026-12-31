@@ -136,7 +136,7 @@ Measured from the current build:
   RAM-only. One internal sampler timer runs only while a subscription is
   active; missing/expired state is cleared and provider callbacks remain
   synchronous and permission-gated. Battery voltage comes from the shared
-  `battery` service refresh into `runtime.battery_mv`.
+  `battery.voltage_mv()` service.
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
   hook:
@@ -186,7 +186,9 @@ Measured from the current build:
   editors; diagnostics remain read-only in Stats. `auth` owns the manager-set salted password hash in
   `/config/manager/config.json` and issues stateless HMAC-signed session tokens;
   apps read it through the frozen SDK rather than reading manager files, and
-  the shared host-scoped `mcmpy_session` cookie provides SSO across app ports.
+  the shared host-scoped `mcmpy_session` cookie (or an
+  `Authorization: Bearer <token>` session token for non-browser clients)
+  provides SSO across app ports.
   One repeater and one BLE companion remain device-wide limits; a conflicting
   app fails its own startup. Node count is bounded by RAM, and disposing a node
   releases its kernel slot and memory.
@@ -205,8 +207,8 @@ Design rules for future work:
   layer types) generate RX events, and TX events are suppressed unless a TX
   hook/handler/listener exists. Forwarding is unchanged in C.
 - Keep the core SDK frozen; user code lives on LittleFS for easy updates.
-- One full SDK image per ESP32 board. WiFi/BLE/TLS/WebREPL are available and
-  network stacks start on demand.
+- One full SDK image per ESP32 board. WiFi/BLE/TLS are available and network
+  stacks start on demand.
 
 ## Port and concurrency model
 

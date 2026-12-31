@@ -34,11 +34,12 @@ class BbsTestBase(unittest.TestCase):
         self.data_dir = os.path.join(self.tmp, "bbs")
         self.asset_dir = os.path.join(ROOT, "apps", "bbs")
         self.resets = []
-        self.node = self.mod.make_bbs(
+        self.manager = self.mod.make_bbs(
             data_dir=self.data_dir,
             asset_dir=self.asset_dir,
             reset_fn=lambda: self.resets.append(True),
         )
+        self.node = self.manager.node
         self.clients = {}
         self.dev.start(0)
 
@@ -68,7 +69,7 @@ class BbsTestBase(unittest.TestCase):
                 if msg is None:
                     break
                 out.append(msg.text)
-            session = self.node._bbs.sessions.get(key)
+            session = self.manager.sessions.get(key)
             if out and (session is None or not session.parts):
                 self.dev.run_for(25, step_ms=5)
                 while True:
@@ -115,11 +116,12 @@ class BbsTestBase(unittest.TestCase):
         mesh.clock._set_now_ms(0)
         self.dev = mesh.get_device()
         self.dev.simulate_air = True
-        self.node = self.mod.make_bbs(
+        self.manager = self.mod.make_bbs(
             data_dir=self.data_dir,
             asset_dir=self.asset_dir,
             reset_fn=lambda: self.resets.append(True),
         )
+        self.node = self.manager.node
         self.clients = {}
         for name, seed in seeds.items():
             client = mesh.Companion(name, port=None, ble=False)
@@ -866,7 +868,7 @@ class BbsStorageAndOnboardingTests(BbsTestBase):
         runtime = self.node.runtime
         # Make Alice a protected account contact via the stored credential.
         alice_pub_hex = self.clients["alice"].pubkey.hex()
-        self.assertIn(alice_pub_hex, self.node._bbs.state["creds"])
+        self.assertIn(alice_pub_hex, self.manager.state["creds"])
         existing = {c.pubkey for c in self.node.contacts()}
         idx = 0
         while len(self.node.contacts()) < self.mod.MAX_CONTACTS:
@@ -889,7 +891,7 @@ class BbsStorageAndOnboardingTests(BbsTestBase):
 class BbsWebTests(BbsTestBase):
     @property
     def mgr(self):
-        return self.node._bbs
+        return self.manager
 
     def dispatch(self, method, path, doc=None, headers=None):
         if doc is None:
@@ -1038,7 +1040,7 @@ class BbsWebTests(BbsTestBase):
 
         token = cookie_headers["cookie"].split("=", 1)[1]
         status, snap, _ = self.json_call(
-            "GET", "/api/state", headers={"x-mcmpy-session": token}
+            "GET", "/api/state", headers={"authorization": "Bearer " + token}
         )
         self.assertEqual(status, 200)
         status, _doc, out_headers = self.json_call(

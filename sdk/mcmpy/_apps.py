@@ -430,10 +430,6 @@ def mark_app_healthy(app_id):
     return True
 
 
-def clear_app_failure(app_id):
-    return mark_app_healthy(app_id)
-
-
 def clear_boot_record():
     registry = read_registry()
     registry["apps"] = {}

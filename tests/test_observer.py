@@ -58,8 +58,8 @@ class FakeNode:
         return list(self.neighbor_rows)
 
 
-def _packet(route=mesh.FLOOD, payload=b"xyz", **kwargs):
-    raw = build_packet(route, mesh.RAW_CUSTOM, payload)
+def _packet(route=mesh.Route.FLOOD, payload=b"xyz", **kwargs):
+    raw = build_packet(route, mesh.PacketType.RAW_CUSTOM, payload)
     return mesh.Packet(raw, kwargs.get("snr_q4", -3), kwargs.get("rssi", -87), 12)
 
 
@@ -90,7 +90,7 @@ class ObserverProtocolTests(unittest.TestCase):
         self.assertEqual(doc["route"], "F")
         self.assertEqual(doc["len"], str(len(pkt.raw)))
         self.assertEqual(doc["payload_len"], "3")
-        self.assertEqual(doc["packet_type"], str(mesh.RAW_CUSTOM))
+        self.assertEqual(doc["packet_type"], str(mesh.PacketType.RAW_CUSTOM))
         self.assertEqual(doc["SNR"], "-1.5")
         self.assertEqual(doc["RSSI"], "-91")
         self.assertEqual(doc["score"], str(int(pkt.score * 1000)))
@@ -101,7 +101,7 @@ class ObserverProtocolTests(unittest.TestCase):
         for field in ("SNR", "RSSI", "score"):
             self.assertNotIn(field, tx)
 
-        raw = build_packet(mesh.DIRECT, mesh.RAW_CUSTOM, b"x", path=b"\xaa\xbb", path_hash_size=1)
+        raw = build_packet(mesh.Route.DIRECT, mesh.PacketType.RAW_CUSTOM, b"x", path=b"\xaa\xbb", path_hash_size=1)
         direct = self.proto.packet_document(
             mesh.Packet(raw, -4, -70, 1), "rx", "Ridge", "AABB", 1800000000
         )
@@ -236,7 +236,7 @@ class ObserverAppTests(unittest.TestCase):
         result = self.call("POST", "/api/session", {"password": "observer-secret"})
         self.assertEqual(result[0], 200)
         token = json.loads(result[2])["token"]
-        headers = {"x-mcmpy-session": token}
+        headers = {"authorization": "Bearer " + token}
         state = self.json_call("GET", "/api/state", headers=headers)
         self.assertEqual(state["identity"]["role"], "companion")
         self.assertIs(state["identity"]["repeat"], False)
@@ -327,7 +327,7 @@ class ObserverAppTests(unittest.TestCase):
         context = _app.AppContext("observer", OBSERVER_DIR, "Observer", "1.0.0")
         manager = self.mod.setup(context)
         try:
-            raw = build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"duplicate")
+            raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"duplicate")
             device = mesh.get_device()
             device.inject_rx(raw, -5, -62)
             device.inject_rx(raw, -5, -62)
@@ -582,7 +582,7 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.mgr.start()
         sleeps = []
-        original = self.mod._sleep_ms
+        original = self.mod.util.sleep_ms
 
         async def tracking_sleep(ms):
             sleeps.append(ms)
@@ -593,7 +593,7 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 lambda rows: len([1 for t, _ in rows if t.endswith("/status")]) >= 1
             )
             self.assertTrue(ok)
-            with mock.patch.object(self.mod, "_sleep_ms", tracking_sleep):
+            with mock.patch.object(self.mod.util, "sleep_ms", tracking_sleep):
                 await asyncio.sleep(0.35)
                 self.assertEqual(sleeps, [])
                 self.mgr.capture(_packet(), "rx")

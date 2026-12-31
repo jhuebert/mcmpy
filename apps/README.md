@@ -35,8 +35,9 @@ stylesheet and a plain favicon uses:
 
 Unlisted files are not packaged. Each item needs a unique relative `path` and
 may set the optional boolean `compress` (default false) for a static file
-served through `http.StaticFiles`; compressed files are stored as `.gz` and
-served with `Content-Encoding: gzip`. The entry source and `__init__.py` must
+served through `http.StaticFiles`, which derives its whitelist from the listed
+non-Python files; compressed files are stored as `.gz` and served with
+`Content-Encoding: gzip`. The entry source and `__init__.py` must
 be listed. `.mpy`, `.pyc`, `.pyo` and temporary inputs are rejected, and
 `compress` cannot be used on Python files or a name already ending in `.gz`.
 `app.json` is always included implicitly. The optional manifest field
@@ -102,7 +103,8 @@ def setup(app):
 - `app.config_dir(name=None)` and `app.config(name, ...)`: private config files
   under `/config/apps/<id>/`
 - `app.Repeater(...)` and `app.Companion(...)`: app-owned nodes whose configs
-  and persistence live under `/config/apps/<id>/<name>/`
+  and persistence live under `/config/apps/<id>/<name>/` (`Companion` accepts
+  `public_channel=False` to skip the default Public channel)
 - `app.listen(...)`, `app.add_provider(...)`, `app.every(...)`,
   `app.after(...)`, `app.boot`, `app.shutdown`: device-wide registrations owned
   by the app
@@ -157,8 +159,11 @@ Web apps share one manager-owned password and single sign-on session cookie:
   `mesh.auth.issue_session()`, `verify_session(token)` and
   `refresh_session(token)` manage stateless HMAC-signed tokens derived from the
   stored credential. Changing the password invalidates all existing sessions.
+  Installed apps should use `mesh.web.SessionGate` and its session routes rather
+  than reimplementing login/lockout/session refresh plumbing.
 - The shared `mcmpy_session` cookie is HttpOnly and scoped to host (not port),
   so one sign-in covers manager and every enabled web app on the same host.
+  Non-browser clients can send `Authorization: Bearer <token>` instead.
   Signing out clears the cookie for all apps in that browser. Password expiry
   is 12 hours and slides on use when the app refreshes near half-life.
 - With no manager password set, web apps run open access and show a warning.

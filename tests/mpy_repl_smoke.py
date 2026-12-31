@@ -11,7 +11,7 @@ seen = []
 
 @mesh.listen(
     flt.Events.DEVICE_RX,
-    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM),
+    when=flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM),
 )
 def on_raw(ctx):
     seen.append(ctx.source.payload)
@@ -24,7 +24,7 @@ for _ in range(200):
         break
     time.sleep_ms(5)
 assert dev._started and dev.is_running()
-raw = mesh.build_packet(mesh.DIRECT, mesh.RAW_CUSTOM, b"bg")
+raw = mesh.build_packet(mesh.Route.DIRECT, mesh.PacketType.RAW_CUSTOM, b"bg")
 dev.inject_rx(raw, -20, -50)
 for _ in range(200):
     if seen:

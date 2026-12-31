@@ -100,7 +100,7 @@ class SessionACLTests(unittest.TestCase):
             (CMD_SEND_CHANNEL_TXT_MSG, bytes((0, 0)) + struct.pack("<I", 1) + b"hi"),
             (CMD_SEND_CHANNEL_DATA, bytes((0, 0xFF, 1, 0, 1))),
             (CMD_SET_CUSTOM_VAR, b"foo:bar"),
-            (CMD_SEND_RAW_PACKET, b"\x00" + build_packet(mesh.FLOOD, mesh.RAW_CUSTOM, b"x")),
+            (CMD_SEND_RAW_PACKET, b"\x00" + build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"x")),
             (CMD_RUN_CLI_COMMAND, b"stats"),
         ]
         for cmd, data in mutating:

@@ -126,7 +126,7 @@ msg = rt.next_message()
 assert msg.kind == "contact" and msg.text == "direct msg", msg
 del tx[:]
 rt.step(rt.now_ms + 200)  # ACK path-return delay
-ack_wire = find_tx(tx, mesh.PATH)
+ack_wire = find_tx(tx, mesh.PacketType.PATH)
 swap(snap_alice)
 deliver(ack_wire)
 assert rt.messaging.acks_received == 1
@@ -139,7 +139,7 @@ del tx[:]
 adv = rt.send_advert(timestamp=300)
 assert adv.success
 rt.step(rt.now_ms)
-adv_wire = find_tx(tx, mesh.ADVERT)
+adv_wire = find_tx(tx, mesh.PacketType.ADVERT)
 parsed = rt.messaging.parse_advert(adv.payload)
 assert parsed["name"] == "alice" and parsed["lat"] == 12345
 assert rt.messaging.verify_advert(parsed)
@@ -173,7 +173,7 @@ swap(snap_bob)
 deliver(wire)
 del tx[:]
 rt.step(rt.now_ms + 300)
-resp_wire = find_tx(tx, mesh.PATH)
+resp_wire = find_tx(tx, mesh.PacketType.PATH)
 swap(snap_alice)
 deliver(resp_wire)
 assert fut.done and fut.result is not None and fut.result.startswith(b"mcmpy "), fut.result

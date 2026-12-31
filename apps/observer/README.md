@@ -13,7 +13,8 @@ and `"repeat": false`.
 1. Install and enable Observer in manager mode.
 2. Configure shared WiFi in manager mode. The observer uses that network and
    the same web password as manager and the other apps.
-3. Open `http://<device-ip>:8400/` and sign in with the shared password.
+3. Open `http://<device-ip>:8400/` and sign in with the shared password
+   (non-browser clients can use `Authorization: Bearer <token>`).
 4. Set the observer name, origin, default region and broker slots. Configure
    LoRa radio settings in manager mode.
 5. Add at least one broker. No broker is enabled on a fresh install.

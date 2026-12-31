@@ -43,9 +43,9 @@ The selected board profile is embedded as `_mcmpy_board`, so no
 `/boards/*.json` file needs to be copied to the device. A single
 `/boards/*.json` file on the device still overrides the embedded profile.
 
-Images freeze the full SDK plus the micropython-lib networking bundle. Builds
-generate the frozen manager assets from `manager/` as gzip-compressed byte
-constants for the HTML, CSS and JS, with the favicon plain.
+Images freeze the full SDK plus micropython-lib `ssl`, `requests` and `mip`.
+Builds generate the frozen manager assets from `manager/` as gzip-compressed
+byte constants for the HTML, CSS and JS, with the favicon plain.
 `tools/build_app_bundles.py` builds the compiled installable app zips into
 `dist/`.
 
@@ -106,7 +106,8 @@ letter). `entry` is an extensionless module path, for example `main` for
 `main.py`; validation rejects `.py`, `.mpy` and non-identifier segments.
 `files` is the complete packaging list: each item is `{"path": "..."}`,
 optionally with `"compress": true` for static assets served through
-`http.StaticFiles`. It must list `__init__.py` and `<entry>.py`. Unlisted
+`http.StaticFiles`. `http.StaticFiles(root)` derives its static whitelist from
+the manifest's listed non-Python files (plus `/` and `/favicon.ico` aliases). It must list `__init__.py` and `<entry>.py`. Unlisted
 files are never packaged. Starter example app packages live under
 [`examples/`](../examples/) and can be installed as is or copied as a starting
 point; premier installable apps live under [`apps/`](../apps/). See
@@ -138,8 +139,9 @@ depends on another, and several enabled apps run together on one shared device
 loop. Shared WiFi mode and credentials are provisioned in manager mode, and
 apps request shared startup with `await net.ensure_started(...)` without
 overriding the saved hostname. Manager mode owns the shared web password and
-SSO cookie through `mesh.auth`; web apps read it without coupling to each
-other. App UI port blocks are 100 apart: Repeater `8000`, Companions `8100`
+SSO cookie through `mesh.auth`; web apps use `mesh.web` session helpers and
+accept the shared cookie or `Authorization: Bearer <token>` without coupling to
+each other. App UI port blocks are 100 apart: Repeater `8000`, Companions `8100`
 (TCP endpoints `8101-8199`), Bots `8200`, BBS `8300`, Observer `8400` and
 Stats `8500`.
 Every app under `apps/` ships an offline web UI with local fonts and

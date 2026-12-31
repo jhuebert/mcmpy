@@ -32,14 +32,14 @@ from mcmpy import _apps  # noqa: E402
 _ALLOWED_IMPORTS = set((
     "mcmpy", "os", "sys", "time", "math", "json", "ujson", "struct", "gc",
     "binascii", "hashlib", "errno", "re", "collections", "asyncio", "socket",
-    "ssl", "select", "io", "array", "random", "machine", "network", "esp",
-    "esp32", "bluetooth", "ubluetooth", "_thread", "micropython", "builtins",
-    "functools", "itertools", "operator", "string", "stat", "types",
-    "weakref", "heapq", "utime", "uos", "usys", "ustruct", "ubinascii",
-    "uhashlib", "ure", "ucollections", "uasyncio", "usocket", "ussl",
-    "uselect", "uio", "uarray", "urandom", "umachine", "unetwork",
-    "utimeq", "deflate", "zlib", "vfs", "framebuf", "onewire", "neopixel",
-    "ds18x20", "ntptime", "websocket", "webreq", "urequests",
+    "ssl", "tls", "requests", "mip", "select", "io", "array", "random",
+    "machine", "network", "esp", "esp32", "bluetooth", "ubluetooth",
+    "_thread", "micropython", "builtins", "functools", "itertools",
+    "operator", "string", "stat", "types", "weakref", "heapq", "utime",
+    "uos", "usys", "ustruct", "ubinascii", "uhashlib", "ure", "ucollections",
+    "uasyncio", "usocket", "ussl", "uselect", "uio", "uarray", "urandom",
+    "umachine", "unetwork", "utimeq", "deflate", "zlib", "vfs", "framebuf",
+    "onewire", "neopixel", "ds18x20",
 ))
 
 

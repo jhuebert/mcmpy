@@ -30,14 +30,14 @@ class FilterServiceTests(unittest.TestCase):
         for i in range(2):
             facts = flt.Facts()
             facts.set(flt.Field.IS_FLOOD, True)
-            facts.set(flt.Field.PAYLOAD_TYPE, mesh.REQ)
+            facts.set(flt.Field.PAYLOAD_TYPE, mesh.PacketType.REQ)
             facts.set(flt.Field.PACKET_PAYLOAD, b"\x44\x11payload")
             veto, obs = adaptive.probe(facts, now_ms=100 + i)
             self.assertFalse(veto)
             adaptive.commit(obs, True, now_ms=100 + i)
         facts = flt.Facts()
         facts.set(flt.Field.IS_FLOOD, True)
-        facts.set(flt.Field.PAYLOAD_TYPE, mesh.REQ)
+        facts.set(flt.Field.PAYLOAD_TYPE, mesh.PacketType.REQ)
         facts.set(flt.Field.PACKET_PAYLOAD, b"\x44\x11payload2")
         veto, obs = adaptive.probe(facts, now_ms=300)
         self.assertTrue(veto)
@@ -77,7 +77,7 @@ class FilterServiceTests(unittest.TestCase):
             flt.Rule(
                 "drop-type",
                 flt.ValueMatch(
-                    flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.RAW_CUSTOM
+                    flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM
                 ),
                 flt.Action(flt.ActionKind.DROP),
             )
@@ -136,7 +136,7 @@ class FilterServiceTests(unittest.TestCase):
         guard = flt.FilterPolicy(rules=[
             flt.Rule(
                 "builtin:guard",
-                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.GRP_TXT),
+                flt.ValueMatch(flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.GRP_TXT),
                 flt.Action(flt.ActionKind.DROP),
             )
         ])
@@ -151,7 +151,7 @@ class FilterServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             user.to_dict()
         facts = flt.Facts()
-        facts.set(flt.Field.PAYLOAD_TYPE, mesh.GRP_TXT)
+        facts.set(flt.Field.PAYLOAD_TYPE, mesh.PacketType.GRP_TXT)
         decision = plan.evaluate(facts)
         self.assertTrue(decision.is_drop())
         self.assertEqual(decision.rule_id, "builtin:guard")

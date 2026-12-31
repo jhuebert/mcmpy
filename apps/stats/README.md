@@ -11,7 +11,8 @@ across the active kernels on the device.
 1. Install and enable Stats in manager mode.
 2. Configure shared WiFi in manager mode. Stats uses that network and the
    same web password as manager and the other apps.
-3. Open `http://<device-ip>:8500/` and sign in with the shared password.
+3. Open `http://<device-ip>:8500/` and sign in with the shared password
+   (non-browser clients can use `Authorization: Bearer <token>`).
 4. Use **Refresh** to reload the snapshot. The dashboard has no automatic
    polling timer.
 

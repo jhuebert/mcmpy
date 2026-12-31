@@ -32,12 +32,12 @@ mesh.clock._set_now_ms(0)
 dev = mesh.get_device()
 dev.simulate_air = True
 resets = []
-node = bbsapp.make_bbs(
+mgr = bbsapp.make_bbs(
     data_dir=ROOT + "/config/apps/bbs",
     asset_dir="apps/bbs",
     reset_fn=lambda: resets.append(True),
 )
-mgr = node._bbs
+node = mgr.node
 
 
 def dispatch(method, path, doc=None, headers=None):
@@ -215,12 +215,12 @@ assert resets == [True] and mgr.pending_manager is False
 mesh.reset()
 mesh.clock.set_unix(1700000000)
 mesh.clock._set_now_ms(0)
-node = bbsapp.make_bbs(
+mgr = bbsapp.make_bbs(
     data_dir=ROOT + "/config/apps/bbs",
     asset_dir="apps/bbs",
     reset_fn=lambda: None,
 )
-mgr = node._bbs
+node = mgr.node
 status, ctype, body, _ = dispatch("GET", "/api/state", headers=cookie)
 assert status == 200
 state = json.loads(body)
