@@ -105,6 +105,16 @@ assert status == 200 and result["final"] and result["sha256"] == digest, payload
 status, payload = call("GET", "/api/files/read?path=/notes/a.txt&offset=0&length=64", None, auth)
 assert status == 200
 assert binascii.a2b_base64(json.loads(payload)["data_b64"]) == data
+assert storage.stat_info(ROOT + "/notes") == (True, 0)
+assert storage.stat_info(ROOT + "/notes/a.txt") == (False, len(data))
+assert storage.is_dir(ROOT + "/notes") and not storage.is_dir(ROOT + "/notes/a.txt")
+assert storage.list_entries(ROOT + "/notes") == [("a.txt", False, len(data))]
+assert storage.tree_size(ROOT + "/notes") == len(data)
+status, payload = call("GET", "/api/files/list?path=/notes", None, auth)
+assert status == 200
+entries = json.loads(payload)["entries"]
+assert len(entries) == 1 and entries[0]["name"] == "a.txt"
+assert entries[0]["size"] == len(data)
 
 # Stage and install a small app through the same endpoints the UI uses.
 status, _ = call("POST", "/api/apps/stage", {"id": "smoke"}, auth)
@@ -128,6 +138,20 @@ assert status == 200 and json.loads(payload)["manifest"]["id"] == "smoke"
 status, payload = call("POST", "/api/apps/enable", {"id": "smoke"}, auth)
 assert status == 200 and json.loads(payload)["reboot_required"]
 assert json.loads(payload)["enabled_apps"] == ["smoke"]
+status, payload = call("GET", "/api/apps", None, auth)
+assert status == 200
+apps = json.loads(payload)
+assert apps["apps"][0]["id"] == "smoke" and apps["apps"][0]["size"] > 0
+app_size = apps["apps"][0]["size"]
+extra = b"extra\n"
+status, payload = call("POST", "/api/files/write", {
+    "path": "/apps/smoke/extra.txt", "offset": 0, "total_size": len(extra),
+    "data_b64": binascii.b2a_base64(extra).decode().strip(),
+}, auth)
+assert status == 200, payload
+status, payload = call("GET", "/api/apps", None, auth)
+assert status == 200
+assert json.loads(payload)["apps"][0]["size"] == app_size + len(extra)
 
 # Per-app config scope applies through the explicit app context; radio and
 # network configs stay global.

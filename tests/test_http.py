@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
@@ -208,6 +209,42 @@ class HttpHelperTests(unittest.TestCase):
             self.assertIsNone(files.response("GET", "/main.py"))
             self.assertIsNone(files.response("GET", "/app.json"))
             self.assertIsNone(files.response("GET", "/missing"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_static_files_caches_resolution_etag_and_size(self):
+        tmp = tempfile.mkdtemp(prefix="mcmpy-http-static-cache-")
+        try:
+            raw = b"body{color:red}" * 100
+            packed = gzip.compress(raw, mtime=0)
+            with open(os.path.join(tmp, "style.css.gz"), "wb") as f:
+                f.write(packed)
+            files = http.StaticFiles(tmp, {"/style.css": "style.css"})
+            with mock.patch.object(
+                http._storage, "stat_info", wraps=http._storage.stat_info
+            ) as stat_info:
+                status, _ctype, payload, headers = files.response("GET", "/style.css")
+                self.assertEqual(status, 200)
+                self.assertEqual(headers["Content-Encoding"], "gzip")
+                self.assertEqual(payload.size, len(packed))
+                etag = headers["ETag"]
+                self.assertEqual(stat_info.call_count, 1)
+                with mock.patch.object(
+                    http, "_etag_file", side_effect=AssertionError("rehashed")
+                ):
+                    status, _ctype, payload, cached_headers = files.response(
+                        "GET", "/style.css", {"if-none-match": etag}
+                    )
+                    self.assertEqual((status, payload), (304, b""))
+                    self.assertEqual(cached_headers["ETag"], etag)
+                    status, _ctype, payload, cached_headers = files.response(
+                        "GET", "/style.css"
+                    )
+                    self.assertEqual(status, 200)
+                    self.assertEqual(cached_headers["ETag"], etag)
+                    self.assertEqual(payload.size, len(packed))
+                    self.assertEqual(payload.read(), packed)
+                self.assertEqual(stat_info.call_count, 1)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

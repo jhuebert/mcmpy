@@ -50,32 +50,38 @@ _ensure_dir = _storage.ensure_dir
 _read_json = _storage.load_json
 
 
-def _is_dir(path):
+def _remove_file(path):
     try:
-        os.listdir(path)
+        os.remove(path)
         return True
     except OSError:
-        return False
-    except Exception:
         return False
 
 
 def _remove_tree(path):
     """Remove a file or directory tree. Returns True if anything was removed."""
-    if not path or path == "/" or not _exists(path):
+    if not path or path == "/":
         return False
-    if not _is_dir(path):
-        try:
-            os.remove(path)
-            return True
-        except OSError:
-            return False
     try:
-        entries = os.listdir(path)
+        path_is_dir, _size = _storage.stat_info(path)
+    except Exception:
+        return False
+    if not path_is_dir:
+        return _remove_file(path)
+    return _remove_dir(path)
+
+
+def _remove_dir(path):
+    try:
+        entries = _storage.list_entries(path)
     except OSError:
         entries = []
-    for name in entries:
-        _remove_tree(_join(path, name))
+    for name, child_is_dir, _size in entries:
+        child = _join(path, name)
+        if child_is_dir:
+            _remove_dir(child)
+        else:
+            _remove_file(child)
     try:
         os.rmdir(path)
         return True
@@ -83,20 +89,35 @@ def _remove_tree(path):
         return False
 
 
-def _copy_tree(src, dst):
-    if not _is_dir(src):
-        _storage.ensure_parent(dst)
-        with open(src, "rb") as fin, open(dst, "wb") as fout:
-            while True:
-                chunk = fin.read(1024)
-                if not chunk:
-                    break
-                fout.write(chunk)
-        return dst
-    _ensure_dir(dst)
-    for name in os.listdir(src):
-        _copy_tree(_join(src, name), _join(dst, name))
+def _copy_file(src, dst):
+    _storage.ensure_parent(dst)
+    with open(src, "rb") as fin, open(dst, "wb") as fout:
+        while True:
+            chunk = fin.read(1024)
+            if not chunk:
+                break
+            fout.write(chunk)
     return dst
+
+
+def _copy_dir(src, dst):
+    _ensure_dir(dst)
+    for name, child_is_dir, _size in _storage.list_entries(src):
+        if child_is_dir:
+            _copy_dir(_join(src, name), _join(dst, name))
+        else:
+            _copy_file(_join(src, name), _join(dst, name))
+    return dst
+
+
+def _copy_tree(src, dst):
+    try:
+        src_is_dir, _size = _storage.stat_info(src)
+    except Exception:
+        src_is_dir = False
+    if not src_is_dir:
+        return _copy_file(src, dst)
+    return _copy_dir(src, dst)
 
 
 def _move_path(src, dst):
@@ -111,21 +132,6 @@ def _move_path(src, dst):
         _copy_tree(src, dst)
         _remove_tree(src)
         return True
-
-
-def _tree_size(path):
-    if not _exists(path):
-        return 0
-    if not _is_dir(path):
-        return _storage.file_size(path)
-    total = 0
-    try:
-        names = os.listdir(path)
-    except OSError:
-        names = []
-    for name in names:
-        total += _tree_size(_join(path, name))
-    return total
 
 
 def _is_identifier_char(ch, first=False):
@@ -223,7 +229,11 @@ def resolve_entry_path(app_dir, entry):
     """Find the source or compiled file for an extensionless app entry."""
     for suffix in (".py", ".mpy"):
         path = _join(app_dir, entry + suffix)
-        if _exists(path) and not _is_dir(path):
+        try:
+            path_is_dir, _size = _storage.stat_info(path)
+        except OSError:
+            continue
+        if not path_is_dir:
             return path
     return None
 
@@ -359,10 +369,6 @@ def _app_record(registry, app_id):
     return record
 
 
-def enabled_app_ids(apps_dir=APPS_DIR):
-    return list(read_registry()["enabled"])
-
-
 def network_required_apps(apps_dir=APPS_DIR):
     """Return enabled app ids whose manifest declares network required."""
     root = _apps_root(apps_dir)
@@ -381,7 +387,7 @@ def set_app_enabled(app_id, enabled, apps_dir=APPS_DIR):
     app_id = validate_app_id(app_id)
     app_dir = _join(_apps_root(apps_dir), app_id)
     if enabled:
-        if not _is_dir(app_dir):
+        if not _storage.is_dir(app_dir):
             raise ValueError("app %r is not installed" % (app_id,))
         validate_manifest(load_manifest(app_dir), app_id)
     registry = read_registry()
@@ -441,23 +447,33 @@ def app_boot_state(app_id):
     return dict(_app_record(read_registry(), app_id))
 
 
-def list_apps(apps_dir=APPS_DIR):
+def list_apps(apps_dir=APPS_DIR, registry=None):
     root = _apps_root(apps_dir)
-    registry = read_registry()
+    if registry is None:
+        registry = read_registry()
     enabled = registry["enabled"]
     out = []
-    if not _is_dir(root):
+    if not _storage.is_dir(root):
         return out
     try:
-        names = sorted(os.listdir(root))
+        entries = _storage.list_entries(root)
     except OSError:
-        names = []
+        entries = []
+    names = [name for name, entry_is_dir, _size in entries if entry_is_dir]
+    names.sort()
+    previous_root = _join(root, PREVIOUS_NAME)
+    previous_names = {}
+    if _storage.is_dir(previous_root):
+        try:
+            for name, entry_is_dir, _size in _storage.list_entries(previous_root):
+                if entry_is_dir:
+                    previous_names[name] = True
+        except OSError:
+            pass
     for name in names:
         if not name or name.startswith("."):
             continue
         app_dir = _join(root, name)
-        if not _is_dir(app_dir):
-            continue
         record = registry["apps"].get(name) or {
             "failures": 0, "faulted": False, "error": ""
         }
@@ -467,8 +483,8 @@ def list_apps(apps_dir=APPS_DIR):
             "faulted": bool(record.get("faulted", False)),
             "failures": int(record.get("failures", 0)),
             "last_error": record.get("error", ""),
-            "size": _tree_size(app_dir),
-            "has_previous": _is_dir(_join(root, PREVIOUS_NAME + "/" + name)),
+            "size": _storage.tree_size(app_dir),
+            "has_previous": bool(previous_names.get(name)),
         }
         try:
             manifest = validate_manifest(load_manifest(app_dir), name)
@@ -515,7 +531,7 @@ def install_staged(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_conf
     app_id = validate_app_id(app_id)
     root = _apps_root(apps_dir)
     staged = _join(_join(root, STAGING_NAME), app_id)
-    if not _is_dir(staged):
+    if not _storage.is_dir(staged):
         raise ValueError("no staged files for app %r" % (app_id,))
     manifest = validate_manifest(load_manifest(staged), app_id)
     entry_path = resolve_entry_path(staged, manifest["entry"])
@@ -528,7 +544,7 @@ def install_staged(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_conf
         if not config_apps_dir:
             raise ValueError("config staging directory is required")
         cfg_stage = _join(_join(config_apps_dir.rstrip("/"), STAGING_NAME), app_id)
-        if not _is_dir(cfg_stage):
+        if not _storage.is_dir(cfg_stage):
             raise ValueError("no staged configs for app %r" % (app_id,))
 
     target = _join(root, app_id)
@@ -564,7 +580,7 @@ def rollback_app(app_id, apps_dir=APPS_DIR):
     root = _apps_root(apps_dir)
     target = _join(root, app_id)
     previous = _join(_join(root, PREVIOUS_NAME), app_id)
-    if not _is_dir(previous):
+    if not _storage.is_dir(previous):
         raise ValueError("no previous version for app %r" % (app_id,))
     manifest = validate_manifest(load_manifest(previous), app_id)
     entry = resolve_entry_path(previous, manifest["entry"])
@@ -717,7 +733,7 @@ def boot_decision(apps_dir=APPS_DIR, check_button=True):
             continue
         app_dir = _join(root, app_id)
         try:
-            if not _is_dir(app_dir):
+            if not _storage.is_dir(app_dir):
                 raise ValueError("app %r is not installed" % (app_id,))
             manifest = validate_manifest(load_manifest(app_dir), app_id)
             entry_path = resolve_entry_path(app_dir, manifest["entry"])

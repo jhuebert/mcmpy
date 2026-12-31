@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
@@ -185,6 +186,9 @@ class SystemAndNodeadminTests(unittest.TestCase):
         self.assertIn("sta", system.wifi_info())
         self.assertIn("mode", system.network_snapshot())
         self.assertIn("board", system.board_info())
+        with mock.patch("mcmpy.radio.status", side_effect=AssertionError("duplicate")):
+            board = system.board_info(radio_status={"board": "cached-board"})
+        self.assertEqual(board["board"], "cached-board")
         self.assertTrue(system.request_manager_boot(reset=False))
         self.assertTrue(
             os.path.exists(os.path.join(self.tmp, "manager", "manager.flag"))

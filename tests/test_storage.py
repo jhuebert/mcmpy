@@ -3,6 +3,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "sdk"))
@@ -75,6 +76,83 @@ class StorageTests(unittest.TestCase):
         os.remove(path + ".bak")
         rt4 = Runtime(name="persist4", lib_path=LIB)
         self.assertFalse(rt4.load(path))
+
+    def test_stat_helpers_list_entries_and_tree_size(self):
+        nested = os.path.join(self.tmp, "nested")
+        os.makedirs(os.path.join(nested, "fonts"))
+        with open(os.path.join(nested, "a.txt"), "wb") as f:
+            f.write(b"abcde")
+        with open(os.path.join(nested, "fonts", "b.woff2"), "wb") as f:
+            f.write(b"xyz")
+        with open(os.path.join(nested, ".hidden"), "wb") as f:
+            f.write(b"12")
+
+        self.assertEqual(storage.stat_info(nested), (True, 0))
+        self.assertEqual(storage.stat_info(os.path.join(nested, "a.txt")), (False, 5))
+        self.assertTrue(storage.is_dir(nested))
+        self.assertFalse(storage.is_dir(os.path.join(nested, "a.txt")))
+        self.assertFalse(storage.is_dir(os.path.join(nested, "missing")))
+
+        entries = {
+            name: (is_dir_entry, size)
+            for name, is_dir_entry, size in storage.list_entries(nested)
+        }
+        self.assertEqual(entries, {
+            "a.txt": (False, 5),
+            "fonts": (True, 0),
+            ".hidden": (False, 2),
+        })
+        self.assertEqual(storage.tree_size(nested), 10)
+        self.assertEqual(storage.tree_size(os.path.join(nested, "a.txt")), 5)
+        self.assertEqual(storage.tree_size(os.path.join(nested, "missing")), 0)
+
+    def test_list_entries_uses_micropython_ilistdir_type_and_size(self):
+        def fake_ilistdir(path):
+            self.assertEqual(path, "/apps/demo")
+            return [
+                ("fonts", 0x4000, 0, 4096),
+                ("main.mpy", 0x8000, 0, 1234),
+            ]
+
+        with mock.patch.object(
+            storage.os, "ilistdir", fake_ilistdir, create=True
+        ), mock.patch.object(
+            storage, "stat_info", side_effect=AssertionError("unexpected stat")
+        ):
+            entries = storage.list_entries("/apps/demo")
+        self.assertEqual(
+            entries,
+            [("fonts", True, 0), ("main.mpy", False, 1234)],
+        )
+
+    def test_statvfs_cache_expiry_and_write_invalidation(self):
+        storage.invalidate_statvfs()
+        first = (4096, 4096, 100, 25, 25, 0, 0, 0, 0, 255)
+        second = (4096, 4096, 100, 50, 50, 0, 0, 0, 0, 255)
+        third = (4096, 4096, 100, 75, 75, 0, 0, 0, 0, 255)
+        with mock.patch.object(
+            storage.os, "statvfs", side_effect=[first, second, third]
+        ) as statvfs:
+            with mock.patch.object(
+                storage, "_mono_ms", side_effect=[100, 500, 2500, 2600]
+            ):
+                self.assertEqual(
+                    storage.statvfs_kb(self.tmp, cached=True), (300, 400)
+                )
+                self.assertEqual(
+                    storage.statvfs_kb(self.tmp, cached=True), (300, 400)
+                )
+                self.assertEqual(
+                    storage.statvfs_kb(self.tmp, cached=True), (200, 400)
+                )
+            self.assertEqual(statvfs.call_count, 2)
+            path = os.path.join(self.tmp, "sub", "state.bin")
+            storage.atomic_write(path, b"data")
+            self.assertEqual(
+                storage.statvfs_kb(self.tmp, cached=True), (100, 400)
+            )
+            self.assertEqual(statvfs.call_count, 3)
+        storage.invalidate_statvfs()
 
 
 

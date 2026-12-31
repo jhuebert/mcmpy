@@ -605,6 +605,62 @@ class ManagerAppTests(ManagerBase):
         self.json_call("POST", "/api/apps/uninstall", {"id": "demo", "delete_configs": True})
         self.assertFalse(os.path.exists(os.path.join(self.root, "config", "apps", "demo")))
 
+    def test_app_metadata_cache_and_invalidation(self):
+        self.setup_password()
+        self.install_app("demo")
+        with mock.patch.object(
+            _apps, "list_apps", wraps=_apps.list_apps
+        ) as list_apps:
+            first = self.json_call("GET", "/api/apps")
+            self.assertEqual(len(first["apps"]), 1)
+            size = first["apps"][0]["size"]
+            self.assertGreater(size, 0)
+            self.assertEqual(list_apps.call_count, 1)
+            self.json_call("GET", "/api/apps")
+            self.assertEqual(list_apps.call_count, 1)
+
+            enabled = self.json_call("POST", "/api/apps/enable", {"id": "demo"})
+            self.assertEqual(enabled["enabled_apps"], ["demo"])
+            self.json_call("GET", "/api/apps")
+            state = self.json_call("GET", "/api/state")
+            self.assertEqual(state["enabled_apps"], ["demo"])
+            # Enabling changes registry state but does not rescan app files.
+            self.assertEqual(list_apps.call_count, 1)
+
+            self.write_chunk("/apps/demo/extra.txt", b"1234")
+            updated = self.json_call("GET", "/api/apps")
+            self.assertEqual(updated["apps"][0]["size"], size + 4)
+            self.assertEqual(list_apps.call_count, 2)
+
+            self.write_chunk("/notes/x.txt", b"1")
+            self.json_call("GET", "/api/apps")
+            self.assertEqual(list_apps.call_count, 2)
+
+    def test_app_manifest_and_registry_file_edits_invalidate_caches(self):
+        self.setup_password()
+        self.install_app("demo")
+        self.json_call("POST", "/api/apps/enable", {"id": "demo"})
+        state = self.json_call("GET", "/api/state")
+        self.assertEqual(state["power"]["network_required"], [])
+
+        self.write_chunk(
+            "/apps/demo/app.json", make_manifest("demo", network="required")
+        )
+        state = self.json_call("GET", "/api/state")
+        self.assertEqual(state["power"]["network_required"], ["demo"])
+
+        self.write_chunk("/apps/demo/app.json", make_manifest("demo"))
+        state = self.json_call("GET", "/api/state")
+        self.assertEqual(state["power"]["network_required"], [])
+
+        self.write_chunk(
+            "/config/manager/apps.json",
+            json.dumps({"version": 1, "enabled": [], "apps": {}}).encode(),
+        )
+        apps = self.json_call("GET", "/api/apps")
+        self.assertEqual(apps["enabled"], [])
+        self.assertFalse(apps["apps"][0]["enabled"])
+
     def test_backup_restore_and_manifest_validation(self):
         self.setup_password()
         # Missing API version field.

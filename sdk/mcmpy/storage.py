@@ -13,6 +13,11 @@ try:
 except ImportError:  # pragma: no cover - older MicroPython builds
     import ujson as json
 
+from .util import _elapsed, _mono_ms
+
+_STATVFS_CACHE_MS = 2000
+_statvfs_cache = None
+
 
 def _exists(path):
     try:
@@ -33,6 +38,124 @@ def _join(a, b):
 def exists(path):
     """Return True when ``path`` exists."""
     return _exists(path)
+
+
+def stat_info(path):
+    """Return ``(is_dir, size)`` from one ``os.stat`` call.
+
+    Directories report size 0. Missing paths raise ``OSError``.
+    """
+    st = os.stat(path)
+    try:
+        mode = int(st[0])
+        size = int(st[6])
+    except Exception:
+        mode = int(st.st_mode)
+        size = int(st.st_size)
+    is_dir = (mode & 0xF000) == 0x4000
+    return is_dir, 0 if is_dir else size
+
+
+def is_dir(path):
+    """Return True when ``path`` is a directory, using a single stat."""
+    try:
+        return stat_info(path)[0]
+    except Exception:
+        return False
+
+
+def list_entries(path):
+    """Return ``[(name, is_dir, size), ...]`` from one directory scan.
+
+    MicroPython's ``os.ilistdir`` exposes entry type and, on LittleFS, size
+    without follow-up stats. POSIX ``ilistdir`` tuples omit size, so files
+    fall back to one stat each. CPython uses ``os.scandir``.
+    """
+    entries = []
+    ilistdir = getattr(os, "ilistdir", None)
+    if ilistdir is not None:
+        for entry in ilistdir(path):
+            name = entry[0]
+            if isinstance(name, bytes):
+                name = name.decode()
+            try:
+                mode = int(entry[1])
+            except Exception:
+                mode = 0
+            size = None
+            if len(entry) > 3:
+                try:
+                    size = int(entry[3])
+                except Exception:
+                    size = None
+            kind = mode & 0xF000
+            if kind == 0x4000:
+                entries.append((name, True, 0))
+                continue
+            if kind == 0x8000 and size is not None:
+                entries.append((name, False, max(0, size)))
+                continue
+            # Unknown type (0 on some POSIX filesystems), symlinks, or a
+            # tuple without size: resolve just this entry with one stat.
+            try:
+                is_dir_entry, entry_size = stat_info(_join(path, name))
+            except Exception:
+                continue
+            entries.append((name, is_dir_entry, entry_size))
+        return entries
+    scandir = getattr(os, "scandir", None)
+    if scandir is not None:
+        with scandir(path) as it:
+            for entry in it:
+                try:
+                    is_dir_entry = bool(entry.is_dir())
+                    if is_dir_entry:
+                        entries.append((entry.name, True, 0))
+                    else:
+                        entries.append(
+                            (entry.name, False, int(entry.stat().st_size))
+                        )
+                except Exception:
+                    continue
+        return entries
+    for name in os.listdir(path):
+        try:
+            is_dir_entry, entry_size = stat_info(_join(path, name))
+        except Exception:
+            continue
+        entries.append((name, is_dir_entry, entry_size))
+    return entries
+
+
+def tree_size(path):
+    """Return the total file bytes under ``path`` using single-pass scans."""
+    try:
+        is_dir_root, size = stat_info(path)
+    except Exception:
+        return 0
+    if not is_dir_root:
+        return size
+    return _tree_size_dir(path)
+
+
+def _tree_size_dir(path):
+    total = 0
+    try:
+        entries = list_entries(path)
+    except OSError:
+        return 0
+    for name, entry_is_dir, size in entries:
+        if entry_is_dir:
+            total += _tree_size_dir(_join(path, name))
+        else:
+            total += size
+    return total
+
+
+def invalidate_statvfs():
+    """Drop the cached filesystem usage snapshot."""
+    global _statvfs_cache
+    _statvfs_cache = None
 
 
 def dirname(path):
@@ -56,6 +179,7 @@ def ensure_dir(path):
     except OSError:
         if not _exists(path):
             raise
+    invalidate_statvfs()
     return True
 
 
@@ -89,6 +213,7 @@ def atomic_write(path, data):
             pass
     try:
         os.rename(tmp, path)
+        invalidate_statvfs()
         return True
     except OSError:
         pass
@@ -113,6 +238,7 @@ def atomic_write(path, data):
         raise
     if had_old:
         _remove(bak)
+    invalidate_statvfs()
     return True
 
 
@@ -126,10 +252,12 @@ def load_json(path, default=None):
     if not path:
         return default
     for candidate in (path, path + ".bak"):
-        if not _exists(candidate):
+        try:
+            raw = read_file(candidate)
+        except OSError:
             continue
         try:
-            return json.loads(read_file(candidate).decode())
+            return json.loads(raw.decode())
         except Exception:
             continue
     return default
@@ -143,8 +271,6 @@ def save_json(path, doc):
 def load_snapshot(runtime, path):
     """Restore a runtime snapshot from ``path`` (or its ``.bak`` fallback)."""
     for candidate in (path, path + ".bak"):
-        if not _exists(candidate):
-            continue
         try:
             data = read_file(candidate)
         except OSError:
@@ -154,8 +280,14 @@ def load_snapshot(runtime, path):
     return False
 
 
-def statvfs_kb(path="."):
-    """Return ``(used_kb, total_kb)`` for the filesystem containing path."""
+def statvfs_kb(path=".", cached=False):
+    """Return ``(used_kb, total_kb)`` for the filesystem containing path.
+
+    LittleFS ``os.statvfs`` traverses every filesystem block. Hot snapshot
+    callers pass ``cached=True`` to reuse a recent result until a write
+    invalidates it or the short TTL expires.
+    """
+    global _statvfs_cache
     if not hasattr(os, "statvfs"):
         return 0, 0
     target = path
@@ -166,6 +298,16 @@ def statvfs_kb(path="."):
         target = parent
     if not target:
         target = "."
+    now = 0
+    if cached:
+        now = _mono_ms()
+        hit = _statvfs_cache
+        if (
+            hit is not None
+            and hit[0] == target
+            and _elapsed(hit[3], now) < _STATVFS_CACHE_MS
+        ):
+            return hit[1], hit[2]
     try:
         st = os.statvfs(target)
     except OSError:
@@ -186,14 +328,6 @@ def statvfs_kb(path="."):
     used_kb = total_kb - free_kb
     if used_kb < 0:
         used_kb = 0
+    if cached:
+        _statvfs_cache = (target, used_kb, total_kb, now)
     return used_kb, total_kb
-
-
-def file_size(path):
-    try:
-        return os.stat(path)[6]
-    except Exception:
-        try:
-            return os.stat(path).st_size
-        except Exception:
-            return 0

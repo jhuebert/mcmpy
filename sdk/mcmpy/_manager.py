@@ -115,12 +115,12 @@ def _load_assets():
     return assets
 
 
-def _radio_view():
+def _radio_view(status=None):
     try:
         from . import radio
 
         cfg = radio.config()
-        st = radio.status()
+        st = radio.status() if status is None else status
         return {
             "freq_khz": int(cfg.freq_khz.get()),
             "freq_mhz": int(cfg.freq_khz.get()) / 1000.0,
@@ -172,6 +172,9 @@ class ManagerService:
         self._firmware_ota = ota
         self.web_session = web.SessionGate()
         self._activity_ms = 0
+        self._registry_cache = None
+        self._app_fs_cache = None
+        self._network_required_cache = None
 
     # -- config ---------------------------------------------------------------
 
@@ -220,38 +223,51 @@ class ManagerService:
             return "/" + name
         return base.rstrip("/") + "/" + name
 
+    def _registry(self):
+        if self._registry_cache is None:
+            self._registry_cache = _apps.read_registry()
+        return self._registry_cache
+
+    def _enabled_apps(self):
+        return list(self._registry()["enabled"])
+
+    def _invalidate_registry_cache(self):
+        self._registry_cache = None
+        self._network_required_cache = None
+
+    def _invalidate_app_files(self):
+        self._app_fs_cache = None
+        self._network_required_cache = None
+
     def _entry_info(self, vpath):
         actual = self.actual(vpath)
-        if not _storage._exists(actual):
+        try:
+            is_dir, size = _storage.stat_info(actual)
+        except OSError:
             raise KeyError("path not found: %s" % vpath)
-        is_dir = _apps._is_dir(actual)
         return {
             "name": vpath.rsplit("/", 1)[-1] or "/",
             "path": vpath,
             "type": "dir" if is_dir else "file",
-            "size": 0 if is_dir else _storage.file_size(actual),
+            "size": size,
         }
 
     def list_dir(self, path):
         vpath = self.virtual_path(path)
         actual = self.actual(vpath)
-        if not _storage._exists(actual):
-            raise KeyError("path not found: %s" % vpath)
-        if not _apps._is_dir(actual):
-            raise ValueError("not a directory: %s" % vpath)
-        entries = []
         try:
-            names = os.listdir(actual)
+            actual_is_dir, _size = _storage.stat_info(actual)
+        except OSError:
+            raise KeyError("path not found: %s" % vpath)
+        if not actual_is_dir:
+            raise ValueError("not a directory: %s" % vpath)
+        try:
+            raw_entries = _storage.list_entries(actual)
         except OSError as exc:
             raise ValueError("cannot list directory: %s" % (exc,))
-        for name in names:
+        entries = []
+        for name, is_dir, size in raw_entries:
             child_v = self._join_virtual(vpath, name)
-            child_a = self.actual(child_v)
-            try:
-                is_dir = _apps._is_dir(child_a)
-                size = 0 if is_dir else _storage.file_size(child_a)
-            except Exception:
-                continue
             entries.append({
                 "name": name,
                 "path": child_v,
@@ -264,9 +280,11 @@ class ManagerService:
     def read_chunk(self, path, offset, length):
         vpath = self.virtual_path(path, allow_root=False)
         actual = self.actual(vpath)
-        if not _storage._exists(actual):
+        try:
+            is_dir, size = _storage.stat_info(actual)
+        except OSError:
             raise KeyError("file not found: %s" % vpath)
-        if _apps._is_dir(actual):
+        if is_dir:
             raise ValueError("cannot read a directory")
         if offset < 0:
             raise ValueError("offset must be >= 0")
@@ -274,7 +292,6 @@ class ManagerService:
             raise ValueError("length must be >= 1")
         if length > MAX_CHUNK:
             length = MAX_CHUNK
-        size = _storage.file_size(actual)
         if offset >= size:
             return (b"", size, offset, True)
         with open(actual, "rb") as f:
@@ -289,7 +306,11 @@ class ManagerService:
     def write_chunk(self, path, offset, data, total_size, sha256=None):
         vpath = self.virtual_path(path, allow_root=False)
         actual = self.actual(vpath)
-        if _storage._exists(actual) and _apps._is_dir(actual):
+        try:
+            actual_is_dir, _size = _storage.stat_info(actual)
+        except OSError:
+            actual_is_dir = False
+        if actual_is_dir:
             raise ValueError("cannot write a file over a directory: %s" % vpath)
         _storage.ensure_parent(actual)
         temp = actual + UPLOAD_SUFFIX
@@ -300,17 +321,18 @@ class ManagerService:
         if offset + len(data) > total_size:
             raise ValueError("chunk exceeds total_size")
         if offset == 0:
-            if _storage._exists(temp):
-                try:
-                    os.remove(temp)
-                except OSError:
-                    pass
+            try:
+                os.remove(temp)
+            except OSError:
+                pass
             mode = "wb"
             seek_needed = False
         else:
-            if not _storage._exists(temp):
+            try:
+                temp_is_dir, temp_size = _storage.stat_info(temp)
+            except OSError:
                 raise ValueError("upload was not started at offset 0")
-            if _storage.file_size(temp) != offset:
+            if temp_is_dir or temp_size != offset:
                 raise ValueError("upload offset mismatch")
             mode = "r+b"
             seek_needed = True
@@ -335,6 +357,7 @@ class ManagerService:
             _apps._move_path(temp, actual)
             result["final"] = True
             result["sha256"] = digest
+            self._invalidate_paths_changed([vpath])
         return result
 
     def mkdir(self, path):
@@ -347,18 +370,49 @@ class ManagerService:
             os.mkdir(actual)
         except OSError as exc:
             raise ValueError("cannot create folder: %s" % (exc,))
+        self._invalidate_paths_changed([vpath])
         return {"ok": True, "path": vpath}
+
+    def _path_affects(self, vpath, target):
+        if vpath == target:
+            return True
+        prefix = vpath.rstrip("/") + "/"
+        return target.startswith(prefix)
+
+    def _invalidate_paths_changed(self, paths):
+        _storage.invalidate_statvfs()
+        app_changed = False
+        registry_changed = False
+        for vpath in paths:
+            if not isinstance(vpath, str) or not vpath:
+                continue
+            if vpath == "/apps" or vpath.startswith("/apps/"):
+                if vpath == "/apps":
+                    app_changed = True
+                else:
+                    rest = vpath[len("/apps/"):]
+                    first = rest.split("/", 1)[0]
+                    if first != ".staging":
+                        app_changed = True
+            if self._path_affects(vpath, "/config/manager/apps.json"):
+                registry_changed = True
+        if app_changed:
+            self._invalidate_app_files()
+        if registry_changed:
+            self._invalidate_registry_cache()
 
     def _transfer_paths(self, src, dst, overwrite, action):
         src_v = self.virtual_path(src, allow_root=False)
         dst_v = self.virtual_path(dst, allow_root=False)
         src_a = self.actual(src_v)
         dst_a = self.actual(dst_v)
-        if not _storage._exists(src_a):
+        try:
+            src_is_dir, _size = _storage.stat_info(src_a)
+        except OSError:
             raise KeyError("path not found: %s" % src_v)
         if _storage._exists(dst_a) and not overwrite:
             raise ValueError("destination already exists: %s" % dst_v)
-        if _apps._is_dir(src_a) and dst_v.startswith(src_v.rstrip("/") + "/"):
+        if src_is_dir and dst_v.startswith(src_v.rstrip("/") + "/"):
             raise ValueError("cannot %s a folder inside itself" % action)
         return src_v, dst_v, src_a, dst_a
 
@@ -370,6 +424,7 @@ class ManagerService:
             return {"ok": True, "from": src_v, "to": dst_v}
         _storage.ensure_parent(dst_a)
         _apps._move_path(src_a, dst_a)
+        self._invalidate_paths_changed([src_v, dst_v])
         return {"ok": True, "from": src_v, "to": dst_v}
 
     def copy(self, src, dst, overwrite=False):
@@ -379,6 +434,7 @@ class ManagerService:
         if _storage._exists(dst_a):
             _apps._remove_tree(dst_a)
         _apps._copy_tree(src_a, dst_a)
+        self._invalidate_paths_changed([dst_v])
         return {"ok": True, "from": src_v, "to": dst_v}
 
     def delete_paths(self, paths):
@@ -390,15 +446,85 @@ class ManagerService:
             actual = self.actual(vpath)
             if _apps._remove_tree(actual):
                 removed.append(vpath)
+        if removed:
+            self._invalidate_paths_changed(removed)
         return {"ok": True, "removed": removed}
 
     # -- apps -----------------------------------------------------------------
 
+    def _app_fs_metadata(self):
+        if self._app_fs_cache is None:
+            catalog = {}
+            for item in _apps.list_apps(self._apps_dir(), registry=self._registry()):
+                meta = {
+                    "size": item.get("size", 0),
+                    "has_previous": bool(item.get("has_previous")),
+                    "valid": item.get("valid") is not False,
+                }
+                if not meta["valid"]:
+                    meta["error"] = item.get("error", "")
+                else:
+                    for key in (
+                        "manifest", "name", "version", "description", "entry",
+                        "api_version",
+                    ):
+                        meta[key] = item.get(key)
+                catalog[item["id"]] = meta
+            self._app_fs_cache = catalog
+        return self._app_fs_cache
+
+    def _app_items(self):
+        registry = self._registry()
+        enabled = registry["enabled"]
+        catalog = self._app_fs_metadata()
+        out = []
+        for app_id in sorted(catalog):
+            meta = catalog[app_id]
+            record = registry["apps"].get(app_id) or {
+                "failures": 0, "faulted": False, "error": ""
+            }
+            item = {
+                "id": app_id,
+                "enabled": app_id in enabled,
+                "faulted": bool(record.get("faulted", False)),
+                "failures": int(record.get("failures", 0)),
+                "last_error": record.get("error", ""),
+                "size": meta["size"],
+                "has_previous": bool(meta.get("has_previous")),
+            }
+            if not meta.get("valid", True):
+                item.update({"valid": False, "error": meta.get("error", "")})
+            else:
+                item.update({
+                    "valid": True,
+                    "manifest": meta.get("manifest"),
+                    "name": meta.get("name", ""),
+                    "version": meta.get("version", ""),
+                    "description": meta.get("description", ""),
+                    "entry": meta.get("entry", ""),
+                    "api_version": meta.get("api_version", 0),
+                })
+            out.append(item)
+        return out
+
+    def _network_required_apps(self):
+        if self._network_required_cache is None:
+            registry = self._registry()
+            catalog = self._app_fs_metadata()
+            out = []
+            for app_id in registry["enabled"]:
+                meta = catalog.get(app_id)
+                manifest = meta.get("manifest") if meta and meta.get("valid") else None
+                if isinstance(manifest, dict) and manifest.get("network") == "required":
+                    out.append(app_id)
+            self._network_required_cache = out
+        return list(self._network_required_cache)
+
     def list_apps(self):
         return {
             "ok": True,
-            "apps": _apps.list_apps(self._apps_dir()),
-            "enabled": _apps.enabled_app_ids(self._apps_dir()),
+            "apps": self._app_items(),
+            "enabled": self._enabled_apps(),
             "api_version": API_VERSION,
         }
 
@@ -409,6 +535,7 @@ class ManagerService:
             self._config_apps_dir(),
             restore_configs=restore_configs,
         )
+        _storage.invalidate_statvfs()
         result = {"ok": True, "id": app_id, "app_dir": "/apps/.staging/" + app_id}
         if restore_configs:
             result["config_dir"] = "/config/apps/.staging/" + app_id
@@ -421,7 +548,9 @@ class ManagerService:
             self._config_apps_dir(),
             restore_configs=restore_configs,
         )
-        enabled = _apps.enabled_app_ids(self._apps_dir())
+        self._invalidate_app_files()
+        self._invalidate_registry_cache()
+        enabled = self._enabled_apps()
         return {
             "ok": True,
             "id": app_id,
@@ -432,6 +561,7 @@ class ManagerService:
 
     def set_app_enabled(self, app_id, enabled):
         enabled_ids = _apps.set_app_enabled(app_id, bool(enabled), self._apps_dir())
+        self._invalidate_registry_cache()
         return {
             "ok": True,
             "id": app_id,
@@ -453,11 +583,16 @@ class ManagerService:
             self._config_apps_dir(),
             delete_configs=bool(delete_configs),
         )
-        return {"ok": True, "enabled": _apps.enabled_app_ids(self._apps_dir())}
+        _storage.invalidate_statvfs()
+        self._invalidate_app_files()
+        self._invalidate_registry_cache()
+        return {"ok": True, "enabled": self._enabled_apps()}
 
     def rollback_app(self, app_id):
         manifest = _apps.rollback_app(app_id, self._apps_dir())
-        enabled = _apps.enabled_app_ids(self._apps_dir())
+        self._invalidate_app_files()
+        self._invalidate_registry_cache()
+        enabled = self._enabled_apps()
         return {
             "ok": True,
             "id": app_id,
@@ -505,7 +640,14 @@ class ManagerService:
             }
 
     def info(self, authenticated=False):
-        specs = _system.board_info()
+        radio_status = {}
+        try:
+            from . import radio
+
+            radio_status = radio.status() or {}
+        except Exception:
+            radio_status = {}
+        specs = _system.board_info(radio_status=radio_status)
         board = {
             "board": specs.get("board", ""),
             "machine": specs.get("machine", ""),
@@ -516,7 +658,7 @@ class ManagerService:
             "psram_mb": specs.get("psram_mb", 0),
         }
         try:
-            used_kb, total_kb = _storage.statvfs_kb(self.actual("/"))
+            used_kb, total_kb = _storage.statvfs_kb(self.actual("/"), cached=True)
         except Exception:
             used_kb, total_kb = 0, 0
         mode = ""
@@ -565,24 +707,24 @@ class ManagerService:
                 "wifi_tx_power": wifi_tx_power,
                 "error": net_error,
             })
-            doc["enabled_apps"] = _apps.enabled_app_ids(self._apps_dir())
+            doc["enabled_apps"] = self._enabled_apps()
             doc["apps_root"] = "/apps"
-            doc["radio"] = _radio_view()
+            doc["radio"] = _radio_view(radio_status)
             doc["power"] = self._power_view()
         return doc
 
-    def _power_view(self):
+    def _power_view(self, status=None):
         try:
             from . import power
 
-            st = dict(power.status())
+            st = dict(power.status() if status is None else status)
         except Exception as exc:
             return {
                 "error": str(exc) or type(exc).__name__,
                 "wifi_auto_stop": False,
                 "network_required": [],
             }
-        st["network_required"] = _apps.network_required_apps(self._apps_dir())
+        st["network_required"] = self._network_required_apps()
         try:
             from . import power
 
@@ -621,12 +763,12 @@ class ManagerService:
         if not updates:
             return {"ok": True, "power": self._power_view()}
         try:
-            power.save_config(updates, apply=True)
+            power_status = power.save_config(updates, apply=True)
         except ValueError:
             raise
         except Exception as exc:
             raise ValueError(str(exc) or "power support unavailable")
-        return {"ok": True, "power": self._power_view()}
+        return {"ok": True, "power": self._power_view(power_status)}
 
     def save_wifi(self, data):
         try:

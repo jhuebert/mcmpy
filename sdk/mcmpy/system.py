@@ -64,15 +64,20 @@ def recent_errors(app=None):
     return error_dicts(errors)
 
 
-def board_info():
-    """Return board profile, machine and reset-cause details."""
-    st = {}
-    try:
-        from . import radio
+def board_info(radio_status=None):
+    """Return board profile, machine and reset-cause details.
 
-        st = radio.status() or {}
-    except Exception:
-        st = {}
+    Pass an existing ``radio.status()`` dict to avoid a duplicate status call.
+    """
+    if radio_status is None:
+        try:
+            from . import radio
+
+            st = radio.status() or {}
+        except Exception:
+            st = {}
+    else:
+        st = radio_status
     profile = None
     try:
         from . import boards
@@ -154,7 +159,7 @@ def memory_info():
 
 def storage_info():
     """Return filesystem usage in KiB for the root volume."""
-    used_kb, total_kb = _storage.statvfs_kb("/")
+    used_kb, total_kb = _storage.statvfs_kb("/", cached=True)
     free_kb = max(0, total_kb - used_kb) if total_kb else 0
     return {
         "used_kb": used_kb,

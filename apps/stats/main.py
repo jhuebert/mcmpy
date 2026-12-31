@@ -67,7 +67,7 @@ class StatsManager:
             radio_info = dict(radio.status())
         except Exception:
             radio_info = {}
-        device = system.board_info()
+        device = system.board_info(radio_status=radio_info)
         device.update({
             "version": mesh.VERSION,
             "api_version": mesh.API_VERSION,

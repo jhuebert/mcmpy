@@ -387,16 +387,27 @@ class StaticFiles:
             self.files[path] = (name, ctype)
         self._cache = {}
         self._etags = {}
+        self._resolved = {}
 
     def _resolve(self, name):
-        gz_name = name + ".gz"
-        path = self.root + "/" + gz_name if self.root else gz_name
-        if _storage.exists(path):
-            return path, "gzip"
-        path = self.root + "/" + name if self.root else name
-        if _storage.exists(path):
-            return path, None
-        return None, None
+        resolved = self._resolved.get(name)
+        if resolved is not None:
+            return resolved
+        paths = (
+            (self.root + "/" + name + ".gz" if self.root else name + ".gz", "gzip"),
+            (self.root + "/" + name if self.root else name, None),
+        )
+        for path, encoding in paths:
+            try:
+                path_is_dir, size = _storage.stat_info(path)
+            except OSError:
+                continue
+            if path_is_dir:
+                continue
+            resolved = (path, encoding, size)
+            self._resolved[name] = resolved
+            return resolved
+        return None
 
     def _etag(self, path):
         tag = self._etags.get(path)
@@ -419,9 +430,10 @@ class StaticFiles:
         if entry is None:
             return None
         name, ctype = entry
-        file_path, encoding = self._resolve(name)
-        if file_path is None:
+        resolved = self._resolve(name)
+        if resolved is None:
             return None
+        file_path, encoding, size = resolved
         try:
             if self.cache:
                 data = self._read_cached(file_path)
@@ -432,7 +444,7 @@ class StaticFiles:
                 payload = data
             else:
                 etag = self._etag(file_path)
-                payload = FileBody(file_path, _storage.file_size(file_path))
+                payload = FileBody(file_path, size)
         except OSError:
             return None
         base_headers = static_headers(etag)
