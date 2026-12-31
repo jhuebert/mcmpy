@@ -476,27 +476,27 @@ int mcmpy_sx1262_set_rx_boost(mcmpy_sx1262_t *dev, int boost) {
     }
     uint8_t old_boost = dev->cfg.rx_boost;
     dev->cfg.rx_boost = boost ? 1 : 0;
-    int was_rx = dev->rx_active;
+    /* Not receiving (TX, CAD, standby or sleep): keep the setting for the
+     * next RX entry, which writes 0x08AC from standby. Writing it during TX
+     * would be ignored by the chip. */
+    if (!dev->rx_active) {
+        return MCMPY_RADIO_OK;
+    }
     /* Register 0x08AC is a standby-only write; a live RXPS duty cycle must
      * also be stopped before the gain change can take effect. */
-    int rc = MCMPY_RADIO_OK;
-    if (was_rx) {
-        rc = set_standby_mode(dev, 1);
-        if (rc != MCMPY_RADIO_OK) {
-            dev->cfg.rx_boost = old_boost;
-            return rc;
-        }
-        dev->rx_active = 0;
+    int rc = set_standby_mode(dev, 1);
+    if (rc != MCMPY_RADIO_OK) {
+        dev->cfg.rx_boost = old_boost;
+        return rc;
     }
+    dev->rx_active = 0;
     rc = set_rx_gain(dev);
     if (rc != MCMPY_RADIO_OK) {
         dev->cfg.rx_boost = old_boost;
     }
-    if (was_rx) {
-        int resume_rc = mcmpy_sx1262_resume_rx(dev);
-        if (rc == MCMPY_RADIO_OK) {
-            rc = resume_rc;
-        }
+    int resume_rc = mcmpy_sx1262_resume_rx(dev);
+    if (rc == MCMPY_RADIO_OK) {
+        rc = resume_rc;
     }
     return rc;
 }
@@ -506,6 +506,8 @@ static int start_continuous_rx_raw(mcmpy_sx1262_t *dev, uint32_t timeout_ms) {
         return MCMPY_RADIO_ERR_ARG;
     }
     int rc = set_standby_mode(dev, 1);
+    if (rc != MCMPY_RADIO_OK) return rc;
+    rc = set_rx_gain(dev);
     if (rc != MCMPY_RADIO_OK) return rc;
     rc = set_buffer_base(dev, 0xFF, 0x00);
     if (rc != MCMPY_RADIO_OK) return rc;
@@ -609,6 +611,8 @@ static int start_rx_duty_cycle_raw(mcmpy_sx1262_t *dev, uint32_t rx_us, uint32_t
     dev->tx_busy = 0;
     dev->cad_active = 0;
     rc = set_standby_mode(dev, 1);
+    if (rc != MCMPY_RADIO_OK) goto fallback;
+    rc = set_rx_gain(dev);
     if (rc != MCMPY_RADIO_OK) goto fallback;
     rc = set_buffer_base(dev, 0xFF, 0x00);
     if (rc != MCMPY_RADIO_OK) goto fallback;

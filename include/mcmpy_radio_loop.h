@@ -30,6 +30,7 @@ typedef struct {
     uint16_t len;
     uint8_t priority;
     uint8_t cad;
+    uint8_t retries;
     uint32_t airtime_ms;
     mcmpy_kernel_t *source;
 } mcmpy_radio_loop_tx_entry_t;
@@ -64,6 +65,10 @@ struct mcmpy_radio_loop_s {
     uint8_t tx_retried;
     uint8_t tx_inflight_frame[MCMPY_MAX_FRAME];
     uint16_t tx_inflight_len;
+    uint8_t tx_inflight_priority;
+    uint8_t tx_inflight_cad;
+    uint32_t tx_inflight_airtime_ms;
+    mcmpy_kernel_t *tx_inflight_source;
     uint32_t rx_frames;
     int16_t last_rx_snr_q4;
     int16_t last_rx_rssi;

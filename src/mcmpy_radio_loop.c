@@ -168,6 +168,7 @@ static void radio_loop_tx_cb(void *ctx, const uint8_t *frame, size_t len, uint32
     entry->len = (uint16_t)len;
     entry->priority = priority;
     entry->cad = mcmpy_kernel_cad_enabled(tctx->kernel);
+    entry->retries = 0;
     entry->airtime_ms = airtime_ms;
     entry->source = tctx->kernel;
 }
@@ -483,17 +484,38 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
         loop->tx_in_flight = 0;
     }
     if (tx_failed) {
-        if (!loop->tx_retried && loop->tx_inflight_len > 0 &&
-            ops->start_tx(radio, loop->tx_inflight_frame, loop->tx_inflight_len) ==
-                MCMPY_RADIO_OK) {
-            loop->tx_retried = 1;
-            loop->tx_in_flight = 1;
-            loop->tx_started_ms = now_ms;
-        } else {
-            loop->tx_dropped++;
-            loop->tx_retried = 0;
-            loop->tx_inflight_len = 0;
+        int requeued = 0;
+        if (!loop->tx_retried && loop->tx_inflight_len > 0) {
+            if (loop->tx_count >= loop->tx_cap &&
+                loop->tx_cap < MCMPY_RADIO_LOOP_TX_QUEUE_MAX) {
+                (void)radio_loop_tx_reserve(loop, (uint16_t)(loop->tx_count + 1));
+            }
+            if (loop->tx_count < loop->tx_cap && loop->tx_entries && loop->tx_cap > 0) {
+                if (loop->tx_count == loop->tx_cap) {
+                    loop->tx_count--;
+                    loop->tx_dropped++;
+                }
+                if (loop->tx_count > 0) {
+                    memmove(&loop->tx_entries[1], &loop->tx_entries[0],
+                            (size_t)loop->tx_count * sizeof(*loop->tx_entries));
+                }
+                mcmpy_radio_loop_tx_entry_t *entry = &loop->tx_entries[0];
+                memcpy(entry->frame, loop->tx_inflight_frame, loop->tx_inflight_len);
+                entry->len = loop->tx_inflight_len;
+                entry->priority = loop->tx_inflight_priority;
+                entry->cad = loop->tx_inflight_cad;
+                entry->retries = 1;
+                entry->airtime_ms = loop->tx_inflight_airtime_ms;
+                entry->source = loop->tx_inflight_source;
+                loop->tx_count++;
+                requeued = 1;
+            }
         }
+        if (!requeued) {
+            loop->tx_dropped++;
+        }
+        loop->tx_retried = 0;
+        loop->tx_inflight_len = 0;
     }
 
     if (!was_tx && irq) {
@@ -560,7 +582,6 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
             }
         }
         uint16_t len = loop->tx_entries[idx].len;
-        uint32_t airtime_ms = loop->tx_entries[idx].airtime_ms;
         uint8_t suppress = 0;
         int unicast = 0;
         for (uint16_t i = 0; i < loop->kernel_count; i++) {
@@ -606,23 +627,30 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
         uint8_t frame_copy[MCMPY_MAX_FRAME];
         memcpy(frame_copy, loop->tx_entries[idx].frame, len);
         mcmpy_kernel_t *source = loop->tx_entries[idx].source;
+        uint8_t retries = loop->tx_entries[idx].retries;
+        uint8_t entry_cad = loop->tx_entries[idx].cad;
+        uint8_t entry_priority = loop->tx_entries[idx].priority;
+        uint32_t entry_airtime_ms = loop->tx_entries[idx].airtime_ms;
         if (idx + 1 < loop->tx_count) {
             memmove(&loop->tx_entries[idx], &loop->tx_entries[idx + 1],
                     (size_t)(loop->tx_count - idx - 1) * sizeof(*loop->tx_entries));
         }
         loop->tx_count--;
         /* Local loopback: co-located kernels cannot hear this radio's own
-         * transmissions, so deliver copies like over-air RX first. */
-        for (uint16_t i = 0; i < loop->kernel_count; i++) {
-            mcmpy_kernel_t *target = loop->kernels[i];
-            if (!target || target == source) {
-                continue;
+         * transmissions, so deliver copies like over-air RX first. A retried
+         * frame was already copied when it was first queued. */
+        if (!retries) {
+            for (uint16_t i = 0; i < loop->kernel_count; i++) {
+                mcmpy_kernel_t *target = loop->kernels[i];
+                if (!target || target == source) {
+                    continue;
+                }
+                if (unicast && !radio_loop_frame_matches(target, frame_copy, len)) {
+                    continue;
+                }
+                mcmpy_kernel_rx_frame(target, now_ms, frame_copy, len, loop->last_rx_snr_q4,
+                                      loop->last_rx_rssi);
             }
-            if (unicast && !radio_loop_frame_matches(target, frame_copy, len)) {
-                continue;
-            }
-            mcmpy_kernel_rx_frame(target, now_ms, frame_copy, len, loop->last_rx_snr_q4,
-                                  loop->last_rx_rssi);
         }
         if (suppress) {
             /* Addressed to a co-located kernel: no LoRa TX, service the
@@ -636,9 +664,13 @@ void mcmpy_radio_loop_poll(mcmpy_radio_loop_t *loop, uint32_t now_ms) {
             loop->tx_in_flight = 1;
             memcpy(loop->tx_inflight_frame, frame_copy, len);
             loop->tx_inflight_len = len;
+            loop->tx_inflight_priority = entry_priority;
+            loop->tx_inflight_cad = entry_cad;
+            loop->tx_inflight_airtime_ms = entry_airtime_ms;
+            loop->tx_inflight_source = source;
             loop->tx_started_ms = now_ms;
-            loop->tx_timeout_ms = 2u * airtime_ms + 600u;
-            loop->tx_retried = 0;
+            loop->tx_timeout_ms = 2u * entry_airtime_ms + 600u;
+            loop->tx_retried = retries;
         } else {
             loop->tx_dropped++;
         }

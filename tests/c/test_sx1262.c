@@ -473,6 +473,20 @@ static void test_config_and_errors(void) {
     CHECK(find_cmd(&f, 0x80, 0) >= 0 && find_cmd(&f, 0x82, 0) >= 0);
     CHECK(dev.rx_active == 1 && dev.cfg.rx_boost == 0);
     CHECK(mcmpy_sx1262_set_rx_boost(&dev, 1) == MCMPY_RADIO_OK);
+    /* A gain change while TX is in flight is remembered and written on the
+     * next RX entry, never while the PA is active. */
+    f.log_count = 0;
+    uint8_t txdata[3] = {1, 2, 3};
+    CHECK(mcmpy_sx1262_start_tx(&dev, txdata, sizeof(txdata)) == MCMPY_RADIO_OK);
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_set_rx_boost(&dev, 0) == MCMPY_RADIO_OK);
+    CHECK(dev.cfg.rx_boost == 0);
+    CHECK(find_cmd(&f, 0x0D, 0) < 0 && find_cmd(&f, 0x80, 0) < 0);
+    f.log_count = 0;
+    CHECK(mcmpy_sx1262_start_rx(&dev, 0) == MCMPY_RADIO_OK);
+    uint8_t gain_off_again[3] = {0x08, 0xAC, 0x94};
+    CHECK(cmd_matches(&f, 0x0D, gain_off_again, 3));
+    CHECK(mcmpy_sx1262_set_rx_boost(&dev, 1) == MCMPY_RADIO_OK);
     f.log_count = 0;
 
     /* Failed setters leave the cached configuration unchanged. */

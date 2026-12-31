@@ -266,14 +266,15 @@ static void test_tx_timeout_and_retry(void) {
     uint32_t timeout = loop.tx_timeout_ms;
     CHECK(timeout > 2u * loop.tx_inflight_len && loop.tx_retried == 0);
 
-    /* Mixed TX_DONE bits do not finish TX; the frame retries once. */
+    /* Mixed TX_DONE bits do not finish TX; the frame is requeued once at the
+     * front of the queue and retried through the normal TX path. */
     f.irq = MCMPY_IRQ_TX_DONE | MCMPY_IRQ_RX_DONE;
     mcmpy_radio_loop_poll(&loop, 1010);
     CHECK(loop.tx_in_flight == 1 && loop.tx_retried == 1 && f.set_tx_count == 2);
     CHECK(loop.tx_dropped == 0);
 
-    /* A missing completion hits the same deadline; after the retry, drop. */
-    mcmpy_radio_loop_poll(&loop, 1000 + timeout + timeout + 10);
+    /* A missing completion hits the deadline; after the retry, drop. */
+    mcmpy_radio_loop_poll(&loop, 1010 + timeout + 10);
     CHECK(loop.tx_in_flight == 0 && loop.tx_dropped == 1 && f.set_tx_count == 2);
     mcmpy_radio_loop_deinit(&loop);
     mcmpy_kernel_destroy(k);
