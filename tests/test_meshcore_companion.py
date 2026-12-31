@@ -286,6 +286,11 @@ class ProtocolUnitTests(unittest.TestCase):
         self.assertEqual(self.cmd(CMD_SET_DEVICE_TIME, struct.pack("<I", cur))[0][0], RESP_CODE_ERR)
         self.assertEqual(self.cmd(CMD_SET_ADVERT_NAME, b"renamed\x00")[0], b"\x00")
         self.assertEqual(self.rt.name, "renamed")
+        # Name truncation is on 31 UTF-8 bytes without splitting a codepoint.
+        snowman = "a" * 30 + "\u2603" + "b"
+        self.assertEqual(self.cmd(CMD_SET_ADVERT_NAME, snowman.encode())[0], b"\x00")
+        self.assertEqual(self.rt.name, "a" * 30)
+        self.assertEqual(self.cmd(CMD_SET_ADVERT_NAME, b"renamed\x00")[0], b"\x00")
         self.assertTrue(self.cmd(CMD_APP_START, b"\x03" + b"\x00" * 6)[0].endswith(b"renamed"))
         self.assertEqual(self.cmd(CMD_SET_ADVERT_LATLON, struct.pack("<ii", 40712800, -74006000))[0], b"\x00")
         self.assertEqual(self.rt.latitude, 40712800)
@@ -495,6 +500,17 @@ class ProtocolUnitTests(unittest.TestCase):
             self.cmd(CMD_SET_CUSTOM_VAR, b"wifi.ssid:home")[0],
             bytes((RESP_CODE_ERR, ERR_CODE_ILLEGAL_ARG)),
         )
+        # Multi-byte custom vars are bounded by encoded bytes, not characters.
+        for i in range(20):
+            self.assertTrue(self.rt.kv_set(
+                "custom.k%02d" % i, ("\u00e9" * 20).encode("utf-8")
+            ))
+        f = self.cmd(CMD_GET_CUSTOM_VARS)[0]
+        self.assertEqual(f[0], RESP_CODE_CUSTOM_VARS)
+        body = f[1:]
+        self.assertLessEqual(1 + len(body), 176)
+        body.decode("utf-8")
+        self.assertGreater(len(body), 140)
 
         # Sending to an unknown contact is NOT_FOUND; an actually unsupported
         # command still returns UNSUPPORTED_CMD.

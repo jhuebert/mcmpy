@@ -354,6 +354,15 @@ class MessagingTests(unittest.TestCase):
         self.assertEqual(login.result, b"login-ok")
         self.assertNotIn(self.b.pubkey, self.a.messaging._pending_logins)
 
+    def test_inbound_channel_scan_covers_companion_slots(self):
+        from mcmpy._runtime import Runtime as _Runtime
+        rt = _Runtime(name="channels-scan", lib_path=LIB)
+        for i in range(8):
+            rt.add_channel("empty%d" % i, psk=b"0" * 16)
+        rt.add_channel("high", psk=b"1" * 16)
+        pairs = list(rt.messaging._iter_channels())
+        self.assertIn((8, "high"), [(idx, name) for idx, name, _h, _psk in pairs])
+
     def test_transit_direct_delivered_once_after_relay(self):
         sim = VirtualMesh()
         a = make_node(sim, "a")

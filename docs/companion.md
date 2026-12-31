@@ -37,7 +37,10 @@ pairing on MCU ports.
 
 There is no legacy app/Supervisor layer; use the `Companion` node API above.
 The protocol matches the frame format and payload layouts documented in
-MeshCore's `companion_protocol.md` and implemented by OpenHop.
+MeshCore's `companion_protocol.md` and implemented by OpenHop. Outbound
+payloads over 176 bytes are dropped rather than truncated, and advertised
+names, contact names and custom-var replies are bounded by UTF-8 byte length
+without splitting a codepoint.
 
 ### Supported commands
 

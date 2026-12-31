@@ -479,7 +479,9 @@ class Messenger:
         return base
 
     def _iter_channels(self):
-        for idx in range(8):
+        # Companion protocol exposes up to 40 channel slots; scan through them
+        # so inbound group traffic matches the same set as companion views.
+        for idx in range(40):
             info = self.runtime.channel_at(idx)
             if info is None:
                 continue
