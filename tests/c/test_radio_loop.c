@@ -113,9 +113,8 @@ static void xfer(void *ctx, const uint8_t *tx, uint8_t *rx, size_t len) {
                 break;
             case 0x15: /* GetRssiInst */
                 f->resp[0] = f->status;
-                f->resp[1] = (uint8_t)(f->rssi_inst_raw >> 8);
-                f->resp[2] = (uint8_t)(f->rssi_inst_raw & 0xFF);
-                f->resp_len = 3;
+                f->resp[1] = (uint8_t)f->rssi_inst_raw;
+                f->resp_len = 2;
                 break;
             case 0xC0: /* GetStatus */
                 f->resp[0] = f->status;

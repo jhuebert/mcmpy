@@ -1033,13 +1033,12 @@ int mcmpy_sx1262_get_rssi_inst(mcmpy_sx1262_t *dev, int16_t *dbm) {
         return MCMPY_RADIO_ERR_BUSY;
     }
     uint8_t hdr[1] = {SX1262_CMD_GET_RSSI_INST};
-    uint8_t res[3] = {0, 0, 0};
-    int rc = spi_cmd(dev, hdr, 1, res, 3);
+    uint8_t res[2] = {0, 0};
+    int rc = spi_cmd(dev, hdr, 1, res, sizeof(res));
     if (rc == MCMPY_RADIO_OK) {
-        /* Datasheet scale: RSSI result is -value/2 dBm, like packet RSSI.
-         * res[0] is the status byte clocked on the first NOP. */
-        uint16_t value = (uint16_t)((res[1] << 8) | res[2]);
-        *dbm = (int16_t)(-(int)(value / 2));
+        /* GetRssiInst returns one unsigned byte; dBm = -value/2. res[0] is
+         * the status byte and res[1] the RSSI sample. */
+        *dbm = (int16_t)(-(int)(res[1] / 2));
     }
     return rc;
 }

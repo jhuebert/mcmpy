@@ -98,6 +98,8 @@ class Bus:
                 self.resp = bytearray((self.status, self.rx_len, self.rx_ptr))
             elif op == 0x14:  # GetPacketStatus
                 self.resp = bytearray((self.status, self.rssi_raw, self.snr_raw & 0xFF, 0))
+            elif op == 0x15:  # GetRssiInst
+                self.resp = bytearray((self.status, 210))
             elif op == 0xC0:  # GetStatus
                 self.resp = bytearray((self.status,))
             elif op == 0x17:  # GetError
