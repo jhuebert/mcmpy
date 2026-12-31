@@ -824,7 +824,9 @@ regions/contacts/command/advert/discover/trace plus `neighbors/remove` and
 `acl/remove`. The Companions app exposes `GET/POST/DELETE /api/session`,
 `GET /api/state`, `GET /api/backup`, `POST /api/backup/import`, `/api/reboot`,
 `/api/manager`, `/api/companions` CRUD, `/api/ble`, and node advert and
-ble-pin actions. Covered by `tests/test_repeater.py`,
+ble-pin actions. The Companions backup JSON contains the manager state and
+all companion config files; importing it replaces the app config tree and
+requires a restart. Covered by `tests/test_repeater.py`,
 `tests/test_companions.py`, `tests/mpy_repeater_smoke.py` and
 `tests/mpy_companions_smoke.py`.
 

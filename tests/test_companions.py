@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import gzip
 import json
 import os
@@ -163,8 +164,16 @@ class CompanionsAppTests(unittest.TestCase):
             b"/api/radio",
             b"X-Mcmpy-Session",
             b"sessionStorage",
+            b"What is in this backup",
+            b"What stays on the device",
+            b"companion-meta",
+            b"Status",
+            b'n.id + " / "',
+            b'Companion " + esc(d.id)',
+            b'" (" + n.id + ")"',
         ):
             self.assertNotIn(removed, js)
+        self.assertEqual(js.count(b'data-action="download-backup"'), 1)
 
         doc = self.state()
         self.assertEqual(doc["app"]["id"], "companions")
@@ -330,14 +339,81 @@ class CompanionsAppTests(unittest.TestCase):
 
     def test_backup_validation_reboot_and_http(self):
         self.boot_state([self.companion_state("c1", "Only Bot", 8101)], ble_id="c1")
+        root = os.path.join(self.tmp, "config", "apps", "companions")
+        c1_dir = os.path.join(root, "companion1")
+        os.makedirs(os.path.join(c1_dir, "nested"), exist_ok=True)
+        os.makedirs(os.path.join(root, "orphan"), exist_ok=True)
+        saved = {
+            "companion1/config.json": b'{"name": "Only Bot"}\n',
+            "companion1/adverts.json": b"{}\n",
+            "companion1/acl.json": b'{"admins": []}\n',
+            "companion1/ble_secrets.json": b'[[1, "a", "b"]]\n',
+            "companion1/nested/blob.bin": b"\x00\xff\x01",
+            "orphan/extra.json": b'{"x": 1}\n',
+        }
+        for rel, data in saved.items():
+            path = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+        with open(os.path.join(c1_dir, "config.json.tmp"), "wb") as f:
+            f.write(b"temp")
+        with open(os.path.join(c1_dir, "config.json.bak"), "wb") as f:
+            f.write(b"backup")
         backup = self.json_call("GET", "/api/backup")
-        self.assertEqual(backup["format"], "mcmpy-companions-state")
+        self.assertEqual(backup["format"], "mcmpy-companions-backup")
+        self.assertEqual(backup["version"], self.mod.BACKUP_VERSION)
+        self.assertNotIn("include_secrets", backup)
         self.assertNotIn("wifi", backup["state"])
         self.assertNotIn("setup_done", backup["state"])
         self.assertEqual(len(backup["state"]["companions"]), 1)
-        self.json_call("POST", "/api/backup/import", backup)
-        self.assertTrue(self.state()["device"]["reboot_required"])
-        self.json_call("POST", "/api/backup/import", {"companions": "nope"}, expect=400)
+        self.assertEqual(set(backup["files"]), set(saved))
+        for rel, data in saved.items():
+            self.assertEqual(base64.b64decode(backup["files"][rel]), data)
+
+        # Import replaces the whole app config tree and stops live nodes.
+        stale = os.path.join(root, "companion9", "config.json")
+        os.makedirs(os.path.dirname(stale), exist_ok=True)
+        with open(stale, "wb") as f:
+            f.write(b"stale")
+        with open(os.path.join(c1_dir, "config.json"), "wb") as f:
+            f.write(b"tampered")
+        live = self.mgr.nodes["c1"]
+        imported = self.json_call("POST", "/api/backup/import", backup)
+        self.assertTrue(imported["reboot_required"])
+        self.assertEqual(imported["files_restored"], len(saved))
+        self.assertNotIn("c1", self.mgr.nodes)
+        self.assertNotIn(live, self.mgr.app._nodes)
+        self.assertNotIn(live, mesh.get_device().nodes)
+        self.assertFalse(os.path.exists(stale))
+        self.assertFalse(os.path.exists(os.path.join(c1_dir, "config.json.tmp")))
+        for rel, data in saved.items():
+            with open(os.path.join(root, rel), "rb") as f:
+                self.assertEqual(f.read(), data)
+        doc = self.state()
+        self.assertTrue(doc["device"]["reboot_required"])
+        self.assertFalse(self.companions(doc)[0]["live"])
+        self.assertTrue(self.companions(doc)[0]["pending"])
+
+        # Invalid imports are rejected before touching state or config files.
+        for bad in (
+            {"companions": "nope"},
+            dict(backup, format="mcmpy-companions-state"),
+            dict(backup, version=2),
+            dict(backup, state={"companions": "nope"}),
+            dict(backup, files=[]),
+            dict(backup, files={"../escape": ""}),
+            dict(backup, files={"state.json": ""}),
+            dict(backup, files={"companion1/config.json.tmp": ""}),
+            dict(backup, files={"companion1/config.json": "not-base64"}),
+            dict(backup, files={"companion1/config.json": "e30"}),
+            dict(backup, state=dict(backup["state"], ble_id="nope")),
+            dict(backup, state={"companions": [backup["state"]["companions"][0], backup["state"]["companions"][0]]}, files={}),
+        ):
+            self.json_call("POST", "/api/backup/import", bad, expect=400)
+        with open(os.path.join(c1_dir, "config.json"), "rb") as f:
+            self.assertEqual(f.read(), saved["companion1/config.json"])
+
         self.json_call("POST", "/api/companions", {"name": ""}, expect=400)
         self.json_call("POST", "/api/companions", {"name": "x", "port": 8101}, expect=400)
         self.json_call("POST", "/api/companions/c1", {"name": None}, expect=400)
@@ -398,6 +474,11 @@ class CompanionsAppTests(unittest.TestCase):
                 self.assertIn(b'"webui_auth": true', data)
                 events = ("GET /api/events?since=0 HTTP/1.1\r\nHost: x\r\nCookie: " + cookie + "\r\n\r\n").encode()
                 self.assertIn(b"404 Not Found", await request(events))
+                too_big = (
+                    "POST /api/backup/import HTTP/1.1\r\nHost: x\r\nCookie: " + cookie +
+                    "\r\nContent-Length: %d\r\n\r\n" % (self.mod.MAX_BODY + 1)
+                ).encode()
+                self.assertIn(b"request body too large", await request(too_big))
             finally:
                 server.close()
                 try:

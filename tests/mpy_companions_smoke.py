@@ -151,8 +151,34 @@ result = dispatch("POST", "/api/nodes/c1/ble-pin", {"pin": 654321})
 assert result[0] == 200, result
 result = dispatch("POST", "/api/nodes/c1/advert", {"mode": "zero"})
 assert result[0] == 200, result
+_cfg_dir = ROOT + "/config/apps/companions/companion1"
+_mkdirs(_cfg_dir + "/nested")
+with open(_cfg_dir + "/config.json", "wb") as _f:
+    _f.write(b'{"name": "Restored Bot"}\n')
+with open(_cfg_dir + "/nested/blob.bin", "wb") as _f:
+    _f.write(b"\x00\xff\x01")
+with open(_cfg_dir + "/config.json.tmp", "wb") as _f:
+    _f.write(b"temp")
 backup = json.loads(dispatch("GET", "/api/backup")[2])
-assert backup["format"] == "mcmpy-companions-state" and len(backup["state"]["companions"]) == 6
+assert backup["format"] == "mcmpy-companions-backup" and len(backup["state"]["companions"]) == 6
+assert "companion1/config.json" in backup["files"]
+assert "companion1/nested/blob.bin" in backup["files"]
+assert "companion1/config.json.tmp" not in backup["files"]
+with open(_cfg_dir + "/config.json", "wb") as _f:
+    _f.write(b"tampered")
+_stale = ROOT + "/config/apps/companions/companion9/config.json"
+_mkdirs(ROOT + "/config/apps/companions/companion9")
+with open(_stale, "wb") as _f:
+    _f.write(b"stale")
+result = dispatch("POST", "/api/backup/import", backup)
+assert result[0] == 200, result
+assert json.loads(result[2])["files_restored"] >= 2
+assert mgr.nodes == {}
+assert not storage.exists(_stale)
+assert storage.read_file(_cfg_dir + "/config.json") == b'{"name": "Restored Bot"}\n'
+assert storage.read_file(_cfg_dir + "/nested/blob.bin") == b"\x00\xff\x01"
+assert not storage.exists(_cfg_dir + "/config.json.tmp")
+assert dispatch("POST", "/api/backup/import", {"state": backup["state"], "files": {"../bad": ""}})[0] == 400
 
 # Shared manager-owned password and SSO cookie work on MicroPython.
 mesh.auth.set_password("smoke-pass-123")

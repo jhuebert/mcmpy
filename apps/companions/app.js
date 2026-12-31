@@ -76,12 +76,6 @@
       setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
     }, isError ? 4800 : 3200);
   }
-  function shortPub(pub, n) {
-    pub = String(pub || "");
-    if (!pub) return "pending";
-    var size = n || 12;
-    return pub.length > size ? pub.slice(0, size) + "..." : pub;
-  }
   function avatarFor(name, cls) {
     var text = String(name || "?").replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "?";
     var tone = 0;
@@ -350,7 +344,7 @@
     if (!S) return out;
     (S.device_errors || []).forEach(function (e) { out.push({ where: "device " + e.where, error: e.error }); });
     allNodes().forEach(function (n) {
-      (n.errors || []).forEach(function (e) { out.push({ where: n.id + " " + e.where, error: e.error }); });
+      (n.errors || []).forEach(function (e) { out.push({ where: (n.name || "Companion") + " " + e.where, error: e.error }); });
     });
     return out.slice(-16);
   }
@@ -420,15 +414,13 @@
     var errHtml = errors.length ? '<div class="inline-note danger">' + icon("alert-triangle") + "<span>" + esc(errors[errors.length - 1].where + ": " + errors[errors.length - 1].error) + "</span></div>" : "";
     var disabled = n.live ? "" : " disabled";
     return '<article class="companion-card" data-companion="' + esc(n.id) + '">' +
-      '<div class="companion-head">' + avatarFor(n.name || n.id, "lg") +
-      '<div class="companion-title"><div class="companion-name"><strong>' + esc(n.name || n.id) + "</strong>" + badges.join("") + "</div>" +
-      '<div class="companion-meta mono">' + esc(n.id + " / " + shortPub(n.pubkey, 24)) + "</div></div>" +
+      '<div class="companion-head">' + avatarFor(n.name || "Companion", "lg") +
+      '<div class="companion-title"><div class="companion-name"><strong>' + esc(n.name || "Companion") + "</strong>" + badges.join("") + "</div></div>" +
       (n.live ? '<div class="companion-head-actions"><button type="button" class="btn sm" data-action="edit-companion" data-id="' + esc(n.id) + '">' + icon("edit") + "Edit</button></div>" : "") +
       "</div>" +
       '<div class="companion-facts">' +
       "<div><span class=\"eyebrow\">Endpoint</span><strong>" + esc(endpoint) + "</strong></div>" +
       "<div><span class=\"eyebrow\">Identity</span><span class=\"mono\">" + esc(n.pubkey || "created on boot") + "</span></div>" +
-      "<div><span class=\"eyebrow\">Status</span><span>" + esc(n.status || "") + "</span></div>" +
       "</div>" + errHtml +
       '<div class="companion-actions">' +
       '<button type="button" class="btn sm" data-action="send-advert" data-mode="zero" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("radio") + "Zero-hop advert</button>" +
@@ -443,10 +435,10 @@
     var cards = nodes.map(companionCard).join("");
     var listHtml = cards || emptyState("layers", "No companions configured", "Add a companion to expose a TCP endpoint or a BLE slot on this radio.", true);
     var bleOptions = '<option value="">None</option>' + nodes.map(function (n) {
-      return '<option value="' + esc(n.id) + '"' + (S && S.ble_id === n.id ? " selected" : "") + ">" + esc((n.name || n.id) + " (" + n.id + ")") + "</option>";
+      return '<option value="' + esc(n.id) + '"' + (S && S.ble_id === n.id ? " selected" : "") + ">" + esc(n.name || "Companion") + "</option>";
     }).join("");
     var bleName = "";
-    nodes.forEach(function (n) { if (n.id === (S && S.ble_id)) bleName = n.ble_name || n.name; });
+    nodes.forEach(function (n) { if (n.id === (S && S.ble_id)) bleName = n.ble_name || n.name || "Companion"; });
     var block = (S && S.port_block) || { min: 8101, max: 8199 };
     var action = '<button type="button" class="btn primary" data-action="add-companion">' + icon("plus") + "Add companion</button>";
     $("view").innerHTML = pageHead("Companion manager", "Companions",
@@ -463,21 +455,15 @@
   }
   function renderBackup() {
     var pending = !!(S && S.device && S.device.reboot_required);
-    var action = '<button type="button" class="btn" data-action="download-backup">' + icon("download") + "Download backup</button>";
     $("view").innerHTML = pageHead("App data", "Backup",
-      "Export or restore the companion manager state: configured companion entries, ports, roles and BLE selection.",
-      action) +
+      "Export or restore the complete Companions app: manager state and each companion's config directory, including identities, contacts, channels and settings.") +
       renderAttention() +
       '<div class="stack">' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Companions state backup</h2><p class="panel-sub">Download a JSON document or import one on this app. Changes apply after a restart.</p></div>' + icon("database") + "</div>" +
+      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Companions backup</h2><p class="panel-sub">Download a JSON backup or import one on this app. Backups contain private keys and channel secrets; changes apply after a restart.</p></div>' + icon("database") + "</div>" +
       '<div class="backup-actions">' +
       '<button type="button" class="btn primary" data-action="download-backup">' + icon("download") + "Download backup</button>" +
       '<label class="btn file-btn">' + icon("upload") + 'Import backup<input id="backupFile" type="file" accept="application/json,.json"></label>' +
-      '</div><p class="panel-sub" id="backupHint" style="margin-top:12px">' + (pending ? "Backup imported. Restart the station to apply it." : "Backups restore on import after a restart.") + "</p></section>" +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">What is in this backup</h2></div></div>' +
-      '<div class="info-panel"><p>Companion entries with names, TCP ports, admin/read-only/secrets flags, the next companion id and the BLE companion selection.</p></div></section>' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">What stays on the device</h2></div></div>' +
-      '<div class="info-panel"><p>Node identities, private keys, contacts, channels and node settings live in each companion config directory under /config/apps/companions/. The shared web password is managed in manager mode.</p></div></section>' +
+      '</div><p class="panel-sub" id="backupHint" style="margin-top:12px">' + (pending ? "Backup imported. Restart the station to apply it." : "Backups replace companion state and config directories on import after a restart.") + "</p></section>" +
       "</div>";
     hydrateIcons($("view"));
   }
@@ -562,7 +548,7 @@
     var block = (S && S.port_block) || { min: 8101, max: 8199 };
     if (!editing && !port) port = nextPort;
     var html = '<form class="dialog-form" method="dialog">' +
-      '<div class="dialog-head"><div><span class="eyebrow">' + (editing ? "Companion " + esc(d.id) : "New companion") + "</span><h2>" + (editing ? "Edit companion" : "Add companion") + "</h2>" +
+      '<div class="dialog-head"><div><span class="eyebrow">' + (editing ? "Companion" : "New companion") + "</span><h2>" + (editing ? "Edit companion" : "Add companion") + "</h2>" +
       '<p class="dialog-copy">' + (editing ? "Name changes apply live. Endpoint and role changes apply after a restart." : "A new chat identity and config are created on first boot. Use port 0 for a headless companion.") + "</p></div>" +
       '<button type="button" class="icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
       '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="form-grid">' +
@@ -596,7 +582,7 @@
   function openBlePinDialog(node) {
     var html = '<form class="dialog-form" method="dialog">' +
       '<div class="dialog-head"><div><span class="eyebrow">BLE pairing</span><h2>Set BLE PIN</h2>' +
-      '<p class="dialog-copy">Six-digit pairing PIN for ' + esc(node.name || node.id) + ". Use 0 for the default 123456. Applies live.</p></div>" +
+      '<p class="dialog-copy">Six-digit pairing PIN for ' + esc(node.name || "Companion") + ". Use 0 for the default 123456. Applies live.</p></div>" +
       '<button type="button" class="icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
       '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="field"><label for="dl_ble_pin">BLE PIN</label><input id="dl_ble_pin" type="number" min="0" max="999999" value="' + esc(node.ble_pin != null ? node.ble_pin : 0) + '"></div></div>' +
       '<div class="dialog-foot"><button type="button" class="btn" data-dialog-close>Cancel</button><button type="submit" class="btn primary">Save PIN</button></div></form>';
@@ -614,7 +600,7 @@
   function removeCompanionConfirm(node) {
     confirmDialog({
       eyebrow: "Companion",
-      title: "Remove " + (node.name || node.id) + "?",
+      title: "Remove " + (node.name || "this companion") + "?",
       message: "This permanently erases the companion's saved node config directory, including its identity, contacts, channels and settings.",
       points: [
         "Its TCP or BLE endpoint stops immediately and connected clients disconnect.",
@@ -634,7 +620,7 @@
   }
   function openRebootDialog() {
     var points = ui.rebootNotes.length ? ui.rebootNotes.slice() : [];
-    allNodes().forEach(function (n) { if (n.pending) points.push((n.name || n.id) + " is waiting to load."); });
+    allNodes().forEach(function (n) { if (n.pending) points.push((n.name || "Companion") + " is waiting to load."); });
     if (!points.length) points.push("Saved companion, BLE or backup changes apply after restart.");
     points.push("The app signs out while the station restarts.");
     points.push("Connected companion clients lose the device briefly.");
@@ -757,8 +743,8 @@
       confirmDialog({
         eyebrow: "Backup",
         title: "Import this backup?",
-        message: "Imported companion entries and BLE selection replace the current manager state after a restart.",
-        points: ["Existing node config directories stay on the device.", "Removing an imported companion later erases its config directory.", "Restart the station to apply the import."],
+        message: "Imported companion entries, BLE selection and companion config directories replace the current app data.",
+        points: ["Existing companion config directories not in the backup are removed.", "The backup contains private keys, contacts and channel keys.", "Restart the station to apply the import."],
         confirmLabel: "Import backup",
         onConfirm: function () {
           api("/api/backup/import", doc).then(function (res) {

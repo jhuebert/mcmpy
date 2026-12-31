@@ -2,9 +2,9 @@
 
 The Companions app manages multiple MeshCore companion nodes on one ESP32
 mcmpy board: create, edit and remove companions, choose TCP ports and the BLE
-slot, set BLE PINs, send adverts and back up the manager state. Day-to-day
-companion use such as messaging, contacts, channels, path discovery and traces
-belongs in a MeshCore client connected over TCP or BLE.
+slot, set BLE PINs, send adverts and back up the app state plus companion
+configs. Day-to-day companion use such as messaging, contacts, channels, path
+discovery and traces belongs in a MeshCore client connected over TCP or BLE.
 
 The UI listens on port `8100` and uses the shared WiFi settings from manager
 mode. Companion TCP endpoints use the app's port block `8101-8199`; a new
@@ -27,13 +27,15 @@ use port `0`.
 
 ## What it covers
 
-- **Companions**: companion cards with live/pending/unavailable status, TCP
-  port or headless mode, BLE slot, role, read-only and secrets flags, listener
-  status, public key copy, edit, remove, zero-hop and flood adverts, BLE PIN,
-  add companion and the single BLE companion picker.
-- **Backup**: download or import the small companion manager state document.
-  Node identities, keys, contacts, channels and settings stay in each
-  companion's config directory and are not part of this backup.
+- **Companions**: companion cards with live/pending/unavailable badges, TCP
+  port or headless mode, BLE slot, role, read-only and secrets flags, public
+  key copy, edit, remove, zero-hop and flood adverts, BLE PIN, add companion
+  and the single BLE companion picker.
+- **Backup**: download or import a complete JSON backup of the Companions app:
+  manager state plus every companion config directory, including identities,
+  keys, contacts, channels, settings, adverts, ACL and BLE secrets. Backups
+  contain secrets, so treat them like passwords. Import replaces the app
+  config tree and applies after a restart.
 
 The app has no messaging, contacts, channels, regions, neighbours, routes,
 traces, path discovery, console, clock sync, access or power screens. Those
@@ -54,7 +56,10 @@ recorded error while the rest of the app and other enabled apps keep running.
 Companion topology, BLE selection and the next companion id live in
 `/config/apps/companions/state.json`. Companion node configs live under
 `/config/apps/companions/<name>/` and hold identities, contacts, channels and
-node settings.
+node settings. The app backup includes both the manager state and all files
+under this app config directory, excluding temporary files. Importing a backup
+stops live nodes immediately, replaces the app config tree and requires a
+restart to load the restored companions.
 
 Removing a companion stops its TCP or BLE endpoint immediately and erases its
 saved node config directory, including identity, contacts and channels. This

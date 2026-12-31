@@ -358,7 +358,7 @@ list in the Companions app, and no BBS or Bot nodes beyond their own defaults.
 Existing WebUI data under `/config/apps/webui/` is not migrated.
 
 The Companions app manages multiple companions, BLE selection, TCP endpoints
-in `8101-8199`, manual adverts and manager state backup. Day-to-day companion
+in `8101-8199`, manual adverts and complete app backup. Day-to-day companion
 use belongs in a MeshCore client connected over TCP or BLE. The Repeater app
 covers repeater identity, forwarding, filters/policies and traffic diagnostics.
 Shared LoRa radio settings are managed only in manager mode and apply to nodes
