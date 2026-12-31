@@ -1802,7 +1802,7 @@ async function rebootDevice(){
       if(res.ok){location.reload();return;}
     }catch(e){}
   }
-  host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Manager did not come back</h2><div class="modal-body"><p>If the setup AP name or password changed, reconnect to the new access point and open http://192.168.4.1/ again.</p></div><div class="modal-actions"><button class="btn primary" id="rebootReload">Reload</button></div></div></div>';
+  host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Manager did not come back</h2><div class="modal-body"><p>The device may be on a different address or WiFi network after the restart. Reconnect to the device and open the manager again.</p></div><div class="modal-actions"><button class="btn primary" id="rebootReload">Reload</button></div></div></div>';
   $("#rebootReload").onclick=function(){location.reload();};
 }
 

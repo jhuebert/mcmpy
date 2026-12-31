@@ -2162,19 +2162,19 @@
     confirmDialog({
       eyebrow: "Manager mode",
       title: "Return to manager mode?",
-      message: "The station will restart and this app will stop serving until you activate an app again.",
+      message: "The station will restart and this app will stop serving until you enable an app again.",
       points: ["Shared WiFi provisioning lives in manager mode.", "This browser tab will disconnect from the console."],
       confirmLabel: "Return to manager",
       danger: true,
       onConfirm: function () {
         clearAuthTimers();
         closeCommandPalette();
-        showRebootOverlay("Manager mode", "Restarting into manager mode", "This app will stop serving. Connect to the device setup AP at http://192.168.4.1/.");
+        showRebootOverlay("Manager mode", "Restarting into manager mode", "This app will stop serving. The device is restarting into manager mode.");
         api("/api/manager", {}, "POST").then(function () {
           setTimeout(function () {
             if (!$("rebootOverlay").hidden) {
               $("rebootTitle").textContent = "Manager mode starting";
-              $("rebootMessage").textContent = "This app has stopped. Connect to the device setup AP at http://192.168.4.1/.";
+              $("rebootMessage").textContent = "This app has stopped.";
             }
           }, 1400);
         }).catch(function (err) {
