@@ -238,6 +238,10 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertNotIn(b"Manager port", js)
         self.assertNotIn(b"Web Bluetooth", js)
         self.assertNotIn(b"BleTransport", js)
+        self.assertNotIn(b"rollbackApp", js)
+        self.assertNotIn(b"/api/apps/rollback", js)
+        self.assertNotIn(b"Rollback available", js)
+        self.assertIn(b"/api/firmware/rollback", js)
         lowered = (html + css + js).lower()
         for marker in (b"cdn.", b"googleapis", b"unpkg", b"jsdelivr", b"https://"):
             self.assertNotIn(marker, lowered)
@@ -564,7 +568,7 @@ class ManagerPowerTests(ManagerBase):
         self.assertEqual(apps_mod.validate_manifest(manifest, "badnet")["network"], "required")
 
 class ManagerAppTests(ManagerBase):
-    def test_install_enable_disable_rollback_uninstall_and_configs(self):
+    def test_install_enable_disable_uninstall_and_configs(self):
         self.setup_password()
         res = self.install_app("demo")
         self.assertTrue(res["ok"])
@@ -584,21 +588,20 @@ class ManagerAppTests(ManagerBase):
         self.assertTrue(res["enabled"])
         registry = json.loads(read_text(os.path.join(self.root, "config", "manager", "apps.json")))
         self.assertEqual(registry["enabled"], ["demo"])
-        # Upgrade with a second version, keep config and previous copy.
+        # Upgrade with a second version, keep config and drop the old app files.
         self.json_call("POST", "/api/apps/stage", {"id": "demo"})
         self.write_chunk("/apps/.staging/demo/app.json", make_manifest(version="2.0.0"))
         self.write_chunk("/apps/.staging/demo/__init__.py", b"")
         self.write_chunk("/apps/.staging/demo/main.py", b"def setup(app):\n    pass\n")
         res = self.json_call("POST", "/api/apps/install", {"id": "demo"})
         self.assertTrue(res["reboot_required"])
-        self.assertTrue(os.path.exists(os.path.join(self.root, "apps", ".previous", "demo", "main.py")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "apps", ".previous")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "apps", ".staging", "demo.old")))
         self.assertEqual(read_text(os.path.join(self.root, "apps", "demo", "main.py")), "def setup(app):\n    pass\n")
         self.assertEqual(read_text(os.path.join(self.root, "config", "apps", "demo", "node1", "config.json")), '{"x": 1}\n')
         doc = self.json_call("GET", "/api/apps")
-        self.assertTrue(doc["apps"][0]["has_previous"])
-        res = self.json_call("POST", "/api/apps/rollback", {"id": "demo"})
-        self.assertEqual(read_text(os.path.join(self.root, "apps", "demo", "main.py")), "def setup(app):\n    pass\n")
-        self.assertTrue(os.path.exists(os.path.join(self.root, "apps", ".previous", "demo", "main.py")))
+        self.assertNotIn("has_previous", doc["apps"][0])
+        self.json_call("POST", "/api/apps/rollback", {"id": "demo"}, expect=404)
         # A second app can be enabled independently.
         other = self.install_app("other")
         self.assertTrue(other["ok"])

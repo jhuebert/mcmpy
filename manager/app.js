@@ -373,7 +373,6 @@ function renderApps(){
     const badges=[];if(app.enabled)badges.push('<span class="badge active">Enabled</span>');
     if(app.manifest&&app.manifest.network==="required")badges.push('<span class="badge warn">Requires network</span>');
     if(app.faulted)badges.push('<span class="badge danger">Faulted</span>');
-    if(app.has_previous)badges.push('<span class="badge">Rollback available</span>');
     const actions=[];
     if(app.enabled){
       actions.push('<button class="btn small" data-app-action="disable" data-id="'+esc(id)+'" type="button">Disable</button>');
@@ -385,9 +384,6 @@ function renderApps(){
     }
     actions.push('<button class="btn small" data-app-action="details" data-id="'+esc(id)+'" type="button">Details</button>');
     actions.push('<button class="btn small" data-app-action="backup" data-id="'+esc(id)+'" type="button">'+icon("download")+'Backup</button>');
-    if(app.has_previous){
-      actions.push('<button class="btn small" data-app-action="rollback" data-id="'+esc(id)+'" type="button">'+icon("undo")+'Rollback</button>');
-    }
     actions.push('<button class="btn small danger" data-app-action="uninstall" data-id="'+esc(id)+'" type="button">'+icon("trash")+'Uninstall</button>');
     const errHtml=app.faulted&&app.last_error?'<div class="msg err">'+esc(app.last_error)+'</div>':"";
     return '<div class="app-card'+enabledCls+'" data-app="'+esc(id)+'">'+
@@ -410,7 +406,6 @@ $("#appsGrid").addEventListener("click",function(ev){
   else if(action==="disable")setAppEnabled(id,false);
   else if(action==="uninstall")uninstallApp(id);
   else if(action==="backup")backupApp(id);
-  else if(action==="rollback")rollbackApp(id);
   else if(action==="details")showAppDetails(id);
 });
 $("#refreshAppsBtn").onclick=function(){loadApps().catch(fail);};
@@ -425,18 +420,6 @@ async function setAppEnabled(id,enabled){
     await refreshInfo();
     showRebootBar();
     toast((enabled?"Enabled ":"Disabled ")+id+". Reboot to apply.","ok");
-  }catch(err){fail(err);}
-}
-async function rollbackApp(id){
-  const app=findApp(id);
-  const ok=await openModal({title:"Rollback app",body:"<p>Restore the previous installed version of <b>"+esc(app?app.name:id)+"</b>? The current version becomes the rollback copy.</p>",buttons:[{label:"Cancel",value:null},{label:"Rollback",kind:"primary",value:true}]});
-  if(!ok)return;
-  try{
-    const res=await api("POST","/api/apps/rollback",{id:id});
-    await loadApps();
-    await refreshInfo();
-    if(res.reboot_required)showRebootBar();
-    toast("Rolled back "+id,"ok");
   }catch(err){fail(err);}
 }
 async function uninstallApp(id){
@@ -474,7 +457,7 @@ async function showAppDetails(id){
       '<dt>Entry</dt><dd class="mono">'+esc(app.entry)+'</dd>'+
       '<dt>Network</dt><dd>'+((app.manifest&&app.manifest.network==="required")?"Required":"Optional")+'</dd>'+
       '<dt>Size</dt><dd>'+fmtBytes(app.size)+'</dd>'+
-      '<dt>Status</dt><dd>'+(app.enabled?"Enabled":"Disabled")+(app.faulted?" &middot; faulted ("+esc(app.failures||0)+" failures)":"")+(app.has_previous?" &middot; rollback available":"")+'</dd>'+
+      '<dt>Status</dt><dd>'+(app.enabled?"Enabled":"Disabled")+(app.faulted?" &middot; faulted ("+esc(app.failures||0)+" failures)":"")+'</dd>'+
       (app.last_error?'<dt>Last error</dt><dd class="mono">'+esc(app.last_error)+'</dd>':"")+
     '</dl>';
   }

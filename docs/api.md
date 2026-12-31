@@ -638,7 +638,7 @@ listeners, responders or policies.
 
 Lifecycle and timers are device-wide, not tied to a repeater. Inside an app
 use the app-scoped `@app.boot`, `@app.shutdown`, `@app.every(seconds)` and
-`@app.after(seconds)` so rollback can remove them. The global `mesh.*`
+`@app.after(seconds)` so failed-startup cleanup can remove them. The global `mesh.*`
 equivalents are for standalone scripts, REPL work and tests:
 
 ```python
@@ -1035,10 +1035,10 @@ rolls back everything that app registered (device listeners, timers, hooks,
 providers, tasks, servers and nodes with node listeners, commands, stage
 policies, responders and telemetry) and continues with the remaining apps.
 After `MAX_BOOT_FAILURES` failed starts the app is quarantined and skipped on
-later boots until it is re-enabled, reinstalled or rolled back. Manager mode
+later boots until it is re-enabled or reinstalled. Manager mode
 starts when no runnable app remains, when the boot flag is set, or when the
 recovery button gesture is seen. Manager mode handles files, app
-enable/disable/install/rollback/uninstall plus shared WiFi and LoRa radio
+enable/disable/install/uninstall plus shared WiFi and LoRa radio
 settings over device-served HTTP and requires the shared web password stored
 as a salted hash in `/config/manager/config.json`, managed through
 `mesh.auth`.

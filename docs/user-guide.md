@@ -15,7 +15,7 @@ never runs at the same time as enabled apps.
 The manager has six sections in the left navigation:
 
 - **Apps**: install app zips, enable or disable any number of apps, back up and
-  restore apps, roll back to a previous version, or uninstall an app.
+  restore apps, or uninstall an app.
 - **Files**: browse the device filesystem starting at `/`. Installed apps live
   under `/apps/<id>/`, app configs under `/config/apps/<id>/`, and shared
   device settings under `/config/`.
@@ -358,7 +358,8 @@ list in the Companions app, and no BBS or Bot nodes beyond their own defaults.
 Existing WebUI data under `/config/apps/webui/` is not migrated.
 
 The Companions app manages multiple companions, BLE selection, TCP endpoints
-in `8101-8199`, manual adverts and complete app backup. Day-to-day companion
+in `8101-8199` and manual adverts. Complete app backup and restore live in
+manager mode. Day-to-day companion
 use belongs in a MeshCore client connected over TCP or BLE. The Repeater app
 covers repeater identity, forwarding, filters/policies and traffic diagnostics.
 Shared LoRa radio settings are managed only in manager mode and apply to nodes
@@ -392,8 +393,6 @@ Each app card offers actions for the selected app:
 - **Backup**: download one zip containing the app files plus everything under
   `/config/apps/<id>/`. Backups include node keys, channel PSKs, admin
   password hashes and other credentials, so store them securely.
-- **Rollback**: swap back to the previous installed version of the app. The
-  current version becomes the rollback copy.
 - **Uninstall**: remove the app from `/apps/<id>/`. You can choose whether to
   also delete `/config/apps/<id>/`.
 
@@ -401,9 +400,10 @@ Each app card offers actions for the selected app:
 backup replaces both the installed app and its `/config/apps/<id>/` config
 directory after a warning.
 
-App updates are safe to install over an existing app: app configs are kept,
-and the previous version stays available for rollback. Device-wide settings
-such as WiFi and LoRa radio configuration are not part of app backups.
+App updates are safe to install over an existing app: app configs are kept
+and replaced app files are removed. Take a backup before updating if you may
+need to restore the older app files and configs. Device-wide settings such as
+WiFi and LoRa radio configuration are not part of app backups.
 
 Enabled apps and their failure state live in `/config/manager/apps.json`.
 
@@ -441,9 +441,9 @@ changes.
 
 Install a newer zip with the same app id from **Apps**. The manager shows a
 warning that the installed version will be replaced while its configs are
-kept. Activate the app if it is not active, then reboot. If the update causes a
-problem, use **Rollback** to swap back to the previous version. Take a backup
-before large updates when the app holds important data.
+kept. Activate the app if it is not active, then reboot. Take a manager backup
+before updates when the app holds important data so you can restore the backup
+if the update causes a problem.
 
 ### Update manager and firmware over OTA
 

@@ -608,9 +608,6 @@ input[type="file"] { padding: 5px; font-size: 12.5px; }
 .companion-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .ble-row { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
 .ble-row .field { flex: 1; min-width: 220px; }
-.backup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.file-btn { position: relative; overflow: hidden; }
-.file-btn input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
 /* Dialogs and overlays -------------------------------------------------- */
 dialog.dialog {

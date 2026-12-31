@@ -26,7 +26,6 @@ APPS_DIR = "/apps"
 MANIFEST_NAME = "app.json"
 REGISTRY_FILENAME = "apps.json"
 STAGING_NAME = ".staging"
-PREVIOUS_NAME = ".previous"
 MAX_BOOT_FAILURES = 3
 PACKAGE_INIT = "__init__.py"
 
@@ -422,15 +421,6 @@ def list_apps(apps_dir=APPS_DIR, registry=None):
         entries = []
     names = [name for name, entry_is_dir, _size in entries if entry_is_dir]
     names.sort()
-    previous_root = _join(root, PREVIOUS_NAME)
-    previous_names = {}
-    if _storage.is_dir(previous_root):
-        try:
-            for name, entry_is_dir, _size in _storage.list_entries(previous_root):
-                if entry_is_dir:
-                    previous_names[name] = True
-        except OSError:
-            pass
     for name in names:
         if not name or name.startswith("."):
             continue
@@ -445,7 +435,6 @@ def list_apps(apps_dir=APPS_DIR, registry=None):
             "failures": int(record.get("failures", 0)),
             "last_error": record.get("error", ""),
             "size": _storage.tree_size(app_dir),
-            "has_previous": bool(previous_names.get(name)),
         }
         try:
             manifest = validate_manifest(load_manifest(app_dir), name)
@@ -509,19 +498,23 @@ def install_staged(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_conf
             raise ValueError("no staged configs for app %r" % (app_id,))
 
     target = _join(root, app_id)
-    previous_root = _join(root, PREVIOUS_NAME)
-    previous = _join(previous_root, app_id)
-    _ensure_dir(previous_root)
-    if _exists(previous):
-        _storage.remove_tree(previous)
-    if _exists(target):
-        _move_path(target, previous)
+    old = _join(root, STAGING_NAME + "/" + app_id + ".old")
+    if _exists(old):
+        _storage.remove_tree(old)
+    _ensure_dir(_join(root, STAGING_NAME))
+    had_old = _exists(target)
+    if had_old:
+        _move_path(target, old)
     try:
         _move_path(staged, target)
     except Exception:
-        if _exists(previous) and not _exists(target):
-            _move_path(previous, target)
+        if _exists(target):
+            _storage.remove_tree(target)
+        if had_old and _exists(old):
+            _move_path(old, target)
         raise
+    if had_old and _exists(old):
+        _storage.remove_tree(old)
     if restore_configs and cfg_stage is not None:
         cfg_root = config_apps_dir.rstrip("/")
         cfg_target = _join(cfg_root, app_id)
@@ -536,44 +529,10 @@ def install_staged(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_conf
     return manifest
 
 
-def rollback_app(app_id, apps_dir=APPS_DIR):
-    app_id = validate_app_id(app_id)
-    root = _apps_root(apps_dir)
-    target = _join(root, app_id)
-    previous = _join(_join(root, PREVIOUS_NAME), app_id)
-    if not _storage.is_dir(previous):
-        raise ValueError("no previous version for app %r" % (app_id,))
-    manifest = validate_manifest(load_manifest(previous), app_id)
-    entry = resolve_entry_path(previous, manifest["entry"])
-    if not entry:
-        raise ValueError("previous app entry is missing")
-    if not (_exists(_join(previous, "__init__.py")) or _exists(_join(previous, "__init__.mpy"))):
-        raise ValueError("previous app package is missing __init__.py")
-    temp = _join(_join(root, STAGING_NAME), app_id + ".swap")
-    if _exists(temp):
-        _storage.remove_tree(temp)
-    _ensure_dir(_join(root, STAGING_NAME))
-    if _exists(target):
-        _move_path(target, temp)
-    try:
-        _move_path(previous, target)
-    except Exception:
-        if _exists(temp) and not _exists(target):
-            _move_path(temp, target)
-        raise
-    if _exists(temp):
-        _move_path(temp, previous)
-    registry = read_registry()
-    registry["apps"].pop(app_id, None)
-    write_registry(registry)
-    return manifest
-
-
 def uninstall_app(app_id, apps_dir=APPS_DIR, config_apps_dir=None, delete_configs=False):
     app_id = validate_app_id(app_id)
     root = _apps_root(apps_dir)
     removed = _storage.remove_tree(_join(root, app_id))
-    _storage.remove_tree(_join(_join(root, PREVIOUS_NAME), app_id))
     _storage.remove_tree(_join(_join(root, STAGING_NAME), app_id))
     registry = read_registry()
     try:
@@ -819,7 +778,7 @@ async def start_loaded_apps(loaded):
         try:
             # Node runtime lifecycle hooks may return startup coroutines
             # (TCP/TLS/BLE server setup); await them while this app is still
-            # attributable and rollback-able.
+            # attributable and cleaned up on failure.
             for node in list(context._nodes):
                 pending = getattr(node.runtime, "_pending_coros", None)
                 if pending:

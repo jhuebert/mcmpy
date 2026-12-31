@@ -74,13 +74,6 @@ SHOTS = (
         "budget": 16000,
     },
     {
-        "name": "companions/backup",
-        "kind": "companions",
-        "query": {"view": "backup"},
-        "width": 1440,
-        "height": 900,
-    },
-    {
         "name": "repeater/home",
         "kind": "repeater",
         "query": {"view": "home"},
@@ -115,7 +108,6 @@ MANAGER_VIEWS = ("apps", "files", "device", "wifi", "lora")
 APP_VIEWS = {
     "companions": {
         "companions": "#/companions",
-        "backup": "#/backup",
     },
     "repeater": {
         "home": "#/home",
@@ -130,7 +122,6 @@ APP_VIEWS = {
         "configure-repeater": "#/configure/repeater",
         "configure-filters": "#/configure/filters",
         "configure-console": "#/configure/console",
-        "configure-backup": "#/configure/backup",
     },
 }
 CLICK_TARGETS = {

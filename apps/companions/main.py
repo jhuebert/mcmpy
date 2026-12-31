@@ -4,12 +4,11 @@
 # directory, installed under /apps/companions/) plus a JSON API on
 # COMPANIONS_PORT (8100) and companion TCP endpoints in the app's port block
 # 8101-8199. Day-to-day companion use belongs to TCP/BLE clients; this app only
-# manages companion nodes, ports, BLE selection, adverts, BLE PINs and backups.
+# manages companion nodes, ports, BLE selection, adverts and BLE PINs.
 #
 # WiFi credentials and mode come from the shared device NetworkConfig at
 # /config/network/config.json, configured in manager mode. The shared web
 # password and SSO session are owned by manager mode via mesh.auth.
-import binascii
 import os
 
 import mcmpy as mesh
@@ -21,9 +20,7 @@ APP_VERSION = "1.0.0"
 COMPANIONS_PORT = 8100
 COMPANION_PORT_MIN = 8101
 COMPANION_PORT_MAX = 8199
-MAX_BODY = 262144
-BACKUP_FORMAT = "mcmpy-companions-backup"
-BACKUP_VERSION = 1
+MAX_BODY = 65536
 STATE_VERSION = 1
 COMPANION_ADV_TYPE = 1
 COMPANION_IDLE_TIMEOUT_S = 28800
@@ -144,104 +141,6 @@ def _config_dir_name(comp_id, entry):
     ):
         raise ValueError("invalid companion config name")
     return name
-
-
-_B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
-
-
-def _collect_backup_files(root):
-    files = {}
-
-    def walk(path, prefix):
-        try:
-            entries = storage.list_entries(path)
-        except OSError:
-            return
-        for name, is_dir, _size in entries:
-            if not name or name in (".", ".."):
-                continue
-            if name.endswith(".tmp") or name.endswith(".bak"):
-                continue
-            rel = prefix + "/" + name if prefix else name
-            child = path.rstrip("/") + "/" + name
-            if is_dir:
-                walk(child, rel)
-            elif rel != "state.json":
-                try:
-                    files[rel] = storage.read_file(child)
-                except OSError:
-                    continue
-
-    walk(root, "")
-    return files
-
-
-def _validate_backup_path(path):
-    if not isinstance(path, str) or not path:
-        raise ValueError("backup file path is invalid")
-    if path.startswith("/") or "\\" in path or "\x00" in path:
-        raise ValueError("backup file path is invalid: %s" % path)
-    for part in path.split("/"):
-        if part in ("", ".", ".."):
-            raise ValueError("backup file path is invalid: %s" % path)
-        if part.endswith(".tmp") or part.endswith(".bak"):
-            raise ValueError("backup file path is invalid: %s" % path)
-    if path == "state.json":
-        raise ValueError("backup files cannot override state.json")
-    return path
-
-
-def _decode_backup_files(raw):
-    if not isinstance(raw, dict):
-        raise ValueError("backup must include a files object")
-    files = {}
-    for path in raw:
-        _validate_backup_path(path)
-        text = raw[path]
-        if not isinstance(text, str):
-            raise ValueError("backup file data is invalid for %s" % path)
-        text = text.strip()
-        if len(text) % 4:
-            raise ValueError("backup file data is invalid for %s" % path)
-        for ch in text:
-            if ch not in _B64_CHARS:
-                raise ValueError("backup file data is invalid for %s" % path)
-        try:
-            files[path] = binascii.a2b_base64(text.encode())
-        except Exception:
-            raise ValueError("backup file data is invalid for %s" % path)
-    return files
-
-
-def _validate_backup_state(doc):
-    if not isinstance(doc, dict) or not isinstance(doc.get("companions"), list):
-        raise ValueError("backup must include Companions app state")
-    for entry in doc["companions"]:
-        if not isinstance(entry, dict) or not entry.get("id"):
-            raise ValueError("backup companion entry is invalid")
-    state = _normalize_state(doc)
-    ids = {}
-    configs = {}
-    for entry in state["companions"]:
-        comp_id = entry.get("id")
-        if comp_id in ids:
-            raise ValueError("duplicate companion in backup")
-        ids[comp_id] = True
-        config_name = _config_dir_name(comp_id, entry)
-        if config_name in configs:
-            raise ValueError("duplicate companion config directory in backup")
-        configs[config_name] = True
-    ble_id = state.get("ble_id")
-    if ble_id is not None and ble_id not in ids:
-        raise ValueError("backup BLE selection is not in the companion list")
-    return state
-
-
-def _encode_backup_files(files):
-    encoded = {}
-    for path in files:
-        encoded[path] = binascii.b2a_base64(files[path]).decode().strip()
-    return encoded
 
 
 # -- manager -----------------------------------------------------------------------
@@ -556,48 +455,6 @@ class CompanionsManager:
         node.ble_pin(pin)
         return {"ok": True, "reboot_required": False, "ble_pin": int(pin)}
 
-    # -- backup / setup ----------------------------------------------------------------
-
-    def backup_export(self):
-        return {
-            "format": BACKUP_FORMAT,
-            "version": BACKUP_VERSION,
-            "exported_at": clock.iso(),
-            "state": _normalize_state(self.state),
-            "files": _encode_backup_files(_collect_backup_files(self.config_root)),
-        }
-
-    def backup_import(self, data):
-        if not isinstance(data, dict):
-            raise ValueError("backup must be a Companions app backup object")
-        if data.get("format") != BACKUP_FORMAT:
-            raise ValueError("unsupported backup format")
-        if data.get("version") != BACKUP_VERSION:
-            raise ValueError("unsupported backup version")
-        state = _validate_backup_state(data.get("state"))
-        files = _decode_backup_files(data.get("files"))
-        root = self.config_root.rstrip("/")
-        if not root or root == "/":
-            raise ValueError("invalid companion config root")
-        for node in list(self.nodes.values()):
-            self._detach_node(node)
-        self.nodes = {}
-        self.node_errors = {}
-        try:
-            entries = storage.list_entries(root)
-        except OSError:
-            entries = []
-        for name, _is_dir, _size in entries:
-            if not storage.remove_tree(root + "/" + name):
-                raise RuntimeError("could not replace companion config")
-        storage.ensure_dir(root)
-        for path in sorted(files):
-            storage.atomic_write(root + "/" + path, files[path])
-        self.state = state
-        self.save()
-        self.reboot_required = True
-        return {"ok": True, "reboot_required": True, "files_restored": len(files)}
-
     # -- adverts ---------------------------------------------------------------
 
     def _node_advert(self, node_id, data):
@@ -617,7 +474,7 @@ class CompanionsManager:
     def _dispatch(self, method, path, body=b"", headers=None):
         """Route one request. Returns (status, content_type, body_bytes)."""
         method = (method or "GET").upper()
-        path_only, _query = http.split_path(path)
+        path_only, _ = http.split_path(path)
         response = self._static.response(method, path_only, headers)
         if response is not None:
             return response
@@ -631,8 +488,6 @@ class CompanionsManager:
                 return 401, "application/json", web.UNAUTHORIZED_BODY
             if method == "GET" and path_only == "/api/state":
                 return http.json_response(200, self.snapshot())
-            if method == "GET" and path_only == "/api/backup":
-                return http.json_response(200, self.backup_export())
             if method == "POST" and path_only == "/api/security":
                 return http.json_response(
                     400, {"error": "the shared web password is managed in manager mode"}
@@ -671,7 +526,6 @@ class CompanionsManager:
         routes = {
             "/api/companions": self.add_companion,
             "/api/ble": self.set_ble,
-            "/api/backup/import": self.backup_import,
         }
         if path in routes:
             return http.json_response(200, routes[path](data))

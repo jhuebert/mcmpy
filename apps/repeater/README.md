@@ -46,9 +46,10 @@ the Companions and Bot apps.
   forwarding and login switches, multi-ACK and access passwords; the per-node
   JSON policy editor with relay rules, responder policies, adaptive services
   (`advert_limiter`, `spam`, `dead_pair`), validation before apply and recent
-  decision records; owner console; and backup/restore. Restart is available
-  from the Configure header and the top bar; use the sidebar or account menu to
-  return to manager. Radio settings are managed centrally in manager mode.
+  decision records; and owner console. Restart is available from the Configure
+  header and the top bar; use the sidebar or account menu to return to manager.
+  Radio settings and app backup/restore are managed centrally in manager
+  mode.
 
 The repeater never exposes messaging, channels or channels-based chat. Contact
 entries, regions, neighbours, ACL and traces are available on the repeater

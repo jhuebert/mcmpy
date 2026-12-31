@@ -92,8 +92,6 @@
     "alert-triangle": '<path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5M12 17.2v.2"/>',
     "alert-circle": '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.2"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.2"/>',
-    download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/>',
-    upload: '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
     power: '<path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>',
     radio: '<circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9.2 9.2 0 0 0 0 13M18.5 5.5a9.2 9.2 0 0 1 0 13"/>',
@@ -112,7 +110,6 @@
     compass: '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/>',
     route: '<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h5a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7"/>',
     inbox: '<path d="M4 4h16v16H4z"/><path d="M4 13h5l1.5 3h3l1.5-3h5"/>',
-    database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/>',
     save: '<path d="M4 4h13l3 3v13H4V4Z"/><path d="M8 4v6h8V4M8 20v-6h8v6"/>',
     undo: '<path d="M9 7 4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12h-2"/>',
     "arrow-up-right": '<path d="M7 17 17 7M9 7h8v8"/>',
@@ -644,15 +641,6 @@
   function intValue(value, fallback) {
     var num = parseInt(value, 10);
     return isNaN(num) ? fallback : num;
-  }
-  function downloadJson(doc, filename) {
-    var blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
-    var a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); if (a.parentNode) a.parentNode.removeChild(a); }, 400);
   }
   function linkify(escaped) {
     return escaped.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noreferrer noopener">$1</a>');
@@ -1689,8 +1677,7 @@
   var CONFIG_TABS = [
     ["repeater", "Repeater", "cpu"],
     ["filters", "Filters", "shield"],
-    ["console", "Advanced console", "terminal"],
-    ["backup", "Backup", "database"]
+    ["console", "Advanced console", "terminal"]
   ];
   function configTabLabel(id) {
     for (var i = 0; i < CONFIG_TABS.length; i++) if (CONFIG_TABS[i][0] === id) return CONFIG_TABS[i][1];
@@ -1881,15 +1868,6 @@
       '<form data-form="terminal"><div class="field-row"><div class="field"><label for="termInput">Command</label><input id="termInput" maxlength="512" placeholder="help" autocomplete="off" spellcheck="false"></div><button type="submit" class="btn primary">' + icon("send") + "Run command</button></div></form>" +
       '<pre class="console-output" id="termOut">' + esc(ui.termOutputs[nodeId] || "Output appears here.") + "</pre></div></details>";
   }
-  function renderBackupSection() {
-    return '<div class="settings-title"><h2>Backup</h2><p>Export or restore Repeater app state. Node identities, keys, contacts, channels and node configs stay in their own config directories.</p></div>' +
-      '<div class="settings-stack"><section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Repeater state backup</h3><p class="panel-sub">Download a JSON document and import it on the same app after a restart.</p></div>' + icon("database") + "</div>" +
-      '<div class="backup-actions">' +
-      '<button type="button" class="btn" data-action="download-backup">' + icon("download") + "Download backup</button>" +
-      '<label class="btn file-btn">' + icon("upload") + 'Import backup<input id="backupFile" type="file" accept="application/json,.json"></label>' +
-      "</div><p class=\"panel-sub\" id=\"backupHint\" style=\"margin-top:12px\">Backups restore on import after a restart.</p></section>" +
-      '<div class="info-panel"><h3>What is not in this backup</h3><p>Node configs, identities, contacts, channels and regions are owned by each node under /config and are preserved separately. The shared web password is managed in manager mode.</p></div></div>';
-  }
   function loadFilters(force) {
     if (FILTER_LOADING) return;
     if (FILTERS && !force) return;
@@ -1945,7 +1923,6 @@
     if (section === "repeater") return renderRepeaterSection();
     if (section === "filters") return renderFiltersSection();
     if (section === "console") return renderConsoleSection();
-    if (section === "backup") return renderBackupSection();
     return renderRepeaterSection();
   }
   function renderConfigure() {
@@ -2108,7 +2085,7 @@
     else {
       allNodes().forEach(function (n) { if (n.pending) points.push((n.name || n.id) + " is waiting to load."); });
     }
-    if (!points.length) points.push("Saved topology, companion, BLE or backup changes apply after restart.");
+    if (!points.length) points.push("Saved topology, companion or BLE changes apply after restart.");
     points.push("The app signs out while the station restarts.");
     points.push("Connected companion clients lose the device briefly.");
     confirmDialog({
@@ -2271,49 +2248,6 @@
       out.textContent = text;
       out.scrollTop = out.scrollHeight;
     }
-  }
-  function downloadBackup(includeSecrets) {
-    function go() {
-      api("/api/backup" + (includeSecrets ? "?include_secrets=1" : "")).then(function (doc) {
-        downloadJson(doc, "mcmpy-repeater-backup.json");
-        var hint = $("backupHint");
-        if (hint) hint.textContent = "Backup downloaded.";
-        toast("Backup downloaded");
-      }).catch(function (err) { toast(err.message, true); });
-    }
-    if (includeSecrets) {
-      confirmDialog({
-        eyebrow: "Secrets",
-        title: "Download a backup with secrets?",
-        message: "This file includes app state only.",
-        confirmLabel: "Download with secrets",
-        danger: true,
-        onConfirm: go
-      });
-    } else go();
-  }
-  function handleBackupFile(file) {
-    if (!file) return;
-    var reader = new FileReader();
-    reader.onload = function () {
-      var doc;
-      try { doc = JSON.parse(String(reader.result || "")); }
-      catch (e) { toast("Invalid backup file", true); return; }
-      api("/api/backup/import", doc).then(function (res) {
-        markReboot(res, "Backup imported. Restart needed.");
-        toast("Backup imported. Restart needed.");
-        $("rebootOverlay").hidden = true;
-        S = null;
-        lastEventSeq = 0;
-        ADVERTS = [];
-        TRACES = [];
-        PATH_DISC = [];
-        authenticated = false;
-        clearAuthTimers();
-        startSession();
-      }).catch(function (err) { toast(err.message, true); });
-    };
-    reader.readAsText(file);
   }
   function removeCompanionConfirm(node) {
     confirmDialog({
@@ -3135,7 +3069,6 @@
       });
       return;
     }
-    if (action === "download-backup") { downloadBackup(false); return; }
     if (action === "discard-config") { discardConfig(); return; }
     if (action === "toggle-packet-pause") { togglePacketPause(); return; }
     if (action === "reboot") { openRebootDialog(); return; }
@@ -3332,12 +3265,6 @@
       if (t.id === "pktRouteSel") { ui.pktRoute = t.value; renderPacketRows(); return; }
       if (t.id === "pktPause") {
         togglePacketPause();
-        return;
-      }
-      if (t.id === "backupFile") {
-        var file = t.files && t.files[0];
-        handleBackupFile(file);
-        t.value = "";
         return;
       }
       if (t.closest && t.closest("#repeaterForm")) {

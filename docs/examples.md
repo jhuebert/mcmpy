@@ -782,15 +782,14 @@ share one radio and one manager-owned web password:
   Repeater node. It provides Home, Network (contacts, neighbours, regions, ACL,
   routes and traces), Traffic (live packet stream, inspector, adverts and RF
   diagnostics), and Configure (identity/position, adverts, forwarding,
-  passwords, per-node filters/policies, console and backup). Restart is in the
+  passwords, per-node filters/policies and console). Restart is in the
   Configure header and top bar; Return to manager is in the sidebar and account
-  menu.
+  menu. App backup and restore live in manager mode.
 - **`apps/companions/`** (app id `companions`, port `8100`) is a focused
   companion manager for multiple Companion nodes. It provides **Companions**
   (companion cards with add/edit/remove, endpoint ports in `8101-8199`,
-  role/read-only/secrets flags, status, public key copy, zero-hop and flood
-  adverts, BLE picker and live PIN) and **Backup** (download or import manager
-  state). Day-to-day companion use such as contacts, channels, messaging,
+  role/read-only/secrets flags, public key copy, zero-hop and flood adverts,
+  BLE picker and live PIN). Day-to-day companion use such as contacts, channels, messaging,
   routes, path discovery and traces belongs in a client connected over TCP or
   BLE. Removing a companion stops its endpoint immediately and erases its saved
   node config directory. It has no console, clock sync, access, power, Traffic
@@ -817,16 +816,14 @@ carry no radio configuration.
 The JSON APIs are pure request dispatch on `RepeaterManager` and
 `CompanionsManager`. The Repeater app exposes
 `GET/POST/DELETE /api/session`, `GET /api/state[?compact=1]`, `GET /api/events`
-(SSE), `GET /api/backup`, `POST /api/backup/import`, `/api/clock/sync`,
-`/api/reboot`, `/api/manager`, `/api/repeater`, `/api/packets`, `/api/filters`,
+(SSE), `/api/clock/sync`, `/api/reboot`, `/api/manager`, `/api/repeater`,
+`/api/packets`, `/api/filters`,
 `/api/filters/nodes/<id>`, `/api/setup`, `/api/advert` and node
 regions/contacts/command/advert/discover/trace plus `neighbors/remove` and
 `acl/remove`. The Companions app exposes `GET/POST/DELETE /api/session`,
-`GET /api/state`, `GET /api/backup`, `POST /api/backup/import`, `/api/reboot`,
-`/api/manager`, `/api/companions` CRUD, `/api/ble`, and node advert and
-ble-pin actions. The Companions backup JSON contains the manager state and
-all companion config files; importing it replaces the app config tree and
-requires a restart. Covered by `tests/test_repeater.py`,
+`GET /api/state`, `/api/reboot`, `/api/manager`, `/api/companions` CRUD,
+`/api/ble`, and node advert and ble-pin actions. Complete app and config
+backup/restore is handled in manager mode. Covered by `tests/test_repeater.py`,
 `tests/test_companions.py`, `tests/mpy_repeater_smoke.py` and
 `tests/mpy_companions_smoke.py`.
 

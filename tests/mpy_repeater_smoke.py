@@ -89,6 +89,8 @@ status, ctype, body = dispatch("POST", "/api/setup", {"repeater": {"name": "Hill
 assert status == 200 and json.loads(body)["ok"]
 status, ctype, body = dispatch("GET", "/api/filters")[:3]
 assert status == 200 and json.loads(body)["nodes"][0]["id"] == "repeater"
+assert dispatch("GET", "/api/backup")[0] == 404
+assert dispatch("POST", "/api/backup/import", {})[0] == 404
 
 # Shared manager-owned password and SSO cookie work on MicroPython.
 mesh.auth.set_password("smoke-pass-123")

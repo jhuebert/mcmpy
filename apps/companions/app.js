@@ -15,7 +15,6 @@
 
   var ICONS = {
     layers: '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
-    database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/>',
     power: '<path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>',
     exit: '<path d="M10 4H5v16h5"/><path d="M14 8l4 4-4 4"/><path d="M18 12H9"/>',
     logout: '<path d="M10 4H5v16h5"/><path d="m15 8 4 4-4 4"/><path d="M19 12H9"/>',
@@ -29,8 +28,6 @@
     "alert-triangle": '<path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5M12 17.2v.2"/>',
     "alert-circle": '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.2"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.2"/>',
-    download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/>',
-    upload: '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
     radio: '<circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9.2 9.2 0 0 0 0 13M18.5 5.5a9.2 9.2 0 0 1 0 13"/>',
     edit: '<path d="M4 20h4l11-11-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
@@ -104,15 +101,6 @@
   function intValue(value, fallback) {
     var num = parseInt(value, 10);
     return isNaN(num) ? fallback : num;
-  }
-  function downloadJson(doc, filename) {
-    var blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
-    var a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); if (a.parentNode) a.parentNode.removeChild(a); }, 400);
   }
   function emptyState(iconName, title, text, compact) {
     return '<div class="empty-state' + (compact ? " compact" : "") + '"><div class="empty-icon">' + icon(iconName) + "</div><strong>" + esc(title) + "</strong>" + (text ? "<p>" + esc(text) + "</p>" : "") + "</div>";
@@ -356,9 +344,6 @@
     dot.className = "connection-dot" + (state === "live" ? " is-live" : state === "connecting" ? " is-connecting" : state === "stale" ? " is-stale" : " is-offline");
     $("sideConnLabel").textContent = label;
   }
-  function crumbLabel() {
-    return ui.page === "backup" ? "Backup" : "Companions";
-  }
   function updateChrome() {
     if (!S) return;
     var dev = S.device || {};
@@ -373,14 +358,14 @@
     var authOn = !!dev.webui_auth;
     $("logoutMenu").hidden = !(authRequired && authenticated && authOn);
     $("sideStationLabel").textContent = (allNodes().length ? allNodes().length + " companion" + (allNodes().length === 1 ? "" : "s") : "Companion manager");
-    $("topbarCrumb").textContent = crumbLabel();
+    $("topbarCrumb").textContent = "Companions";
     document.title = "mcmpy Companions";
   }
   function attentionItems() {
     var dev = (S && S.device) || {};
     var items = [];
     if (dev.reboot_required) {
-      items.push({ tone: "warn", icon: "power", title: "Restart needed", text: ui.rebootNotes.length ? ui.rebootNotes.join(" ") : "Saved companion, BLE or backup changes apply after a restart.", action: '<button type="button" class="btn sm" data-action="reboot">Restart station</button>' });
+      items.push({ tone: "warn", icon: "power", title: "Restart needed", text: ui.rebootNotes.length ? ui.rebootNotes.join(" ") : "Saved companion or BLE changes apply after a restart.", action: '<button type="button" class="btn sm" data-action="reboot">Restart station</button>' });
     }
     if (!dev.webui_auth) {
       items.push({ tone: "warn", icon: "lock", title: "Open access", text: "No shared web password is set. Anyone on this network can change companion settings. Set it in manager mode." });
@@ -453,20 +438,6 @@
       "</div>";
     hydrateIcons($("view"));
   }
-  function renderBackup() {
-    var pending = !!(S && S.device && S.device.reboot_required);
-    $("view").innerHTML = pageHead("App data", "Backup",
-      "Export or restore the complete Companions app: manager state and each companion's config directory, including identities, contacts, channels and settings.") +
-      renderAttention() +
-      '<div class="stack">' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Companions backup</h2><p class="panel-sub">Download a JSON backup or import one on this app. Backups contain private keys and channel secrets; changes apply after a restart.</p></div>' + icon("database") + "</div>" +
-      '<div class="backup-actions">' +
-      '<button type="button" class="btn primary" data-action="download-backup">' + icon("download") + "Download backup</button>" +
-      '<label class="btn file-btn">' + icon("upload") + 'Import backup<input id="backupFile" type="file" accept="application/json,.json"></label>' +
-      '</div><p class="panel-sub" id="backupHint" style="margin-top:12px">' + (pending ? "Backup imported. Restart the station to apply it." : "Backups replace companion state and config directories on import after a restart.") + "</p></section>" +
-      "</div>";
-    hydrateIcons($("view"));
-  }
   function isEditing() {
     var dialog = $("appDialog");
     if (dialog && dialog.open) return true;
@@ -479,26 +450,16 @@
   function renderCurrent(force) {
     if (!S) return;
     if (!force && isEditing()) return;
-    if (ui.page === "backup") renderBackup();
-    else renderCompanions();
+    renderCompanions();
     updateChrome();
   }
   function applyRoute(force) {
-    var parts = String(location.hash || "").replace(/^#\/?/, "").split("?")[0].split("/").filter(function (p) { return p !== ""; });
-    var target = parts[0] || "companions";
-    if (target !== "companions" && target !== "backup") target = "companions";
-    if (ui.page !== target && !force) ui.rebootNotes = [];
-    ui.page = target;
+    ui.page = "companions";
     if (!S) return;
-    var dest = "#/" + target;
-    if (location.hash !== dest) {
-      try { history.replaceState(null, "", dest); } catch (e) { location.hash = dest; }
+    if (location.hash !== "#/companions") {
+      try { history.replaceState(null, "", "#/companions"); } catch (e) { location.hash = "#/companions"; }
     }
     renderCurrent(true);
-  }
-  function navigate(hash) {
-    if (location.hash === hash) applyRoute(true);
-    else location.hash = hash;
   }
   function loadState(silent) {
     return api("/api/state").then(function (doc) {
@@ -621,7 +582,7 @@
   function openRebootDialog() {
     var points = ui.rebootNotes.length ? ui.rebootNotes.slice() : [];
     allNodes().forEach(function (n) { if (n.pending) points.push((n.name || "Companion") + " is waiting to load."); });
-    if (!points.length) points.push("Saved companion, BLE or backup changes apply after restart.");
+    if (!points.length) points.push("Saved companion or BLE changes apply after restart.");
     points.push("The app signs out while the station restarts.");
     points.push("Connected companion clients lose the device briefly.");
     confirmDialog({
@@ -725,38 +686,6 @@
       }
     });
   }
-  function downloadBackup() {
-    api("/api/backup").then(function (doc) {
-      downloadJson(doc, "mcmpy-companions-backup.json");
-      var hint = $("backupHint");
-      if (hint) hint.textContent = "Backup downloaded.";
-      toast("Backup downloaded");
-    }).catch(function (err) { toast(err.message, true); });
-  }
-  function handleBackupFile(file) {
-    if (!file) return;
-    var reader = new FileReader();
-    reader.onload = function () {
-      var doc;
-      try { doc = JSON.parse(String(reader.result || "")); }
-      catch (e) { toast("Invalid backup file", true); return; }
-      confirmDialog({
-        eyebrow: "Backup",
-        title: "Import this backup?",
-        message: "Imported companion entries, BLE selection and companion config directories replace the current app data.",
-        points: ["Existing companion config directories not in the backup are removed.", "The backup contains private keys, contacts and channel keys.", "Restart the station to apply the import."],
-        confirmLabel: "Import backup",
-        onConfirm: function () {
-          api("/api/backup/import", doc).then(function (res) {
-            markReboot(res, "Backup imported. Restart needed.");
-            toast("Backup imported. Restart needed.");
-            return reloadState();
-          }).catch(function (err) { toast(err.message, true); });
-        }
-      });
-    };
-    reader.readAsText(file);
-  }
   function saveBleSelection(select) {
     var value = select ? select.value : "";
     api("/api/ble", { id: value || null }).then(function (res) {
@@ -792,7 +721,6 @@
       sendAdvert(el.getAttribute("data-id"), el.getAttribute("data-mode") || "flood");
       return;
     }
-    if (action === "download-backup") { downloadBackup(); return; }
     if (action === "reboot") { openRebootDialog(); return; }
     if (action === "manager") { doManagerReboot(); return; }
     if (action === "logout") { logout(); return; }
@@ -855,15 +783,6 @@
       if (form.getAttribute("data-form") === "save-ble") {
         event.preventDefault();
         saveBleSelection($("bleSel"));
-      }
-    });
-    document.addEventListener("change", function (event) {
-      var t = event.target;
-      if (!t || !t.id) return;
-      if (t.id === "backupFile") {
-        var file = t.files && t.files[0];
-        handleBackupFile(file);
-        t.value = "";
       }
     });
     window.addEventListener("hashchange", function () { applyRoute(false); });

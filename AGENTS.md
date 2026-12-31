@@ -118,7 +118,7 @@ should not need to explore beyond them before making a change.
   clock sync, forwarding filters, config/CLI commands, MQTT observer, Home Assistant,
   web server, telemetry, multi-node sharing, GPIO, MQTT bridge, GPS/NTP).
 - `docs/user-guide.md`: end-user guide for flashing, manager mode over HTTP,
-  shared WiFi setup, app install/switch/backup/rollback/update, Files, firmware
+  shared WiFi setup, app install/switch/backup/update, Files, firmware
   updates, recovery and security.
 - `docs/quickstart.md`: developer quickstart for building images, flashing
   from a dev machine, app packaging, host tests, companion clients and
@@ -267,7 +267,7 @@ Internal engine and manager (not public SDK):
 - `_backend.py`: `CtypesBackend` (CPython `libmcmpy.so` through ctypes, with
   duplicated C struct layouts, argtypes and return types) and
   `MicroPythonBackend` (thin proxy over `_mcmpy`), plus `make_backend`.
-- `_apps.py`: app manifest validation, staging/install/rollback/uninstall,
+- `_apps.py`: app manifest validation, staging/install/uninstall,
   active app pointer, boot decision and boot-failure tracking, and app
   launcher.
 - `_manager.py`: manager-mode service API (files, apps, backup/restore, shared
@@ -466,8 +466,8 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   app is active.
 - Apps live under `/apps/<id>/` with `app.json` (`id`, `name`, `version`,
   `api_version`, `entry`, `files`) and one active pointer in `/apps/active`.
-  Staging and previous trees are `/apps/.staging/<id>` and
-  `/apps/.previous/<id>`. App configs are scoped under `/config/apps/<id>/`.
+  Staging trees are `/apps/.staging/<id>`. App configs are scoped under
+  `/config/apps/<id>/`.
   Device-wide radio, network and manager configs stay at
   `/config/radio/config.json`, `/config/network/config.json` and
   `/config/manager/config.json` and are shared through their owning services
