@@ -21,7 +21,9 @@ filters, handles and (for a repeater) forwards independently.
   managed from manager mode's **LoRa** view; apps do not expose radio editors:
   - `radio.config()` -> fixed-schema `RadioConfig` stored at
     `/config/radio/config.json` with fields `freq_khz` (default 869618),
-    `bw_hz` (62500), `sf` (8), `cr` (5), `tx_power` (22), `preamble`
+    `bw_hz` (62500, one of the SX1262 discrete bandwidths 7800, 10400,
+    15600, 20800, 31250, 41700, 62500, 125000, 250000 or 500000 Hz), `sf` (8),
+    `cr` (5), `tx_power` (22), `preamble`
     (0 = automatic by SF: 32 symbols for SF<=8, 16 for SF>8; 1..65535 pins
     an explicit length), `tx_duty_cycle` (50.0 percent, 1..100),
     `cad_enabled` (True), `rx_power_saving` (`off`, `conservative`, `balanced`,
@@ -35,8 +37,10 @@ filters, handles and (for a repeater) forwards independently.
   - `radio.update_config(values, save=True, strict_save=False)` validates a
     partial update as one batch (including the combined RX power saving timing
     and preamble), writes the global config, applies hardware, and propagates
-    the effective settings to every node. Manager `POST /api/radio` uses this
-    path.
+    the effective settings to every node. A hardware apply failure rolls the
+    live radio back to the last successfully applied state while keeping the
+    validated config saved; `radio.status()["apply_error"]` reports the
+    failure. Manager `POST /api/radio` uses this path.
   - RX power saving presets are safe guarded levels derived from SF, bandwidth
     and the effective preamble. `radio.rx_power_saving_periods(mode, sf, bw_hz,
     preamble, transition_us=None)` returns the guarded `(rx_us, sleep_us)`

@@ -30,6 +30,7 @@ typedef struct {
     uint16_t len;
     uint8_t priority;
     uint8_t cad;
+    uint32_t airtime_ms;
     mcmpy_kernel_t *source;
 } mcmpy_radio_loop_tx_entry_t;
 
@@ -56,6 +57,13 @@ struct mcmpy_radio_loop_s {
     uint32_t cad_next_ms;       /* earliest next TX attempt */
     uint32_t cad_busy_count;    /* detected scans, upstream diagnostics */
     uint32_t tx_dropped;
+    /* In-flight TX deadline and a single retry of a frame whose completion
+     * was never reported (chip timeout, invalid IRQ, or loop deadline). */
+    uint32_t tx_started_ms;
+    uint32_t tx_timeout_ms;
+    uint8_t tx_retried;
+    uint8_t tx_inflight_frame[MCMPY_MAX_FRAME];
+    uint16_t tx_inflight_len;
     uint32_t rx_frames;
     int16_t last_rx_snr_q4;
     int16_t last_rx_rssi;
@@ -65,7 +73,15 @@ struct mcmpy_radio_loop_s {
     int32_t noise_floor_sum;
     uint32_t noise_floor_next_ms;
     uint32_t noise_floor_window_end_ms;
+    /* Settle delay after RX (re)entry, and periodic continuous-RX calibration
+     * while RXPS is armed so the sampler is not permanently skipped. */
+    uint32_t noise_floor_settle_until_ms;
+    uint32_t noise_floor_calib_deadline_ms;
+    uint32_t noise_floor_saved_rx_us;
+    uint32_t noise_floor_saved_sleep_us;
     uint8_t noise_floor_samples;
+    uint8_t noise_floor_rx_seen;
+    uint8_t noise_floor_calibrating;
 };
 
 /* Wire the kernel's TX callback to the loop and ensure RX is active.

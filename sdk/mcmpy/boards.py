@@ -16,6 +16,12 @@ from . import storage as _storage
 
 _join = _storage._join
 
+# SX1262 LoRa bandwidths (Hz and board-profile kHz form).
+SUPPORTED_BANDWIDTHS_HZ = (
+    7800, 10400, 15600, 20800, 31250, 41700, 62500, 125000, 250000, 500000
+)
+SUPPORTED_BANDWIDTHS_KHZ = (7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250, 500)
+
 
 def preamble_for_sf(sf):
     """MeshCore-compatible LoRa preamble length: 32 symbols for SF<=8 else 16."""
@@ -107,7 +113,7 @@ def validate_profile(profile):
             raise ValueError("defaults.%s required" % key)
     if not _is_num(defaults["freq_mhz"]) or defaults["freq_mhz"] <= 0:
         raise ValueError("defaults.freq_mhz must be > 0")
-    if defaults["bw_khz"] not in (7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250, 500):
+    if defaults["bw_khz"] not in SUPPORTED_BANDWIDTHS_KHZ:
         raise ValueError("defaults.bw_khz unsupported")
     if not _is_int(defaults["sf"]) or not (5 <= defaults["sf"] <= 12):
         raise ValueError("defaults.sf must be 5..12")

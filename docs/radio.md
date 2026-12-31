@@ -31,7 +31,8 @@ operation such as manager mode, and kernels can attach later with
 
 ## SX1262 configuration
 
-`mcmpy_sx1262_config_t` covers frequency, bandwidth (7.8–500 kHz), SF 5–12,
+`mcmpy_sx1262_config_t` covers frequency, bandwidth (SX1262 discrete values:
+7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250 or 500 kHz), SF 5–12,
 coding rate 5–8 (4/5–4/8), preamble, TX power (-9..22 dBm), sync word
 (default `0x1424` private LoRa), CRC, IQ inversion, RX boosted gain, TCXO
 voltage/start time, and DIO2 RF switch control. The driver applies the
@@ -39,7 +40,17 @@ datasheet PA optimal settings for 22/20/17/14 dBm and nominal settings
 otherwise, plus the SX1262 LDRO rule when symbol time exceeds 16 ms. Init also
 applies the upstream SX1262 AGC lockup fix: read-modify-write register `0x8B5`,
 setting bit 0, so strong off-channel interference does not leave the receiver
-deaf.
+deaf. When a TCXO is configured the driver runs `Calibrate(0x7F)` after
+`SetDIO3AsTCXOCtrl`, matching upstream CustomSX1262.
+
+`SetTx` uses a completion timeout of twice the packet airtime plus 100 ms, and
+`GetIrqStatus` reads validate the awake mode status nibble and reject reserved
+IRQ bits. A TX finishes only on an exact `TX_DONE`; mixed or garbage bits do
+not complete it. The radio loop tracks the in-flight deadline, retries a frame
+once if completion never arrives (chip timeout, invalid IRQ or deadline), then
+counts it in `tx_dropped`. RX gain changes drop to standby before writing
+`0x08AC` and resume the configured RX mode afterward; failed frequency/modem/
+preamble/power/gain setters restore the cached configuration.
 
 The HAL is deliberately testable without hardware: `tests/c/test_sx1262.c`
 emulates the chip's SPI command set and verifies the init sequence,
@@ -211,12 +222,18 @@ on.
 
 `mcmpy_sx1262_set_rx_duty_cycle(dev, rx_us, sleep_us)` issues SX1262
 `SetRxDutyCycle` (opcode 0x94) in microsecond periods, applies the TCXO
-sleep-transition subtraction and the SX1262 timer workaround, and remembers the
-configured periods so frequency/modem changes, `RX_DONE`/timeout handling and
-TX completion re-enter the duty cycle via `mcmpy_sx1262_resume_rx()`. Passing
-`(0, 0)` restores continuous RX. While RX duty cycling is armed and the SX1262
-BUSY line marks its sleep phase, the driver skips SPI IRQ probes and
-reception checks so polling cannot wake the chip or break the cycle. The
+sleep-transition subtraction and the SX1262 timer workaround, sets
+`SetLoRaSymbNumTimeout` (96 symbols when the RX window leaves room, cleared on
+continuous RX), and remembers the configured periods so frequency/modem
+changes, `RX_DONE`/timeout handling and TX completion re-enter the duty cycle
+via `mcmpy_sx1262_resume_rx()`. A failed arm falls back to continuous RX and
+stops retrying after three consecutive failures until the config is applied
+again; passing `(0, 0)` restores continuous RX. While RX duty cycling is armed
+and the SX1262 BUSY line marks its sleep phase, the driver skips SPI IRQ
+probes and reception checks so polling cannot wake the chip or break the cycle.
+The radio loop skips noise-floor samples while RXPS is armed, then every 60 s
+temporarily switches to continuous RX for a settle delay and up to 64 samples
+before restoring the duty cycle. The
 `_mcmpy.radio_set_rx_duty_cycle(rx_us, sleep_us)` hook remains the low-level
 MicroPython binding for this primitive; manager mode and `RadioConfig` use the
 guarded RXPS presets above. Device tickless light sleep waits in

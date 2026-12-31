@@ -25,9 +25,9 @@ $(C_TEST): include/mcmpy.h include/mcmpy_crypto.h $(CORE_DEPS) tests/c/test_kern
 	@mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -DED25519_NO_SEED -Iinclude -Isrc tests/c/test_kernel.c $(CORE_SRC) $(ED25519_SRC) -lm -o $@
 
-$(SX_TEST): include/mcmpy_radio.h src/mcmpy_sx1262.c tests/c/test_sx1262.c
+$(SX_TEST): include/mcmpy.h include/mcmpy_radio.h src/mcmpy_sx1262.c src/mcmpy_packet.c src/mcmpy_sha256.c tests/c/test_sx1262.c
 	@mkdir -p $(BUILD_DIR)
-	$(CC) $(CFLAGS) -Iinclude tests/c/test_sx1262.c src/mcmpy_sx1262.c -lm -o $@
+	$(CC) $(CFLAGS) -Iinclude tests/c/test_sx1262.c src/mcmpy_sx1262.c src/mcmpy_packet.c src/mcmpy_sha256.c -lm -o $@
 
 $(RADIO_LOOP_TEST): include/mcmpy.h include/mcmpy_crypto.h include/mcmpy_radio.h include/mcmpy_radio_loop.h $(CORE_DEPS) src/mcmpy_radio_loop.c $(RADIO_SRC) tests/c/test_radio_loop.c $(ED25519_SRC)
 	@mkdir -p $(BUILD_DIR)

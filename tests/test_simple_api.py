@@ -376,6 +376,13 @@ class NodeApiTests(unittest.TestCase):
             cfg.sf.set(20)
         with self.assertRaises(ValueError):
             cfg.rx_power_saving.set("overdrive")
+        # Only the SX1262 discrete bandwidth codes are accepted.
+        for bad_bw in (12345, 63000, 450000):
+            with self.assertRaises(ValueError):
+                cfg.bw_hz.set(bad_bw)
+        with self.assertRaises(ValueError):
+            mesh.radio.update_config({"bw_hz": 12345})
+        self.assertIn(62500, cfg.bw_hz.schema()["choices"])
         with self.assertRaises(ValueError):
             cfg.tx_power.set(30)
         with self.assertRaises(ValueError):
@@ -452,6 +459,7 @@ class NodeApiTests(unittest.TestCase):
             def __init__(self):
                 self.calls = []
                 self.rx_duty_rc = 0
+                self.fail_modem = False
 
             def radio_status(self):
                 return (1, 1, 0, 0, 0, 0, -100, 0)
@@ -462,6 +470,9 @@ class NodeApiTests(unittest.TestCase):
 
             def radio_set_modem(self, bw_hz, sf, cr):
                 self.calls.append(("modem", bw_hz, sf, cr))
+                if self.fail_modem:
+                    self.fail_modem = False
+                    return 1
                 return 0
 
             def radio_set_preamble(self, preamble):
@@ -477,7 +488,10 @@ class NodeApiTests(unittest.TestCase):
                 return self.rx_duty_rc
 
         fake = FakeRadioModule()
-        saved = (mesh.radio._mod, mesh.radio._initialized, mesh.radio._profile)
+        saved = (
+            mesh.radio._mod, mesh.radio._initialized, mesh.radio._profile,
+            mesh.radio._applied_state,
+        )
         try:
             mesh.radio._mod = fake
             mesh.radio._initialized = True
@@ -505,13 +519,31 @@ class NodeApiTests(unittest.TestCase):
             self.assertIn(("tx_power", 17), fake.calls)
             self.assertIn(("rx_duty", rx_us, sleep_us), fake.calls)
             self.assertFalse(mesh.radio.status()["cad_enabled"])
+            # A mid-apply failure rolls the hardware back to the last applied
+            # state while the saved config keeps the validated new settings.
+            fake.calls[:] = []
+            fake.fail_modem = True
+            res = mesh.radio.update_config({"freq_khz": 915500, "sf": 8})
+            self.assertFalse(res["applied"])
+            self.assertIn("radio set modem failed", res["error"])
+            self.assertEqual(
+                fake.calls[0], ("freq", 915500000)
+            )
+            self.assertEqual(fake.calls[1], ("modem", 125000, 8, 6))
+            self.assertIn(("freq", 915000000), fake.calls[2:])
+            self.assertIn(("modem", 125000, 9, 6), fake.calls[2:])
+            self.assertEqual(mesh.radio._applied_state["freq_khz"], 915000)
+            self.assertEqual(mesh.radio._applied_state["sf"], 9)
+            self.assertEqual(mesh.radio.status()["freq_khz"], 915500)
+            self.assertEqual(mesh.radio.status()["sf"], 8)
             fake.rx_duty_rc = 1
             res = mesh.radio.update_config({"rx_power_saving": "max"})
             self.assertFalse(res["applied"])
             self.assertIn("RX power saving", res["error"])
             self.assertEqual(mesh.radio.status()["rx_power_saving"], "max")
         finally:
-            mesh.radio._mod, mesh.radio._initialized, mesh.radio._profile = saved
+            (mesh.radio._mod, mesh.radio._initialized, mesh.radio._profile,
+             mesh.radio._applied_state) = saved
             mesh.radio._last_apply_error = ""
 
     def test_region_key_matches_firmware_derivation(self):
