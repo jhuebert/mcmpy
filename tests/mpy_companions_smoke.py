@@ -8,6 +8,8 @@ sys.path.insert(0, "apps/companions")
 
 import mcmpy as mesh
 from mcmpy import _config as config_mod
+from mcmpy import storage
+from mcmpy._app import AppContext
 
 try:
     _suffix = bytes(os.urandom(4)).hex()
@@ -43,10 +45,12 @@ mesh.reset()
 
 
 def make_mgr():
+    app = AppContext("companions", "apps/companions", "Companions", "1.0.0")
     return companionsapp.make_companions(
         state_path=ROOT + "/config/apps/companions/state.json",
         asset_dir="apps/companions",
         reset_fn=lambda: None,
+        app=app,
     )
 
 
@@ -70,15 +74,20 @@ def static(path):
 status, ctype, body, headers = static("/")
 assert status == 200 and ctype == "text/html"
 assert b"mcmpy Companions" in body and b"/app.js" in body and b"Return to manager" in body
-assert b'data-nav="messages"' in body and b'data-nav="traffic"' not in body
+assert b'data-nav="companions"' in body and b'data-nav="backup"' in body
+assert b'data-nav="messages"' not in body and b'data-nav="network"' not in body
 status, ctype, body, _ = static("/app.js")
-assert status == 200 and b"/api/companions" in body and b"sessionStorage" not in body
+assert status == 200 and b"/api/companions" in body and b"/api/backup" in body
+assert b"/api/messages" not in body and b"/api/events" not in body and b"/api/clock" not in body
+assert b"sessionStorage" not in body and b"EventSource" not in body
 
 status, ctype, body = dispatch("GET", "/api/state")[:3]
 assert status == 200, body
 state = json.loads(body)
 assert state["app"]["id"] == "companions" and state["device"]["port"] == 8100
 assert state["nodes"] == []
+assert "needs_setup" not in state["device"]
+assert "counts" not in state and "traces" not in state and "path_discoveries" not in state
 assert state["port_block"] == {"min": 8101, "max": 8199, "next_free": 8101}
 
 result = dispatch("POST", "/api/companions", {"name": "Bot 1"})
@@ -87,8 +96,30 @@ added = json.loads(result[2])
 assert added["companion"]["id"] == "c1" and added["companion"]["port"] == 8101
 assert dispatch("POST", "/api/companions", {"name": "Bad", "port": 5000})[0] == 400
 assert dispatch("POST", "/api/companions", {"name": "Dup", "port": 8101})[0] == 400
-assert dispatch("GET", "/api/packets")[0] == 404
-assert dispatch("GET", "/api/filters")[0] == 404
+for method, path in (
+    ("GET", "/api/messages"),
+    ("GET", "/api/events"),
+    ("POST", "/api/clock/sync"),
+    ("POST", "/api/setup"),
+    ("POST", "/api/nodes/c1/channels"),
+    ("POST", "/api/nodes/c1/contacts"),
+    ("POST", "/api/nodes/c1/command"),
+    ("POST", "/api/nodes/c1/path-discovery"),
+    ("POST", "/api/nodes/c1/trace"),
+    ("GET", "/api/packets"),
+    ("GET", "/api/filters"),
+):
+    assert dispatch(method, path, {})[0] == 404, (method, path)
+
+# Deleting a companion erases its saved config directory.
+_cfg_dir = ROOT + "/config/apps/companions/companion1"
+_mkdirs(_cfg_dir)
+with open(_cfg_dir + "/config.json", "w") as _f:
+    _f.write("{}\n")
+result = dispatch("DELETE", "/api/companions/c1", {})
+assert result[0] == 200, result
+assert json.loads(result[2])["config_erased"]
+assert not storage.exists(_cfg_dir + "/config.json")
 
 # More than five companions are accepted by the app (fresh state, six TCP nodes).
 mesh.reset()
@@ -96,7 +127,6 @@ state_path = ROOT + "/config/apps/companions/state.json"
 state_doc = {
     "version": 1,
     "next_seq": 7,
-    "setup_done": True,
     "ble_id": "c1",
     "companions": [
         {
@@ -117,6 +147,12 @@ mgr = make_mgr()
 doc = json.loads(dispatch("GET", "/api/state")[2])
 assert len(doc["nodes"]) == 6 and all(n["live"] for n in doc["nodes"])
 assert doc["port_block"]["next_free"] == 8107
+result = dispatch("POST", "/api/nodes/c1/ble-pin", {"pin": 654321})
+assert result[0] == 200, result
+result = dispatch("POST", "/api/nodes/c1/advert", {"mode": "zero"})
+assert result[0] == 200, result
+backup = json.loads(dispatch("GET", "/api/backup")[2])
+assert backup["format"] == "mcmpy-companions-state" and len(backup["state"]["companions"]) == 6
 
 # Shared manager-owned password and SSO cookie work on MicroPython.
 mesh.auth.set_password("smoke-pass-123")

@@ -1,9 +1,10 @@
 # Companions app
 
 The Companions app manages multiple MeshCore companion nodes on one ESP32
-mcmpy board, with messaging, BLE selection, TCP endpoint ports, contacts,
-channels, routes and a local offline web UI. It is a standalone
-app and can run alongside the Repeater and Bot apps.
+mcmpy board: create, edit and remove companions, choose TCP ports and the BLE
+slot, set BLE PINs, send adverts and back up the manager state. Day-to-day
+companion use such as messaging, contacts, channels, path discovery and traces
+belongs in a MeshCore client connected over TCP or BLE.
 
 The UI listens on port `8100` and uses the shared WiFi settings from manager
 mode. Companion TCP endpoints use the app's port block `8101-8199`; a new
@@ -12,50 +13,33 @@ use port `0`.
 
 ## Screenshots
 
-### Home
+### Companions
 
 <p align="center">
-  <img src="../../docs/images/companions/home.png" alt="Companions Home with configured companions and inboxes" width="760">
+  <img src="../../docs/images/companions/companions.png" alt="Companions manager with configured companions, endpoints and BLE selection" width="760">
 </p>
 
-### Network
+### Backup
 
 <p align="center">
-  <img src="../../docs/images/companions/network.png" alt="Companions Network contacts and routes view" width="760">
-</p>
-
-### Messages
-
-<p align="center">
-  <img src="../../docs/images/companions/messages.png" alt="Companions Messages channel chat" width="760">
-</p>
-
-### Configure
-
-<p align="center">
-  <img src="../../docs/images/companions/configure.png" alt="Companions Configure companion cards and BLE selection" width="760">
+  <img src="../../docs/images/companions/backup.png" alt="Companions manager backup and restore page" width="760">
 </p>
 
 ## What it covers
 
-- **Home**: attention items, companion cards with endpoint, BLE, inbox and
-  live state, inbox summary and quick actions.
-- **Network**: per-companion contacts, channels (hashtag and private PSK),
-  neighbours, regions, routes and path discovery/direct traces.
-- **Messages**: channel and direct chats to chat/client contacts with favorites,
-  mute, search, drafts, byte-aware composer, click-to-mention, hop/path/SNR
-  and ACK metadata, browser notifications, mark read and browser-local history
-  mirror. The app observes messages without draining companion inboxes, so
-  TCP/BLE clients still receive them.
-- **Configure**: companion cards with add/edit/remove, endpoint port, role,
-  read-only and secrets flags, pending restart and node-limit state, manual
-  advert, BLE PIN; the single BLE companion picker; owner console per
-  companion; manager-managed access and sign-in status; backup/restore; and
-  restart/return to manager. Radio settings are managed centrally in manager
-  mode.
+- **Companions**: companion cards with live/pending/unavailable status, TCP
+  port or headless mode, BLE slot, role, read-only and secrets flags, listener
+  status, public key copy, edit, remove, zero-hop and flood adverts, BLE PIN,
+  add companion and the single BLE companion picker.
+- **Backup**: download or import the small companion manager state document.
+  Node identities, keys, contacts, channels and settings stay in each
+  companion's config directory and are not part of this backup.
 
-The app is focused on companion duties. It has no Traffic packet view and no
-filter/policy editor. Those live in the Repeater app.
+The app has no messaging, contacts, channels, regions, neighbours, routes,
+traces, path discovery, console, clock sync, access or power screens. Those
+stay in the SDK, companion protocol, Repeater app and client apps. The shared
+web password is managed in manager mode; the account menu keeps appearance,
+return to manager and sign out.
 
 ## Companion cap and ports
 
@@ -67,13 +51,16 @@ recorded error while the rest of the app and other enabled apps keep running.
 
 ## State and persistence
 
-Companion topology, BLE selection and setup flag live in
-`/config/apps/companions/state.json`. Companion node configs and learned
-identities/contacts/channels live under `/config/apps/companions/<name>/`.
-Endpoint, role, BLE and topology edits require a restart; names, BLE PIN and
-companion contents apply live. Shared radio settings live in
-`/config/radio/config.json` and are managed in manager mode. Fresh state starts
-with an empty companion list and add onboarding. Existing WebUI data under
+Companion topology, BLE selection and the next companion id live in
+`/config/apps/companions/state.json`. Companion node configs live under
+`/config/apps/companions/<name>/` and hold identities, contacts, channels and
+node settings.
+
+Removing a companion stops its TCP or BLE endpoint immediately and erases its
+saved node config directory, including identity, contacts and channels. This
+cannot be undone and the delete confirmation says so. Shared radio settings
+live in `/config/radio/config.json` and are managed in manager mode. Fresh
+state starts with an empty companion list. Existing WebUI data under
 `/config/apps/webui/` is not migrated.
 
 ## Access, WiFi and ports
@@ -82,9 +69,9 @@ Manager mode owns the shared web password. Apps read it through `mesh.auth`
 read-only and use the shared `mcmpy_session` SSO cookie (or an
 `Authorization: Bearer <token>` header for non-browser clients). With no
 password set, the app runs in open access and shows a warning. Signing out
-clears the shared cookie for all apps on this host. WiFi credentials and mode come from
-`/config/network/config.json` and are configured in manager mode; the app does
-not duplicate provisioning or override the saved hostname.
+clears the shared cookie for all apps on this host. WiFi credentials and mode
+come from `/config/network/config.json` and are configured in manager mode;
+the app does not duplicate provisioning or override the saved hostname.
 
 | Service | Port |
 |---|---:|
@@ -95,8 +82,8 @@ not duplicate provisioning or override the saved hostname.
 
 From manager mode, open **Apps**, choose **Install app** and select
 `mcmpy-app-companions-1.0.0.zip`. Enable it, restart, then open
-`http://<device-ip>:8100/`. Use **Return to manager** from the sidebar, account
-menu or Configure -> Power and manager.
+`http://<device-ip>:8100/`. Use **Return to manager** from the sidebar or
+account menu.
 
 Package a local checkout with:
 

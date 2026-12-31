@@ -357,10 +357,12 @@ starts with the single Repeater node in the Repeater app, an empty companion
 list in the Companions app, and no BBS or Bot nodes beyond their own defaults.
 Existing WebUI data under `/config/apps/webui/` is not migrated.
 
-The Companions app manages multiple companions, messaging, BLE selection and
-TCP endpoints in `8101-8199`. The Repeater app covers repeater identity,
-forwarding, filters/policies and traffic diagnostics. Shared LoRa radio
-settings are managed only in manager mode and apply to nodes from all apps.
+The Companions app manages multiple companions, BLE selection, TCP endpoints
+in `8101-8199`, manual adverts and manager state backup. Day-to-day companion
+use belongs in a MeshCore client connected over TCP or BLE. The Repeater app
+covers repeater identity, forwarding, filters/policies and traffic diagnostics.
+Shared LoRa radio settings are managed only in manager mode and apply to nodes
+from all apps.
 The Bots app runs named local channel bots with ordered regex rules, reply substitutions, pacing
 and a live activity feed. The BBS app answers MeshCore direct messages with
 accounts, rooms, Mail, blocking and moderation commands, and provides an

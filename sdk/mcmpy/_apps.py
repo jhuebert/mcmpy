@@ -50,45 +50,6 @@ _ensure_dir = _storage.ensure_dir
 _read_json = _storage.load_json
 
 
-def _remove_file(path):
-    try:
-        os.remove(path)
-        return True
-    except OSError:
-        return False
-
-
-def _remove_tree(path):
-    """Remove a file or directory tree. Returns True if anything was removed."""
-    if not path or path == "/":
-        return False
-    try:
-        path_is_dir, _size = _storage.stat_info(path)
-    except Exception:
-        return False
-    if not path_is_dir:
-        return _remove_file(path)
-    return _remove_dir(path)
-
-
-def _remove_dir(path):
-    try:
-        entries = _storage.list_entries(path)
-    except OSError:
-        entries = []
-    for name, child_is_dir, _size in entries:
-        child = _join(path, name)
-        if child_is_dir:
-            _remove_dir(child)
-        else:
-            _remove_file(child)
-    try:
-        os.rmdir(path)
-        return True
-    except OSError:
-        return False
-
-
 def _copy_file(src, dst):
     _storage.ensure_parent(dst)
     with open(src, "rb") as fin, open(dst, "wb") as fout:
@@ -123,14 +84,14 @@ def _copy_tree(src, dst):
 def _move_path(src, dst):
     _storage.ensure_parent(dst)
     if _exists(dst):
-        _remove_tree(dst)
+        _storage.remove_tree(dst)
     _ensure_dir(_storage.dirname(dst) or "/")
     try:
         os.rename(src, dst)
         return True
     except OSError:
         _copy_tree(src, dst)
-        _remove_tree(src)
+        _storage.remove_tree(src)
         return True
 
 
@@ -512,7 +473,7 @@ def stage_app(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_configs=F
     _ensure_dir(staging)
     app_stage = _join(staging, app_id)
     if _exists(app_stage):
-        _remove_tree(app_stage)
+        _storage.remove_tree(app_stage)
     _ensure_dir(app_stage)
     cfg_stage = None
     if restore_configs:
@@ -522,7 +483,7 @@ def stage_app(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_configs=F
         _ensure_dir(cfg_root)
         cfg_stage = _join(_join(cfg_root, STAGING_NAME), app_id)
         if _exists(cfg_stage):
-            _remove_tree(cfg_stage)
+            _storage.remove_tree(cfg_stage)
         _ensure_dir(cfg_stage)
     return {"app_dir": app_stage, "config_dir": cfg_stage}
 
@@ -552,7 +513,7 @@ def install_staged(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_conf
     previous = _join(previous_root, app_id)
     _ensure_dir(previous_root)
     if _exists(previous):
-        _remove_tree(previous)
+        _storage.remove_tree(previous)
     if _exists(target):
         _move_path(target, previous)
     try:
@@ -566,7 +527,7 @@ def install_staged(app_id, apps_dir=APPS_DIR, config_apps_dir=None, restore_conf
         cfg_target = _join(cfg_root, app_id)
         _ensure_dir(cfg_root)
         if _exists(cfg_target):
-            _remove_tree(cfg_target)
+            _storage.remove_tree(cfg_target)
         _move_path(cfg_stage, cfg_target)
     # A fresh install clears stale failure/quarantine state for this app.
     registry = read_registry()
@@ -590,7 +551,7 @@ def rollback_app(app_id, apps_dir=APPS_DIR):
         raise ValueError("previous app package is missing __init__.py")
     temp = _join(_join(root, STAGING_NAME), app_id + ".swap")
     if _exists(temp):
-        _remove_tree(temp)
+        _storage.remove_tree(temp)
     _ensure_dir(_join(root, STAGING_NAME))
     if _exists(target):
         _move_path(target, temp)
@@ -611,9 +572,9 @@ def rollback_app(app_id, apps_dir=APPS_DIR):
 def uninstall_app(app_id, apps_dir=APPS_DIR, config_apps_dir=None, delete_configs=False):
     app_id = validate_app_id(app_id)
     root = _apps_root(apps_dir)
-    removed = _remove_tree(_join(root, app_id))
-    _remove_tree(_join(_join(root, PREVIOUS_NAME), app_id))
-    _remove_tree(_join(_join(root, STAGING_NAME), app_id))
+    removed = _storage.remove_tree(_join(root, app_id))
+    _storage.remove_tree(_join(_join(root, PREVIOUS_NAME), app_id))
+    _storage.remove_tree(_join(_join(root, STAGING_NAME), app_id))
     registry = read_registry()
     try:
         registry["enabled"].remove(app_id)
@@ -623,8 +584,8 @@ def uninstall_app(app_id, apps_dir=APPS_DIR, config_apps_dir=None, delete_config
     write_registry(registry)
     if delete_configs and config_apps_dir:
         cfg_root = config_apps_dir.rstrip("/")
-        _remove_tree(_join(cfg_root, app_id))
-        _remove_tree(_join(_join(cfg_root, STAGING_NAME), app_id))
+        _storage.remove_tree(_join(cfg_root, app_id))
+        _storage.remove_tree(_join(_join(cfg_root, STAGING_NAME), app_id))
     return removed
 
 

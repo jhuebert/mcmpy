@@ -105,6 +105,13 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(storage.tree_size(nested), 10)
         self.assertEqual(storage.tree_size(os.path.join(nested, "a.txt")), 5)
         self.assertEqual(storage.tree_size(os.path.join(nested, "missing")), 0)
+        self.assertFalse(storage.remove_tree(""))
+        self.assertFalse(storage.remove_tree("/"))
+        self.assertFalse(storage.remove_tree(os.path.join(nested, "missing")))
+        self.assertTrue(storage.remove_tree(os.path.join(nested, "a.txt")))
+        self.assertFalse(os.path.exists(os.path.join(nested, "a.txt")))
+        self.assertTrue(storage.remove_tree(nested))
+        self.assertFalse(os.path.exists(nested))
 
     def test_list_entries_uses_micropython_ilistdir_type_and_size(self):
         def fake_ilistdir(path):

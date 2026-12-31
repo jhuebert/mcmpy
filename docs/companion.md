@@ -83,7 +83,7 @@ without splitting a codepoint.
 | 42 | GET_ADVERT_PATH | returns the RAM advert-path cache entry (receive timestamp + encoded path), NOT_FOUND if unseen |
 | 50 | SEND_BINARY_REQ | encrypted REQ to a contact, returns SENT with tag/timeout; response arrives as PUSH_CODE_BINARY_RESPONSE |
 | 51 | FACTORY_RESET | erases node config/ACL and reboots (requires `reset` argument) |
-| 52 | SEND_PATH_DISCOVERY_REQ | flood telemetry request forcing flood; response pushes PATH_DISCOVERY_RESPONSE |
+| 52 | SEND_PATH_DISCOVERY_REQ | flood telemetry request forcing flood; response pushes PATH_DISCOVERY_RESPONSE. Requires the target to permit BASE telemetry (`telemetry_modes` defaults to deny) |
 | 54 | SET_FLOOD_SCOPE | stores/clears the 16-byte flood scope key or forces unscoped, OK |
 | 55 | SEND_CONTROL_DATA | zero-hop CONTROL packet (first byte must have 0x80 set), OK |
 | 56 | GET_STATS | core/radio/packet stats frames |

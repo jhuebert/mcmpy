@@ -430,7 +430,7 @@ class ManagerService:
             src, dst, overwrite, "copy"
         )
         if _storage._exists(dst_a):
-            _apps._remove_tree(dst_a)
+            _storage.remove_tree(dst_a)
         _apps._copy_tree(src_a, dst_a)
         self._invalidate_paths_changed([dst_v])
         return {"ok": True, "from": src_v, "to": dst_v}
@@ -442,7 +442,7 @@ class ManagerService:
         for raw in paths:
             vpath = self.virtual_path(raw, allow_root=False)
             actual = self.actual(vpath)
-            if _apps._remove_tree(actual):
+            if _storage.remove_tree(actual):
                 removed.append(vpath)
         if removed:
             self._invalidate_paths_changed(removed)

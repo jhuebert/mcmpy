@@ -66,33 +66,19 @@ SHOTS = (
         "height": 900,
     },
     {
-        "name": "companions/home",
+        "name": "companions/companions",
         "kind": "companions",
-        "query": {"view": "home"},
+        "query": {"view": "companions"},
         "width": 1440,
-        "height": 960,
+        "height": 1040,
         "budget": 16000,
     },
     {
-        "name": "companions/network",
+        "name": "companions/backup",
         "kind": "companions",
-        "query": {"view": "network", "node": "c1", "click": "contacts-tab"},
-        "width": 1440,
-        "height": 960,
-    },
-    {
-        "name": "companions/messages",
-        "kind": "companions",
-        "query": {"view": "messages", "node": "c1", "click": "weather-channel"},
+        "query": {"view": "backup"},
         "width": 1440,
         "height": 900,
-    },
-    {
-        "name": "companions/configure",
-        "kind": "companions",
-        "query": {"view": "configure-companions"},
-        "width": 1440,
-        "height": 960,
     },
     {
         "name": "repeater/home",
@@ -128,19 +114,8 @@ SHOTS = (
 MANAGER_VIEWS = ("apps", "files", "device", "wifi", "lora")
 APP_VIEWS = {
     "companions": {
-        "home": "#/home",
-        "network": "#/network/contacts",
-        "network-neighbors": "#/network/neighbors",
-        "network-channels": "#/network/channels",
-        "network-regions": "#/network/regions",
-        "network-routes": "#/network/routes",
-        "messages": "#/messages",
-        "configure": "#/configure/companions",
-        "configure-companions": "#/configure/companions",
-        "configure-console": "#/configure/console",
-        "configure-security": "#/configure/security",
-        "configure-backup": "#/configure/backup",
-        "configure-power": "#/configure/power",
+        "companions": "#/companions",
+        "backup": "#/backup",
     },
     "repeater": {
         "home": "#/home",
@@ -162,8 +137,6 @@ APP_VIEWS = {
 }
 CLICK_TARGETS = {
     "packet-row": ".packet-row[data-packet-seq]",
-    "weather-channel": '.conv-row[data-conv="c1|channel:#weather"]',
-    "contacts-tab": '.page-tab[href="#/network/contacts"]',
 }
 
 
@@ -212,7 +185,8 @@ def manager_page(index_html, query):
 
 
 def _app_bootstrap(kind, view, click, node_id):
-    target_hash = APP_VIEWS[kind].get(view, "#/home")
+    default_hash = "#/companions" if kind == "companions" else "#/home"
+    target_hash = APP_VIEWS[kind].get(view, default_hash)
     click_selector = CLICK_TARGETS.get(click, "")
     return """
 <script>
@@ -251,7 +225,8 @@ def _app_bootstrap(kind, view, click, node_id):
 
 
 def app_page(kind, index_html, query):
-    view = (query.get("view") or ["home"])[0]
+    default_view = "companions" if kind == "companions" else "home"
+    view = (query.get("view") or [default_view])[0]
     click = (query.get("click") or [""])[0]
     node_id = (query.get("node") or [""])[0]
     marker = '<script src="/app.js"></script>'

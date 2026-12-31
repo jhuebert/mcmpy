@@ -17,7 +17,7 @@ MeshCore clients and other nodes can join the same mesh.
 <p align="center">
   <img src="docs/images/manager/apps.png" alt="mcmpy manager showing installed apps" width="360">
   <img src="docs/images/repeater/home.png" alt="mcmpy Repeater home dashboard" width="360">
-  <img src="docs/images/companions/home.png" alt="mcmpy Companions home dashboard" width="360">
+  <img src="docs/images/companions/companions.png" alt="mcmpy Companions companion manager" width="360">
 </p>
 
 ## What you can do
@@ -108,7 +108,7 @@ app format, `AppContext`, packaging tool and authoring guidance.
 | App | What it does |
 |---|---|
 | [`apps/repeater/`](apps/repeater/README.md) | Repeater console on `8000` with identity, forwarding, filters, traffic and diagnostics |
-| [`apps/companions/`](apps/companions/README.md) | Companion manager on `8100` for multiple companions, messaging, BLE/TCP endpoints and routes |
+| [`apps/companions/`](apps/companions/README.md) | Companion manager on `8100` for multiple companions, TCP/BLE endpoints, adverts and backup |
 | [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, pacing and a web UI on `8200` |
 | [`apps/bbs/`](apps/bbs/README.md) | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console on `8300` |
 | [`apps/observer/`](apps/observer/README.md) | Receive-only observer on `8400` with six MQTT/WebSocket uplinks and passive neighbour publication |
