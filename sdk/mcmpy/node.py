@@ -36,19 +36,41 @@ DEFAULT_BOARDS_DIR = "/boards"
 
 
 def region_key(name):
-    """Return the 16-byte transport/secret key for a hashtag region name."""
-    name = _canonical_region(name)
-    return hashlib.sha256(name.encode()).digest()[:16]
+    """Return the 16-byte auto transport key for a public hashtag region.
+
+    MeshCore stores at most 30 UTF-8 bytes of a region name and adds an
+    implicit ``#`` only when deriving the key for a non-hashtag name. Private
+    and wildcard names have no derived key.
+    """
+    if not isinstance(name, str) or not name:
+        raise ValueError("region name must be a non-empty string")
+    stored = name.split("\x00", 1)[0].encode("utf-8")[:30]
+    if not stored:
+        raise ValueError("region name must be a non-empty string")
+    if stored.startswith(b"$"):
+        raise ValueError("private region requires an explicit psk")
+    if stored.startswith(b"*"):
+        raise ValueError("wildcard region has no transport key")
+    hash_input = stored if stored.startswith(b"#") else b"#" + stored
+    return hashlib.sha256(hash_input).digest()[:16]
 
 
 def _canonical_region(name):
     if not isinstance(name, str) or not name:
         raise ValueError("region name must be a non-empty string")
-    if not name.startswith("#"):
-        name = "#" + name
-    if len(name) < 2 or len(name) > 31:
+    if name == "*":
+        raise ValueError("wildcard is not a region")
+    if name.startswith("$"):
+        if len(name) < 2:
+            raise ValueError("region name must include a name after '$'")
+        canonical = name
+    elif name.startswith("#"):
+        canonical = name
+    else:
+        canonical = "#" + name
+    if len(canonical) < 2 or len(canonical) > 31:
         raise ValueError("region name must be 2..31 characters including '#'")
-    return name
+    return canonical
 
 
 def _coerce_key(value):
@@ -568,7 +590,7 @@ class BaseNode:
     def add_region(self, name, psk=None):
         canonical = _canonical_region(name)
         if psk is None:
-            key = region_key(canonical)
+            key = region_key(name)
         else:
             key = bytes(psk)
             if len(key) != 16:

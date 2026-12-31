@@ -514,6 +514,28 @@ class NodeApiTests(unittest.TestCase):
             mesh.radio._mod, mesh.radio._initialized, mesh.radio._profile = saved
             mesh.radio._last_apply_error = ""
 
+    def test_region_key_matches_firmware_derivation(self):
+        self.assertEqual(
+            mesh.region_key("#test").hex(), "9cd8fcf22a47333b591d96a2b848b73f"
+        )
+        self.assertEqual(mesh.region_key("test"), mesh.region_key("#test"))
+        long_name = "#" + "a" * 28 + "\u00e9"
+        expected = hashlib.sha256(b"#" + b"a" * 28 + b"\xc3").digest()[:16]
+        self.assertEqual(mesh.region_key(long_name), expected)
+        with self.assertRaises(ValueError):
+            mesh.region_key("$private")
+        with self.assertRaises(ValueError):
+            mesh.region_key("*")
+        r = mesh.Repeater("region-private", lib_path=LIB)
+        r.add_region("#oma")
+        psk = b"\x11" * 16
+        r.add_region("$private", psk=psk)
+        self.assertIn(("$private", psk), r.regions)
+        with self.assertRaises(ValueError):
+            r.add_region("$nokey")
+        with self.assertRaises(ValueError):
+            r.add_region("*")
+
     def test_repeater_provisioning_autosave_and_reload(self):
         r = mesh.Repeater("hilltop", lib_path=LIB)
         self.assertIsInstance(r, mesh.BaseNode)

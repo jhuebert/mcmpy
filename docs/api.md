@@ -454,9 +454,11 @@ Common methods on `BaseNode`:
   (stores a salted verifier; `None` clears); `guest_password(pw)`,
   `read_only_password(pw)`, `owner_info(text)`, `allow_read_only(bool)`
   getters/setters for repeater/server access control.
-- Regions: `add_region(name, psk=None)` (canonicalises `#`; derived key
-  `sha256(name)[:16]`, sets default flood scope, registers region channel and
-  region metadata for `pkt.region`), `remove_region(name)`, `regions` list of
+- Regions: `add_region(name, psk=None)` (canonicalises `#`; public names derive
+  `sha256(name_bytes[:30])[:16]` with an implicit `#` for non-hashtag names,
+  private `$name` regions require an explicit 16-byte `psk`, wildcard `*` is
+  rejected; sets default flood scope, registers region channel and region
+  metadata for `pkt.region`), `remove_region(name)`, `regions` list of
   `(name, key)`.
 - Channels: `add_channel("#test")` derives key from hashtag name;
   `add_channel("home", psk=bytes)` private channel; optional `hash=`;
