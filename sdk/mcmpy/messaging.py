@@ -1563,6 +1563,11 @@ class Messenger:
                 return None
         if not req_data:
             return None
+        if anon and req_data[0] != REQ_TYPE_GET_OWNER_INFO:
+            # Anonymous discovery types 1..3 overlap authenticated REQ
+            # status/keep-alive/telemetry types. Plain companions have no
+            # repeater discovery server, so do not echo those as REQ replies.
+            return None
         req_type = req_data[0]
         if req_type == REQ_TYPE_GET_OWNER_INFO:
             from ._constants import VERSION

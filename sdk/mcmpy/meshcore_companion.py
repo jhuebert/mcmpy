@@ -1751,6 +1751,7 @@ class MeshCoreCompanionSession:
         if stats_type == STATS_TYPE_CORE:
             uptime = int(_clock.uptime_seconds()) & 0xFFFFFFFF
             errors = min(len(self.runtime.errors()), 0xFFFF)
+            queue_len = min(255, max(0, int(st.get("tx_queue_len", 0) or 0)))
             frame = struct.pack(
                 "<BBHIHB",
                 RESP_CODE_STATS,
@@ -1758,11 +1759,12 @@ class MeshCoreCompanionSession:
                 int(self.runtime.battery_mv) & 0xFFFF,
                 uptime,
                 errors,
-                0,
+                queue_len,
             )
             return [frame]
         if stats_type == STATS_TYPE_RADIO:
-            tx_air = (st["tx_airtime_ms"] // 1000) & 0xFFFFFFFF
+            tx_air = (int(st.get("tx_airtime_ms", 0) or 0) // 1000) & 0xFFFFFFFF
+            rx_air = (int(st.get("rx_airtime_ms", 0) or 0) // 1000) & 0xFFFFFFFF
             noise = int(_radio.status().get("noise_floor_dbm", 0) or 0)
             noise = max(-32768, min(32767, noise))
             frame = struct.pack(
@@ -1773,21 +1775,28 @@ class MeshCoreCompanionSession:
                 _clamp(int(self.last_rssi), -128, 127),
                 _clamp(int(self.last_snr * 4), -128, 127),
                 tx_air,
-                0,
+                rx_air,
             )
             return [frame]
         if stats_type == STATS_TYPE_PACKETS:
+            rx_total = int(st.get("rx_total", 0) or 0) & 0xFFFFFFFF
+            tx_total = int(st.get("tx_total", 0) or 0) & 0xFFFFFFFF
+            tx_flood = int(st.get("tx_flood", 0) or 0) & 0xFFFFFFFF
+            tx_direct = int(st.get("tx_direct", 0) or 0) & 0xFFFFFFFF
+            rx_flood = int(st.get("rx_flood", 0) or 0) & 0xFFFFFFFF
+            rx_direct = max(0, int(st.get("rx_valid", 0) or 0) - int(rx_flood)) & 0xFFFFFFFF
+            rx_errors = int(st.get("rx_errors", 0) or 0) & 0xFFFFFFFF
             frame = struct.pack(
                 "<BBIIIIIII",
                 RESP_CODE_STATS,
                 STATS_TYPE_PACKETS,
-                st["rx_total"] & 0xFFFFFFFF,
-                st["tx_total"] & 0xFFFFFFFF,
-                st["tx_total"] & 0xFFFFFFFF,
-                0,
-                st["rx_valid"] & 0xFFFFFFFF,
-                st["rx_direct_forwarded"] & 0xFFFFFFFF,
-                0,
+                rx_total,
+                tx_total,
+                tx_flood,
+                tx_direct,
+                rx_flood,
+                rx_direct,
+                rx_errors,
             )
             return [frame]
         return [self._err(ERR_CODE_ILLEGAL_ARG)]

@@ -102,7 +102,9 @@ Built-in request responders answer owner-info (`0x07`), status (`0x01`,
 RepeaterStats layout, or ServerStats for room-type companions) and telemetry
 (`0x03`, CayenneLPP battery voltage plus registered node telemetry providers)
 requests; apps can subscribe to `request` events and claim a request to answer
-custom request types. Telemetry replies are gated like firmware: per-category
+custom request types. Plain companions ignore anonymous discovery requests
+(types 1..3), which are served by repeater nodes. Telemetry replies are gated
+like firmware: per-category
 `telemetry_modes` (deny, honour sender contact flags `0x02/0x04/0x08`, or allow
 all) intersected with the request's inverse permission mask, and no reply is
 sent without base permission. Self telemetry (`SEND_TELEMETRY_REQ` without a
