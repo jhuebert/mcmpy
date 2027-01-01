@@ -1,7 +1,5 @@
 /* Companions app styles built on the shared mcmpy foundation. */
 
-.connection-pill { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 10px; color: var(--mc-ink-2); font-size: 12px; white-space: nowrap; }
-
 .attention-list { display: grid; gap: 8px; margin-bottom: 20px; }
 .attention-item {
   display: flex;
@@ -59,7 +57,6 @@
 .companion-facts strong { font-size: 13px; font-weight: 600; }
 .companion-facts .mc-mono { overflow-wrap: anywhere; color: var(--mc-ink-2); font-size: 11px; line-height: 1.45; }
 .companion-actions { display: flex; flex-wrap: wrap; gap: 7px; }
-.mc-btn.needed { border-color: color-mix(in srgb, var(--mc-warn) 38%, var(--mc-line)); background: var(--mc-warn-soft); color: var(--mc-warn); }
 .ble-row { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
 .ble-row .mc-field { flex: 1; min-width: 220px; }
 
@@ -69,30 +66,12 @@
 .confirm-points li::before { content: ""; width: 5px; height: 5px; margin-top: 6px; border-radius: 50%; background: var(--mc-ink-3); flex: none; }
 
 
-.reboot-overlay { position: fixed; inset: 0; z-index: 180; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgb(var(--mc-dialog-backdrop) / 0.78); backdrop-filter: blur(8px); }
-.reboot-card { width: min(420px, 100%); padding: 32px 28px 28px; border: 1px solid var(--mc-line); border-radius: 18px; background: var(--mc-surface-raised); text-align: center; box-shadow: 0 30px 80px rgb(var(--mc-shadow) / 0.35); }
-.reboot-radar { position: relative; width: 62px; height: 62px; margin: 0 auto 20px; border: 1px solid var(--mc-line); border-radius: 50%; }
-.reboot-radar::before, .reboot-radar::after { content: ""; position: absolute; left: 50%; top: 50%; border: 1px solid var(--mc-line); border-radius: 50%; transform: translate(-50%, -50%); }
-.reboot-radar::before { width: 38px; height: 38px; }
-.reboot-radar::after { width: 14px; height: 14px; border-color: var(--mc-signal); background: var(--mc-signal-soft); }
-.reboot-radar span { position: absolute; left: 50%; top: 50%; width: 50%; height: 1px; background: linear-gradient(90deg, var(--mc-signal), transparent); transform-origin: left center; animation: radar 1.5s linear infinite; }
-.reboot-radar i { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; border-radius: 50%; background: var(--mc-signal); transform: translate(-50%, -50%); }
-@keyframes radar { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-.reboot-card h2 { margin-top: 7px; font-size: 22px; font-weight: 600; }
-.reboot-card p { margin-top: 8px; color: var(--mc-ink-2); font-size: 13px; line-height: 1.55; }
-.reboot-progress { height: 2px; margin-top: 22px; border-radius: 99px; background: var(--mc-line); overflow: hidden; }
-.reboot-progress i { display: block; width: 40%; height: 100%; border-radius: inherit; background: var(--mc-signal); animation: loading-sweep 1.5s ease-in-out infinite; }
-@keyframes loading-sweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(390%); } }
-
-
 .mc-avatar.lg { width: 44px; height: 44px; border-radius: 12px; font-size: 14px; }
 
 @media (max-width: 1020px) {
   .companion-facts { grid-template-columns: minmax(120px, 0.7fr) minmax(0, 1.3fr); }
 }
 @media (max-width: 800px) {
-  .connection-pill { width: 24px; padding: 0; justify-content: center; }
-  .connection-pill #connectionLabel { display: none; }
   .companion-card { padding: 14px; }
   .companion-facts { grid-template-columns: 1fr; }
   .companion-head-actions { align-self: flex-start; }

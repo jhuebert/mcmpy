@@ -5,19 +5,15 @@
   var authRequired = false;
   var authenticated = false;
   var appActive = false;
-  var rebooting = false;
   var pollTimer = null;
-  var rebootTimers = [];
   var dialogSubmit = null;
+  var topbar = null;
 
   var ui = { page: "companions", rebootNotes: [] };
 
   var ICONS = {
     layers: '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
     power: '<path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>',
-    exit: '<path d="M10 4H5v16h5"/><path d="M14 8l4 4-4 4"/><path d="M18 12H9"/>',
-    logout: '<path d="M10 4H5v16h5"/><path d="m15 8 4 4-4 4"/><path d="M19 12H9"/>',
-    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     shield: '<path d="M12 3 4.5 6v6c0 4.4 3 7.7 7.5 9 4.5-1.3 7.5-4.6 7.5-9V6L12 3Z"/><path d="m9 12 2 2 4-4"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-2.3 6.7"/><path d="M20 4v7h-7"/>',
@@ -265,29 +261,16 @@
     });
     return out.slice(-16);
   }
-  function setConnection(state, label) {
-    var pill = $("connectionPill");
-    pill.setAttribute("data-state", state);
-    $("connectionLabel").textContent = label;
-    var dot = $("sideConnDot");
-    dot.className = "connection-dot" + (state === "live" ? " is-live" : state === "connecting" ? " is-connecting" : state === "stale" ? " is-stale" : " is-offline");
-    $("sideConnLabel").textContent = label;
-  }
   function updateChrome() {
     if (!S) return;
     var dev = S.device || {};
     Array.prototype.forEach.call(document.querySelectorAll("[data-nav]"), function (el) {
       el.classList.toggle("active", el.getAttribute("data-nav") === ui.page);
     });
-    var restart = $("restartBtn");
-    if (restart) {
-      restart.classList.toggle("needed", !!dev.reboot_required);
-      $("restartLabel").textContent = dev.reboot_required ? "Restart needed" : "Restart";
+    if (topbar) {
+      topbar.setRestartNeeded(!!dev.reboot_required);
+      topbar.setSignOutVisible(authRequired && authenticated && !!dev.webui_auth);
     }
-    var authOn = !!dev.webui_auth;
-    $("logoutMenu").hidden = !(authRequired && authenticated && authOn);
-    $("sideStationLabel").textContent = (allNodes().length ? allNodes().length + " companion" + (allNodes().length === 1 ? "" : "s") : "Companion manager");
-    $("topbarCrumb").textContent = "Companions";
     document.title = "mcmpy Companions";
   }
   function attentionItems() {
@@ -295,9 +278,6 @@
     var items = [];
     if (dev.reboot_required) {
       items.push({ tone: "warn", icon: "power", title: "Restart needed", text: ui.rebootNotes.length ? ui.rebootNotes.join(" ") : "Saved companion or BLE changes apply after a restart.", action: '<button type="button" class="mc-btn mc-btn-sm" data-action="reboot">Restart station</button>' });
-    }
-    if (!dev.webui_auth) {
-      items.push({ tone: "warn", icon: "lock", title: "Open access", text: "No shared web password is set. Anyone on this network can change companion settings. Set it in manager mode." });
     }
     var errors = errorsList();
     if (errors.length) {
@@ -330,7 +310,7 @@
     return '<article class="companion-card" data-companion="' + esc(n.id) + '">' +
       '<div class="companion-head">' + avatarFor(n.name || "Companion", "lg") +
       '<div class="companion-title"><div class="companion-name"><strong>' + esc(n.name || "Companion") + "</strong>" + badges.join("") + "</div></div>" +
-      (n.live ? '<div class="companion-head-actions"><button type="button" class="mc-btn mc-btn-sm" data-action="edit-companion" data-id="' + esc(n.id) + '">' + icon("edit") + "Edit</button></div>" : "") +
+      (n.live ? '<div class="companion-head-actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-icon" data-action="edit-companion" data-id="' + esc(n.id) + '" title="Edit ' + esc(n.name || "Companion") + '" aria-label="Edit ' + esc(n.name || "Companion") + '">' + icon("edit") + "</button></div>" : "") +
       "</div>" +
       '<div class="companion-facts">' +
       "<div><span class=\"mc-eyebrow\">Endpoint</span><strong>" + esc(endpoint) + "</strong></div>" +
@@ -340,8 +320,8 @@
       '<button type="button" class="mc-btn mc-btn-sm" data-action="send-advert" data-mode="zero" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("radio") + "Zero-hop advert</button>" +
       '<button type="button" class="mc-btn mc-btn-sm" data-action="send-advert" data-mode="flood" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("radio") + "Flood advert</button>" +
       '<button type="button" class="mc-btn mc-btn-sm" data-action="ble-pin" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("key") + "BLE PIN</button>" +
-      (n.pubkey ? '<button type="button" class="mc-btn mc-btn-sm" data-copy="' + esc(n.pubkey) + '" data-copy-label="Public key">' + icon("copy") + "Copy key</button>" : "") +
-      '<button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-companion" data-id="' + esc(n.id) + '">' + icon("trash") + "Remove</button>" +
+      (n.pubkey ? '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon" data-copy="' + esc(n.pubkey) + '" data-copy-label="Public key" title="Copy public key" aria-label="Copy public key for ' + esc(n.name || "Companion") + '">' + icon("copy") + "</button>" : "") +
+      '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-danger" data-action="remove-companion" data-id="' + esc(n.id) + '" title="Remove ' + esc(n.name || "Companion") + '" aria-label="Remove ' + esc(n.name || "Companion") + '">' + icon("trash") + "</button>" +
       "</div></article>";
   }
   function renderCompanions() {
@@ -393,11 +373,7 @@
   function loadState(silent) {
     return api("/api/state").then(function (doc) {
       S = doc;
-      setConnection("live", "Live");
       return doc;
-    }).catch(function (err) {
-      if (!err.unauthorized && !silent) setConnection("offline", "Offline");
-      throw err;
     });
   }
   function reloadState() {
@@ -411,11 +387,11 @@
   function startPolling() {
     clearAuthTimers();
     pollTimer = setInterval(function () {
-      if (!appActive || document.hidden || rebooting) return;
+      if (!appActive || document.hidden) return;
       loadState(true).then(function () {
         if (appActive && !isEditing()) renderCurrent(false);
       }).catch(function (err) {
-        if (!(err && err.unauthorized)) setConnection("stale", "Reconnecting");
+        if (!(err && err.unauthorized)) toast("Could not refresh state", true);
       });
     }, 5000);
   }
@@ -508,113 +484,6 @@
       }
     });
   }
-  function openRebootDialog() {
-    var points = ui.rebootNotes.length ? ui.rebootNotes.slice() : [];
-    allNodes().forEach(function (n) { if (n.pending) points.push((n.name || "Companion") + " is waiting to load."); });
-    if (!points.length) points.push("Saved companion or BLE changes apply after restart.");
-    points.push("The app signs out while the station restarts.");
-    points.push("Connected companion clients lose the device briefly.");
-    confirmDialog({
-      eyebrow: "Station restart",
-      title: "Restart the station now?",
-      message: "Restarting applies pending changes and briefly interrupts radio service.",
-      points: points,
-      confirmLabel: "Restart station",
-      onConfirm: doReboot
-    });
-  }
-  function showRebootOverlay(eyebrow, title, message) {
-    $("rebootEyebrow").textContent = eyebrow;
-    $("rebootTitle").textContent = title;
-    $("rebootMessage").textContent = message;
-    $("rebootOverlay").hidden = false;
-  }
-  function stopRebootTimers() {
-    rebootTimers.forEach(function (t) { clearTimeout(t); });
-    rebootTimers = [];
-  }
-  function finishReboot(needsLogin) {
-    rebooting = false;
-    stopRebootTimers();
-    $("rebootOverlay").hidden = true;
-    ui.rebootNotes = [];
-    S = null;
-    if (needsLogin) {
-      authenticated = false;
-      showLogin("Station restarted. Sign in again.");
-    } else {
-      showBoot();
-      startSession();
-    }
-  }
-  function doReboot() {
-    if (rebooting) return;
-    var oldBoot = (S && S.device && S.device.boot_id) || "";
-    var oldUptime = Number((S && S.device && S.device.uptime_s) || 0);
-    rebooting = true;
-    closeDialog();
-    clearAuthTimers();
-    showRebootOverlay("Station restart", "Restarting the station", "Waiting for the station to come back online. Keep this page open.");
-    McmpyUI.reboot().catch(function () {}).then(function () {
-      rebootTimers.push(setTimeout(rebootPoll, 2200));
-      function rebootPoll() {
-        fetch("/api/state", { cache: "no-store", credentials: "same-origin" }).then(function (response) {
-          if (response.status === 401) {
-            return fetch("/api/session", { cache: "no-store", credentials: "same-origin" }).then(function (sr) {
-              if (!sr.ok) throw new Error("HTTP " + sr.status);
-              return sr.json().then(function (doc) { finishReboot(!!doc.auth_required); });
-            });
-          }
-          if (!response.ok) throw new Error("HTTP " + response.status);
-          return response.json().then(function (doc) {
-            var dev = doc.device || {};
-            var bootChanged = dev.boot_id && oldBoot && dev.boot_id !== oldBoot;
-            var uptimeReset = dev.uptime_s != null && oldUptime > 0 && Number(dev.uptime_s) < oldUptime - 1;
-            if (bootChanged || uptimeReset) {
-              finishReboot(false);
-            } else {
-              throw new Error("still running old boot");
-            }
-          });
-        }).catch(function () {
-          if (!rebooting) return;
-          rebootPoll.attempts = (rebootPoll.attempts || 0) + 1;
-          if (rebootPoll.attempts < 60) {
-            rebootTimers.push(setTimeout(rebootPoll, 1600));
-          } else {
-            rebooting = false;
-            showRebootOverlay("Station offline", "The station did not return", "Check that the device has power and that this browser is on the same network, then reload the page.");
-          }
-        });
-      }
-    });
-  }
-  function doManagerReboot() {
-    confirmDialog({
-      eyebrow: "Manager mode",
-      title: "Return to manager mode?",
-      message: "The station will restart and this app will stop serving until you enable an app again.",
-      points: ["Shared WiFi provisioning lives in manager mode.", "This browser tab will disconnect from the console."],
-      confirmLabel: "Return to manager",
-      danger: true,
-      onConfirm: function () {
-        clearAuthTimers();
-        showRebootOverlay("Manager mode", "Restarting into manager mode", "This app will stop serving. The device is restarting into manager mode.");
-        McmpyUI.managerMode().then(function () {
-          setTimeout(function () {
-            if (!$("rebootOverlay").hidden) {
-              $("rebootTitle").textContent = "Manager mode starting";
-              $("rebootMessage").textContent = "This app has stopped.";
-            }
-          }, 1400);
-        }).catch(function (err) {
-          $("rebootOverlay").hidden = true;
-          toast(err.message || "Could not request manager mode", true);
-          startSession();
-        });
-      }
-    });
-  }
   function saveBleSelection(select) {
     var value = select ? select.value : "";
     api("/api/ble", { id: value || null }).then(function (res) {
@@ -627,10 +496,6 @@
     api("/api/nodes/" + encodeURIComponent(nodeId) + "/advert", { mode: mode }).then(function (doc) {
       toast(doc.success ? (mode === "zero" ? "Zero-hop advert sent" : "Flood advert sent") : "Advert send failed", !doc.success);
     }).catch(function (err) { toast(err.message, true); });
-  }
-  function closeAccountMenu() {
-    var menu = $("accountMenu");
-    if (menu) menu.open = false;
   }
   function handleAction(action, el) {
     if (!action) return;
@@ -650,12 +515,23 @@
       sendAdvert(el.getAttribute("data-id"), el.getAttribute("data-mode") || "flood");
       return;
     }
-    if (action === "reboot") { openRebootDialog(); return; }
-    if (action === "manager") { doManagerReboot(); return; }
-    if (action === "logout") { logout(); return; }
+    if (action === "reboot") { topbar.restart(); return; }
     toast("Unknown action: " + action, true);
   }
   function bindGlobalEvents() {
+    topbar = McmpyUI.topbar({
+      mount: "#mcTopbar",
+      appName: "Companions",
+      onSignOut: logout,
+      restartPoints: function () {
+        var points = ui.rebootNotes.length ? ui.rebootNotes.slice() : [];
+        allNodes().forEach(function (n) { if (n.pending) points.push((n.name || "Companion") + " is waiting to load."); });
+        if (!points.length) points.push("Saved companion or BLE changes apply after restart.");
+        points.push("The app signs out while the station restarts.");
+        points.push("Connected companion clients lose the device briefly.");
+        return points;
+      }
+    });
     $("loginForm").addEventListener("submit", submitLogin);
     var reveal = $("loginReveal");
     reveal.innerHTML = iconSvg("eye");
@@ -668,7 +544,6 @@
       reveal.setAttribute("aria-label", show ? "Hide password" : "Show password");
       input.focus();
     });
-    $("restartBtn").addEventListener("click", openRebootDialog);
     $("appDialog").addEventListener("submit", function (event) {
       event.preventDefault();
       if (dialogSubmit) dialogSubmit(event, event.target);
@@ -694,10 +569,8 @@
         event.preventDefault();
         var action = actionBtn.getAttribute("data-action");
         handleAction(action, actionBtn);
-        closeAccountMenu();
         return;
       }
-      if ($("accountMenu") && $("accountMenu").open && !$("accountMenu").contains(target)) closeAccountMenu();
     });
     document.addEventListener("submit", function (event) {
       var form = event.target;
@@ -710,7 +583,7 @@
     });
     window.addEventListener("hashchange", function () { applyRoute(false); });
     document.addEventListener("visibilitychange", function () {
-      if (document.hidden || !appActive || rebooting) return;
+      if (document.hidden || !appActive) return;
       loadState(true).then(function () {
         if (!isEditing()) renderCurrent(false);
       }).catch(function () {});

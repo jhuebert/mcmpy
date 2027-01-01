@@ -5,6 +5,7 @@
   var state = null;
   var updatedAt = null;
   var loading = false;
+  var topbar = null;
 
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
@@ -32,6 +33,12 @@
       method: method || "GET",
       body: doc,
       onUnauthorized: function () { showLogin(); }
+    });
+  }
+
+  function signOut() {
+    McmpyUI.logout().catch(function () {}).then(function () {
+      showLogin("Signed out");
     });
   }
 
@@ -399,7 +406,7 @@
     $("wifiChip").textContent = "WiFi " + wifiState;
     $("wifiChip").className = "chip" + (sta.connected || (w.ap && w.ap.active) ? " ok" : (w.fallback ? " warn" : ""));
     $("uptimeChip").textContent = "Uptime " + fmtUptime(d.uptime_s);
-    $("signOutBtn").hidden = !s.webui_auth;
+    if (topbar) topbar.setSignOutVisible(!!s.webui_auth);
     var head = '<div class="mc-page-head"><div><span class="mc-eyebrow">Read-only diagnostics</span><h1>Device diagnostics</h1>' +
       '<p>' + esc(boardName) + ' / mcmpy ' + esc(d.version || "?") + ' / radio ' + (rad.initialized ? "initialized" : "not initialized") + '</p></div>' +
       '<div class="chips">' + (e.length ? '<span class="chip danger">' + e.length + ' device error' + (e.length === 1 ? "" : "s") + '</span>' : '<span class="chip ok">No device errors</span>') + '</div></div>';
@@ -433,6 +440,12 @@
 
   async function boot() {
     McmpyUI.enhance();
+    topbar = McmpyUI.topbar({
+      mount: "#mcTopbar",
+      appName: "Stats",
+      onSignOut: signOut,
+      restartMessage: "Restarting applies pending changes and briefly interrupts diagnostics."
+    });
     try {
       var session = await McmpyUI.session();
       if (session.authenticated) {
@@ -468,21 +481,6 @@
 
   $("refreshBtn").addEventListener("click", async function () {
     await loadState();
-  });
-
-  $("signOutBtn").addEventListener("click", async function () {
-    try { await McmpyUI.logout(); } catch (e) {}
-    showLogin("Signed out");
-  });
-
-  $("managerBtn").addEventListener("click", async function () {
-    if (!window.confirm("Return to manager mode? Diagnostics stop while the device reboots into the built-in manager.")) return;
-    try {
-      await McmpyUI.managerMode();
-      show("rebootOverlay", true);
-    } catch (err) {
-      notice(err.message || "Could not request manager mode");
-    }
   });
 
   boot();

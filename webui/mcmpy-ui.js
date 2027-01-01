@@ -7,8 +7,12 @@
     sessionPath: "/api/session",
     managerPath: "/api/manager",
     rebootPath: "/api/reboot",
-    iconsPath: "/mcmpy-icons.svg"
+    iconsPath: "/mcmpy-icons.svg",
+    managerPort: 80,
+    managerRedirectMs: 7000
   };
+  var THEME_ORDER = ["system", "light", "dark"];
+  var THEME_LABELS = { system: "Auto", light: "Day", dark: "Night" };
   var unauthorizedHandler = null;
   var themeListeners = [];
   var themeMedia = null;
@@ -26,7 +30,7 @@
     options = options || {};
     for (var key in options) {
       if (Object.prototype.hasOwnProperty.call(options, key) && key in config) {
-        config[key] = String(options[key]);
+        config[key] = typeof config[key] === "number" ? Number(options[key]) : String(options[key]);
       }
     }
     return api;
@@ -171,6 +175,30 @@
     }
   }
 
+  function nextTheme(pref) {
+    var idx = THEME_ORDER.indexOf(pref);
+    if (idx < 0) idx = 0;
+    return THEME_ORDER[(idx + 1) % THEME_ORDER.length];
+  }
+
+  function themeIcon(pref) {
+    if (pref === "dark") return "moon";
+    if (pref === "light") return "sun";
+    return "system";
+  }
+
+  function updateThemeButtons(pref) {
+    var buttons = document.querySelectorAll ? document.querySelectorAll("[data-mc-theme-cycle]") : [];
+    var next = nextTheme(pref);
+    var label = "Theme: " + THEME_LABELS[pref] + ". Switch to " + THEME_LABELS[next];
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].innerHTML = icon(themeIcon(pref));
+      buttons[i].setAttribute("aria-label", label);
+      buttons[i].setAttribute("title", label);
+      buttons[i].setAttribute("data-theme", pref);
+    }
+  }
+
   function applyTheme(pref) {
     if (pref !== "light" && pref !== "dark" && pref !== "system") pref = "system";
     var resolved = resolveTheme(pref);
@@ -179,10 +207,7 @@
     try { window.localStorage.setItem(THEME_KEY, pref); } catch (e) {}
     var meta = document.querySelector && document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", resolved === "dark" ? "#0d1210" : "#f3f1eb");
-    var buttons = document.querySelectorAll ? document.querySelectorAll("[data-mc-theme-choice]") : [];
-    for (var i = 0; i < buttons.length; i++) {
-      buttons[i].classList.toggle("active", buttons[i].getAttribute("data-mc-theme-choice") === pref);
-    }
+    updateThemeButtons(pref);
     notifyTheme(pref, resolved);
     return pref;
   }
@@ -204,11 +229,9 @@
       document.addEventListener("click", function (event) {
         var target = event.target;
         if (!target || !target.closest) return;
-        var button = target.closest("[data-mc-theme-choice]");
+        var button = target.closest("[data-mc-theme-cycle]");
         if (!button) return;
-        applyTheme(button.getAttribute("data-mc-theme-choice"));
-        var menu = button.closest("details");
-        if (menu) menu.removeAttribute("open");
+        applyTheme(nextTheme(readTheme()));
         event.preventDefault();
       });
       document.addEventListener("DOMContentLoaded", function () {
@@ -333,6 +356,12 @@
       var head = document.createElement("div");
       head.className = "mc-dialog-head";
       var titleWrap = document.createElement("div");
+      if (options.eyebrow) {
+        var eyebrow = document.createElement("span");
+        eyebrow.className = "mc-eyebrow";
+        eyebrow.textContent = String(options.eyebrow);
+        titleWrap.appendChild(eyebrow);
+      }
       var title = document.createElement("h2");
       title.textContent = String(options.title || "Confirm");
       titleWrap.appendChild(title);
@@ -344,10 +373,22 @@
       head.appendChild(titleWrap);
       var body = document.createElement("div");
       body.className = "mc-dialog-body";
-      var message = document.createElement("p");
-      message.className = "mc-dialog-copy";
-      message.textContent = String(options.message || "");
-      body.appendChild(message);
+      if (options.message) {
+        var message = document.createElement("p");
+        message.className = "mc-dialog-copy";
+        message.textContent = String(options.message);
+        body.appendChild(message);
+      }
+      if (options.points && options.points.length) {
+        var points = document.createElement("ul");
+        points.className = "mc-confirm-points";
+        for (var pi = 0; pi < options.points.length; pi++) {
+          var point = document.createElement("li");
+          point.textContent = String(options.points[pi]);
+          points.appendChild(point);
+        }
+        body.appendChild(points);
+      }
       var foot = document.createElement("div");
       foot.className = "mc-dialog-foot";
       var cancel = document.createElement("button");
@@ -374,6 +415,226 @@
       document.body.appendChild(dialog);
       dialog.showModal();
     });
+  }
+
+  var rebootOverlay = null;
+
+  function showRebootOverlay(eyebrow, title, message) {
+    if (!rebootOverlay) {
+      rebootOverlay = document.createElement("div");
+      rebootOverlay.className = "mc-reboot-overlay";
+      rebootOverlay.setAttribute("role", "alertdialog");
+      rebootOverlay.setAttribute("aria-modal", "true");
+      rebootOverlay.setAttribute("aria-labelledby", "mcRebootTitle");
+      rebootOverlay.innerHTML = '<div class="mc-reboot-card">' +
+        '<div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>' +
+        '<span class="mc-eyebrow" id="mcRebootEyebrow"></span>' +
+        '<h2 id="mcRebootTitle"></h2>' +
+        '<p id="mcRebootMessage"></p>' +
+        '<div class="mc-progress-line"><i></i></div></div>';
+      document.body.appendChild(rebootOverlay);
+    }
+    rebootOverlay.querySelector("#mcRebootEyebrow").textContent = String(eyebrow || "");
+    rebootOverlay.querySelector("#mcRebootTitle").textContent = String(title || "");
+    rebootOverlay.querySelector("#mcRebootMessage").textContent = String(message || "");
+    rebootOverlay.hidden = false;
+    return rebootOverlay;
+  }
+
+  function hideRebootOverlay() {
+    if (rebootOverlay) rebootOverlay.hidden = true;
+  }
+
+  function managerUrl(options) {
+    options = options || {};
+    var port = options.managerPort != null ? options.managerPort : config.managerPort;
+    var portNum = Number(port);
+    var proto = window.location.protocol || "http:";
+    var defaultPort = proto === "https:" ? 443 : 80;
+    var suffix = portNum && portNum !== defaultPort ? ":" + portNum : "";
+    return proto + "//" + (window.location.hostname || "localhost") + suffix + "/";
+  }
+
+  function restartStation(options) {
+    options = options || {};
+    if (typeof options.onRestart === "function") {
+      options.onRestart();
+      return;
+    }
+    var points = typeof options.restartPoints === "function" ? options.restartPoints() : options.restartPoints;
+    var message = typeof options.restartMessage === "function" ? options.restartMessage() : options.restartMessage;
+    confirmAction({
+      eyebrow: options.restartEyebrow || "Station restart",
+      title: options.restartTitle || "Restart the station now?",
+      message: message || "Restarting applies pending changes and briefly interrupts radio service.",
+      points: points,
+      confirmLabel: options.restartConfirmLabel || "Restart station"
+    }).then(function (ok) {
+      if (!ok) return;
+      var baseline = null;
+      fetch("/api/state", { cache: "no-store", credentials: "same-origin" }).then(function (res) {
+        if (!res.ok) throw new Error("state unavailable");
+        return res.json();
+      }).then(function (doc) {
+        var dev = (doc && doc.device) || {};
+        baseline = { boot_id: dev.boot_id || "", uptime: dev.uptime_s };
+      }).catch(function () {}).then(function () {
+        showRebootOverlay(
+          "Station restart",
+          "Restarting the station",
+          "Waiting for the station to come back online. Keep this page open."
+        );
+        reboot().catch(function () {});
+        var started = Date.now();
+        window.setTimeout(poll, 2200);
+        function poll() {
+          fetch("/api/state", { cache: "no-store", credentials: "same-origin" }).then(function (res) {
+            if (res.status === 401) return null;
+            if (!res.ok) throw new Error("HTTP " + res.status);
+            return res.json();
+          }).then(function (doc) {
+            if (doc === null || !baseline || !baseline.boot_id) {
+              window.location.reload();
+              return;
+            }
+            var dev = (doc && doc.device) || {};
+            var changed = (baseline.boot_id && dev.boot_id && dev.boot_id !== baseline.boot_id) ||
+              (baseline.uptime != null && dev.uptime_s != null && Number(dev.uptime_s) < Number(baseline.uptime) - 1);
+            if (changed) window.location.reload();
+            else throw new Error("still running old boot");
+          }).catch(function () {
+            if (Date.now() - started < 30000) {
+              window.setTimeout(poll, 1600);
+            } else {
+              showRebootOverlay(
+                "Station offline",
+                "The station did not return",
+                "Check that the device has power and that this browser is on the same network, then reload the page."
+              );
+            }
+          });
+        }
+      });
+    });
+  }
+
+  function openManagerMode(options) {
+    options = options || {};
+    confirmAction({
+      eyebrow: options.managerEyebrow || "Manager mode",
+      title: "Return to manager mode?",
+      message: options.managerMessage || "The station will restart and this app will stop serving until you enable an app again.",
+      points: options.managerPoints || [
+        "Shared WiFi provisioning lives in manager mode.",
+        "This browser tab redirects to manager mode once the device is back."
+      ],
+      confirmLabel: "Return to manager",
+      danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      if (typeof options.onManager === "function") {
+        options.onManager();
+        return;
+      }
+      showRebootOverlay(
+        "Manager mode",
+        "Restarting into manager mode",
+        "This app will stop serving. Redirecting to manager mode when the device is back."
+      );
+      managerMode().then(function () {
+        var delay = options.managerRedirectMs != null ? Number(options.managerRedirectMs) : Number(config.managerRedirectMs);
+        if (!(delay > 0)) delay = 7000;
+        window.setTimeout(function () {
+          window.location.href = managerUrl(options);
+        }, delay);
+      }).catch(function (error) {
+        hideRebootOverlay();
+        toast(error && error.message ? error.message : "Could not request manager mode", "error");
+      });
+    });
+  }
+
+  function topbar(options) {
+    options = options || {};
+    enhance();
+    var mount = options.mount || document.getElementById("mcTopbar");
+    if (typeof mount === "string") mount = document.querySelector(mount);
+    if (!mount) {
+      mount = document.createElement("header");
+      mount.id = "mcTopbar";
+      var host = document.querySelector(".mc-workspace") || document.body;
+      host.insertBefore(mount, host.firstChild);
+    }
+    mount.className = "mc-topbar";
+    var appName = options.appName || document.title || "mcmpy";
+    var showTheme = options.showTheme !== false;
+    var showProfile = options.showProfile !== false;
+    var menu = "";
+    if (options.showRestart !== false) {
+      menu += '<button type="button" class="mc-menu-item" data-mc-profile-action="restart" role="menuitem">' +
+        icon("power") + '<span>' + esc(options.restartLabel || "Restart station") + '</span></button>';
+    }
+    if (options.showManager !== false) {
+      menu += '<button type="button" class="mc-menu-item" data-mc-profile-action="manager" role="menuitem">' +
+        icon("exit") + '<span>' + esc(options.managerLabel || "Return to manager") + '</span></button>';
+    }
+    if (options.showSignOut !== false) {
+      menu += '<button type="button" class="mc-menu-item" data-mc-profile-action="signout" role="menuitem">' +
+        icon("logout") + '<span>' + esc(options.signOutLabel || "Sign out") + '</span></button>';
+    }
+    mount.innerHTML =
+      '<div class="mc-topbar-left">' +
+        '<span class="mc-topbar-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>' +
+        '<span class="mc-topbar-crumb">' + esc(appName) + '</span>' +
+      '</div>' +
+      '<div class="mc-topbar-actions">' +
+        (showTheme ? '<button type="button" class="mc-icon-btn mc-theme-cycle" data-mc-theme-cycle></button>' : '') +
+        (showProfile ? '<details class="mc-account mc-profile">' +
+          '<summary aria-label="Open profile menu">' + icon("user") +
+          '<span class="mc-profile-dot" hidden aria-hidden="true"></span></summary>' +
+          '<div class="mc-menu-panel" role="menu">' + menu + '</div>' +
+        '</details>' : '') +
+      '</div>';
+    var details = mount.querySelector(".mc-profile");
+    var signOutItem = mount.querySelector('[data-mc-profile-action="signout"]');
+    var restartItem = mount.querySelector('[data-mc-profile-action="restart"]');
+    mount.addEventListener("click", function (event) {
+      var actionButton = event.target && event.target.closest ? event.target.closest("[data-mc-profile-action]") : null;
+      if (!actionButton) return;
+      event.preventDefault();
+      if (details) details.removeAttribute("open");
+      var action = actionButton.getAttribute("data-mc-profile-action");
+      if (action === "restart") restartStation(options);
+      else if (action === "manager") openManagerMode(options);
+      else if (action === "signout") {
+        if (typeof options.onSignOut === "function") options.onSignOut();
+        else logout().catch(function () {}).then(function () { window.location.reload(); });
+      }
+    });
+    if (showTheme) initTheme();
+    else applyTheme(readTheme());
+    function setSignOutVisible(visible) {
+      if (signOutItem) signOutItem.hidden = !visible;
+    }
+    function setRestartNeeded(needed) {
+      needed = !!needed;
+      if (restartItem) restartItem.classList.toggle("mc-menu-item-warn", needed);
+      if (details) {
+        details.classList.toggle("needs-restart", needed);
+        var summary = details.querySelector("summary");
+        if (summary) summary.setAttribute("aria-label", needed ? "Open profile menu, restart needed" : "Open profile menu");
+        var dot = details.querySelector(".mc-profile-dot");
+        if (dot) dot.hidden = !needed;
+      }
+    }
+    return {
+      element: mount,
+      setSignOutVisible: setSignOutVisible,
+      setRestartNeeded: setRestartNeeded,
+      restart: function () { restartStation(options); },
+      manager: function () { openManagerMode(options); },
+      close: function () { if (details) details.removeAttribute("open"); }
+    };
   }
 
   function poll(fn, intervalMs, options) {
@@ -543,6 +804,7 @@
     poll: poll,
     enhance: enhance,
     applyTheme: applyTheme,
+    topbar: topbar,
     theme: readTheme,
     themeControl: {
       init: initTheme,

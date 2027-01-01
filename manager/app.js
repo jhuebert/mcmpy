@@ -6,6 +6,7 @@ const TEXT_EXT=[".txt",".json",".py",".js",".css",".html",".htm",".md",".conf","
 const $=function(sel){return document.querySelector(sel);};
 const $$=function(sel){return Array.prototype.slice.call(document.querySelectorAll(sel));};
 
+let topbar = null;
 const state={
   transport:null,
   info:null,
@@ -207,15 +208,12 @@ function updateHeader(){
   const dev=info.device||{};
   const storage=info.storage||{};
   const storageUsage=usage(Number(storage.used_kb||0)*1024,Number(storage.total_kb||0)*1024);
-  $("#deviceText").textContent=dev.board||dev.machine||"mcmpy";
   $("#sideVersion").textContent=dev.version?("v"+dev.version):"-";
-  $("#storageText").textContent=storageUsage.text;
   $("#sideStorage").textContent=storageUsage.text;
   $("#sideStorageBar").style.width=storageUsage.pct+"%";
   $("#deviceStorageBar").style.width=storageUsage.pct+"%";
   $("#deviceStorageText").textContent="Storage: "+storageUsage.text+(storageUsage.total>0?" ("+storageUsage.pct+"% used)":"");
   const heap=heapUsage(info.memory);
-  $("#memoryText").textContent=heap.text;
   $("#sideMemory").textContent=heap.text;
   $("#sideMemoryBar").style.width=heap.pct+"%";
   $("#deviceMemoryBar").style.width=heap.pct+"%";
@@ -260,8 +258,9 @@ function setViewTitle(title,subtitle){
 }
 function showRebootBar(){
   $("#rebootBar").classList.remove("hidden");
+  if(topbar)topbar.setRestartNeeded(true);
 }
-function hideRebootBar(){$("#rebootBar").classList.add("hidden");}
+function hideRebootBar(){$("#rebootBar").classList.add("hidden");if(topbar)topbar.setRestartNeeded(false);}
 
 /* ---------- modal / progress ---------- */
 
@@ -303,7 +302,7 @@ function openModal(opts){
 
 function createProgress(title){
   const host=$("#progressHost");
-  host.innerHTML='<div class="progress-panel"><h3><span id="progressTitle"></span><button class="mc-icon-btn" id="progressClose" type="button" title="Close">'+icon("close")+'</button></h3><div id="progressItems"></div></div>';
+  host.innerHTML='<div class="progress-panel"><h3><span id="progressTitle"></span><button class="mc-icon-btn" id="progressClose" type="button" title="Close" aria-label="Close progress">'+icon("close")+'</button></h3><div id="progressItems"></div></div>';
   host.querySelector("#progressTitle").textContent=title;
   const items={};
   host.querySelector("#progressClose").onclick=function(){close();};
@@ -345,7 +344,6 @@ function renderApps(){
   const grid=$("#appsGrid");
   const apps=(state.apps&&state.apps.apps)||[];
   const enabled=(state.apps&&state.apps.enabled)||[];
-  $("#appsActiveBadge").textContent="Enabled: "+(enabled.length?enabled.join(", "):"none");
   const rebootBtn=$("#appsRebootBtn");
   rebootBtn.classList.toggle("hidden",!enabled.length);
   rebootBtn.title=enabled.length?("Reboot into "+enabled.join(", ")):"";
@@ -357,12 +355,13 @@ function renderApps(){
   grid.className="apps-grid";
   grid.innerHTML=apps.map(function(app){
     const id=app.id;
+    const label=app.name||id;
     if(app.valid===false){
       return '<div class="app-card" data-app="'+esc(id)+'">'+
         '<div class="app-head"><div class="app-icon">!</div><div class="app-title"><h3>'+esc(id)+'</h3><div class="meta">Invalid app</div></div></div>'+
         '<div class="app-desc">'+esc(app.error||"Invalid app manifest")+'</div>'+
         '<div class="app-actions">'+
-          '<button class="mc-btn mc-btn-sm mc-btn-danger" data-app-action="uninstall" data-id="'+esc(id)+'" type="button">Uninstall</button>'+
+          '<button class="mc-btn mc-btn-sm mc-btn-icon mc-btn-danger" data-app-action="uninstall" data-id="'+esc(id)+'" type="button" title="Uninstall '+esc(id)+'" aria-label="Uninstall '+esc(id)+'">'+icon("trash")+'</button>'+
         '</div></div>';
     }
     const enabledCls=app.enabled?" active-app":"";
@@ -371,16 +370,16 @@ function renderApps(){
     if(app.faulted)badges.push('<span class="mc-badge mc-badge-danger">Faulted</span>');
     const actions=[];
     if(app.enabled){
-      actions.push('<button class="mc-btn mc-btn-sm" data-app-action="disable" data-id="'+esc(id)+'" type="button">Disable</button>');
+      actions.push('<button class="mc-btn mc-btn-sm mc-btn-icon" data-app-action="disable" data-id="'+esc(id)+'" type="button" title="Disable '+esc(label)+'" aria-label="Disable '+esc(label)+'">'+icon("pause")+'</button>');
     }else{
-      actions.push('<button class="mc-btn mc-btn-sm mc-btn-primary" data-app-action="enable" data-id="'+esc(id)+'" type="button">'+icon("play")+'Enable</button>');
+      actions.push('<button class="mc-btn mc-btn-sm mc-btn-icon mc-btn-primary" data-app-action="enable" data-id="'+esc(id)+'" type="button" title="Enable '+esc(label)+'" aria-label="Enable '+esc(label)+'">'+icon("play")+'</button>');
     }
     if(app.faulted){
-      actions.push('<button class="mc-btn mc-btn-sm mc-btn-primary" data-app-action="enable" data-id="'+esc(id)+'" type="button">Re-enable</button>');
+      actions.push('<button class="mc-btn mc-btn-sm mc-btn-icon mc-btn-primary" data-app-action="enable" data-id="'+esc(id)+'" type="button" title="Re-enable '+esc(label)+'" aria-label="Re-enable '+esc(label)+'">'+icon("play")+'</button>');
     }
-    actions.push('<button class="mc-btn mc-btn-sm" data-app-action="details" data-id="'+esc(id)+'" type="button">Details</button>');
-    actions.push('<button class="mc-btn mc-btn-sm" data-app-action="backup" data-id="'+esc(id)+'" type="button">'+icon("download")+'Backup</button>');
-    actions.push('<button class="mc-btn mc-btn-sm mc-btn-danger" data-app-action="uninstall" data-id="'+esc(id)+'" type="button">'+icon("trash")+'Uninstall</button>');
+    actions.push('<button class="mc-btn mc-btn-sm mc-btn-icon" data-app-action="details" data-id="'+esc(id)+'" type="button" title="Details for '+esc(label)+'" aria-label="Details for '+esc(label)+'">'+icon("info")+'</button>');
+    actions.push('<button class="mc-btn mc-btn-sm mc-btn-icon" data-app-action="backup" data-id="'+esc(id)+'" type="button" title="Backup '+esc(label)+'" aria-label="Backup '+esc(label)+'">'+icon("download")+'</button>');
+    actions.push('<button class="mc-btn mc-btn-sm mc-btn-icon mc-btn-danger" data-app-action="uninstall" data-id="'+esc(id)+'" type="button" title="Uninstall '+esc(label)+'" aria-label="Uninstall '+esc(label)+'">'+icon("trash")+'</button>');
     const errHtml=app.faulted&&app.last_error?'<div class="msg err">'+esc(app.last_error)+'</div>':"";
     return '<div class="app-card'+enabledCls+'" data-app="'+esc(id)+'">'+
       '<div class="app-head"><div class="app-icon">'+esc((app.name||id).slice(0,1).toUpperCase())+'</div>'+
@@ -857,14 +856,14 @@ function renderFiles(){
     const selected=f.selected.has(e.path);
     const actions=[];
     if(isDir){
-      actions.push('<button class="mc-icon-btn" data-row-action="open" data-path="'+esc(e.path)+'" type="button" title="Open">'+icon("folder")+'</button>');
+      actions.push('<button class="mc-icon-btn" data-row-action="open" data-path="'+esc(e.path)+'" type="button" title="Open" aria-label="Open '+esc(e.name)+'">'+icon("folder")+'</button>');
     }else if(isTextPath(e.name)&&e.size<=MAX_EDIT){
-      actions.push('<button class="mc-icon-btn" data-row-action="edit" data-path="'+esc(e.path)+'" type="button" title="Edit">'+icon("edit")+'</button>');
-      actions.push('<button class="mc-icon-btn" data-row-action="download" data-path="'+esc(e.path)+'" type="button" title="Download">'+icon("download")+'</button>');
+      actions.push('<button class="mc-icon-btn" data-row-action="edit" data-path="'+esc(e.path)+'" type="button" title="Edit" aria-label="Edit '+esc(e.name)+'">'+icon("edit")+'</button>');
+      actions.push('<button class="mc-icon-btn" data-row-action="download" data-path="'+esc(e.path)+'" type="button" title="Download" aria-label="Download '+esc(e.name)+'">'+icon("download")+'</button>');
     }else{
-      actions.push('<button class="mc-icon-btn" data-row-action="download" data-path="'+esc(e.path)+'" type="button" title="Download">'+icon("download")+'</button>');
+      actions.push('<button class="mc-icon-btn" data-row-action="download" data-path="'+esc(e.path)+'" type="button" title="Download" aria-label="Download '+esc(e.name)+'">'+icon("download")+'</button>');
     }
-    actions.push('<button class="mc-icon-btn" data-row-action="delete" data-path="'+esc(e.path)+'" type="button" title="Delete">'+icon("trash")+'</button>');
+    actions.push('<button class="mc-icon-btn" data-row-action="delete" data-path="'+esc(e.path)+'" type="button" title="Delete" aria-label="Delete '+esc(e.name)+'">'+icon("trash")+'</button>');
     html+='<div class="file-row'+(selected?" selected":"")+'" data-entry-path="'+esc(e.path)+'">'+
       '<div class="sel"><input type="checkbox" data-select-entry="'+esc(e.path)+'"'+(selected?" checked":"")+' aria-label="Select '+esc(e.name)+'"></div>'+
       '<div class="file-name"><span class="icon'+(isDir?" dir":"")+extraCls+'">'+icon(iconName)+'</span>'+
@@ -1181,7 +1180,7 @@ async function openEditor(path){
   const isJson=isJsonPath(path);
   editorState={path:path,original:text,dirty:false};
   host.innerHTML='<div class="editor">'+
-    '<div class="editor-head"><button class="mc-icon-btn" id="editorBack" type="button" title="Close editor">'+icon("close")+'</button>'+
+    '<div class="editor-head"><button class="mc-icon-btn" id="editorBack" type="button" title="Close editor" aria-label="Close editor">'+icon("close")+'</button>'+
     '<div class="title"><h3>'+esc(baseName(path))+'</h3><p>'+esc(path)+'</p></div>'+
     '<button class="mc-btn mc-btn-ghost mc-btn-sm editor-toggle" id="editorWrap" type="button" title="Enable line wrap" aria-pressed="false">'+icon("wrap")+'<span class="btn-label">Wrap</span></button>'+
     (isJson?'<button class="mc-btn mc-btn-ghost mc-btn-sm editor-toggle" id="editorFormat" type="button" title="Pretty-print JSON">'+icon("format")+'<span class="btn-label">Format JSON</span></button>':'')+
@@ -1786,10 +1785,16 @@ async function rebootDevice(){
 }
 
 /* header controls */
-$("#logoutBtn").onclick=async function(){
-  try{await McmpyUI.logout();}catch(e){}
-  renderLogin("Signed out. Enter the password to continue.");
-};
+topbar=McmpyUI.topbar({
+  mount:"#mcTopbar",
+  appName:"Manager",
+  showManager:false,
+  onSignOut:async function(){
+    try{await McmpyUI.logout();}catch(e){}
+    renderLogin("Signed out. Enter the password to continue.");
+  },
+  onRestart:rebootDevice
+});
 $$(".mc-nav-item, .mc-mobile-nav-item").forEach(function(btn){
   btn.onclick=function(){switchView(btn.getAttribute("data-nav"));};
 });

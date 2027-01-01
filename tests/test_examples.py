@@ -72,7 +72,12 @@ class ExampleCompileTests(unittest.TestCase):
             self.assertIn('href="/style.css"', html)
             self.assertIn('src="/app.js"', html)
             self.assertNotIn('/fonts/', html)
-            self.assertIn("Return to manager", html)
+            self.assertIn('id="mcTopbar"', html)
+            with open(os.path.join(app_dir, "app.js")) as f:
+                app_js = f.read()
+            self.assertIn("McmpyUI.topbar(", app_js)
+            self.assertNotIn("data-mc-theme-choice", html)
+            self.assertNotIn("connection-pill", html)
             lowered = html.lower()
             for marker in ("cdn", "googleapis", "unpkg", "jsdelivr"):
                 self.assertNotIn(marker, lowered)
@@ -89,6 +94,13 @@ class ExampleCompileTests(unittest.TestCase):
         self.assertNotIn("@font-face", shared_css)
         self.assertIn("--mc-font-sans", shared_css)
         self.assertIn("--mc-bg", shared_css)
+        with open(os.path.join(ROOT, "webui", "mcmpy-ui.js")) as f:
+            shared_js = f.read()
+        for marker in ("function topbar(", "data-mc-theme-cycle", "data-mc-profile-action"):
+            self.assertIn(marker, shared_js)
+        self.assertIn("Return to manager", shared_js)
+        self.assertIn("Restart station", shared_js)
+        self.assertIn("Sign out", shared_js)
 
 class ExampleBehaviourTests(unittest.TestCase):
     def setUp(self):

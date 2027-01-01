@@ -58,31 +58,22 @@
         <a href="#settings" class="mc-nav-item">Observer settings</a>
         <a href="#activity" class="mc-nav-item">Activity</a>
       </nav>
-      <div class="mc-sidebar-foot">
-        <div class="mc-side-status">
-          <span class="mc-connection-dot" id="sideDot"></span>
-          <div>
-            <strong id="sideState">Loading</strong>
-            <span id="sideSummary">Waiting for state</span>
-          </div>
-        </div>
-        <button type="button" class="mc-link-btn" id="managerBtn">Return to manager</button>
-      </div>
+
     </aside>
 
     <div class="mc-workspace">
-      <header class="mc-topbar">
-        <span class="mc-topbar-crumb">Observer</span>
-        <div class="chips">
+      <header id="mcTopbar"></header>
+
+      <main class="mc-view">
+      <div class="observer-status">
+        <div class="chips" aria-live="polite">
           <span class="chip" id="wifiChip">WiFi -</span>
           <span class="chip" id="clockChip">Clock -</span>
           <span class="chip" id="queueChip">Queue 0/0</span>
           <button type="button" class="chip action" id="syncTimeBtn" title="Request an SNTP clock update">Sync clock</button>
           <button type="button" class="chip action" id="refreshBtn">Refresh</button>
         </div>
-      </header>
-
-      <main class="mc-view">
+      </div>
       <p id="notice" class="notice" role="alert" hidden></p>
 
       <section id="overview" class="section">

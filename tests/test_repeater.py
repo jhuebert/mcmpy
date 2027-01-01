@@ -86,7 +86,7 @@ class RepeaterAppTests(unittest.TestCase):
         self.assertEqual((status, ctype), (200, "text/html"))
         self.assertIn(b"<title>mcmpy Repeater", html)
         self.assertIn(b"Sign in to continue", html)
-        self.assertIn(b"Return to manager", html)
+        self.assertIn(b'id="mcTopbar"', html)
         self.assertIn(b'href="/mcmpy-ui.css"', html)
         self.assertIn(b'src="/mcmpy-ui.js"', html)
         self.assertIn(b'href="/style.css"', html)

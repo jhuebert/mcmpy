@@ -1,25 +1,5 @@
 /* Bots app styles built on the shared mcmpy foundation. */
 
-.open-chip, .pause-chip, .connection-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 99px;
-  border: 1px solid var(--mc-line);
-  background: var(--mc-surface);
-  font-size: 12px;
-  color: var(--mc-ink-2);
-  white-space: nowrap;
-}
-.open-chip { color: var(--mc-warn); border-color: color-mix(in srgb, var(--mc-warn) 35%, var(--mc-line)); background: var(--mc-warn-soft); }
-.pause-chip:hover { border-color: var(--mc-line-strong); color: var(--mc-ink); }
-.pause-chip .chip-dot, .open-chip .chip-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mc-ok); }
-.pause-chip.paused { background: var(--mc-warn-soft); border-color: color-mix(in srgb, var(--mc-warn) 35%, var(--mc-line)); color: var(--mc-warn); }
-.pause-chip.paused .chip-dot { background: var(--mc-warn); }
-.open-chip .chip-dot { background: var(--mc-warn); }
-
 /* Bot cards and domain views */
 /* Bot cards */
 .bot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
@@ -175,20 +155,6 @@ details.packet-details[open] summary::after { content: "-"; }
 .segmented input:checked + span { background: var(--mc-surface-raised); color: var(--mc-ink); box-shadow: 0 1px 3px rgb(var(--mc-shadow) / 0.12); }
 
 
-/* Leaving overlay */
-.reboot-overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: rgb(var(--mc-dialog-backdrop) / 0.78); backdrop-filter: blur(8px); }
-.reboot-card { width: min(380px, 100%); padding: 26px; border: 1px solid var(--mc-line); border-radius: var(--mc-radius-lg); background: var(--mc-surface-raised); text-align: center; display: grid; justify-items: center; gap: 10px; }
-.reboot-card h2 { font-size: 22px; }
-.reboot-card p { color: var(--mc-ink-2); font-size: 13px; }
-.reboot-radar { width: 48px; height: 48px; position: relative; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--mc-line); }
-.reboot-radar span { width: 8px; height: 8px; border-radius: 50%; background: var(--mc-signal); }
-.reboot-radar i { position: absolute; inset: -1px; border-radius: 50%; border: 1px solid var(--mc-signal); animation: radar 1.5s ease-out infinite; }
-@keyframes radar { from { transform: scale(1); opacity: 0.8; } to { transform: scale(1.5); opacity: 0; } }
-.reboot-progress { height: 3px; width: 100%; margin-top: 10px; background: var(--mc-surface-3); border-radius: 99px; overflow: hidden; }
-.reboot-progress i { display: block; width: 40%; height: 100%; background: var(--mc-signal); animation: progress 1.3s ease-in-out infinite; }
-@keyframes progress { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
-
-
 @media (max-width: 1040px) {
   .editor-layout { grid-template-columns: 1fr; }
   .editor-side { position: static; }
@@ -196,8 +162,6 @@ details.packet-details[open] summary::after { content: "-"; }
   .mc-stat-band { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 800px) {
-  .open-chip span:not(.chip-dot) { display: none; }
-  .open-chip { padding: 0 9px; }
   .mc-stat-band { grid-template-columns: repeat(2, 1fr); gap: 8px; }
   .mc-stat-card { padding: 11px 12px; }
   .mc-stat-value { font-size: 20px; }
@@ -211,8 +175,6 @@ details.packet-details[open] summary::after { content: "-"; }
   .info-row { grid-template-columns: 1fr; gap: 3px; padding: 8px 0; }
   .save-bar { bottom: calc(var(--mc-mobile-nav-h) + env(safe-area-inset-bottom) + 8px); flex-direction: column; align-items: stretch; }
   .save-actions .mc-btn { flex: 1; }
-  .connection-pill span:last-child { display: none; }
-  .pause-chip span:last-child { max-width: 92px; overflow: hidden; text-overflow: ellipsis; }
 }
 @media (max-width: 430px) {
   .rule-title-input { font-size: 12px; }

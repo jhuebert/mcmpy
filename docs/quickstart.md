@@ -147,8 +147,9 @@ each other. App UI port blocks are 100 apart: Repeater `8000`, Companions `8100`
 (TCP endpoints `8101-8199`), Bots `8200`, BBS `8300`, Observer `8400` and
 Stats `8500`.
 Every app under `apps/` ships an offline web UI with system fonts, shared SDK
-tokens, components, browser helpers and icons, and **Return to manager**. See
-[docs/webui.md](webui.md) for the optional UI foundation. There is no legacy
+tokens, components, browser helpers and icons, and the shared topbar with
+**Return to manager** in the profile menu. Manager mode uses the same shared
+web foundation. See [docs/webui.md](webui.md) for the optional UI foundation. There is no legacy
 `/main.py` boot path; install an app package or use the REPL for development.
 
 ## Develop on the host

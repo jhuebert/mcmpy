@@ -3,6 +3,7 @@
 
   var state = null;
   var session = { auth_required: false, authenticated: true };
+  var topbar = null;
 
   var lastEventSeq = 0;
   var streamAbort = null;
@@ -44,10 +45,7 @@
     users: '<circle cx="9" cy="8" r="3"/><path d="M3.5 19c0-3 2-4.5 5.5-4.5s5.5 1.5 5.5 4.5"/><path d="M16 6.2a3 3 0 0 1 0 5.6M17 14.8c2.2.5 3.5 1.8 3.5 4.2"/>',
     activity: '<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>',
     sliders: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
-    exit: '<path d="M10 4H5v16h5M14 8l4 4-4 4M9 12h9"/>',
-    user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.5 2.5-5.5 7-5.5s7 2 7 5.5"/>',
     shield: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/>',
-    logout: '<path d="M10 4H5v16h5M14 8l4 4-4 4M9 12h9"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     edit: '<path d="M4 20h4l10-10-4-4L4 16zM13 7l4 4"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/>',
@@ -56,7 +54,6 @@
     lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
     mail: '<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M4 8l8 5 8-5"/>',
     key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M18 5l2 2"/>',
-    search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>',
     broadcast: '<circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9 9 0 0 0 0 13M18.5 5.5a9 9 0 0 1 0 13"/>',
     wifi: '<path d="M4 9a13 13 0 0 1 16 0M7 12.5a8 8 0 0 1 10 0M10 16a3.5 3.5 0 0 1 4 0"/><circle cx="12" cy="19" r="0.7" fill="currentColor"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
@@ -325,11 +322,9 @@
 
   function startPolling() {
     if (pollTimer) return;
-    setConnection("polling", "Polling");
     pollTimer = setInterval(function () {
       if (!state || !session.authenticated) return;
       refreshState({ preserveFocus: true }).catch(function () {
-        setConnection("offline", "Offline");
       });
     }, 3500);
   }
@@ -346,7 +341,6 @@
     stopStream();
     if (!state || !session.authenticated || $("app").hidden) return;
     var generation = streamGeneration;
-    setConnection("connecting", "Connecting");
     streamAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
     var headers = { "Accept": "text/event-stream" };
     fetch("/api/events?since=" + encodeURIComponent(lastEventSeq), {
@@ -358,7 +352,6 @@
         return null;
       }
       if (!response.ok || !response.body) throw new Error("Live stream unavailable");
-      setConnection("live", "Live");
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       var reader = response.body.getReader();
       var decoder = typeof TextDecoder !== "undefined" ? new TextDecoder() : null;
@@ -410,19 +403,6 @@
 
   // -- chrome -----------------------------------------------------------------
 
-  function setConnection(kind, label) {
-    var pill = $("connectionPill");
-    if (pill) {
-      pill.setAttribute("data-state", kind);
-      $("connectionLabel").textContent = label;
-    }
-    var dot = $("sideConnDot");
-    if (dot) {
-      dot.parentElement.setAttribute("data-state", kind);
-      $("sideConnLabel").textContent = label === "Live" ? "Live updates" : label;
-    }
-  }
-
   function updateChrome() {
     if (!state) return;
     $("navRoomCount").textContent = String(state.rooms.length);
@@ -430,14 +410,10 @@
     var sessionBadge = $("navSessionCount");
     sessionBadge.textContent = String(state.sessions.length);
     sessionBadge.hidden = !state.sessions.length;
-    $("sideStationLabel").textContent = state.node.name + " / port " + state.app.port;
-    $("openChip").hidden = !state.open_access;
-    var policyChip = $("policyChip");
-    var verify = !!state.policy.require_verify;
-    policyChip.classList.toggle("open", !verify);
-    policyChip.setAttribute("title", verify ? "New accounts require validation before full access" : "Open BBS: new accounts can participate without validation");
-    $("policyChipLabel").textContent = verify ? "Verification on" : "Verification off";
-    $("logoutMenu").hidden = !session.auth_required;
+    if (topbar) {
+      topbar.setSignOutVisible(!!session.auth_required);
+      topbar.setRestartNeeded(!!(state.device && state.device.reboot_required));
+    }
   }
 
   function toast(message, kind) {
@@ -540,7 +516,6 @@
     }
     var names = { overview: "Overview", rooms: "Rooms", accounts: "Accounts", activity: "Activity", settings: "Settings" };
     var crumb = names[active] || "Overview";
-    $("topbarCrumb").textContent = crumb;
     document.title = crumb === "Overview" ? "mcmpy BBS" : crumb + " | mcmpy BBS";
   }
 
@@ -638,10 +613,6 @@
       '<div class="mc-page-actions"><button type="button" class="mc-btn mc-btn-secondary" data-action="send-advert">' + icon("broadcast") + 'Send chat advert</button>' +
       '<button type="button" class="mc-btn mc-btn-primary" data-action="open-settings">' + icon("sliders") + 'Policy and settings</button></div></div>';
 
-    if (state.open_access) {
-      html += '<div class="mc-banner warn">' + icon("alert") + '<div class="mc-banner-body"><strong>Open access is active.</strong>' +
-        '<span>Anyone who can reach port ' + state.app.port + ' on this network can manage accounts, rooms and messages. Set the shared password in manager mode.</span></div></div>';
-    }
     if (!verify) {
       html += '<div class="mc-banner info">' + icon("info") + '<div class="mc-banner-body"><strong>BBS verification is off.</strong>' +
         '<span>Newly registered accounts are treated as Users until verification is turned back on in Settings.</span></div></div>';
@@ -684,7 +655,7 @@
       '<div class="mc-panel-body"><dl class="info-list">' +
       '<div class="info-row"><dt class="info-label">Node name</dt><dd>' + esc(state.node.name) + '</dd></div>' +
       '<div class="info-row"><dt class="info-label">Public key</dt><dd><div class="pubkey-row"><code>' + esc(state.node.pubkey) + '</code>' +
-      '<button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="copy-pubkey" title="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
+      '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-secondary" data-action="copy-pubkey" title="Copy public key" aria-label="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
       '<div class="info-row"><dt class="info-label">Contacts</dt><dd>' + state.node.contacts + ' of ' + state.node.max_contacts + ' slots</dd></div>' +
       '<div class="info-row"><dt class="info-label">Adverts</dt><dd>No automatic adverts. Chat adverts from senders are auto-added; use the manual button or DM commands only.</dd></div>' +
       '</dl></div></section>';
@@ -743,7 +714,7 @@
         '<div class="room-badges"><span class="mc-badge mc-badge-info">' + icon("lock") + 'Private Mail</span>' +
         '<span class="mc-badge">' + esc(selected.level_name) + ' and up</span>' +
         '<span class="mc-badge">' + selected.message_count + ' of ' + selected.message_limit + ' messages</span></div></div>' +
-        '<div class="room-actions"><button type="button" class="mc-btn mc-btn-secondary mc-btn-sm" data-action="edit-room">' + icon("edit") + 'Edit settings</button></div></div>' +
+        '<div class="room-actions"><button type="button" class="mc-btn mc-btn-secondary mc-btn-sm mc-btn-icon" data-action="edit-room" title="Edit room settings" aria-label="Edit room settings">' + icon("edit") + '</button></div></div>' +
         '<div class="mail-notice"><div class="mail-lock">' + icon("lock") + '</div>' +
         '<h3>Mail contents are hidden here</h3>' +
         '<p>Mail is private between its sender and recipient. The web console exposes only the shared Mail count and room settings. Message listing, reading and deletion are disabled for Mail; use MeshCore DMs for Mail participation.</p>' +
@@ -754,8 +725,8 @@
         '<div class="room-badges"><span class="mc-badge ' + (selected.read_only ?"warn" : "") + '">' + (selected.read_only ? "Read-only" : "Writable") + '</span>' +
         '<span class="mc-badge">' + esc(selected.level_name) + ' and up</span>' +
         '<span class="mc-badge">' + (selected.read_order === "newest" ? "Newest first" : "Oldest first") + '</span></div></div>' +
-        '<div class="room-actions"><button type="button" class="mc-btn mc-btn-secondary mc-btn-sm" data-action="edit-room">' + icon("edit") + 'Edit room</button>' +
-        (selected.builtin ? "" : '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm" data-action="delete-room">' + icon("trash") + 'Delete</button>') +
+        '<div class="room-actions"><button type="button" class="mc-btn mc-btn-secondary mc-btn-sm mc-btn-icon" data-action="edit-room" title="Edit ' + esc(selected.name || "room") + '" aria-label="Edit ' + esc(selected.name || "room") + '">' + icon("edit") + '</button>' +
+        (selected.builtin ? "" : '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm mc-btn-icon" data-action="delete-room" title="Delete ' + esc(selected.name || "room") + '" aria-label="Delete ' + esc(selected.name || "room") + '">' + icon("trash") + '</button>') +
         '</div></div>';
       html += '<div class="message-toolbar"><input id="roomMessageSearch" class="mc-input" type="search" placeholder="Filter messages in this room" value="' + attr(ui.messageQuery) + '" autocomplete="off">' +
         '<span class="toolbar-note" id="messageCountLabel">' + selected.message_count + ' message' + (selected.message_count === 1 ? "" : "s") + '</span></div>';
@@ -773,7 +744,7 @@
             '<div class="message-card-head"><span class="mc-avatar' + avatarClass(msg.sender) + '">' + esc(initialFor(msg.sender)) + '</span>' +
             '<div><div class="message-sender">' + esc(msg.sender) + '</div>' +
             '<div class="message-meta">#' + esc(msg.id) + ' / ' + esc(formatWhen(msg.time)) + '</div></div>' +
-            '<button type="button" class="mc-btn mc-btn-sm mc-btn-danger message-delete" data-action="delete-message" data-room-id="' + selected.id + '" data-msg-id="' + msg.id + '" title="Delete message #' + msg.id + '">' + icon("trash") + 'Delete</button></div>' +
+            '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-danger message-delete" data-action="delete-message" data-room-id="' + selected.id + '" data-msg-id="' + msg.id + '" title="Delete message #' + msg.id + '" aria-label="Delete message #' + msg.id + '">' + icon("trash") + '</button></div>' +
             '<div class="message-body">' + esc(msg.body) + '</div></article>';
         });
         html += '</div>';
@@ -986,7 +957,7 @@
           (user.must_change ? '<div class="user-sub">Password change required</div>' : "") + '</td>' +
           '<td><span title="' + attr(formatExact(user.last_login)) + '">' + esc(formatWhen(user.last_login)) + '</span></td>' +
           '<td>' + (user.online ? '<span class="mc-badge mc-badge-info">' + user.online + ' online</span>' : '<span class="mc-subtle">Offline</span>') + '</td>' +
-          '<td><div class="row-actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="manage-account" data-user-id="' + user.id + '">' + icon("edit") + 'Manage</button></div></td></tr>';
+          '<td><div class="row-actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-secondary" data-action="manage-account" data-user-id="' + user.id + '" title="Manage ' + esc(user.name) + '" aria-label="Manage ' + esc(user.name) + '">' + icon("edit") + '</button></div></td></tr>';
       });
     }
     html += '<tr id="accountFilterEmpty" hidden><td colspan="6"><div class="table-empty">No accounts match these filters.</div></td></tr>';
@@ -1325,7 +1296,7 @@
       '<div class="mc-panel-body"><dl class="info-list">' +
       '<div class="info-row"><dt class="info-label">Node name</dt><dd>' + esc(state.node.name) + '</dd></div>' +
       '<div class="info-row"><dt class="info-label">Public key</dt><dd><div class="pubkey"><code>' + esc(state.node.pubkey) + '</code>' +
-      '<button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="copy-pubkey" title="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
+      '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-secondary" data-action="copy-pubkey" title="Copy public key" aria-label="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
       '<div class="info-row"><dt class="info-label">Contacts</dt><dd>' + state.node.contacts + ' of ' + state.node.max_contacts + ' contact slots used. Chat adverts are auto-added; the oldest non-account contact is pruned when full.</dd></div>' +
       '<div class="info-row"><dt class="info-label">Adverts</dt><dd>No automatic adverts. Send a manual chat advert when you want users to discover the BBS node.</dd></div>' +
       '</dl><div class="settings-actions"><button type="button" class="mc-btn mc-btn-secondary" data-action="send-advert">' + icon("broadcast") + 'Send chat advert now</button></div></div></section>';
@@ -1424,21 +1395,6 @@
     if (state) copyText(state.node.pubkey, "Public key copied");
   }
 
-  function returnToManager() {
-    confirmDialog({
-      title: "Return to manager mode?",
-      body: "The station resets and manager mode starts on the next boot. BBS accounts, rooms and messages stay saved for the next time this app runs.",
-      confirmLabel: "Return to manager"
-    }).then(function (ok) {
-      if (!ok) return;
-      McmpyUI.managerMode().then(function () {
-        $("leavingOverlay").hidden = false;
-      }).catch(function (error) {
-        toast(error.message || "Could not request manager mode", "error");
-      });
-    });
-  }
-
   // -- dialogs ----------------------------------------------------------------
 
   function confirmDialog(options) {
@@ -1504,23 +1460,19 @@
       case "copy-pubkey":
         copyPubkey();
         return;
-      case "logout":
-        logout();
-        return;
-      case "manager":
-        returnToManager();
-        return;
     }
   }
 
   function bindEvents() {
+    topbar = McmpyUI.topbar({
+      mount: "#mcTopbar",
+      appName: "BBS",
+      onSignOut: logout,
+      restartMessage: "Restarting applies pending changes and briefly interrupts the bulletin board."
+    });
     document.addEventListener("click", function (event) {
       var link = event.target.closest("a[data-nav-link]");
       if (link) {
-        if (link.closest(".account")) {
-          var details = $("accountMenu");
-          if (details) details.removeAttribute("open");
-        }
         var actionOnLink = link.getAttribute("data-action");
         if (actionOnLink) {
           event.preventDefault();
@@ -1530,15 +1482,9 @@
       }
       var actionNode = event.target.closest("[data-action]");
       if (actionNode) {
-        if (actionNode.closest(".account")) {
-          var menu = $("accountMenu");
-          if (menu) menu.removeAttribute("open");
-        }
         if (!actionNode.disabled) handleAction(actionNode.getAttribute("data-action"), actionNode);
         return;
       }
-      var account = $("accountMenu");
-      if (account && account.open && !account.contains(event.target)) account.removeAttribute("open");
     });
 
     document.addEventListener("input", function (event) {

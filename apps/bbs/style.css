@@ -1,42 +1,6 @@
 /* BBS app styles built on the shared mcmpy foundation. */
 
-.open-chip, .pause-chip, .connection-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 99px;
-  border: 1px solid var(--mc-line);
-  background: var(--mc-surface);
-  font-size: 12px;
-  color: var(--mc-ink-2);
-  white-space: nowrap;
-}
-.open-chip { color: var(--mc-warn); border-color: color-mix(in srgb, var(--mc-warn) 35%, var(--mc-line)); background: var(--mc-warn-soft); }
-.pause-chip:hover { border-color: var(--mc-line-strong); color: var(--mc-ink); }
-.pause-chip .chip-dot, .open-chip .chip-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mc-ok); }
-.pause-chip.paused { background: var(--mc-warn-soft); border-color: color-mix(in srgb, var(--mc-warn) 35%, var(--mc-line)); color: var(--mc-warn); }
-.pause-chip.paused .chip-dot { background: var(--mc-warn); }
-.open-chip .chip-dot { background: var(--mc-warn); }
-
 /* BBS console components */
-.policy-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 99px;
-  border: 1px solid var(--mc-line);
-  background: var(--mc-surface);
-  font-size: 12px;
-  color: var(--mc-ink-2);
-  white-space: nowrap;
-}
-.policy-chip .chip-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mc-ok); }
-.policy-chip.open { color: var(--mc-warn); border-color: color-mix(in srgb, var(--mc-warn) 35%, var(--mc-line)); background: var(--mc-warn-soft); }
-.policy-chip.open .chip-dot { background: var(--mc-warn); }
 .mc-mobile-nav { grid-template-columns: repeat(5, 1fr) !important; }
 
 .overview-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 16px; align-items: start; }
@@ -162,8 +126,6 @@
 }
 @media (max-width: 720px) {
   .mc-mobile-nav { grid-template-columns: repeat(5, 1fr) !important; }
-  .policy-chip span:last-child { display: none; }
-  .policy-chip { padding: 0 9px; }
   .room-head { flex-direction: column; }
   .room-actions { width: 100%; justify-content: flex-start; }
   .message-toolbar { flex-direction: column; align-items: stretch; }

@@ -18,11 +18,8 @@
   var pollTick = 0;
   var pollTimer = null;
   var stateTimer = null;
-  var rebooting = false;
-  var rebootTimers = [];
   var dialogSubmit = null;
-  var commandItems = [];
-  var commandActive = 0;
+  var topbar = null;
   var decoder = window.TextDecoder ? new TextDecoder() : null;
   var encoder = window.TextEncoder ? new TextEncoder() : null;
 
@@ -76,11 +73,8 @@
     message: '<path d="M21 12a8 8 0 0 1-8 8H4l2.2-3.2A8 8 0 1 1 21 12Z"/>',
     activity: '<path d="M3 12h4l2.5-7 5 14 2.5-7h4"/>',
     sliders: '<path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h7M15 18h5"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="13" cy="18" r="2"/>',
-    exit: '<path d="M10 4H5v16h5"/><path d="M14 8l4 4-4 4"/><path d="M18 12H9"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/>',
-    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     shield: '<path d="M12 3 4.5 6v6c0 4.4 3 7.7 7.5 9 4.5-1.3 7.5-4.6 7.5-9V6L12 3Z"/><path d="m9 12 2 2 4-4"/>',
-    logout: '<path d="M10 4H5v16h5"/><path d="m15 8 4 4-4 4"/><path d="M19 12H9"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-2.3 6.7"/><path d="M20 4v7h-7"/>',
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
@@ -399,7 +393,6 @@
     authenticated = false;
     clearAuthTimers();
     closeDialog();
-    closeCommandPalette();
     $("app").hidden = true;
     $("view").innerHTML = "";
     showLogin(message || "Sign in required.");
@@ -651,29 +644,11 @@
       el.textContent = unread > 99 ? "99+" : String(unread);
       el.hidden = !unread;
     });
-    $("restartChip").hidden = !dev.reboot_required;
-    var authOn = !!dev.webui_auth;
-    $("logoutMenu").hidden = !(authRequired && authenticated && authOn);
-    var node = selectedNode();
-    $("sideStationLabel").textContent = node ? (node.name || node.id) : "Station console";
-    $("topbarCrumb").textContent = crumbLabel();
+    if (topbar) {
+      topbar.setRestartNeeded(!!dev.reboot_required);
+      topbar.setSignOutVisible(authRequired && authenticated && !!dev.webui_auth);
+    }
     document.title = unread ? "(" + unread + ") mcmpy Repeater" : "mcmpy Repeater";
-  }
-  function crumbLabel() {
-    if (ui.page === "home") return "Overview";
-    if (ui.page === "network") return "Network / " + networkTabLabel(ui.networkTab);
-    if (ui.page === "messages") return "Messages";
-    if (ui.page === "traffic") return "Traffic";
-    if (ui.page === "configure") return "Configure / " + configTabLabel(ui.configTab);
-    return "mcmpy Repeater";
-  }
-  function setConnection(state, label) {
-    var pill = $("connectionPill");
-    pill.setAttribute("data-state", state);
-    $("connectionLabel").textContent = label;
-    var dot = $("sideConnDot");
-    dot.className = "connection-dot" + (state === "live" ? " is-live" : state === "connecting" ? " is-connecting" : state === "stale" ? " is-stale" : " is-offline");
-    $("sideConnLabel").textContent = label;
   }
   function isEditing() {
     var active = document.activeElement;
@@ -729,9 +704,6 @@
     }
     if (clockUnsynced(dev)) {
       items.push({ tone: "warn", icon: "clock", title: "Device clock not synced", text: "Time looks unset. Connect WiFi and sync the clock.", action: '<button type="button" class="mc-btn mc-btn-sm" data-action="sync-clock">Sync clock</button>' });
-    }
-    if (!dev.webui_auth) {
-      items.push({ tone: "warn", icon: "lock", title: "Open access", text: "Anyone on this network can open the console and change settings. Set the shared password in manager mode.", action: '<button type="button" class="mc-btn mc-btn-sm" data-action="manager">Open manager</button>' });
     }
     var errors = errorsList();
     if (errors.length) {
@@ -1751,11 +1723,11 @@
         '<div class="node-main"><div class="node-title"><strong>' + esc(n.name || n.id) + "</strong>" + badges.join("") + "</div>" +
         '<div class="node-meta">' + esc(endpoint + " / " + (n.live ? "live" : (n.pending ? "pending restart" : "not loaded")) + " / " + shortPub(n.pubkey, 16)) + "</div>" +
         '<div class="node-settings-actions">' +
-        '<button type="button" class="mc-btn mc-btn-sm" data-action="edit-companion" data-id="' + esc(n.id) + '">' + icon("edit") + "Edit</button>" +
+        '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon" data-action="edit-companion" data-id="' + esc(n.id) + '" title="Edit ' + esc(n.name || n.id) + '" aria-label="Edit ' + esc(n.name || n.id) + '">' + icon("edit") + "</button>" +
         (n.live ? '<button type="button" class="mc-btn mc-btn-sm" data-action="send-advert" data-mode="flood" data-node="' + esc(n.id) + '">' + icon("radio") + "Advert</button>" : "") +
         (n.live ? '<button type="button" class="mc-btn mc-btn-sm" data-action="ble-pin" data-id="' + esc(n.id) + '">' + icon("key") + "BLE PIN</button>" : "") +
-        (n.live ? '<button type="button" class="mc-btn mc-btn-sm" data-copy="' + esc(n.pubkey) + '">' + icon("copy") + "Copy key</button>" : "") +
-        '<button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-companion" data-id="' + esc(n.id) + '">' + icon("trash") + "Remove</button></div></div>" +
+        (n.live ? '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon" data-copy="' + esc(n.pubkey) + '" data-copy-label="Public key" title="Copy public key" aria-label="Copy public key for ' + esc(n.name || n.id) + '">' + icon("copy") + "</button>" : "") +
+        '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-danger" data-action="remove-companion" data-id="' + esc(n.id) + '" title="Remove ' + esc(n.name || n.id) + '" aria-label="Remove ' + esc(n.name || n.id) + '">' + icon("trash") + "</button></div></div>" +
         '<div class="node-settings-side">' + badge(n.ble ? "BLE on" : (bre ? "BLE after restart" : "No BLE"), (n.ble || bre) ? "ok" : "") + "</div></div>";
     }).join("");
     var listHtml = cards || emptyState("layers", "No companions configured", "Add a companion to create a TCP endpoint, a BLE companion or a headless bot sharing this radio.", true);
@@ -1972,7 +1944,7 @@
         title: "Restart the station?",
         message: "The repeater node did not load in this boot. Restart the station and check recorded errors.",
         confirmLabel: "Restart station",
-        onConfirm: openRebootDialog
+        onConfirm: function () { topbar.restart(); }
       });
       return;
     }
@@ -1998,124 +1970,6 @@
         toast("Setup saved");
         return reloadState();
       }).catch(function (err) { dialogError(err.message); });
-    });
-  }
-  function openRebootDialog() {
-    var points = [];
-    if (ui.rebootNotes.length) points = ui.rebootNotes.slice();
-    else {
-      allNodes().forEach(function (n) { if (n.pending) points.push((n.name || n.id) + " is waiting to load."); });
-    }
-    if (!points.length) points.push("Saved topology, companion or BLE changes apply after restart.");
-    points.push("The app signs out while the station restarts.");
-    points.push("Connected companion clients lose the device briefly.");
-    confirmDialog({
-      eyebrow: "Station restart",
-      title: "Restart the station now?",
-      message: "Restarting applies pending changes and briefly interrupts radio service.",
-      points: points,
-      confirmLabel: "Restart station",
-      onConfirm: doReboot
-    });
-  }
-  function showRebootOverlay(eyebrow, title, message) {
-    $("rebootEyebrow").textContent = eyebrow;
-    $("rebootTitle").textContent = title;
-    $("rebootMessage").textContent = message;
-    $("rebootOverlay").hidden = false;
-  }
-  function stopRebootTimers() {
-    rebootTimers.forEach(function (t) { clearTimeout(t); });
-    rebootTimers = [];
-  }
-  function finishReboot(needsLogin) {
-    rebooting = false;
-    stopRebootTimers();
-    $("rebootOverlay").hidden = true;
-    ui.rebootNotes = [];
-    ui.repeaterBaseline = null;
-    S = null;
-    lastEventSeq = 0;
-    ADVERTS = [];
-    TRACES = [];
-    PATH_DISC = [];
-    ui.repeaterBaseline = null;
-    if (needsLogin) {
-      authenticated = false;
-      showLogin("Station restarted. Sign in again.");
-    } else {
-      showBoot();
-      startSession();
-    }
-  }
-  function doReboot() {
-    if (rebooting) return;
-    var oldBoot = (S && S.device && S.device.boot_id) || "";
-    var oldUptime = Number((S && S.device && S.device.uptime_s) || 0);
-    rebooting = true;
-    closeDialog();
-    closeCommandPalette();
-    clearAuthTimers();
-    showRebootOverlay("Station restart", "Restarting the station", "Waiting for the station to come back online. Keep this page open.");
-    McmpyUI.reboot().catch(function () { /* connection may close as the station resets */ }).then(function () {
-      rebootTimers.push(setTimeout(rebootPoll, 2200));
-      function rebootPoll() {
-        fetch("/api/state", { cache: "no-store", credentials: "same-origin" }).then(function (response) {
-          if (response.status === 401) {
-            return fetch("/api/session", { cache: "no-store", credentials: "same-origin" }).then(function (sr) {
-              if (!sr.ok) throw new Error("HTTP " + sr.status);
-              return sr.json().then(function (doc) { finishReboot(!!doc.auth_required); });
-            });
-          }
-          if (!response.ok) throw new Error("HTTP " + response.status);
-          return response.json().then(function (doc) {
-            var dev = doc.device || {};
-            var bootChanged = dev.boot_id && oldBoot && dev.boot_id !== oldBoot;
-            var uptimeReset = dev.uptime_s != null && oldUptime > 0 && Number(dev.uptime_s) < oldUptime - 1;
-            if (bootChanged || uptimeReset) {
-              finishReboot(false);
-            } else {
-              throw new Error("still running old boot");
-            }
-          });
-        }).catch(function () {
-          if (!rebooting) return;
-          rebootPoll.attempts = (rebootPoll.attempts || 0) + 1;
-          if (rebootPoll.attempts < 60) {
-            rebootTimers.push(setTimeout(rebootPoll, 1600));
-          } else {
-            rebooting = false;
-            showRebootOverlay("Station offline", "The station did not return", "Check that the device has power and that this browser is on the same network, then reload the page.");
-          }
-        });
-      }
-    });
-  }
-  function doManagerReboot() {
-    confirmDialog({
-      eyebrow: "Manager mode",
-      title: "Return to manager mode?",
-      message: "The station will restart and this app will stop serving until you enable an app again.",
-      points: ["Shared WiFi provisioning lives in manager mode.", "This browser tab will disconnect from the console."],
-      confirmLabel: "Return to manager",
-      danger: true,
-      onConfirm: function () {
-        clearAuthTimers();
-        closeCommandPalette();
-        showRebootOverlay("Manager mode", "Restarting into manager mode", "This app will stop serving. The device is restarting into manager mode.");
-        McmpyUI.managerMode().then(function () {
-          setTimeout(function () {
-            if (!$("rebootOverlay").hidden) {
-              $("rebootTitle").textContent = "Manager mode starting";
-              $("rebootMessage").textContent = "This app has stopped.";
-            }
-          }, 1400);
-        }).catch(function (err) {
-          $("rebootOverlay").hidden = true;
-          toast(err.message || "Could not request manager mode", true);
-          startSession();
-        });
-      }
     });
   }
   function discardConfig() {
@@ -2288,7 +2142,7 @@
   function scheduleState() {
     clearTimeout(stateTimer);
     stateTimer = setTimeout(function () {
-      if (!S || rebooting || document.hidden) return;
+      if (!S || document.hidden) return;
       loadState(true).then(function () { if (appActive) softRefresh(); }).catch(function () {});
     }, 700);
   }
@@ -2353,7 +2207,7 @@
     else location.hash = hash;
   }
   function softRefresh() {
-    if (!S || rebooting) return;
+    if (!S) return;
     updateChrome();
     if (hasDirtyForm() || isEditing()) return;
     if (ui.page === "messages") updateMessagesLive();
@@ -2391,7 +2245,7 @@
   function scheduleSSERetry() {
     clearTimeout(sseRetryTimer);
     sseRetryTimer = setTimeout(function () {
-      if (!appActive || rebooting || document.hidden) return;
+      if (!appActive || document.hidden) return;
       if (!sseAbort) startSSE();
     }, 4000);
   }
@@ -2418,8 +2272,7 @@
   }
   function startSSE() {
     if (!window.fetch || !window.ReadableStream || !window.AbortController) {
-      setConnection("live", "Polling");
-      return;
+        return;
     }
     stopSSE();
     var controller = new AbortController();
@@ -2437,7 +2290,6 @@
       }
       if (!response.ok || !response.body) throw new Error("Live stream HTTP " + response.status);
       sseConnected = true;
-      setConnection("live", "Live");
       var reader = response.body.getReader();
       var buffer = "";
       function pump() {
@@ -2459,8 +2311,7 @@
       if (controller.signal && controller.signal.aborted) return;
       if (sseAbort === controller) sseAbort = null;
       sseConnected = false;
-      if (!appActive || rebooting) return;
-      setConnection("stale", "Polling");
+      if (!appActive) return;
       scheduleSSERetry();
     });
   }
@@ -2511,115 +2362,15 @@
     clearInterval(pollTimer);
     clearTimeout(stateTimer);
     stopSSE();
-    setConnection("connecting", "Connecting");
     startSSE();
     pollTimer = setInterval(function () {
-      if (document.hidden || rebooting) return;
+      if (document.hidden) return;
       loadState(true).then(function () {
         if (!appActive) return;
         if (!sseConnected) { loadMessages(); loadPackets(); }
         softRefresh();
-      }).catch(function () { if (appActive) setConnection("stale", "Offline"); });
+      }).catch(function () {});
     }, 15000);
-  }
-
-  // -- command palette -------------------------------------------------------
-  function commandPaletteItems() {
-    var items = [];
-    function add(group, title, meta, iconName, run) {
-      items.push({ group: group, title: title, meta: meta || "", icon: iconName, run: run });
-    }
-    add("Go to", "Home", "overview", "home", function () { navigate("#/home"); });
-    add("Go to", "Traffic", "packets and RF", "activity", function () { navigate("#/traffic"); });
-    add("Go to", "Network / Neighbours", "heard directly", "compass", function () { navigate("#/network/neighbors"); });
-    add("Go to", "Network / Regions", "flood scopes", "layers", function () { navigate("#/network/regions"); });
-    add("Go to", "Network / Routes and traces", "path discovery", "route", function () { navigate("#/network/routes"); });
-    CONFIG_TABS.forEach(function (tab) {
-      add("Configure", tab[1], "settings", tab[2], function () { navigate("#/configure/" + tab[0]); });
-    });
-    add("Actions", "Send flood advert", "repeater", "radio", function () { handleAction("send-advert", { getAttribute: function () { return "flood"; } }); });
-    add("Actions", "Send zero-hop advert", "repeater", "radio", function () { handleAction("send-advert", { getAttribute: function () { return "zero"; } }); });
-    add("Actions", "Discover neighbours", "repeater", "compass", function () { handleAction("discover", { getAttribute: function () { return ""; } }); });
-    add("Actions", "Sync clock", "NTP", "clock", function () { handleAction("sync-clock", { getAttribute: function () { return ""; } }); });
-    add("Actions", "Open setup", "station setup", "compass", function () { openSetupDialog(); });
-    add("Actions", "Restart station", "apply pending changes", "power", function () { openRebootDialog(); });
-    add("Actions", "Return to manager", "WiFi and apps", "exit", function () { doManagerReboot(); });
-    add("Appearance", "Day theme", "light", "eye", function () { McmpyUI.themeControl.apply("light"); });
-    add("Appearance", "Night theme", "dark", "eye-off", function () { McmpyUI.themeControl.apply("dark"); });
-    add("Appearance", "Auto theme", "follow system", "sliders", function () { McmpyUI.themeControl.apply("system"); });
-    if (authRequired && authenticated && S && S.device && S.device.webui_auth) {
-      add("Actions", "Sign out", "end session", "logout", function () { logout(); });
-    }
-    allNodes().forEach(function (node) {
-      var scopeMeta = node.kind + (node.pending ? " / pending restart" : (node.live ? "" : " / disabled"));
-      add("Node scope", "Switch to " + (node.name || node.id), scopeMeta, "cpu", function () {
-        setNodeScope(node.id);
-        toast("Node scope set to " + (node.name || node.id));
-      });
-    });
-    var selNode = selectedNode();
-    if (selNode && selNode.kind === "companion") {
-      (selNode.channels || []).forEach(function (ch) {
-        add("Conversations", ch.name, nodeName(selectedNodeId()) + " / channel", "message", function () {
-          openConversation(selectedNodeId(), "channel", ch.name);
-        });
-      });
-      (selNode.contacts || []).filter(contactMessageable).slice(0, 40).forEach(function (c) {
-        add("Conversations", c.name || shortPub(c.pubkey), "direct message", "message", function () {
-          openConversation(selectedNodeId(), "contact", c.pubkey);
-        });
-      });
-    }
-    return items;
-  }
-  function renderCommandResults(query) {
-    var box = $("commandResults");
-    if (!box) return;
-    var q = String(query || "").toLowerCase().trim();
-    var items = commandPaletteItems().filter(function (item) {
-      if (!q) return true;
-      return (item.title + " " + item.meta + " " + item.group).toLowerCase().indexOf(q) >= 0;
-    });
-    commandItems = items.slice(0, 60);
-    if (commandActive >= commandItems.length) commandActive = 0;
-    if (!commandItems.length) {
-      box.innerHTML = '<div class="command-empty">No pages or actions match.</div>';
-      return;
-    }
-    var html = "";
-    var lastGroup = "";
-    commandItems.forEach(function (item, idx) {
-      if (item.group !== lastGroup) {
-        html += '<div class="command-group-label">' + esc(item.group) + "</div>";
-        lastGroup = item.group;
-      }
-      html += '<button type="button" class="command-item' + (idx === commandActive ?" active" : "") + '" data-command-index="' + idx + '">' +
-        icon(item.icon) + '<span class="ci-title">' + esc(item.title) + "</span>" +
-        (item.meta ? '<span class="ci-meta">' + esc(item.meta) + "</span>" : "") + "</button>";
-    });
-    box.innerHTML = html;
-    hydrateIcons(box);
-  }
-  function openCommandPalette() {
-    var dialog = $("commandDialog");
-    $("commandInput").value = "";
-    commandActive = 0;
-    renderCommandResults("");
-    if (typeof dialog.showModal === "function") {
-      if (!dialog.open) dialog.showModal();
-    } else dialog.setAttribute("open", "");
-    setTimeout(function () { try { $("commandInput").focus(); } catch (e) {} }, 20);
-  }
-  function closeCommandPalette() {
-    var dialog = $("commandDialog");
-    if (dialog.open && typeof dialog.close === "function") dialog.close();
-    else dialog.removeAttribute("open");
-  }
-  function runCommandItem(index) {
-    var item = commandItems[index];
-    if (!item) return;
-    closeCommandPalette();
-    setTimeout(function () { if (item.run) item.run(); }, 0);
   }
 
   // -- boot / auth entry -----------------------------------------------------
@@ -2989,10 +2740,8 @@
     }
     if (action === "discard-config") { discardConfig(); return; }
     if (action === "toggle-packet-pause") { togglePacketPause(); return; }
-    if (action === "reboot") { openRebootDialog(); return; }
-    if (action === "manager") { doManagerReboot(); return; }
+    if (action === "reboot") { topbar.restart(); return; }
     if (action === "setup") { openSetupDialog(); return; }
-    if (action === "logout") { logout(); return; }
     if (action === "save-config") { saveConfig(); return; }
     toast("Unknown action: " + action, true);
   }
@@ -3015,11 +2764,23 @@
     el.value = value;
     try { el.focus(); if (el.setSelectionRange) el.setSelectionRange(value.length, value.length); } catch (e) { /* ignore */ }
   }
-  function closeAccountMenu() {
-    var menu = $("accountMenu");
-    if (menu) menu.open = false;
-  }
   function bindGlobalEvents() {
+    topbar = McmpyUI.topbar({
+      mount: "#mcTopbar",
+      appName: "Repeater",
+      onSignOut: logout,
+      restartMessage: function () { return rebootSummaryText(); },
+      restartPoints: function () {
+        var points = ui.rebootNotes.length ? ui.rebootNotes.slice() : [];
+        if (!points.length) {
+          allNodes().forEach(function (n) { if (n.pending) points.push((n.name || n.id) + " is waiting to load."); });
+        }
+        if (!points.length) points.push("Saved topology, companion or BLE changes apply after restart.");
+        points.push("The app signs out while the station restarts.");
+        points.push("Connected companion clients lose the device briefly.");
+        return points;
+      }
+    });
     $("loginForm").addEventListener("submit", submitLogin);
     var reveal = $("loginReveal");
     reveal.innerHTML = iconSvg("eye");
@@ -3031,36 +2792,6 @@
       reveal.setAttribute("aria-pressed", show ? "true" : "false");
       reveal.setAttribute("aria-label", show ? "Hide password" : "Show password");
       input.focus();
-    });
-    $("commandBtn").addEventListener("click", openCommandPalette);
-    $("restartChip").addEventListener("click", openRebootDialog);
-    $("commandInput").addEventListener("input", function () {
-      commandActive = 0;
-      renderCommandResults($("commandInput").value);
-    });
-    $("commandInput").addEventListener("keydown", function (event) {
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        commandActive = Math.min(Math.max(0, commandItems.length - 1), commandActive + 1);
-        renderCommandResults($("commandInput").value);
-        var active = document.querySelector("#commandResults .command-item.active");
-        if (active && active.scrollIntoView) active.scrollIntoView({ block: "nearest" });
-      } else if (event.key === "ArrowUp") {
-        event.preventDefault();
-        commandActive = Math.max(0, commandActive - 1);
-        renderCommandResults($("commandInput").value);
-        var up = document.querySelector("#commandResults .command-item.active");
-        if (up && up.scrollIntoView) up.scrollIntoView({ block: "nearest" });
-      } else if (event.key === "Enter") {
-        event.preventDefault();
-        runCommandItem(commandActive);
-      } else if (event.key === "Escape") {
-        event.preventDefault();
-        closeCommandPalette();
-      }
-    });
-    $("commandDialog").addEventListener("click", function (event) {
-      if (event.target === $("commandDialog")) closeCommandPalette();
     });
     $("appDialog").addEventListener("submit", function (event) {
       event.preventDefault();
@@ -3140,21 +2871,13 @@
         openConversation(parsed.nodeId, parsed.type, parsed.id);
         return;
       }
-      var commandBtn = target.closest("[data-command-index]");
-      if (commandBtn) {
-        runCommandItem(intValue(commandBtn.getAttribute("data-command-index"), 0));
-        return;
-      }
       var actionBtn = target.closest("[data-action]");
       if (actionBtn) {
         event.preventDefault();
         var action = actionBtn.getAttribute("data-action");
         handleAction(action, actionBtn, event);
-        if (action === "edit-companion" || action === "add-companion" || action === "ble-pin" || action === "open-add-contact" || action === "remove-companion" || action === "manager" || action === "logout") closeAccountMenu();
         return;
       }
-      if ($("accountMenu") && $("accountMenu").open && !$("accountMenu").contains(target)) closeAccountMenu();
-      if ($("accountMenu") && $("accountMenu").open && target.closest(".menu-item")) closeAccountMenu();
     });
 
     document.addEventListener("submit", function (event) {
@@ -3227,12 +2950,6 @@
 
     document.addEventListener("keydown", function (event) {
       if (!appActive) return;
-      if ((event.ctrlKey || event.metaKey) && String(event.key).toLowerCase() === "k") {
-        event.preventDefault();
-        if ($("commandDialog").open) closeCommandPalette();
-        else openCommandPalette();
-        return;
-      }
       var target = event.target;
       if (target && target.id === "msgText" && event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -3247,7 +2964,7 @@
       saveLocal();
     });
     document.addEventListener("visibilitychange", function () {
-      if (document.hidden || !appActive || rebooting) return;
+      if (document.hidden || !appActive) return;
       loadState(true).then(function () {
         if (!sseConnected) { loadMessages(); loadPackets(); }
         softRefresh();

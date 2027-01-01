@@ -428,6 +428,38 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   `admin` or `client`. Handlers receive the argument string and return a reply
   string/bytes/None.
 
+### Web UI foundation
+
+- The browser foundation in `webui/`, served by `web.WebApp` and manager mode,
+  is optional for third-party apps: they may use all, some or none of its CSS,
+  JS and icons. Built-in apps and manager mode are the reference consumers.
+- Manager mode is a special app. It must use the same shared browser code as
+  installed apps, especially `mcmpy-ui.css`, `mcmpy-ui.js` and the
+  `McmpyUI.topbar` helper, rather than keeping a parallel manager-only topbar,
+  theme control or action flow. Manager-specific layout and screens remain in
+  `manager/`.
+- The shared topbar contains only the app mark and name on the left and the
+  theme cycle button plus profile menu on the right. Keep connection status,
+  open-access notices, restart, return-to-manager, sign-out and other
+  contextual controls out of the topbar and in page content or the profile
+  menu.
+- The profile menu is the single home for Restart station, Return to manager
+  (apps only) and Sign out when auth is enabled. Returning to manager confirms,
+  calls manager mode and redirects to the manager UI after the reboot window.
+- Theme selection is one compact cycle button (`system` -> `light` -> `dark`),
+  never a persistent three-button segmented control.
+- Use icon plus text for top-level, primary, form submit, infrequent or
+  ambiguous actions. Use icon-only buttons with `aria-label` and `title` for
+  repeated card and row actions and common toolbar utilities. Bordered card
+  actions use `.mc-btn.mc-btn-sm.mc-btn-icon`; dense row utilities use
+  `.mc-icon-btn`.
+- Keep the shared token palette at WCAG AA contrast for core text, status,
+  button and solid-fill pairs in both themes. `tests/test_web.py` enforces the
+  core pairs.
+- `docs/webui.md` owns the web UI component, topbar helper and convention
+  reference. Keep manager and app chrome aligned with it and remove dead
+  markup, CSS and JS when a shared component or flow changes.
+
 ### Config and persistence
 
 - Node construction loads persisted state from the fixed config but never
@@ -486,7 +518,8 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   partition table or LittleFS.
 - Apps with a browser UI, terminal/CLI or other user-facing control surface
   should provide an easy `Return to manager` action that calls
-  `mesh.reboot_to_manager()` and confirms the reboot. Headless apps rely on
+  `mesh.reboot_to_manager()` and confirms the reboot. Web apps with a topbar
+  use the shared profile menu for this. Headless apps rely on
   the manager boot flag, recovery button gesture or repeated boot-failure
   fallback and document that path. Do not start manager mode in-process from
   an app: it always runs as the boot decision on the next reset. Ordinary

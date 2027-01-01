@@ -33,12 +33,12 @@
 <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6"/><path d="M20 4v7h-7"/></symbol>
 <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
 <symbol id="i-back" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></symbol>
-<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
 <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
 <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
 <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M7 6.5a8 8 0 1 0 10 0"/></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
 <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7L4 12l5 5"/><path d="M4 12h9a6 6 0 0 1 6 6"/></symbol>
 <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h7V3M8 21v-7h8v7"/></symbol>
 <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
@@ -74,23 +74,7 @@
   </aside>
 
   <div class="mc-workspace">
-    <header class="mc-topbar">
-      <div class="topbar-title">
-        <h2 id="viewTitle">Apps</h2>
-        <p id="viewSubtitle">Install, update and enable device apps.</p>
-      </div>
-      <div class="topbar-right">
-        <span class="pill opt" id="pillDevice"><b id="deviceText">-</b></span>
-        <span class="pill opt" id="pillStorage"><b id="storageText">-</b></span>
-        <span class="pill opt" id="pillMemory"><b id="memoryText">-</b></span>
-        <div class="mc-theme-switch manager-theme" role="group" aria-label="Color theme">
-          <button type="button" data-mc-theme-choice="system">Auto</button>
-          <button type="button" data-mc-theme-choice="light">Day</button>
-          <button type="button" data-mc-theme-choice="dark">Night</button>
-        </div>
-        <button class="mc-icon-btn" id="logoutBtn" type="button" title="Lock manager"><svg><use href="#i-lock"/></svg></button>
-      </div>
-    </header>
+    <header id="mcTopbar"></header>
     <div id="rebootBar" class="hidden" role="status">
       <span><b>Saved.</b> Changes apply after a reboot.</span>
       <div class="actions">
@@ -99,14 +83,19 @@
       </div>
     </div>
     <main class="content" id="content">
+      <div class="mc-page-head manager-page-head">
+        <div>
+          <h1 id="viewTitle">Apps</h1>
+          <p id="viewSubtitle">Install, update and switch device apps.</p>
+        </div>
+      </div>
       <section class="view active" data-view="apps" id="viewApps">
         <div class="toolbar">
           <div class="toolbar-left">
-            <span class="mc-badge" id="appsActiveBadge">Enabled: none</span>
             <button class="mc-btn mc-btn-sm hidden" id="appsRebootBtn" type="button"><svg><use href="#i-power"/></svg>Reboot into app</button>
           </div>
           <div class="toolbar-right">
-            <button class="mc-btn" id="refreshAppsBtn" type="button"><svg><use href="#i-refresh"/></svg>Refresh</button>
+            <button class="mc-btn mc-btn-icon" id="refreshAppsBtn" type="button" title="Refresh apps" aria-label="Refresh apps"><svg><use href="#i-refresh"/></svg></button>
             <button class="mc-btn" id="restoreBackupBtn" type="button"><svg><use href="#i-undo"/></svg>Restore backup</button>
             <button class="mc-btn mc-btn-primary" id="installAppBtn" type="button"><svg><use href="#i-plus"/></svg>Install app</button>
           </div>
@@ -117,9 +106,9 @@
       <section class="view" data-view="files" id="viewFiles">
         <div class="file-shell">
           <div class="file-pathbar">
-            <button class="mc-icon-btn" id="fileBackBtn" type="button" title="Back"><svg><use href="#i-back"/></svg></button>
-            <button class="mc-icon-btn" id="fileUpBtn" type="button" title="Up one folder"><svg><use href="#i-arrow-up"/></svg></button>
-            <button class="mc-icon-btn" id="fileRefreshBtn" type="button" title="Refresh"><svg><use href="#i-refresh"/></svg></button>
+            <button class="mc-icon-btn" id="fileBackBtn" type="button" title="Back" aria-label="Back"><svg><use href="#i-back"/></svg></button>
+            <button class="mc-icon-btn" id="fileUpBtn" type="button" title="Up one folder" aria-label="Up one folder"><svg><use href="#i-arrow-up"/></svg></button>
+            <button class="mc-icon-btn" id="fileRefreshBtn" type="button" title="Refresh" aria-label="Refresh files"><svg><use href="#i-refresh"/></svg></button>
             <div class="path-wrap">
               <svg class="mc-muted"><use href="#i-folder"/></svg>
               <input id="pathInput" type="text" spellcheck="false" autocomplete="off" aria-label="Current path">
@@ -128,20 +117,20 @@
           </div>
           <div class="file-toolbar">
             <div class="group">
-              <button class="mc-btn mc-btn-sm" id="uploadFilesBtn" type="button"><svg><use href="#i-upload"/></svg>Upload files</button>
-              <button class="mc-btn mc-btn-sm" id="uploadFolderBtn" type="button"><svg><use href="#i-folder-plus"/></svg>Upload folder</button>
-              <button class="mc-btn mc-btn-sm" id="newFileBtn" type="button"><svg><use href="#i-file-plus"/></svg>New file</button>
-              <button class="mc-btn mc-btn-sm" id="newFolderBtn" type="button"><svg><use href="#i-plus"/></svg>New folder</button>
-              <button class="mc-btn mc-btn-sm" id="extractZipBtn" type="button"><svg><use href="#i-zip"/></svg>Extract zip</button>
+              <button class="mc-btn mc-btn-sm mc-btn-icon" id="uploadFilesBtn" type="button" title="Upload files" aria-label="Upload files"><svg><use href="#i-upload"/></svg></button>
+              <button class="mc-btn mc-btn-sm mc-btn-icon" id="uploadFolderBtn" type="button" title="Upload folder" aria-label="Upload folder"><svg><use href="#i-folder-plus"/></svg></button>
+              <button class="mc-btn mc-btn-sm mc-btn-icon" id="newFileBtn" type="button" title="New file" aria-label="New file"><svg><use href="#i-file-plus"/></svg></button>
+              <button class="mc-btn mc-btn-sm mc-btn-icon" id="newFolderBtn" type="button" title="New folder" aria-label="New folder"><svg><use href="#i-plus"/></svg></button>
+              <button class="mc-btn mc-btn-sm mc-btn-icon" id="extractZipBtn" type="button" title="Extract zip" aria-label="Extract zip"><svg><use href="#i-zip"/></svg></button>
             </div>
             <div class="group"><span class="small mc-muted" id="fileCount"></span></div>
           </div>
           <div class="file-bulk hidden" id="fileBulk">
             <span class="small"><b id="bulkCount">0</b> selected</span>
-            <button class="mc-btn mc-btn-sm" id="bulkDownloadBtn" type="button"><svg><use href="#i-download"/></svg>Download zip</button>
-            <button class="mc-btn mc-btn-sm" id="bulkCopyBtn" type="button"><svg><use href="#i-copy"/></svg>Copy</button>
-            <button class="mc-btn mc-btn-sm" id="bulkMoveBtn" type="button"><svg><use href="#i-move"/></svg>Move</button>
-            <button class="mc-btn mc-btn-sm mc-btn-danger" id="bulkDeleteBtn" type="button"><svg><use href="#i-trash"/></svg>Delete</button>
+            <button class="mc-btn mc-btn-sm mc-btn-icon" id="bulkDownloadBtn" type="button" title="Download selection as zip" aria-label="Download selection as zip"><svg><use href="#i-download"/></svg></button>
+            <button class="mc-btn mc-btn-sm mc-btn-icon" id="bulkCopyBtn" type="button" title="Copy selection" aria-label="Copy selection"><svg><use href="#i-copy"/></svg></button>
+            <button class="mc-btn mc-btn-sm mc-btn-icon" id="bulkMoveBtn" type="button" title="Move selection" aria-label="Move selection"><svg><use href="#i-move"/></svg></button>
+            <button class="mc-btn mc-btn-sm mc-btn-icon mc-btn-danger" id="bulkDeleteBtn" type="button" title="Delete selection" aria-label="Delete selection"><svg><use href="#i-trash"/></svg></button>
             <button class="mc-btn mc-btn-sm mc-btn-ghost" id="bulkClearBtn" type="button">Clear</button>
           </div>
           <div class="file-list" id="fileList"></div>

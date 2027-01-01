@@ -94,8 +94,9 @@ app.
   power/modem sleep and WiFi-stop settings with Plugged in, Battery, Minimum
   power, Fast response and Max performance presets plus automatic Custom
   matching, and network-required apps holding WiFi up while they run.
-- **Recovery and return**: apps with a UI should offer a **Return to manager**
-  action. Manager mode also wins when no enabled app can start, startup with
+- **Recovery and return**: apps with a UI offer **Return to manager** in the
+  shared profile menu, and redirect to manager mode automatically after the
+  reboot. Manager mode also wins when no enabled app can start, startup with
   no enabled app, or the board recovery button gesture.
 
 ## Ready-to-run apps

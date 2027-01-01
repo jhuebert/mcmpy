@@ -318,9 +318,10 @@ back or uninstall apps.
    now** in the banner that appears. Enabling or disabling takes effect on the
    next boot.
 4. The device boots all enabled apps together. To switch apps or manage files,
-   use an app's **Return to manager** action if it has one. From the manager,
-   click **Reboot into apps** on the Apps page or **Reboot device** on the
-   Device page to boot back into enabled apps.
+   use an app's **Return to manager** action in the profile menu. The browser
+   redirects to manager mode after the reboot. From the manager, click
+   **Reboot into apps** on the Apps page or **Reboot device** on the Device
+   page to boot back into enabled apps.
 
 Apps are standalone packages: one app never depends on another, each has its
 own config directory under `/config/apps/<id>/`, and each owns only the nodes
@@ -331,7 +332,7 @@ repeated failed starts; enable, reinstall or roll back it to clear the fault.
 Manager mode starts only when no runnable app remains.
 
 The Repeater, Companions, Bots, BBS, Observer and Stats apps include **Return
-to manager** in their interface. If another app has no in-app manager action,
+to manager** in their profile menu. If another app has no in-app manager action,
 restart the board and hold the boot button during startup to select manager
 mode, or run `mcmpy manager boot` from the admin repeater or companion CLI and
 then reboot. Manager mode also takes over automatically when no enabled app can
@@ -351,7 +352,7 @@ Each web app gets its own 100-port block:
 Apps use the shared manager-owned password and single sign-on cookie. Sign in
 once on the same hostname or IP and manager plus all enabled apps accept the
 session; signing out clears the cookie for every app in that browser. With no
-password set, apps open directly and mark open access. Sessions last 12 hours
+password set, apps open directly. Sessions last 12 hours
 of inactivity, slide on use and end when the password changes. Fresh state
 starts with the single Repeater node in the Repeater app, an empty companion
 list in the Companions app, and no BBS or Bot nodes beyond their own defaults.

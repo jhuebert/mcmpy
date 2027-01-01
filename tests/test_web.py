@@ -38,9 +38,16 @@ class SharedWebTests(unittest.TestCase):
         self.assertIn(b"function poll(", js_text)
         self.assertIn(b"function toast(", js_text)
         self.assertIn(b"themeControl", js_text)
+        self.assertIn(b"function topbar(", js_text)
+        self.assertIn(b"data-mc-theme-cycle", js_text)
+        self.assertIn(b"data-mc-profile-action", js_text)
+        self.assertIn(b".mc-profile-dot", css_text)
+        self.assertIn(b".mc-reboot-overlay", css_text)
         icons = web.shared_asset_response("GET", "/mcmpy-icons.svg", {})
         self.assertEqual(icons[1], "image/svg+xml")
         self.assertIn(b"mc-close", icons[2])
+        for icon_id in (b"mc-user", b"mc-system", b"mc-exit"):
+            self.assertIn(icon_id, icons[2])
         etag = headers["ETag"]
         hit = web.shared_asset_response("GET", "/mcmpy-ui.css", {"if-none-match": etag})
         self.assertEqual(hit[0], 304)

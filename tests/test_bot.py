@@ -174,7 +174,7 @@ class BotAppTests(unittest.TestCase):
         self.assertIn(b"/mcmpy-ui.js", body)
         self.assertIn(b"/style.css", body)
         self.assertIn(b"/app.js", body)
-        self.assertIn(b"Return to manager", body)
+        self.assertIn(b'id="mcTopbar"', body)
         self.assertEqual(headers["Cache-Control"], "public, no-cache")
         self.assertIn("ETag", headers)
         status, _ctype, body304, headers304 = self.static(

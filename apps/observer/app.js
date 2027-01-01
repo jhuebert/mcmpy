@@ -7,6 +7,8 @@
   var editingSlot = null;
   var formsFilled = false;
   var loading = false;
+  var authRequired = false;
+  var topbar = null;
 
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
@@ -37,6 +39,12 @@
     });
   }
 
+  function logout() {
+    McmpyUI.logout().catch(function () {}).then(function () {
+      showLogin("");
+    });
+  }
+
   function showLogin(message) {
     if (pollTimer) {
       pollTimer.stop();
@@ -54,6 +62,7 @@
     show("boot", false);
     show("login", false);
     show("app", true);
+    if (topbar) topbar.setSignOutVisible(authRequired);
     await loadState();
     if (pollTimer) pollTimer.stop();
     pollTimer = McmpyUI.poll(loadState, 2500, { immediate: false });
@@ -117,20 +126,6 @@
     $("clockChip").className = "chip " + (clock.synced ? "ok" : "warn");
     $("queueChip").textContent = "Queue " + (counts.queue_len || 0) + "/" + (counts.queue_capacity || 0);
 
-    $("sideDot").className = "mc-connection-dot" + (up.length ? " is-live" : (enabled.length ? " is-connecting" : ""));
-    if (!clock.synced) {
-      $("sideState").textContent = "Waiting for clock";
-      $("sideSummary").textContent = "Capturing without uplink";
-    } else if (!enabled.length) {
-      $("sideState").textContent = "Not publishing";
-      $("sideSummary").textContent = "Add a broker to upload frames";
-    } else if (up.length) {
-      $("sideState").textContent = "Observing";
-      $("sideSummary").textContent = up.length + " of " + enabled.length + " brokers connected";
-    } else {
-      $("sideState").textContent = "Connecting";
-      $("sideSummary").textContent = "Waiting for enabled brokers";
-    }
   }
 
   function brokerCard(b) {
@@ -365,25 +360,21 @@
     }
   }
 
-  async function returnToManager() {
-    if (!window.confirm("Return to manager mode? Observer capture and broker uplinks stop while the device reboots.")) return;
-    try {
-      await McmpyUI.managerMode();
-      notice("Returning to manager mode...");
-      if (pollTimer) pollTimer.stop();
-    } catch (err) {
-      notice(err.message || String(err));
-    }
-  }
-
   function bind() {
     McmpyUI.enhance();
+    topbar = McmpyUI.topbar({
+      mount: "#mcTopbar",
+      appName: "Observer",
+      onSignOut: logout,
+      restartMessage: "Restarting applies pending changes and briefly interrupts observer capture and broker uplinks."
+    });
     $("loginForm").addEventListener("submit", async function (event) {
       event.preventDefault();
       $("loginError").hidden = true;
       $("loginSubmit").disabled = true;
       try {
         await McmpyUI.login($("loginPassword").value);
+        authRequired = true;
         $("loginPassword").value = "";
         await showApp();
       } catch (err) {
@@ -415,13 +406,13 @@
     $("settingsForm").addEventListener("submit", saveSettings);
     $("syncTimeBtn").addEventListener("click", syncClock);
     $("refreshBtn").addEventListener("click", function () { loadState(true); });
-    $("managerBtn").addEventListener("click", returnToManager);
   }
 
   async function boot() {
     bind();
     try {
       var session = await McmpyUI.session();
+      authRequired = !!session.required;
       if (session.required && !session.authenticated) {
         showLogin("");
       } else {

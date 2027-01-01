@@ -57,7 +57,7 @@ def static(path):
 
 status, ctype, body, headers = static("/")
 assert status == 200 and ctype == "text/html"
-assert b"mcmpy Bots" in body and b"/app.js" in body and b"Return to manager" in body
+assert b"mcmpy Bots" in body and b"/app.js" in body and b"mcTopbar" in body
 status, ctype, body, headers304 = static("/style.css")
 assert status == 200 and ctype == "text/css" and b".editor-layout" in body
 assert headers["Cache-Control"] == "public, no-cache" and "ETag" in headers

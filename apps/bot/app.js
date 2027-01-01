@@ -3,6 +3,7 @@
 
   var state = null;
   var session = { auth_required: false, authenticated: true };
+  var topbar = null;
 
   var lastEventSeq = 0;
   var streamAbort = null;
@@ -41,10 +42,7 @@
     hash: '<path d="M9 4L7 20M17 4l-2 16M4 9h17M3 15h17"/>',
     activity: '<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>',
     sliders: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
-    exit: '<path d="M10 4H5v16h5M14 8l4 4-4 4M9 12h9"/>',
-    user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.5 2.5-5.5 7-5.5s7 2 7 5.5"/>',
     shield: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/>',
-    logout: '<path d="M10 4H5v16h5M14 8l4 4-4 4M9 12h9"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     edit: '<path d="M4 20h4l10-10-4-4L4 16zM13 7l4 4"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/>',
@@ -319,159 +317,14 @@
     updateChrome();
   }
 
-  function setConnection(kind, label) {
-    var pill = $("connectionPill");
-    if (pill) {
-      pill.setAttribute("data-state", kind);
-      $("connectionLabel").textContent = label;
-    }
-    var dot = $("sideConnDot");
-    if (dot) {
-      dot.parentElement.setAttribute("data-state", kind);
-      $("sideConnLabel").textContent = label === "Live" ? "Live updates" : label;
-    }
-  }
-
-  // -- live stream ------------------------------------------------------------
-
-  function stopStream() {
-    streamGeneration++;
-    if (streamAbort) {
-      try { streamAbort.abort(); } catch (e) {}
-      streamAbort = null;
-    }
-    if (streamRetry) { clearTimeout(streamRetry); streamRetry = null; }
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  }
-
-  function startPolling() {
-    if (pollTimer) return;
-    setConnection("polling", "Polling");
-    pollTimer = setInterval(function () {
-      if (!state || !session.authenticated) return;
-      refreshState({ preserveFocus: true }).catch(function () {
-        setConnection("offline", "Offline");
-      });
-    }, 3000);
-  }
-
-  function scheduleStreamRetry() {
-    if (streamRetry) return;
-    streamRetry = setTimeout(function () {
-      streamRetry = null;
-      if (state && session.authenticated && !$("app").hidden) connectStream();
-    }, 3500);
-  }
-
-  function connectStream() {
-    stopStream();
-    if (!state || !session.authenticated || $("app").hidden) return;
-    var generation = streamGeneration;
-    setConnection("connecting", "Connecting");
-    streamAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
-    var headers = { "Accept": "text/event-stream" };
-    fetch("/api/events?since=" + encodeURIComponent(lastEventSeq), {
-      method: "GET", headers: headers, credentials: "same-origin", signal: streamAbort ? streamAbort.signal : undefined
-    }).then(function (response) {
-      if (response.status === 401 && session.auth_required) {
-        session.authenticated = false;
-        showLogin("Session expired. Sign in again to continue.");
-        return null;
-      }
-      if (!response.ok || !response.body) throw new Error("Live stream unavailable");
-      setConnection("live", "Live");
-      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-      var reader = response.body.getReader();
-      var decoder = typeof TextDecoder !== "undefined" ? new TextDecoder() : null;
-      var buffer = "";
-      function pump() {
-        return reader.read().then(function (result) {
-          if (generation !== streamGeneration) return;
-          if (result.done) throw new Error("Live stream closed");
-          var chunk = result.value;
-          buffer += decoder ? decoder.decode(chunk, { stream: true }) : String.fromCharCode.apply(null, chunk);
-          var sep;
-          while ((sep = buffer.indexOf("\n\n")) >= 0) {
-            var frame = buffer.slice(0, sep);
-            buffer = buffer.slice(sep + 2);
-            handleSseFrame(frame);
-          }
-          return pump();
-        });
-      }
-      return pump();
-    }).catch(function (error) {
-      if (generation !== streamGeneration) return;
-      if (error && error.name === "AbortError") return;
-      if (session.auth_required && !session.authenticated) return;
-      startPolling();
-      scheduleStreamRetry();
-    });
-  }
-
-  function handleSseFrame(frame) {
-    var lines = frame.replace(/\r/g, "").split("\n");
-    var eventType = "message";
-    var dataLines = [];
-    var id = null;
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i];
-      if (!line || line.charAt(0) === ":") continue;
-      if (line.indexOf("event:") === 0) eventType = line.slice(6).trim();
-      else if (line.indexOf("data:") === 0) dataLines.push(line.slice(5).trim());
-      else if (line.indexOf("id:") === 0) id = line.slice(3).trim();
-    }
-    if (id !== null && id !== "") {
-      var n = parseInt(id, 10);
-      if (!isNaN(n) && n > lastEventSeq) lastEventSeq = n;
-    }
-    if (!dataLines.length) return;
-    var payload = null;
-    try { payload = JSON.parse(dataLines.join("\n")); } catch (e) { return; }
-    applyStreamEvent(eventType, payload);
-  }
-
-  function applyStreamEvent(type, payload) {
-    if (!state) return;
-    if (type === "activity") {
-      var entry = payload.entry;
-      var stats = payload.stats;
-      if (stats) state.stats = stats;
-      if (entry) {
-        var exists = false;
-        for (var i = 0; i < state.activity.length; i++) {
-          if (state.activity[i].seq === entry.seq) { exists = true; break; }
-        }
-        if (!exists) {
-          state.activity.push(entry);
-          var cap = (state.limits && state.limits.max_activity) || 50;
-          while (state.activity.length > cap) state.activity.shift();
-        }
-      }
-      updateChrome();
-      if (ui.view === "activity" && !$("appDialog").open) renderActivity(true);
-      else if (ui.view === "bots" && !$("appDialog").open) renderRoute({ preserveFocus: true });
-    } else if (type === "config") {
-      refreshState({ preserveFocus: true });
-    } else if (type === "activity_cleared") {
-      state.activity = [];
-      if (ui.view === "activity" && !$("appDialog").open) renderActivity(true);
-    }
-  }
-
-  // -- chrome -----------------------------------------------------------------
-
   function updateChrome() {
     if (!state) return;
     $("navBotCount").textContent = String(state.bots.length);
     $("navChannelCount").textContent = String(state.channels.length);
-    $("sideStationLabel").textContent = state.station.name || "Bots station";
-    var openChip = $("openChip");
-    openChip.hidden = !state.open_access;
-    var pauseChip = $("pauseChip");
-    pauseChip.classList.toggle("paused", !!state.paused);
-    $("pauseChipLabel").textContent = state.paused ? "Replies paused" : "Replies active";
-    $("logoutMenu").hidden = !session.auth_required;
+    if (topbar) {
+      topbar.setSignOutVisible(!!session.auth_required);
+      topbar.setRestartNeeded(!!(state.device && state.device.reboot_required));
+    }
   }
 
   function toast(message, kind) {
@@ -608,7 +461,6 @@
     else if (route.view === "activity") crumb = "Activity";
     else if (route.view === "settings") crumb = "Settings";
     else if (route.view === "bot-editor") crumb = route.id === "new" ? "New bot" : "Edit bot";
-    $("topbarCrumb").textContent = crumb;
     document.title = crumb === "Bots" ? "mcmpy Bots" : crumb + " | mcmpy Bots";
   }
 
@@ -666,7 +518,7 @@
           '<div class="bot-fact"><span>Active rules</span><strong>' + activeRuleCount + ' of ' + bot.rules.length + '</strong></div>' +
           '<div class="bot-fact"><span>Last reply</span><strong>' + esc(formatAgo(bot.last_reply_at)) + '</strong></div>' +
           '</div></button>' +
-          '<div class="bot-card-actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="open-bot" data-bot-id="' + attr(bot.id) + '">' + icon("edit") + 'Edit bot</button></div>' +
+          '<div class="bot-card-actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-secondary" data-action="open-bot" data-bot-id="' + attr(bot.id) + '" title="Edit ' + esc(bot.name) + '" aria-label="Edit ' + esc(bot.name) + '">' + icon("edit") + '</button></div>' +
           '</article>';
       });
       html += '</div>';
@@ -773,10 +625,10 @@
       '<div class="rule-head"><span class="rule-index">' + (index + 1) + '</span>' +
       '<input class="rule-title-input" data-rule-field="name" maxlength="40" value="' + attr(rule.name) + '" placeholder="Rule name" autocomplete="off" aria-label="Rule name">' +
       '<div class="rule-actions">' +
-      '<button type="button" class="mc-btn mc-btn-icon mc-btn-ghost" data-action="move-rule-up" title="Move rule up"' + (index === 0 ? " disabled" : "") + '>' + icon("up") + '</button>' +
-      '<button type="button" class="mc-btn mc-btn-icon mc-btn-ghost" data-action="move-rule-down" title="Move rule down"' + (index === count - 1 ? " disabled" : "") + '>' + icon("down") + '</button>' +
+      '<button type="button" class="mc-btn mc-btn-icon mc-btn-ghost" data-action="move-rule-up" title="Move rule up" aria-label="Move rule up"' + (index === 0 ? " disabled" : "") + '>' + icon("up") + '</button>' +
+      '<button type="button" class="mc-btn mc-btn-icon mc-btn-ghost" data-action="move-rule-down" title="Move rule down" aria-label="Move rule down"' + (index === count - 1 ? " disabled" : "") + '>' + icon("down") + '</button>' +
       '<label class="bot-switch" title="Enable or disable rule"><input type="checkbox" data-rule-field="enabled"' + (rule.enabled ? " checked" : "") + '><span class="track"></span></label>' +
-      '<button type="button" class="mc-btn mc-btn-icon mc-btn-ghost" data-action="remove-rule" title="Remove rule"' + (count <= 1 ? " disabled" : "") + '>' + icon("trash") + '</button>' +
+      '<button type="button" class="mc-btn mc-btn-icon mc-btn-ghost" data-action="remove-rule" title="Remove rule" aria-label="Remove rule"' + (count <= 1 ? " disabled" : "") + '>' + icon("trash") + '</button>' +
       '</div></div>' +
       '<div class="rule-body">' +
       '<div class="rule-row">' +
@@ -1176,8 +1028,8 @@
             : '<span class="mc-subtle">No bot listens on this channel yet.</span>') + '</div>' +
           '<div class="channel-actions">' +
           (privateChannel ? '<button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="replace-key" data-channel="' + attr(channel.name) + '">Replace key</button>' : "") +
-          '<button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-channel" data-channel="' + attr(channel.name) + '"' + (users.length ? " disabled" : "") +
-          (users.length ? ' title="Remove this channel from its bots first"' : "") + '>' + icon("trash") + 'Remove</button>' +
+          '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-danger" data-action="remove-channel" data-channel="' + attr(channel.name) + '"' + (users.length ? " disabled" : "") +
+          (users.length ? ' title="Remove this channel from its bots first" aria-label="Remove channel ' + attr(channel.name) + ', used by bots"' : ' title="Remove ' + attr(channel.name) + '" aria-label="Remove channel ' + attr(channel.name) + '"') + '>' + icon("trash") + '</button>' +
           '</div></article>';
       });
       html += '</div>';
@@ -1517,21 +1369,6 @@
     McmpyUI.copy(value, { message: "Public key copied" }).catch(function () {});
   }
 
-  function returnToManager() {
-    confirmDialog({
-      title: "Return to manager mode?",
-      body: "The station resets and manager mode starts on the next boot. Bots stay saved for the next time this app runs.",
-      confirmLabel: "Return to manager"
-    }).then(function (ok) {
-      if (!ok) return;
-      McmpyUI.managerMode().then(function () {
-        $("leavingOverlay").hidden = false;
-      }).catch(function (error) {
-        toast(error.message || "Could not request manager mode", "error");
-      });
-    });
-  }
-
   // -- dialogs ----------------------------------------------------------------
 
   function confirmDialog(options) {
@@ -1672,19 +1509,19 @@
       case "remove-channel":
         removeChannel(target.getAttribute("data-channel"));
         return;
-      case "logout":
-        logout();
-        return;
       case "copy-pubkey":
         copyPubkey();
-        return;
-      case "manager":
-        returnToManager();
         return;
     }
   }
 
   function bindEvents() {
+    topbar = McmpyUI.topbar({
+      mount: "#mcTopbar",
+      appName: "Bots",
+      onSignOut: logout,
+      restartMessage: "Restarting applies pending changes and briefly interrupts channel bot replies."
+    });
     document.addEventListener("click", function (event) {
       var link = event.target.closest("a[data-nav-link]");
       if (link) {
@@ -1698,23 +1535,13 @@
           ui.draft = null;
           ui.original = "";
         }
-        if (link.closest(".account")) {
-          var details = $("accountMenu");
-          if (details) details.removeAttribute("open");
-        }
         return;
       }
       var actionNode = event.target.closest("[data-action]");
       if (actionNode) {
-        if (actionNode.closest(".account")) {
-          var menu = $("accountMenu");
-          if (menu) menu.removeAttribute("open");
-        }
         if (!actionNode.disabled) handleAction(actionNode.getAttribute("data-action"), actionNode);
         return;
       }
-      var account = $("accountMenu");
-      if (account && account.open && !account.contains(event.target)) account.removeAttribute("open");
     });
 
     document.addEventListener("input", function (event) {

@@ -126,7 +126,7 @@ class CompanionsAppTests(unittest.TestCase):
         self.assertEqual((status, ctype), (200, "text/html"))
         self.assertIn(b"<title>mcmpy Companions", html)
         self.assertIn(b"Sign in to continue", html)
-        self.assertIn(b"Return to manager", html)
+        self.assertIn(b'id="mcTopbar"', html)
         self.assertIn(b'data-nav="companions"', html)
         self.assertIn(b'src="/mcmpy-ui.js"', html)
         self.assertIn(b'href="/mcmpy-ui.css"', html)
@@ -144,7 +144,7 @@ class CompanionsAppTests(unittest.TestCase):
             b"/api/session",
             b"/ble-pin",
             b"/advert",
-            b'credentials: "same-origin"',
+            b"McmpyUI.topbar",
             b"port_block",
             b"Remove and erase",
         ):

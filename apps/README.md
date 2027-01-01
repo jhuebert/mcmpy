@@ -66,7 +66,8 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 | [`stats/`](stats/README.md) | `8500` | Read-only device and kernel diagnostics dashboard for system, memory, flash, radio, network, traffic and resource usage |
 
 Every app under `apps/` ships an offline web UI with system fonts, static
-assets listed in its manifest and a **Return to manager** action. The SDK
+assets listed in its manifest and a shared topbar helper with the profile menu
+for **Restart station**, **Return to manager** and **Sign out**. The SDK
 serves shared `/mcmpy-ui.css` tokens and components, `/mcmpy-ui.js` browser
 helpers and `/mcmpy-icons.svg` generic icons. Apps can use any part of the
 foundation; see [docs/webui.md](../docs/webui.md). Starter
@@ -171,7 +172,8 @@ Web apps share one manager-owned password and single sign-on session cookie:
   Non-browser clients can send `Authorization: Bearer <token>` instead.
   Signing out clears the cookie for all apps in that browser. Password expiry
   is 12 hours and slides on use when the app refreshes near half-life.
-- With no manager password set, web apps run open access and show a warning.
+- With no manager password set, web apps run open access without a warning
+  chip or banner.
 
 App web ports are 100 apart, one block per app:
 
@@ -221,9 +223,11 @@ shared device.
 Manager mode is built into firmware and is not an installed app.
 Apps with a browser UI or other user-facing control surface should include an
 obvious **Return to manager** action that confirms and then calls
-`mesh.reboot_to_manager()`. That sets `/config/manager/manager.flag` and resets
-the board; the frozen boot hook starts manager mode on the next boot instead
-of enabled apps. The `companions`, `repeater`, `bot`, `bbs`, `observer` and `stats` apps include
+`mesh.reboot_to_manager()`. Browser apps that use the shared topbar get this
+from the profile menu and redirect to manager mode after the reboot. That sets
+`/config/manager/manager.flag` and resets the board; the frozen boot hook
+starts manager mode on the next boot instead of enabled apps. The
+`companions`, `repeater`, `bot`, `bbs`, `observer` and `stats` apps include
 this in their interface.
 
 Apps without a browser UI have no in-app surface. Document how users get back

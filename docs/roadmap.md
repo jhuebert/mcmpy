@@ -135,7 +135,7 @@ Done:
   `tools/package_app.py` (compiles app zips to `.mpy` by default with a source
   option) and `tools/build_app_bundles.py`. Manager mode owns the shared web
   password; manager and all web apps use one `mcmpy_session` SSO cookie (or a
-  Bearer token for non-browser clients) across ports. Every app under `apps/` ships an offline web UI with system fonts and
+  Bearer token for non-browser clients) across ports. Every app under `apps/` ships an offline web UI with system fonts, the shared topbar helper and profile menu, and
   **Return to manager**. The old monolithic WebUI, room server and starter app
   directories in `apps/` were removed; BBS room protocol work remains a
   follow-up.

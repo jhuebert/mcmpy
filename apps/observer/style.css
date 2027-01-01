@@ -1,6 +1,8 @@
 /* Observer app styles built on the shared mcmpy foundation. */
 
-.chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.observer-status { margin-bottom: 16px; }
+.observer-status .chips { justify-content: flex-start; }
 .chip {
   display: inline-flex;
   align-items: center;
@@ -90,8 +92,6 @@ tbody tr:last-child td { border-bottom: 0; }
   .checklist { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 800px) {
-  .mc-topbar { height: auto; min-height: var(--mc-topbar-h); padding-top: 8px; padding-bottom: 8px; flex-wrap: wrap; }
-  .chips { justify-content: flex-start; }
   .broker-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {

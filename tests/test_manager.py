@@ -189,7 +189,8 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertIn(b'<link rel="icon" type="image/svg+xml" href="/favicon.svg">', html)
         for marker in (b"Apps", b"Files", b"Device", b"mcmpy Manager",
                        b"Restore backup", b"Extract zip", b'id="sideVersion"',
-                       b'id="memoryText"', b'id="sideMemoryBar"', b'id="deviceMemoryBar"',
+                       b'id="mcTopbar"', b'id="viewTitle"', b'id="viewSubtitle"',
+                       b'id="sideMemoryBar"', b'id="deviceMemoryBar"',
                        b"Storage and memory", b'id="newFileBtn"',
                        b'id="i-rename"', b'id="i-file-plus"',
                        b'id="i-wrap"', b'id="i-format"',
@@ -208,6 +209,8 @@ class ManagerAuthAndFileTests(ManagerBase):
         for removed in (
             b'id="sideConn"', b'id="pillConn"', b'id="connText"',
             b'id="loraIntThresh"', b'id="loraAgcReset"',
+            b"appsActiveBadge", b"logoutBtn", b"pillDevice",
+            b"pillStorage", b"pillMemory", b"data-mc-theme-choice",
         ):
             self.assertNotIn(removed, html)
         status, ctype, css, css_headers = self.call("GET", "/style.css", auth=False)
@@ -222,7 +225,6 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertIn(b".file-shell", css)
         self.assertIn(b"/mcmpy-ui.css", html)
         self.assertIn(b"/mcmpy-ui.js", html)
-        self.assertIn(b"data-mc-theme-choice", html)
         self.assertIn(b'class="mc-app"', html)
         self.assertNotIn(b"mcmpy_manager_theme", html)
         status, _ctype, icon_svg, _ = self.call("GET", "/mcmpy-icons.svg", auth=False)
@@ -248,7 +250,8 @@ class ManagerAuthAndFileTests(ManagerBase):
                        b"async function newFile", b"name-rename", b'icon("rename")',
                        b"isJsonPath", b"editorWrap", b"editorFormat",
                        b"mcmpy_manager_wrap", b"Invalid JSON: ",
-                       b'value=state.files.path||"/"'):
+                       b'value=state.files.path||"/"',
+                       b"McmpyUI.topbar(", b"showManager:false"):
             self.assertIn(marker, js)
         self.assertNotIn(b"Manager port", js)
         self.assertNotIn(b"Web Bluetooth", js)

@@ -77,7 +77,7 @@ def ask(client, text):
 # Static assets are offline, ETag-enabled and served by the app itself.
 status, ctype, body, headers = dispatch("GET", "/")
 assert status == 200 and ctype == "text/html", (status, ctype)
-assert b"mcmpy BBS" in body and b"/app.js" in body and b"Return to manager" in body
+assert b"mcmpy BBS" in body and b"/app.js" in body and b"mcTopbar" in body
 assert headers["Cache-Control"] == "public, no-cache" and "ETag" in headers
 assert dispatch("GET", "/", headers={"if-none-match": headers["ETag"]})[0] == 304
 status, ctype, body, _ = dispatch("GET", "/style.css")

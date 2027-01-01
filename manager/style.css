@@ -58,20 +58,13 @@
 #appShell .mc-nav-item { width: 100%; }
 #appShell .mc-nav-item > svg { width: 18px; height: 18px; flex: none; }
 .mc-workspace { min-height: 0; height: 100dvh; }
-#appShell .mc-topbar { padding: 12px 22px 10px; }
-.topbar-title h2 { font-size: 19px; }
-.topbar-title p { margin-top: 2px; color: var(--mc-ink-2); font-size: 12.5px; }
-.topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.manager-theme { grid-template-columns: repeat(3, auto); }
-.manager-theme button { padding: 0 9px; }
 .content { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px 28px; }
+.manager-page-head { margin-bottom: 18px; }
 .view { display: none; max-width: 1180px; margin: 0 auto; }
 .view.active { display: block; }
 #rebootBar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 22px; border-bottom: 1px solid color-mix(in srgb, var(--mc-warn) 30%, var(--mc-line)); background: var(--mc-warn-soft); font-size: 13px; flex-wrap: wrap; }
 #rebootBar .actions { display: flex; gap: 8px; }
 
-.pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--mc-line); border-radius: 999px; background: var(--mc-surface); color: var(--mc-ink-2); font-size: 12px; white-space: nowrap; }
-.pill b { color: var(--mc-ink); font-weight: 600; }
 .bar { height: 7px; border: 1px solid var(--mc-line); border-radius: 99px; background: var(--mc-input); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--mc-info), var(--mc-signal)); transition: width 0.3s; }
 /* Device and file views */
@@ -160,19 +153,12 @@
 .scan-item:hover{border-color:var(--mc-signal)}
 @media (max-width:1020px){
   #appShell .mc-brand-text,
-  #appShell .mc-sidebar-foot,
-  .topbar-right .pill.opt{display:none}
+  #appShell .mc-sidebar-foot{display:none}
 }
 @media (max-width:800px){
   #appShell.mc-shell{height:auto;min-height:100dvh;overflow:visible}
   #appShell .mc-sidebar{display:none}
   #appShell .mc-workspace{height:auto;min-height:100dvh}
-  .mc-topbar{padding:10px 12px;gap:8px;flex-wrap:wrap}
-  .topbar-title{min-width:0;flex:1 1 170px}
-  .topbar-title h2{font-size:17px}
-  .topbar-title p{font-size:12px}
-  .topbar-right{gap:6px;flex:1 1 auto;justify-content:flex-end}
-  .manager-theme button{padding:0 7px;font-size:11px}
   .content{overflow:visible;padding:14px 12px calc(var(--mc-mobile-nav-h) + 28px + env(safe-area-inset-bottom))}
   .mc-field-row,.mc-form-grid{grid-template-columns:1fr}
   .file-list{max-height:none;min-height:260px}

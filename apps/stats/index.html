@@ -44,27 +44,19 @@
   </section>
 
   <div id="app" class="stats-shell" hidden>
-    <header class="mc-topbar">
-      <a class="mc-brand" href="#top">
-        <span class="mc-brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-        <span class="mc-brand-text">
-          <span class="mc-brand-word">mcmpy <b>Stats</b></span>
-          <span class="mc-brand-sub">Read-only device diagnostics</span>
-        </span>
-      </a>
-      <div class="chips" aria-live="polite">
-        <span class="chip" id="boardChip">Board -</span>
-        <span class="chip" id="wifiChip">WiFi -</span>
-        <span class="chip" id="uptimeChip">Uptime -</span>
-      </div>
-      <div class="actions">
-        <button type="button" class="mc-btn" id="refreshBtn">Refresh</button>
-        <button type="button" class="mc-btn mc-btn-ghost" id="signOutBtn" hidden>Sign out</button>
-        <button type="button" class="mc-btn mc-btn-primary" id="managerBtn">Return to manager</button>
-      </div>
-    </header>
+    <header id="mcTopbar"></header>
 
     <main id="view" class="stats-main" aria-live="polite">
+      <div class="stats-status">
+        <div class="chips" aria-live="polite">
+          <span class="chip" id="boardChip">Board -</span>
+          <span class="chip" id="wifiChip">WiFi -</span>
+          <span class="chip" id="uptimeChip">Uptime -</span>
+        </div>
+        <div class="actions">
+          <button type="button" class="mc-btn" id="refreshBtn">Refresh</button>
+        </div>
+      </div>
       <div id="notice" class="notice" hidden></div>
       <div id="content" class="content"></div>
     </main>
@@ -72,14 +64,6 @@
       <span id="updatedAt">Not loaded</span>
       <span>Read-only. Refresh updates this page manually; traffic counters reset when the device restarts.</span>
     </footer>
-  </div>
-
-  <div id="rebootOverlay" class="reboot-overlay" hidden>
-    <div class="reboot-card">
-      <div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
-      <h2>Returning to manager mode</h2>
-      <p class="mc-muted">Diagnostics stop while the device restarts into the built-in manager.</p>
-    </div>
   </div>
 
   <script src="/app.js"></script>

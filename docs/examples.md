@@ -788,9 +788,9 @@ share one radio and one manager-owned web password:
   Repeater node. It provides Home, Network (contacts, neighbours, regions, ACL,
   routes and traces), Traffic (live packet stream, inspector, adverts and RF
   diagnostics), and Configure (identity/position, adverts, forwarding,
-  passwords, per-node filters/policies and console). Restart is in the
-  Configure header and top bar; Return to manager is in the sidebar and account
-  menu. App backup and restore live in manager mode.
+  passwords, per-node filters/policies and console). Restart is in the profile
+  menu and Configure header; Return to manager is in the profile menu. App
+  backup and restore live in manager mode.
 - **`apps/companions/`** (app id `companions`, port `8100`) is a focused
   companion manager for multiple Companion nodes. It provides **Companions**
   (companion cards with add/edit/remove, endpoint ports in `8101-8199`,
@@ -835,7 +835,8 @@ backup/restore is handled in manager mode. Covered by `tests/test_repeater.py`,
 
 Install from manager mode with `tools/package_app.py apps/repeater` or
 `apps/companions`, upload the zip, enable it, restart and open
-`http://<device-ip>:8000/` or `:8100/`. Both include **Return to manager**.
+`http://<device-ip>:8000/` or `:8100/`. Both include **Return to manager** in
+the profile menu.
 
 ## 17. Channel Bots app
 
@@ -863,8 +864,8 @@ The web UI provides bot cards and a rule editor with device-side **Try it**
 preview (same MicroPython regex and renderer, no transmission), channel
 management with write-only private keys, a live bounded activity feed and
 settings with manager-managed access status, station identity, read-only
-network status and **Return to manager**. Open access is the default when no
-manager password is set and is clearly marked.
+network status and **Return to manager** in the profile menu. Open access is
+the default when no manager password is set.
 
 Configuration persists in `/config/apps/bot/state.json` and the station node
 config under `/config/apps/bot/station/`. The app has CPython tests in

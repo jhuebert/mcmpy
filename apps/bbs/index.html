@@ -67,49 +67,10 @@
         <a class="mc-nav-item" data-nav="settings" href="#/settings" data-nav-link><span class="mc-nav-icon" data-icon="sliders"></span><span>Settings</span></a>
       </nav>
 
-      <div class="mc-sidebar-foot">
-        <div class="mc-side-status">
-          <span class="mc-connection-dot" id="sideConnDot"></span>
-          <div>
-            <strong id="sideConnLabel">Connecting</strong>
-            <span id="sideStationLabel">BBS node</span>
-          </div>
-        </div>
-        <button type="button" class="mc-side-link" data-action="manager"><span data-icon="exit"></span><span>Return to manager</span></button>
-      </div>
     </aside>
 
     <div class="mc-workspace">
-      <header class="mc-topbar">
-        <div class="mc-topbar-left">
-          <span class="mc-topbar-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-          <span class="mc-topbar-crumb" id="topbarCrumb">Overview</span>
-        </div>
-        <div class="mc-topbar-actions">
-          <button type="button" class="open-chip" id="openChip" data-action="open-settings" hidden title="No shared web password is set">
-            <span class="chip-dot"></span><span>Open access</span>
-          </button>
-          <span class="policy-chip" id="policyChip" title="BBS account verification policy"><span class="chip-dot"></span><span id="policyChipLabel">Verification on</span></span>
-          <div class="connection-pill" id="connectionPill" data-state="connecting" title="Live connection status">
-            <span class="mc-connection-dot"></span>
-            <span id="connectionLabel">Connecting</span>
-          </div>
-          <details class="mc-account" id="accountMenu">
-            <summary aria-label="Open menu"><span data-icon="user"></span></summary>
-            <div class="mc-menu-panel">
-              <div class="mc-menu-heading">Appearance</div>
-              <div class="mc-theme-switch" role="group" aria-label="Color theme">
-                <button type="button" data-mc-theme-choice="system">Auto</button>
-                <button type="button" data-mc-theme-choice="light">Day</button>
-                <button type="button" data-mc-theme-choice="dark">Night</button>
-              </div>
-              <div class="mc-menu-rule"></div>
-              <button type="button" class="mc-menu-item" data-action="manager"><span data-icon="exit"></span>Return to manager</button>
-              <button type="button" class="mc-menu-item" data-action="logout" id="logoutMenu" hidden><span data-icon="logout"></span>Sign out</button>
-            </div>
-          </details>
-        </div>
-      </header>
+      <header id="mcTopbar"></header>
 
       <main id="view" class="mc-view" tabindex="-1"></main>
 
@@ -124,16 +85,6 @@
   </div>
 
   <dialog id="appDialog" class="mc-dialog"></dialog>
-
-  <div id="leavingOverlay" class="reboot-overlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="leavingTitle">
-    <div class="reboot-card">
-      <div class="reboot-radar" aria-hidden="true"><span></span><i></i></div>
-      <span class="mc-eyebrow">Manager mode</span>
-      <h2 id="leavingTitle">Leaving BBS</h2>
-      <p>The station is switching to manager mode. This page closes when the device resets.</p>
-      <div class="reboot-progress"><i></i></div>
-    </div>
-  </div>
 
   <script src="/app.js"></script>
 </body>

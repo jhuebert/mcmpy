@@ -69,54 +69,10 @@
         <a class="mc-nav-item" data-nav="configure" href="#/configure/repeater"><span class="mc-nav-icon" data-icon="sliders"></span><span>Configure</span></a>
       </nav>
 
-      <div class="mc-sidebar-foot">
-        <div class="mc-side-status">
-          <span class="mc-connection-dot" id="sideConnDot"></span>
-          <div>
-            <strong id="sideConnLabel">Connecting</strong>
-            <span id="sideStationLabel">Repeater console</span>
-          </div>
-        </div>
-        <button type="button" class="mc-side-link" data-action="manager"><span data-icon="exit"></span><span>Return to manager</span></button>
-      </div>
     </aside>
 
     <div class="mc-workspace">
-      <header class="mc-topbar">
-        <div class="mc-topbar-left">
-          <span class="mc-topbar-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-          <span class="mc-topbar-crumb" id="topbarCrumb">Overview</span>
-        </div>
-        <div class="mc-topbar-actions">
-          <button type="button" class="search-trigger" id="commandBtn" aria-label="Search and run commands">
-            <span data-icon="search"></span>
-            <span class="search-label">Jump to or run</span>
-            <kbd>Ctrl K</kbd>
-          </button>
-          <button type="button" class="restart-chip" id="restartChip" hidden>
-            <span class="restart-dot"></span>
-            <span>Restart needed</span>
-          </button>
-          <div class="connection-pill" id="connectionPill" data-state="connecting" title="Live connection status">
-            <span class="mc-connection-dot"></span>
-            <span id="connectionLabel">Connecting</span>
-          </div>
-          <details class="mc-account" id="accountMenu">
-            <summary aria-label="Open menu"><span data-icon="user"></span></summary>
-            <div class="mc-menu-panel">
-              <div class="mc-menu-heading">Appearance</div>
-              <div class="mc-theme-switch" role="group" aria-label="Color theme">
-                <button type="button" data-mc-theme-choice="system">Auto</button>
-                <button type="button" data-mc-theme-choice="light">Day</button>
-                <button type="button" data-mc-theme-choice="dark">Night</button>
-              </div>
-              <div class="mc-menu-rule"></div>
-              <button type="button" class="mc-menu-item" data-action="manager"><span data-icon="exit"></span>Return to manager</button>
-              <button type="button" class="mc-menu-item" data-action="logout" id="logoutMenu" hidden><span data-icon="logout"></span>Sign out</button>
-            </div>
-          </details>
-        </div>
-      </header>
+      <header id="mcTopbar"></header>
 
       <div class="scope-wrap" id="scopeWrap" hidden>
         <div class="context-bar" id="scopeBar"></div>
@@ -134,28 +90,6 @@
   </div>
 
   <dialog id="appDialog" class="mc-dialog"></dialog>
-
-  <dialog id="commandDialog" class="mc-dialog command-dialog" aria-label="Command palette">
-    <div class="command-box">
-      <div class="command-search">
-        <span data-icon="search"></span>
-        <input id="commandInput" type="text" placeholder="Search pages, nodes and actions" autocomplete="off" spellcheck="false" aria-label="Search commands">
-        <kbd>Esc</kbd>
-      </div>
-      <div id="commandResults" class="command-results"></div>
-      <div class="command-foot"><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
-    </div>
-  </dialog>
-
-  <div id="rebootOverlay" class="reboot-overlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="rebootTitle">
-    <div class="reboot-card">
-      <div class="reboot-radar" aria-hidden="true"><span></span><i></i></div>
-      <span class="mc-eyebrow" id="rebootEyebrow">Station restart</span>
-      <h2 id="rebootTitle">Restarting the station</h2>
-      <p id="rebootMessage">Waiting for the device to come back online. Keep this page open.</p>
-      <div class="reboot-progress"><i></i></div>
-    </div>
-  </div>
 
   <script src="/app.js"></script>
 </body>

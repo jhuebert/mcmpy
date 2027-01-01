@@ -16,8 +16,9 @@ across the active kernels on the device.
 4. Use **Refresh** to reload the snapshot. The dashboard has no automatic
    polling timer.
 
-Use **Return to manager** to change networks, switch apps or manage firmware
-and files. Manager mode remains standalone and owns device settings.
+Use **Return to manager** in the profile menu to change networks, switch apps
+or manage firmware and files. Manager mode remains standalone and owns device
+settings.
 
 ## What it shows
 

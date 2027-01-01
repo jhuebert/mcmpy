@@ -1,9 +1,12 @@
 # Shared web UI foundation
 
-Installed apps and manager mode can build their browser UI on a common set of
-CSS tokens, components, icons and JavaScript helpers. The foundation is
-optional. Apps that link its assets keep their own routes, data, layouts and
-auth behaviour, and may use only the pieces that help them.
+Installed apps and manager mode build their browser UI on a common set of CSS
+tokens, components, icons and JavaScript helpers. Manager mode is treated as a
+special app and uses the same shared CSS, topbar helper and JS flows as
+installed apps. The foundation remains optional for third-party apps: apps
+that link its assets keep their own routes, data, layouts and auth behaviour,
+and may use only the pieces that help them. The built-in apps and manager are
+the reference consumers of the shared topbar and profile menu.
 
 Firmware builds freeze `webui/` into `_webui_assets`. `web.WebApp` and manager
 mode serve the same files:
@@ -38,8 +41,8 @@ stacks.
   classes (`mc-*`) and data attributes (`data-mc-*`). They can coexist with
   app and third-party CSS.
 - `McmpyUI.themeControl.init()` resolves `system`, `light` or `dark`, stores
-  the preference locally, updates `data-mc-theme` and keeps theme buttons in
-  sync. Apps that do not want the shared theme can set `data-mc-theme`
+  the preference locally, updates `data-mc-theme` and updates theme cycle
+  buttons. Apps that do not want the shared theme can set `data-mc-theme`
   themselves and skip `init`.
 - App CSS loaded after the shared stylesheet can override components. Prefer
   overriding tokens or adding a local modifier class.
@@ -86,13 +89,13 @@ Inside `mc-app`:
 |---|---|
 | Brand and boot | `.mc-brand-mark`, `.mc-topbar-mark`, `.mc-boot-mark`, `.mc-boot-screen` |
 | Sign in | `.mc-login-screen`, `.mc-login-frame`, `.mc-login-brand`, `.mc-login-copy`, `.mc-login-form`, `.mc-login-foot`, `.mc-login-decoration`, `.mc-horizon-line`, `.mc-login-note` |
-| App shell | `.mc-shell`, `.mc-sidebar`, `.mc-brand`, `.mc-nav`, `.mc-nav-item`, `.mc-nav-icon`, `.mc-nav-badge`, `.mc-sidebar-foot`, `.mc-workspace`, `.mc-topbar`, `.mc-topbar-left`, `.mc-topbar-actions`, `.mc-mobile-nav`, `.mc-mobile-nav-item` |
-| Account menu | `.mc-account`, `.mc-menu-panel`, `.mc-menu-heading`, `.mc-theme-switch`, `.mc-menu-rule`, `.mc-menu-item` |
+| App shell | `.mc-shell`, `.mc-sidebar`, `.mc-brand`, `.mc-nav`, `.mc-nav-item`, `.mc-nav-icon`, `.mc-nav-badge`, `.mc-sidebar-foot`, `.mc-workspace`, `.mc-topbar`, `.mc-topbar-left`, `.mc-topbar-mark`, `.mc-topbar-crumb`, `.mc-topbar-actions`, `.mc-mobile-nav`, `.mc-mobile-nav-item` |
+| Topbar and profile | `.mc-theme-cycle`, `.mc-account`, `.mc-profile`, `.mc-profile-dot`, `.mc-menu-panel`, `.mc-menu-item`, `.mc-menu-item-warn` |
 | Page and panels | `.mc-view`, `.mc-page-head`, `.mc-page-actions`, `.mc-section-head`, `.mc-panel`, `.mc-panel-head`, `.mc-panel-title`, `.mc-panel-sub`, `.mc-panel-body`, `.mc-panel-foot` |
 | Buttons | `.mc-btn` with `.mc-btn-primary`, `.mc-btn-secondary`, `.mc-btn-ghost`, `.mc-btn-soft`, `.mc-btn-ink`, `.mc-btn-danger`, `.mc-btn-solid`, `.mc-btn-sm`, `.mc-btn-lg`, `.mc-btn-icon`, `.mc-btn-wide`; `.mc-icon-btn`, `.mc-link-btn` |
 | Forms | `.mc-field`, `.mc-field-label`, `.mc-hint`, `.mc-field-help`, `.mc-field-error`, `.mc-form-error`, `.mc-form-grid`, `.mc-cols-3`, `.mc-cols-4`, `.mc-span-2`, `.mc-span-3`, `.mc-span-all`, `.mc-input-group`, `.mc-input-with-action`, `.mc-input-action`, `.mc-check`, `.mc-switch-field`, `.mc-switch`, `.mc-switch-copy`, `.mc-form-actions` |
 | Data | `.mc-divider`, `.mc-badge` with `.mc-badge-ok`, `.mc-badge-warn`, `.mc-badge-pending`, `.mc-badge-danger`, `.mc-badge-info`, `.mc-badge-signal`, `.mc-badge-mono`; `.mc-banner`, `.mc-empty-state`, `.mc-data-list`, `.mc-copy-row`, `.mc-tag-row`, `.mc-meter`, `.mc-progress-line`, `.mc-stat-band`, `.mc-stat-card`, `.mc-stat-value`, `.mc-stat-note`, `.mc-table-wrap`, `.mc-table`, `.mc-avatar` |
-| Overlays | `dialog.mc-dialog`, `.mc-dialog-form`, `.mc-dialog-head`, `.mc-dialog-body`, `.mc-dialog-foot`, `.mc-dialog-copy`, `.mc-toast-stack`, `.mc-toast` |
+| Overlays | `dialog.mc-dialog`, `.mc-dialog-form`, `.mc-dialog-head`, `.mc-dialog-body`, `.mc-dialog-foot`, `.mc-dialog-copy`, `.mc-confirm-points`, `.mc-reboot-overlay`, `.mc-reboot-card`, `.mc-toast-stack`, `.mc-toast` |
 
 Component example:
 
@@ -127,19 +130,20 @@ handling or document listeners until the matching method is called.
 
 | Member | Purpose |
 |---|---|
-| `configure(options)` | Override `sessionPath`, `managerPath`, `rebootPath` and `iconsPath` |
+| `configure(options)` | Override `sessionPath`, `managerPath`, `rebootPath`, `iconsPath`, `managerPort` and `managerRedirectMs` |
 | `request(path, options)` / `api` | Fetch wrapper for JSON, text or blob responses; supports `method`, `body`, `headers`, `signal`, `timeout`, `allowUnauthorized`, `onUnauthorized`, `raw` and `responseType` |
 | `session()`, `login(password)`, `logout()` | Shared session endpoints with configurable path and 401 handling |
 | `managerMode()`, `reboot()` | Standard lifecycle requests |
 | `setUnauthorizedHandler(fn)` | Optional callback for authenticated requests that return 401 |
 | `auth.*` | Namespace for the same session and configuration helpers |
-| `themeControl.init()`, `.apply(pref)`, `.get()`, `.onChange(fn)` | Theme management |
+| `themeControl.init()`, `.apply(pref)`, `.get()`, `.onChange(fn)` | Theme management and cycle button updates |
+| `topbar(options)` | Render the optional standard topbar, theme cycle button and profile menu; returns controller methods |
 | `icon(name, options)` | Return an inline SVG referencing `/mcmpy-icons.svg` |
 | `toast(message, kind, options)` | Create a toast in a shared stack; kinds are `error`, `ok` or empty |
 | `copy(value, options)` | Clipboard copy with fallback and optional toast |
 | `openDialog(target)`, `closeDialog(target, value)`, `confirm(options)` | Native dialog helpers |
 | `poll(fn, intervalMs, options)` | Non-overlapping polling with visibility pause, backoff, `run()` and `stop()` |
-| `enhance()` | Install delegated handlers for theme choices, menus, copy buttons and dialog open/close attributes |
+| `enhance()` | Install delegated handlers for menus, copy buttons and dialog open/close attributes |
 | `format.*` | `bytes`, `number`, `duration`, `relativeTime`, `dateTime` |
 | `esc(value)` | HTML escaping |
 
@@ -166,7 +170,49 @@ Call `McmpyUI.enhance()` once after the DOM is ready when using these:
 </dialog>
 ```
 
-Theme buttons use `data-mc-theme-choice="system|light|dark"`.
+### Shared topbar
+
+The standard topbar is rendered by `McmpyUI.topbar`. Apps opt in by adding a
+mount element and calling it once:
+
+```html
+<header id="mcTopbar"></header>
+<script>
+  McmpyUI.topbar({
+    mount: "#mcTopbar",
+    appName: "My App"
+  });
+</script>
+```
+
+The topbar has only the app mark and name on the left and two controls on the
+right: a single theme cycle button (`system -> light -> dark -> system`) and a
+profile menu. The profile menu contains `Restart station`, `Return to manager`
+and `Sign out`. Manager mode calls the same helper with `showManager: false`,
+so its profile menu has Restart station and Sign out only.
+
+Options:
+
+| Option | Purpose |
+|---|---|
+| `mount`, `appName` | Target element or selector, and the app name shown on the left |
+| `showTheme`, `showProfile` | Hide the theme cycle button or profile menu if an app needs a custom layout |
+| `showRestart`, `showManager`, `showSignOut` | Select which profile menu items are available |
+| `restartLabel`, `managerLabel`, `signOutLabel` | Override profile item labels |
+| `onRestart`, `onSignOut`, `onManager` | Optional app handlers replacing the shared action flow |
+| `restartMessage`, `restartPoints` | Confirmation text or a function returning bullet points for restart |
+| `managerRedirectMs`, `managerPort` | Delay and manager port used after `Return to manager`; defaults are 7000 ms and port 80 |
+
+Without callback overrides, the helper confirms and performs station restart
+with the shared overlay and reconnect polling, confirms and calls manager mode
+then redirects to the manager once the reboot window passes, and signs out or
+reloads for sign-out.
+
+The returned controller exposes `setSignOutVisible(bool)`,
+`setRestartNeeded(bool)`, `restart()`, `manager()` and `close()`. Built-in apps
+use `setSignOutVisible` to match auth state and `setRestartNeeded` to mark the
+profile button and Restart item when saved changes need a reboot. Manager mode
+uses the same helper and shared CSS as apps.
 
 ### Polling
 
@@ -186,8 +232,9 @@ while the tab is hidden and backs off after failures.
 ### Icons
 
 The shared sprite contains generic actions only: close, copy, check, menu,
-search, sun, moon, sliders, plus, minus, chevrons, refresh, lock, unlock,
-power, info, alert, external, logout, eye and eye-off. Use it directly:
+search, sun, moon, system, user, exit, sliders, plus, minus, chevrons,
+refresh, lock, unlock, power, info, alert, external, logout, eye and eye-off.
+Use it directly:
 
 ```html
 <svg class="mc-icon" aria-hidden="true">
@@ -198,13 +245,32 @@ power, info, alert, external, logout, eye and eye-off. Use it directly:
 Domain icons such as radio, packet, chart, file and room symbols stay in the
 app that owns them.
 
+## Topbar and action conventions
+
+- Every built-in app and manager uses the shared topbar helper: app mark and
+  name on the left, theme cycle button and profile menu on the right. Keep
+  context controls and status in page content instead of topbar chips or
+  connection indicators.
+- The profile menu is the single home for Restart station, Return to manager
+  (apps only) and Sign out when auth is enabled. Returning to manager redirects
+  to the manager UI automatically after the reboot window.
+- Use icon plus text for top-level, primary, form submit, infrequent or
+  ambiguous actions. Use icon-only buttons with `aria-label` and `title` for
+  repeated card and row actions and for common toolbar utilities. Bordered card
+  actions use `.mc-btn.mc-btn-sm.mc-btn-icon` with semantic variants; dense row
+  utilities use `.mc-icon-btn`.
+- Manager mode is a special app: keep its layout, files, editor, firmware and
+  hardware screens in `manager/`, but use the same shared CSS, topbar helper,
+  theme behavior, session client and action flows as installed apps.
+
 ## Manager mode
 
-Manager links the same assets and icons, uses the same tokens and theme
-choices, and calls the shared session client for login, session checks and
-logout. Manager-specific layout, files, editor, firmware and hardware screens
-stay in `manager/` and build on the shared foundation. Manager mode serves the
-shared asset routes itself, using the frozen copies from `_webui_assets`.
+Manager links the same assets and icons, uses the same tokens, topbar helper,
+theme behavior and session client as installed apps, including the same
+profile menu with `Return to manager` omitted. Manager-specific layout, files,
+editor, firmware and hardware screens stay in `manager/` and build on the
+shared foundation. Manager mode serves the shared asset routes itself, using
+the frozen copies from `_webui_assets`.
 
 ## Extending the foundation
 
