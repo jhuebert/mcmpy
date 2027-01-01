@@ -3,6 +3,7 @@
   "name": "Observer",
   "version": "1.0.0",
   "description": "Receive-only MeshCore packet observer with up to six MQTT/WebSocket uplinks and a local configuration UI.",
+  "port": 8400,
   "api_version": 2,
   "entry": "main",
   "files": [
@@ -29,21 +30,6 @@
     },
     {
       "path": "favicon.svg"
-    },
-    {
-      "path": "fonts/instrument-sans.woff2"
-    },
-    {
-      "path": "fonts/plex-mono-400.woff2"
-    },
-    {
-      "path": "fonts/plex-mono-500.woff2"
-    },
-    {
-      "path": "fonts/LICENSE-instrument-sans.txt"
-    },
-    {
-      "path": "fonts/LICENSE-ibm-plex-mono.txt"
     }
   ],
   "network": "required"

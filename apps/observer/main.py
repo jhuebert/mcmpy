@@ -15,7 +15,7 @@ except ImportError:  # pragma: no cover
     import ujson as json
 
 import mcmpy as mesh
-from mcmpy import auth, battery, clock, filtering as flt, http, mqtt, net, storage, system, util, web
+from mcmpy import battery, clock, filtering as flt, http, mqtt, net, storage, system, util, web
 
 from . import observer_protocol as proto
 
@@ -202,7 +202,7 @@ def _public_broker(cfg, runtime):
     return out
 
 
-class ObserverManager:
+class ObserverManager(web.WebApp):
     """Owns observer config, capture ring, broker workers and the web API."""
 
     def __init__(
@@ -223,8 +223,7 @@ class ObserverManager:
         self.config_root = (
             app.config_dir() if app is not None else (root + "/" if root else "/")
         )
-        self.reset_fn = reset_fn or system.reset
-        self.port = int(port)
+        self.init_web(reset_fn=reset_fn, port=port)
         self.asset_dir = asset_dir or ASSET_DIR
         self._static = http.StaticFiles(self.asset_dir)
 
@@ -264,9 +263,6 @@ class ObserverManager:
                     event = None
             self._events.append(event)
         self._time_sync = {"state": "idle", "error": "", "last_ok": 0}
-        self.pending_reboot = False
-        self.pending_manager = False
-        self.web_session = web.SessionGate()
 
     def _new_runtime(self):
         return {
@@ -892,7 +888,7 @@ class ObserverManager:
         except Exception:
             wifi = {}
         now = int(clock.now_seconds())
-        return {
+        return self.with_auth({
             "ok": True,
             "app": {
                 "id": APP_ID,
@@ -928,79 +924,36 @@ class ObserverManager:
                 "queue_drops": self.queue_drops,
             },
             "activity": self._activity(),
-            "webui_auth": auth.required(),
-            "manager_managed_auth": True,
-            "reboot_required": self.pending_reboot,
-        }
+        }, reboot_required=self.pending_reboot)
 
     # -- HTTP dispatch -----------------------------------------------------
 
-    def _dispatch(self, method, path, body=b"", headers=None):
-        method = (method or "GET").upper()
-        path_only, query = http.split_path(path)
-        response = self._static.response(method, path_only, headers)
-        if response is not None:
-            return response
-        try:
-            session = self.web_session.session_route(
-                method, path_only, body, headers
-            )
-            if session is not None:
-                return session
-            if not self.web_session.authorized(headers):
-                return 401, "application/json", web.UNAUTHORIZED_BODY
-            if method == "GET" and path_only == "/api/state":
-                return http.json_response(200, self.snapshot())
-            if method == "POST" and path_only == "/api/manager":
-                self.pending_reboot = True
-                self.pending_manager = True
-                return http.json_response(200, {"ok": True, "reboot": True, "manager": True})
-            if method == "POST" and path_only == "/api/time/sync":
-                return http.json_response(200, self.sync_clock())
-            if path_only.startswith("/api/brokers/"):
-                rest = path_only[len("/api/brokers/"):]
-                parts = rest.split("/")
-                try:
-                    slot = int(parts[0])
-                except Exception:
-                    raise KeyError("unknown broker")
-                if len(parts) == 1:
-                    if method in ("POST", "PUT"):
-                        data = http.parse_json_body(body)
-                        return http.json_response(200, self.update_broker(slot, data))
-                    if method == "DELETE":
-                        return http.json_response(200, self.delete_broker(slot))
-                    return http.json_response(405, {"error": "method not allowed"})
-                if len(parts) == 2 and parts[1] == "check" and method == "POST":
-                    return http.json_response(200, self.check_broker(slot))
-                return http.json_response(404, {"error": "not found: " + path_only})
-            if path_only.startswith("/api/") and method in ("POST", "PUT", "PATCH"):
-                data = http.parse_json_body(body)
-                if path_only == "/api/settings":
-                    return http.json_response(200, self.update_settings(data))
-                return http.json_response(404, {"error": "not found: " + path_only})
+    def handle_api(self, method, path_only, query, body, headers):
+        if method == "POST" and path_only == "/api/time/sync":
+            return http.json_response(200, self.sync_clock())
+        if path_only.startswith("/api/brokers/"):
+            rest = path_only[len("/api/brokers/"):]
+            parts = rest.split("/")
+            try:
+                slot = int(parts[0])
+            except Exception:
+                raise KeyError("unknown broker")
+            if len(parts) == 1:
+                if method in ("POST", "PUT"):
+                    data = http.parse_json_body(body)
+                    return http.json_response(200, self.update_broker(slot, data))
+                if method == "DELETE":
+                    return http.json_response(200, self.delete_broker(slot))
+                return http.json_response(405, {"error": "method not allowed"})
+            if len(parts) == 2 and parts[1] == "check" and method == "POST":
+                return http.json_response(200, self.check_broker(slot))
             return http.json_response(404, {"error": "not found: " + path_only})
-        except KeyError as exc:
-            return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
-        except web.AuthError as exc:
-            return http.json_response(401, {"error": str(exc), "auth": "required"})
-        except ValueError as exc:
-            return http.json_response(400, {"error": str(exc)})
-        except Exception as exc:
-            return http.json_response(500, {"error": "internal error: %s" % (exc,)})
-
-    def dispatch(self, method, path, body=b"", headers=None):
-        result = self._dispatch(method, path, body, headers)
-        return self.web_session.refresh(result, headers)
-
-    def reboot_now(self):
-        to_manager = self.pending_manager
-        self.pending_reboot = False
-        self.pending_manager = False
-        if to_manager:
-            system.request_manager_boot(reset=False)
-        self.reset_fn()
-
+        if path_only.startswith("/api/") and method in ("POST", "PUT", "PATCH"):
+            data = http.parse_json_body(body)
+            if path_only == "/api/settings":
+                return http.json_response(200, self.update_settings(data))
+            return http.json_response(404, {"error": "not found: " + path_only})
+        return http.json_response(404, {"error": "not found: " + path_only})
 
 def make_observer(
     state_path=None,
@@ -1037,7 +990,7 @@ async def start_web(manager):
 
 def setup(app):
     node = app.Companion("observer", port=None, ble=False)
-    manager = make_observer(asset_dir=app.app_dir, app=app, node=node)
+    manager = make_observer(asset_dir=app.app_dir, app=app, node=node, port=app.port or OBSERVER_PORT)
 
     app.listen(flt.Events.DEVICE_RX)(lambda ctx: manager.capture(ctx.source, "rx"))
     app.listen(flt.Events.DEVICE_TX)(lambda ctx: manager.capture(ctx.source, "tx"))

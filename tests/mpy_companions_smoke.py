@@ -73,11 +73,13 @@ def static(path):
 
 status, ctype, body, headers = static("/")
 assert status == 200 and ctype == "text/html"
-assert b"mcmpy Companions" in body and b"/app.js" in body and b"Return to manager" in body
-assert b'data-nav="companions"' in body and b'data-nav="backup"' not in body
+assert b"mcmpy Companions" in body and b"/app.js" in body and b"mcTopbar" in body
+assert b'id="mcNav"' in body and b'data-nav="backup"' not in body
 assert b'data-nav="messages"' not in body and b'data-nav="network"' not in body
 status, ctype, body, _ = static("/app.js")
 assert status == 200 and b"/api/companions" in body and b"/api/backup" not in body
+assert b"McmpyUI.nav" in body and b"McmpyUI.authFlow" in body
+assert b'id: "companions"' in body
 assert b"/api/messages" not in body and b"/api/events" not in body and b"/api/clock" not in body
 assert b"sessionStorage" not in body and b"EventSource" not in body
 

@@ -11,7 +11,8 @@ nodes (`Repeater`, `Companion`) sharing one radio. The supported target is
 ESP32-S3 with an SX1262 radio. Firmware images are built by
 `tools/build_image.sh` and attached to GitHub releases by
 `.github/workflows/release.yml`. Firmware images freeze a boot hook
-(`sdk/boot.py`) to launch the active app or built-in manager mode.
+(`sdk/boot.py`) to launch the active apps with the built-in launcher, or
+manager mode as the fallback.
 
 There is no fork/PR workflow: commit directly on `main` when asked. `build/`,
 `dist/`, `__pycache__/` and `*.mpy` are generated and gitignored.
@@ -196,8 +197,9 @@ authoritative for mcmpy behavior. Do not edit them as part of an mcmpy task.
   `MCMPY_SDK_DIR` (required), `MCMPY_BOARD_PROFILE_MODULE`, `MCMPY_PORT` and
   `MCMPY_BUILD_ROOT`. It freezes the full SDK plus the boot hook
   (`sdk/boot.py`), networking modules, ESP32 port boot/filesystem modules, and
-  generates and freezes `mcmpy/_manager_assets.py` from `manager/` under
-  `MCMPY_BUILD_ROOT` (never committed).
+  generates and freezes `mcmpy/_manager_assets.py` from `manager/` and
+  `mcmpy/_launcher_assets.py` from `launcher/` under `MCMPY_BUILD_ROOT` (never
+  committed).
 - `micropython.version`: pinned MicroPython tag used by every image and unix
   build. `renovate.json` tracks the release; `tools/_micropython.sh` clones or
   validates the exact tag and rejects a mismatched `MICROPYTHON_DIR`.
@@ -258,7 +260,7 @@ Transports and protocol:
   login/discovery, status/telemetry/owner/ACL/neighbours requests, remote CLI
   command handling, and control traffic.
 
-Internal engine and manager (not public SDK):
+Internal engine, manager and launcher (not public SDK):
 
 - `_runtime.py`: per-node `Runtime` engine: backend calls, stage policy
   callbacks and diagnostics, listener/timer/command registration, event and
@@ -271,7 +273,11 @@ Internal engine and manager (not public SDK):
   active app pointer, boot decision and boot-failure tracking, and app
   launcher.
 - `_manager.py`: manager-mode service API (files, apps, backup/restore, shared
-  WiFi, password/security), UI asset loading, HTTP server and runner.
+  WiFi, password/security), core-page asset loading, HTTP server and runner.
+- `_launcher.py`: built-in read-only launcher on the manager port while apps
+  run, sharing the device auth/session gate and listing started apps.
+- `_core_assets.py`: shared frozen or on-disk static asset loader/server for
+  the core manager and launcher pages.
 
 ### Tests, boards, tooling, apps, examples
 
@@ -287,7 +293,7 @@ Internal engine and manager (not public SDK):
   examples/apps/tools, manager mode, compatibility).
 - `tests/mpy_*.py`: MicroPython unix-port smoke tests for the frozen SDK plus
   `_mcmpy` module (runtime, simple API, messaging, BLE, radio, policy, REPL,
-  companion, examples, WebUI, manager).
+  companion, examples, WebUI, manager, launcher).
 - `boards/*.json`: board profiles for ESP32-S3 boards (Heltec V3/V4/V4.2/V4.3/
   V4-R8, XIAO S3 WIO). `boards/micropython/...` holds the matching
   MicroPython port board definitions, partitions and pins. `_mcmpy_board.py` is
@@ -303,7 +309,8 @@ Internal engine and manager (not public SDK):
 - `tools/package_app.py`: packages an app directory into a manager-installable
   zip (skips top-level app `README.md`). `tools/build_app_bundles.py`: builds
   release app zips. `tools/build_manager_page.py`: generates the build-only
-  frozen `_manager_assets.py` from `manager/`.
+  frozen `_manager_assets.py` from `manager/` and `_launcher_assets.py` from
+  `launcher/`.
   `tools/build_docs_screenshots.py`: regenerates documentation screenshots
   from the deterministic fixtures in `tests/fixtures/screenshots/` using local
   fixture HTTP servers and headless Chrome/Chromium; generated PNGs live in
@@ -319,6 +326,9 @@ Internal engine and manager (not public SDK):
 - `manager/index.html`, `manager/style.css`, `manager/app.js`: canonical
   manager UI source files, served separately over HTTP. Never embed the UI in a
   committed Python module.
+- `launcher/index.html`, `launcher/style.css`, `launcher/app.js`: canonical
+  launcher UI source files, frozen like manager assets and served on port 80
+  while enabled apps run.
 - `.github/workflows/ci.yml`: C tests, Python SDK/simulator tests, and
   MicroPython unix-port smoke tests. `.github/workflows/release.yml`: manual
   release workflow that runs tests, builds ESP32 board images and app bundles,
@@ -428,6 +438,64 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   `admin` or `client`. Handlers receive the argument string and return a reply
   string/bytes/None.
 
+### Web UI foundation
+
+- The browser foundation in `webui/`, served by `web.WebApp`, manager mode and
+  the launcher, is optional for third-party apps: they may use all, some or
+  none of its CSS, JS and icons. Built-in apps, manager mode and the launcher
+  are the reference consumers.
+- Manager mode and the launcher are special core surfaces. They must use the
+  same shared browser code as installed apps, especially `mcmpy-ui.css`,
+  `mcmpy-ui.js`, the shared nav, topbar, auth flow, dialog handling and restart
+  flows, rather than keeping parallel implementations. Manager-specific layout
+  and screens remain in `manager/`; launcher-specific layout remains in
+  `launcher/`.
+- Navigation uses the shared `McmpyUI.nav` helper and its single responsive
+  element for the full sidebar, tablet icon rail and mobile bottom navigation.
+  Apps supply items, optional brand, icons, badges and footer content; custom
+  sidebar footers such as manager storage, heap and version are footer slots
+  and stay hidden on compact and mobile layouts. Do not reintroduce a separate
+  mobile nav item list.
+- Auth uses the shared `McmpyUI.authFlow` lifecycle for startup, optional
+  preflight, session checks, login, sign-out, 401/session expiry, shared boot
+  and error states and dialog cleanup. Built-in apps and manager provide
+  `onEnter` and `onLeave` hooks for app data and timers; they do not keep
+  private login, logout, boot retry or unauthorized handlers. Manager first-run
+  setup and unreachable states use the same auth screen and flow.
+- Dialogs use the shared native `<dialog>` markup, CSS and `McmpyUI.dialog` or
+  `McmpyUI.confirm` helpers. Manager and apps do not keep private
+  modal/backdrop CSS, modal host elements, confirm helpers or dialog plumbing.
+  Dynamic dialogs close when auth leaves the app.
+- The shared topbar contains only the app mark and name on the left and the
+  theme cycle button plus profile menu on the right. Keep connection status,
+  open-access notices, restart, return-to-manager, sign-out and other
+  contextual controls out of the topbar and in page content or the profile
+  menu.
+- The profile menu is the single home for Open launcher (apps only), Restart
+  station, Return to manager (apps and launcher) and Sign out when auth is
+  enabled. Returning to manager confirms, calls manager mode and redirects to
+  the manager UI after the reboot window. Manager reboots into enabled apps open
+  the launcher automatically.
+- Restart-required changes use the shared notice below the topbar and the
+  shared restart confirmation and overlay flow, synchronised with the profile
+  restart indicator. Unsaved app drafts use the shared save bar, dirty-state
+  guard, `beforeunload` guard and leave confirmation instead of `window.confirm`.
+  Shared page formatting also covers toolbars, status rows, banners, badges,
+  empty states, panels, data lists, meters and formatters in `McmpyUI.format`.
+- Theme selection is one compact cycle button (`system` -> `light` -> `dark`),
+  never a persistent three-button segmented control.
+- Use icon plus text for top-level, primary, form submit, infrequent or
+  ambiguous actions. Use icon-only buttons with `aria-label` and `title` for
+  repeated card and row actions and common toolbar utilities. Bordered card
+  actions use `.mc-btn.mc-btn-sm.mc-btn-icon`; dense row utilities use
+  `.mc-icon-btn`.
+- Keep the shared token palette at WCAG AA contrast for core text, status,
+  button and solid-fill pairs in both themes. `tests/test_web.py` enforces the
+  core pairs.
+- `docs/webui.md` owns the web UI component, helper and convention reference.
+  Keep manager and app chrome aligned with it and remove dead markup, CSS and
+  JS when a shared component or flow changes.
+
 ### Config and persistence
 
 - Node construction loads persisted state from the fixed config but never
@@ -462,21 +530,29 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   Manager mode runs instead of an installed app when no app is active, the
   boot flag is set (`mesh.reboot_to_manager()`), the recovery button gesture is
   seen, the active app manifest is invalid, or the active app fails or hits
-  repeated boot failures. Legacy `/main.py` stays for CLI development when no
-  app is active.
+  repeated boot failures. Otherwise `_apps.run_apps()` starts the successfully
+  started apps plus the built-in read-only launcher on port 80. Launcher
+  failure logs and leaves apps running. Legacy `/main.py` stays for CLI
+  development when no app is active.
 - Apps live under `/apps/<id>/` with `app.json` (`id`, `name`, `version`,
-  `api_version`, `entry`, `files`) and one active pointer in `/apps/active`.
-  Staging trees are `/apps/.staging/<id>`. App configs are scoped under
+  `api_version`, `entry`, `files`, optional `port`) and one active pointer in
+  `/apps/active`. Optional manifest `port` is `1..65535`, excluding `80`
+  (reserved for manager and launcher), and exposed as `app.port`; omit it for
+  headless apps, which the launcher lists without a link. Staging trees are
+  `/apps/.staging/<id>`. App configs are scoped under
   `/config/apps/<id>/`.
   Device-wide radio, network and manager configs stay at
   `/config/radio/config.json`, `/config/network/config.json` and
   `/config/manager/config.json` and are shared through their owning services
   (`radio.config()`, `net.config()`). Manager mode is not an installed app.
 - Manager mode owns its HTTP transport while active. ESP32 boards serve the
-  manager UI from the regular files in `manager/` (frozen generated copies in
-  firmware). The setup password gates manager operations. Manager mode clears
-  boot failure records when it starts. Shared WiFi provisioning belongs to
-  manager mode through `/config/network/config.json`; starter apps consume
+  manager UI from the regular files in `manager/` and the launcher UI from
+  `launcher/` (frozen generated copies in firmware). Manager mode is exclusive;
+  the launcher runs on the same port 80 only alongside enabled apps and is not
+  an installable app or listed by manager. Both use the shared web password and
+  session cookie. Manager mode clears boot failure records when it starts.
+  Shared WiFi provisioning belongs to manager mode through
+  `/config/network/config.json`; starter apps consume
   `net.saved_config()`/`net.config()` and do not duplicate credential setup UI.
 - Firmware OTA runs in manager mode only, streams `.ota` packages into the
   inactive ESP32 OTA slot, verifies size and SHA-256 before `set_boot()`, and
@@ -486,7 +562,8 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   partition table or LittleFS.
 - Apps with a browser UI, terminal/CLI or other user-facing control surface
   should provide an easy `Return to manager` action that calls
-  `mesh.reboot_to_manager()` and confirms the reboot. Headless apps rely on
+  `mesh.reboot_to_manager()` and confirms the reboot. Web apps with a topbar
+  use the shared profile menu for this. Headless apps rely on
   the manager boot flag, recovery button gesture or repeated boot-failure
   fallback and document that path. Do not start manager mode in-process from
   an app: it always runs as the boot decision on the next reset. Ordinary
@@ -512,9 +589,9 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   `boards/micropython/esp32/<board>/` definition, tests in
   `tests/test_boards.py`, and doc/app updates where relevant.
 - ESP32 only: one full SDK image shape with the boot hook, manager mode,
-  manager UI assets and networking modules; board-specific data lives in
-  profiles, not build flavors. Keep the manifest and build scripts aligned when
-  adding SDK modules or ESP32 port boot modules.
+  manager and launcher UI assets and networking modules; board-specific data
+  lives in profiles, not build flavors. Keep the manifest and build scripts
+  aligned when adding SDK modules or ESP32 port boot modules.
 - MicroPython is pinned exactly by `micropython.version`; do not bump it in
   unrelated work (Renovate owns version updates).
 
@@ -532,9 +609,9 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   `micropython/mcmpy/micropython.mk`, and
   `micropython/mcmpy/micropython.cmake`. Adding or removing SDK modules requires
   checking `micropython/manifest.py` and test coverage, including MicroPython
-  unix smoke tests. Manager UI assets live as regular files in `manager/`;
-  `tools/build_manager_page.py` generates the frozen `_manager_assets.py` at
-  build time.
+  unix smoke tests. Manager and launcher UI assets live as regular files in
+  `manager/` and `launcher/`; `tools/build_manager_page.py` generates the
+  frozen `_manager_assets.py` and `_launcher_assets.py` at build time.
 - SDK code must run on both MicroPython and CPython. `_backend.py` selects
   `MicroPythonBackend` when `_mcmpy` is importable, otherwise `CtypesBackend`
   loading `libmcmpy.so` via `MCMPY_LIB` or `build/libmcmpy.so`. Keep optional

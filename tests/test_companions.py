@@ -125,9 +125,11 @@ class CompanionsAppTests(unittest.TestCase):
         status, ctype, html, headers = self.static("/")
         self.assertEqual((status, ctype), (200, "text/html"))
         self.assertIn(b"<title>mcmpy Companions", html)
-        self.assertIn(b"Sign in to continue", html)
-        self.assertIn(b"Return to manager", html)
-        self.assertIn(b'data-nav="companions"', html)
+        self.assertIn(b'id="mcTopbar"', html)
+        self.assertIn(b'id="mcNav"', html)
+        self.assertNotIn(b"<dialog", html)
+        self.assertIn(b'src="/mcmpy-ui.js"', html)
+        self.assertIn(b'href="/mcmpy-ui.css"', html)
         self.assertNotIn(b'data-nav="backup"', html)
         for removed in (b'data-nav="messages"', b'data-nav="network"', b'data-nav="configure"', b'data-nav="traffic"'):
             self.assertNotIn(removed, html)
@@ -136,13 +138,13 @@ class CompanionsAppTests(unittest.TestCase):
         status, ctype, js, _headers = self.static("/app.js")
         self.assertEqual((status, ctype), (200, "application/javascript"))
         for marker in (
-            b"mcmpy-companions:v1:",
+            b"McmpyUI",
             b"/api/companions",
             b"/api/nodes/",
-            b"/api/session",
+            b"McmpyUI.authFlow",
             b"/ble-pin",
             b"/advert",
-            b'credentials: "same-origin"',
+            b"McmpyUI.topbar",
             b"port_block",
             b"Remove and erase",
         ):
@@ -174,6 +176,12 @@ class CompanionsAppTests(unittest.TestCase):
             b"backupFile",
         ):
             self.assertNotIn(removed, js)
+
+        status, ctype, shared, headers = self.static("/mcmpy-ui.js")
+        self.assertEqual((status, ctype), (200, "application/javascript"))
+        self.assertEqual(headers.get("Content-Encoding"), "gzip")
+        self.assertIn(b"McmpyUI", gzip.decompress(shared) if shared[:2] == b"\x1f\x8b" else shared)
+        self.assertEqual(self.static("/mcmpy-ui.js", {"if-none-match": headers["ETag"]})[0], 304)
 
         doc = self.state()
         self.assertEqual(doc["app"]["id"], "companions")
@@ -394,7 +402,7 @@ class CompanionsAppTests(unittest.TestCase):
             try:
                 data = await request(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
                 self.assertIn(b"200 OK", data)
-                self.assertIn(b"Sign in to continue", data)
+                self.assertIn(b'<script src="/app.js"></script>', data)
                 self.assertIn(b"401 Unauthorized", await request(b"GET /api/state HTTP/1.1\r\nHost: x\r\n\r\n"))
                 cookie = headers["cookie"]
                 authed = ("GET /api/state HTTP/1.1\r\nHost: x\r\nCookie: " + cookie + "\r\n\r\n").encode()

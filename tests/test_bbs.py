@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 import json
 import os
 import re
@@ -941,9 +942,11 @@ class BbsWebTests(BbsTestBase):
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/html")
         self.assertIn(b"mcmpy BBS", body)
+        self.assertIn(b"/mcmpy-ui.css", body)
+        self.assertIn(b"/mcmpy-ui.js", body)
         self.assertIn(b"/style.css", body)
         self.assertIn(b"/app.js", body)
-        self.assertIn(b"Return to manager", body)
+        self.assertIn(b'id="mcTopbar"', body)
         self.assertEqual(headers["Cache-Control"], "public, no-cache")
         self.assertIn("ETag", headers)
         status, _ctype, body304, headers304 = self.dispatch(
@@ -957,7 +960,12 @@ class BbsWebTests(BbsTestBase):
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/css")
         self.assertIn(b".room-layout", body)
-        self.assertIn(b".data-table", body)
+        self.assertIn(b".user-cell", body)
+        shared = self.dispatch("GET", "/mcmpy-ui.js")
+        self.assertEqual(shared[0], 200)
+        shared_body = gzip.decompress(shared[2]) if shared[2][:2] == b"\x1f\x8b" else shared[2]
+        self.assertIn(b'credentials: "same-origin"', shared_body)
+        self.assertIn(b"/api/session", shared_body)
         status, _ctype, js, _ = self.dispatch("GET", "/app.js")
         self.assertEqual(status, 200)
         self.assertNotIn(b"Access and sign-in", js)
@@ -967,8 +975,7 @@ class BbsWebTests(BbsTestBase):
         status, ctype, body, _ = self.dispatch("GET", "/app.js")
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "application/javascript")
-        self.assertIn(b'credentials: "same-origin"', body)
-        self.assertIn(b"/api/session", body)
+        self.assertIn(b"McmpyUI", body)
         self.assertIn(b"/api/rooms/", body)
         self.assertIn(b"Mail contents are hidden here", body)
         self.assertNotIn(b"sessionStorage", body)
@@ -977,10 +984,9 @@ class BbsWebTests(BbsTestBase):
         status, ctype, body, _ = self.dispatch("GET", "/favicon.svg")
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "image/svg+xml")
-        status, ctype, body, _ = self.dispatch("GET", "/fonts/instrument-sans.woff2")
+        status, ctype, body, _ = self.dispatch("GET", "/style.css")
         self.assertEqual(status, 200)
-        self.assertEqual(ctype, "font/woff2")
-        self.assertEqual(body[:4], b"wOF2")
+        self.assertNotIn(b"@font-face", body)
         for path in ("/index.html", "/style.css", "/app.js"):
             _s, _ct, payload, _h = self.dispatch("GET", path)
             self.assertNotIn(b"http://", payload.lower())
@@ -995,9 +1001,7 @@ class BbsWebTests(BbsTestBase):
         paths = {item["path"]: item for item in manifest["files"]}
         for required in (
             "__init__.py", "main.py", "index.html", "style.css", "app.js",
-            "favicon.svg", "fonts/instrument-sans.woff2",
-            "fonts/plex-mono-400.woff2", "fonts/plex-mono-500.woff2",
-            "fonts/LICENSE-instrument-sans.txt", "fonts/LICENSE-ibm-plex-mono.txt",
+            "favicon.svg",
         ):
             self.assertIn(required, paths)
         for compressed in ("index.html", "style.css", "app.js"):

@@ -46,8 +46,8 @@ the Companions and Bot apps.
   forwarding and login switches, multi-ACK and access passwords; the per-node
   JSON policy editor with relay rules, responder policies, adaptive services
   (`advert_limiter`, `spam`, `dead_pair`), validation before apply and recent
-  decision records; and owner console. Restart is available from the Configure
-  header and the top bar; use the sidebar or account menu to return to manager.
+  decision records; and owner console. Restart is available from the profile
+  menu and the Configure header; use the profile menu to return to manager.
   Radio settings and app backup/restore are managed centrally in manager
   mode.
 
@@ -72,7 +72,7 @@ naming it and setting its identity. Existing WebUI data under
 Manager mode owns the shared web password. Apps read it through `mesh.auth`
 read-only and use the shared `mcmpy_session` SSO cookie (or an
 `Authorization: Bearer <token>` header for non-browser clients). With no
-password set, the app runs in open access and shows a warning. Signing out
+password set, the app runs in open access. Signing out
 clears the shared cookie for all apps on this host. WiFi credentials and mode come from
 `/config/network/config.json` and are configured in manager mode; the app does
 not duplicate provisioning or override the saved hostname.
@@ -85,7 +85,7 @@ not duplicate provisioning or override the saved hostname.
 
 From manager mode, open **Apps**, choose **Install app** and select
 `mcmpy-app-repeater-1.0.0.zip`. Enable it, restart, then open
-`http://<device-ip>:8000/`. Use **Return to manager** from the sidebar or account menu.
+`http://<device-ip>:8000/`. Use **Return to manager** from the profile menu.
 
 Package a local checkout with:
 

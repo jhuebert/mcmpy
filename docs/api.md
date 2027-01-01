@@ -126,7 +126,8 @@ filters, handles and (for a repeater) forwards independently.
     a loop hung for 30 seconds resets the board instead of staying silent.
   - With `wifi_auto_stop` on, WiFi starts on demand from the saved network for
     a 120 second app boot window and while HTTP/SSE or companion TCP sessions
-    are active, then stops after 120 seconds idle. Apps with manifest
+    are active, then stops after 120 seconds idle. The built-in launcher on
+    port `80` uses the same on-demand startup in app mode. Apps with manifest
     `network: "required"` (Observer) hold a WiFi session for as long as the app
     runs. With `wifi_auto_stop` off, started WiFi stays up.
   - Light sleep is independent of the switch: it is used when CPU light sleep
@@ -217,7 +218,9 @@ filters, handles and (for a repeater) forwards independently.
     timeout_ms=15000, sync_ntp=True)` is the shared on-demand network startup
     for apps: the first caller starts the saved mode and waits for the initial
     connection, concurrent callers receive the same result or error, later
-    callers reuse the ready state, and LoRa-only apps never trigger WiFi.
+    callers reuse the ready state. LoRa-only apps do not trigger WiFi
+    themselves; the built-in station launcher uses the same on-demand startup
+    when app mode boots.
     An error is returned to each caller, which decides whether startup fails.
     `await net.connect_saved(hostname=None,
     timeout_ms=15000, sync_ntp=True)` connects the saved STA settings only
@@ -313,6 +316,27 @@ filters, handles and (for a repeater) forwards independently.
     manager, handle_client_fn)` starts the app server and prints its URL.
     `web.default_asset_dir(...)` resolves installed and development asset
     directories.
+  - `web.WebApp` is the shared installed-app manager base. Call
+    `self.init_web(reset_fn=..., port=...)` to get `web_session`,
+    `pending_reboot`, `pending_manager` and `reboot_now()`.
+    `auth_snapshot(reboot_required=None, open_access=False, **extra)` and
+    `with_auth(doc, ...)` shape standard auth/reboot snapshot fields;
+    `request_reboot(manager=False)` updates the flags. Its `dispatch(method,
+    path, body, headers)` handles static assets, the shared
+    `/mcmpy-ui.css` and `/mcmpy-ui.js` routes, `/api/session`, authentication,
+    `GET /api/state` (via `snapshot()` or `state_response(query)`),
+    `POST /api/security`, `POST /api/manager` and `POST /api/reboot`, then calls
+    the app's `handle_api(method, path_only, query, body, headers)` for its own
+    routes. Apps override `error_status(exc)` for extra mapped status codes
+    (for example 409/403) and `internal_error_response(exc)` for custom error
+    logging.
+  - `web.shared_asset_response(method, path, headers=None)` serves the shared
+    browser assets. The source files live in `webui/`; firmware builds generate
+    a frozen `_webui_assets` module from them. `window.McmpyUI` exposes the
+    optional shared nav, topbar, auth flow, dialog, restart and unsaved-change
+    helpers, request/session helpers, theme control, toasts, polling, formatting
+    and icons. Built-in apps and manager mode use the same shared assets and
+    flows; see `docs/webui.md`.
 - **`system`**: shared device diagnostics and lifecycle helpers:
   - `system.board_info()`, `system.memory_info()`, `system.storage_info()`,
     `system.wifi_info()`, `system.network_snapshot()`, `system.recent_errors(app=None)`
@@ -971,14 +995,21 @@ manifest and an `__init__.py` marker. Any number of installed apps can be
 enabled in the manager; enabling or disabling takes effect on the next boot.
 A frozen boot hook loads all enabled apps into one shared device loop. There
 is no legacy `/main.py` boot path: with no runnable enabled app the device
-enters manager mode. An app manifest has `id`, `name`, `version`,
-`description` (optional), `api_version`, `entry`, `files` and optional
-`network` (`"optional"` default or `"required"`). Unknown fields are rejected.
-`network: "required"` marks an internet/WiFi-dependent app such as Observer;
-it holds WiFi up through a network session while the app runs instead of
-conflicting with `wifi_auto_stop`. `id` must be a valid lowercase Python package identifier (`a-z`,
-`0-9`, `_`, starting with a letter). `entry` is a required extensionless
-Python module path such as `main` for `main.py`; mcmpy imports the app as
+enters manager mode. While enabled apps run, a built-in read-only **launcher**
+also serves port `80` (the manager port) and lists the successfully started
+apps with links to their declared web UIs. Manager mode remains exclusive and
+never runs at the same time as the launcher or apps. An app manifest has `id`,
+`name`, `version`, `description` (optional), `api_version`, `entry`, `files`,
+optional `port` and optional `network` (`"optional"` default or `"required"`).
+Unknown fields are rejected. `port` is an optional integer `1..65535` for the
+app's HTTP UI; port `80` is reserved for manager mode and the launcher.
+Omitted `port` means a headless app, which the launcher still lists without a
+link. `network: "required"` marks an internet/WiFi-dependent app such as
+Observer; it holds WiFi up through a network session while the app runs
+instead of conflicting with `wifi_auto_stop`. `id` must be a valid lowercase
+Python package identifier (`a-z`, `0-9`, `_`, starting with a letter). `entry`
+is a required extensionless Python module path such as `main` for `main.py`;
+mcmpy imports the app as
 `<id>.<entry>` and resolves the installed source or compiled file, preferring
 source when both exist. `files` is a required non-empty list of
 `{"path": "..."}` objects with an optional boolean `compress` flag (default
@@ -997,7 +1028,10 @@ Each app's entry module defines `setup(app)`, called with an explicit
 `mesh.AppContext` (`app`). Apps never call `mesh.run()`, use global
 `app_config_dir`, or enumerate other apps. App-scoped APIs:
 
-- `app.id`, `app.name`, `app.version`, `app.app_dir`
+- `app.id`, `app.name`, `app.version`, `app.description`, `app.port`,
+  `app.app_dir` (`app.port` is the manifest HTTP port or `None` for a headless
+  app; built-in web apps pass it to their server so the manifest and launcher
+  link stay aligned)
 - `app.config_dir(name=None)` -> `/config/apps/<id>/` with trailing `/`
 - `app.config(name=None, autosave=True, **fields)` -> typed `Config` rooted
   in the app's private config directory
@@ -1041,7 +1075,11 @@ recovery button gesture is seen. Manager mode handles files, app
 enable/disable/install/uninstall plus shared WiFi and LoRa radio
 settings over device-served HTTP and requires the shared web password stored
 as a salted hash in `/config/manager/config.json`, managed through
-`mesh.auth`.
+`mesh.auth`. The launcher uses the same shared auth/session gate and serves
+`GET /api/state`, `GET/POST/DELETE /api/session`, `POST /api/reboot` and
+`POST /api/manager`; it has no write/config endpoints. Manager mode starts when
+no runnable app remains, when the boot flag is set, or when the recovery
+button gesture is seen.
 
 `tools/package_app.py` builds installable zips from the manifest `files` list
 only, with no directory scan or implicit exclusions. It compiles listed `.py`
@@ -1057,8 +1095,9 @@ before the `files` field are invalid and require reinstalling the app. See
 
 Apps with a browser UI, terminal/CLI or other user-facing control surface
 should provide a clear **Return to manager** action that confirms and calls
-`mesh.reboot_to_manager()`; the Repeater, Companions and Bots apps do this
-from their sidebar, account menu and power/settings views. That call
+`mesh.reboot_to_manager()`; web apps with the shared nav, topbar and auth flow
+use the shared profile menu and redirect to manager mode after the reboot
+window. That call
 only sets the boot flag and resets: manager mode is not an app and never starts
 in-process. Connected firmware also exposes the admin `mcmpy manager boot` and
 `mcmpy power` CLI commands on companions and repeaters; `mcmpy manager boot`

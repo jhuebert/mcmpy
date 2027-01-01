@@ -1,137 +1,25 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-mc-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f3f1eb">
   <title>mcmpy Companions</title>
-  <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/mcmpy-ui.js"></script>
+  <script>McmpyUI.themeControl.init();</script>
+  <link rel="stylesheet" href="/mcmpy-ui.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <script>
-    (function () {
-      var pref = "system";
-      try { pref = localStorage.getItem("mcmpy-companions:v1:theme") || "system"; } catch (e) {}
-      var dark = pref === "dark" || (pref === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-      document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-      document.documentElement.setAttribute("data-theme-pref", pref);
-    })();
-  </script>
 </head>
-<body>
-  <div id="boot" class="boot-screen" role="status" aria-live="polite">
-    <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
-    <p>Connecting to station</p>
-  </div>
+<body class="mc-app">
+  <div id="app" class="mc-shell" hidden>
+    <aside id="mcNav"></aside>
 
-  <section id="login" class="login-screen" hidden aria-labelledby="loginTitle">
-    <div class="login-frame">
-      <div class="login-brand">
-        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-        <span class="brand-word">mcmpy <b>Companions</b></span>
-      </div>
-      <div class="login-copy">
-        <span class="eyebrow">Protected station</span>
-        <h1 id="loginTitle">Sign in to continue</h1>
-        <p>Enter the shared web password configured in manager mode.</p>
-      </div>
-      <form id="loginForm" class="login-form" novalidate>
-        <div class="field">
-          <label for="loginPassword">Device password</label>
-          <div class="input-with-action">
-            <input id="loginPassword" name="password" type="password" autocomplete="current-password" autofocus required>
-            <button type="button" class="input-action" id="loginReveal" aria-label="Show password" aria-pressed="false"></button>
-          </div>
-        </div>
-        <p id="loginError" class="form-error" role="alert" hidden></p>
-        <button type="submit" class="btn primary wide" id="loginSubmit">Sign in</button>
-      </form>
-      <p class="login-foot">One sign-in covers manager and every app on this device. Signing out clears the shared cookie in this browser.</p>
-    </div>
-    <div class="login-decoration" aria-hidden="true">
-      <div class="horizon-line"></div>
-      <div class="login-note">
-        <span class="mono">COMPANION MANAGER</span>
-        <span>Companion endpoints, BLE and adverts. Day-to-day use belongs in a MeshCore client.</span>
-      </div>
-    </div>
-  </section>
+    <div class="mc-workspace">
+      <header id="mcTopbar"></header>
 
-  <div id="app" class="app-shell" hidden>
-    <aside class="sidebar" aria-label="Primary navigation">
-      <a class="brand" href="#/companions" aria-label="mcmpy Companions manager">
-        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-        <span class="brand-text">
-          <span class="brand-word">mcmpy <b>Companions</b></span>
-          <span class="brand-sub">Companion manager</span>
-        </span>
-      </a>
-
-      <nav class="nav" id="sideNav">
-        <a class="nav-item" data-nav="companions" href="#/companions"><span class="nav-icon" data-icon="layers"></span><span>Companions</span></a>
-      </nav>
-
-      <div class="sidebar-foot">
-        <div class="side-status">
-          <span class="connection-dot" id="sideConnDot"></span>
-          <div>
-            <strong id="sideConnLabel">Connecting</strong>
-            <span id="sideStationLabel">Companion manager</span>
-          </div>
-        </div>
-        <button type="button" class="side-link" data-action="manager"><span data-icon="exit"></span><span>Return to manager</span></button>
-      </div>
-    </aside>
-
-    <div class="workspace">
-      <header class="topbar">
-        <div class="topbar-left">
-          <span class="topbar-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-          <span class="topbar-crumb" id="topbarCrumb">Companions</span>
-        </div>
-        <div class="topbar-actions">
-          <button type="button" class="btn sm" id="restartBtn" title="Restart station"><span data-icon="power"></span><span id="restartLabel">Restart</span></button>
-          <div class="connection-pill" id="connectionPill" data-state="connecting" title="Live connection status">
-            <span class="connection-dot"></span>
-            <span id="connectionLabel">Connecting</span>
-          </div>
-          <details class="account" id="accountMenu">
-            <summary aria-label="Open menu"><span data-icon="user"></span></summary>
-            <div class="menu-panel">
-              <div class="menu-heading">Appearance</div>
-              <div class="theme-switch" role="group" aria-label="Color theme">
-                <button type="button" data-theme-choice="system">Auto</button>
-                <button type="button" data-theme-choice="light">Day</button>
-                <button type="button" data-theme-choice="dark">Night</button>
-              </div>
-              <div class="menu-rule"></div>
-              <button type="button" class="menu-item" data-action="manager"><span data-icon="exit"></span>Return to manager</button>
-              <button type="button" class="menu-item" data-action="logout" id="logoutMenu" hidden><span data-icon="logout"></span>Sign out</button>
-            </div>
-          </details>
-        </div>
-      </header>
-
-      <main id="view" class="view" tabindex="-1"></main>
-
-      <nav class="mobile-nav" id="mobileNav" aria-label="Primary navigation">
-        <a class="mobile-nav-item" data-nav="companions" href="#/companions"><span data-icon="layers"></span><span>Companions</span></a>
-      </nav>
-    </div>
-  </div>
-
-  <dialog id="appDialog" class="dialog"></dialog>
-
-  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
-
-  <div id="rebootOverlay" class="reboot-overlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="rebootTitle">
-    <div class="reboot-card">
-      <div class="reboot-radar" aria-hidden="true"><span></span><i></i></div>
-      <span class="eyebrow" id="rebootEyebrow">Station restart</span>
-      <h2 id="rebootTitle">Restarting the station</h2>
-      <p id="rebootMessage">Waiting for the device to come back online. Keep this page open.</p>
-      <div class="reboot-progress"><i></i></div>
+      <main id="view" class="mc-view" tabindex="-1"></main>
     </div>
   </div>
 

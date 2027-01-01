@@ -66,8 +66,10 @@ class StatsAppTests(unittest.TestCase):
         body = payload.read() if isinstance(payload, http.FileBody) else payload
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/html")
-        self.assertIn(b"mcmpy <b>Stats</b>", body)
-        for path in ("/app.js", "/style.css", "/favicon.svg"):
+        self.assertIn(b'id="mcTopbar"', body)
+        self.assertIn(b"/mcmpy-ui.css", body)
+        self.assertIn(b"/mcmpy-ui.js", body)
+        for path in ("/app.js", "/style.css", "/favicon.svg", "/mcmpy-ui.js", "/mcmpy-ui.css"):
             self.assertEqual(self.call("GET", path)[0], 200)
         for path in ("/app.js", "/style.css", "/index.html"):
             payload = self.call("GET", path)[2]
@@ -140,9 +142,10 @@ class StatsAppTests(unittest.TestCase):
         self.assertEqual(diag["resources"]["channels"]["combined_limit"], 255)
 
     def test_app_setup_observes_traffic_without_creating_a_node(self):
-        context = _app.AppContext("stats", STATS_DIR, "Stats", "1.0.0")
+        context = _app.AppContext("stats", STATS_DIR, "Stats", "1.0.0", port=8599)
         manager = self.mod.setup(context)
         try:
+            self.assertEqual(manager.port, 8599)
             self.assertEqual(mesh.get_device().nodes, [])
             self.assertTrue(mesh.get_device()._subscriptions)
             raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"stats")

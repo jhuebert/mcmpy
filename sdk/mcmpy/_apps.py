@@ -20,7 +20,7 @@ except ImportError:
 from . import _config
 from . import storage as _storage
 from ._app import AppContext
-from ._constants import API_VERSION
+from ._constants import API_VERSION, CORE_WEB_PORT
 
 APPS_DIR = "/apps"
 MANIFEST_NAME = "app.json"
@@ -39,6 +39,7 @@ _ALLOWED_MANIFEST_KEYS = (
     "entry",
     "files",
     "network",
+    "port",
 )
 _ALLOWED_FILE_KEYS = ("path", "compress")
 _GENERATED_SUFFIXES = (".mpy", ".pyc", ".pyo", ".uploading", ".tmp")
@@ -242,6 +243,18 @@ def validate_manifest(manifest, app_id=None):
     network = manifest.get("network", "optional")
     if network not in ("optional", "required"):
         raise ValueError("app network must be 'optional' or 'required'")
+    port = None
+    if "port" in manifest:
+        port = manifest.get("port")
+        if isinstance(port, bool) or not isinstance(port, int):
+            raise ValueError("app port must be an integer 1..65535 or omitted")
+        if port < 1 or port > 65535:
+            raise ValueError("app port must be between 1 and 65535")
+        if port == CORE_WEB_PORT:
+            raise ValueError(
+                "app port %d is reserved for manager mode and the launcher"
+                % CORE_WEB_PORT
+            )
     return {
         "id": mid,
         "name": name,
@@ -251,6 +264,7 @@ def validate_manifest(manifest, app_id=None):
         "entry": entry,
         "files": files,
         "network": network,
+        "port": port,
     }
 
 
@@ -448,6 +462,7 @@ def list_apps(apps_dir=APPS_DIR, registry=None):
             "name": manifest["name"],
             "version": manifest["version"],
             "description": manifest.get("description", ""),
+            "port": manifest.get("port"),
             "entry": manifest["entry"],
             "api_version": manifest["api_version"],
         })
@@ -733,6 +748,8 @@ def load_app(app_id, apps_dir=APPS_DIR):
         app_dir,
         name=manifest.get("name", app_id),
         version=manifest.get("version", ""),
+        description=manifest.get("description", ""),
+        port=manifest.get("port"),
     )
     try:
         module = load_app_module(app_id, apps_dir, manifest)
@@ -822,6 +839,13 @@ def run_apps(decision, step_ms=5):
         started = await start_loaded_apps(loaded)
         if not started:
             return False
+        try:
+            from . import _launcher
+
+            launcher = _launcher.make_launcher(started)
+            await _launcher.start_launcher(launcher)
+        except Exception as exc:
+            print("mcmpy launcher: HTTP server failed (%s)" % (exc,))
         device._running = True
         await device._loop_after_started(step_ms)
         return True

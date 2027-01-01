@@ -10,6 +10,7 @@ from . import clock as _clock
 from . import http
 from . import net as _net
 from . import storage as _storage
+from . import system as _system
 from .util import _sleep_ms
 
 try:
@@ -193,6 +194,209 @@ def default_asset_dir(asset_dir, module_file=None, extra=()):
         ):
             return base
     return asset_dir
+
+
+_SHARED_CACHE = {}
+
+
+def _shared_asset(name):
+    cached = _SHARED_CACHE.get(name)
+    if cached is not None:
+        return cached
+    data = None
+    encoding = None
+    ctype = (
+        "text/css"
+        if name.endswith(".css")
+        else ("image/svg+xml" if name.endswith(".svg") else "application/javascript")
+    )
+    try:
+        from . import _webui_assets as assets
+
+        if name.endswith(".css"):
+            data = assets.CSS
+            encoding = "gzip"
+        elif name.endswith(".svg"):
+            data = assets.ICONS
+            encoding = None
+        else:
+            data = assets.JS
+            encoding = "gzip"
+    except Exception:
+        data = None
+    if data is None:
+        here = str(globals().get("__file__") or "")
+        candidates = []
+        if "/" in here:
+            here_dir = here.rsplit("/", 1)[0]
+            candidates.append(here_dir + "/../../webui/" + name)
+            parent = here_dir.rsplit("/", 1)[0]
+            if "/" in parent:
+                root = parent.rsplit("/", 1)[0]
+                candidates.append((root + "/" if root else "") + "webui/" + name)
+        candidates.append("webui/" + name)
+        raw = None
+        for path in candidates:
+            try:
+                raw = _storage.read_file(path)
+                break
+            except Exception:
+                continue
+        if raw is None:
+            return None
+        if name.endswith(".svg"):
+            data = raw
+            encoding = None
+        else:
+            try:
+                import gzip
+
+                data = gzip.compress(raw)
+                encoding = "gzip"
+            except Exception:
+                data = raw
+                encoding = None
+    etag = http.etag_bytes(data)
+    cached = (bytes(data), encoding, ctype, etag)
+    _SHARED_CACHE[name] = cached
+    return cached
+
+
+def shared_asset_response(method, path, headers=None):
+    """Serve the SDK shared app CSS, JS or icon sprite."""
+    if path == "/mcmpy-ui.css":
+        name = "mcmpy-ui.css"
+    elif path == "/mcmpy-ui.js":
+        name = "mcmpy-ui.js"
+    elif path == "/mcmpy-icons.svg":
+        name = "icon-sprite.svg"
+    else:
+        return None
+    if method not in ("GET", "HEAD"):
+        return None
+    entry = _shared_asset(name)
+    if entry is None:
+        return None
+    data, encoding, ctype, etag = entry
+    base_headers = http.static_headers(etag)
+    if http.etag_matches(headers, etag):
+        return 304, ctype, b"", base_headers
+    return 200, ctype, data, http.static_headers(etag, encoding)
+
+
+class WebApp:
+    """Shared HTTP lifecycle, session auth and asset serving for installed apps."""
+
+    def init_web(self, reset_fn=None, port=None):
+        self.web_session = SessionGate()
+        self.pending_reboot = False
+        self.pending_manager = False
+        self.reset_fn = reset_fn or _system.reset
+        if port is not None:
+            self.port = int(port)
+            self.webui_port = int(port)
+
+    def auth_snapshot(self, reboot_required=None, open_access=False, **extra):
+        required = _auth.required()
+        if open_access:
+            doc = {
+                "open_access": not required,
+                "password_set": required,
+                "manager_managed_auth": True,
+            }
+        else:
+            doc = {
+                "webui_auth": required,
+                "manager_managed_auth": True,
+            }
+        if reboot_required is not None:
+            doc["reboot_required"] = bool(reboot_required or self.pending_reboot)
+        if extra:
+            doc.update(extra)
+        return doc
+
+    def with_auth(self, doc, reboot_required=None, open_access=False):
+        doc.update(self.auth_snapshot(reboot_required, open_access))
+        return doc
+
+    def request_reboot(self, manager=False):
+        self.pending_reboot = True
+        self.pending_manager = bool(manager)
+        body = {"ok": True, "reboot": True}
+        if manager:
+            body["manager"] = True
+        return body
+
+    def reboot_now(self):
+        to_manager = self.pending_manager
+        self.pending_reboot = False
+        self.pending_manager = False
+        if hasattr(self, "reboot_required"):
+            self.reboot_required = False
+        if to_manager:
+            try:
+                _system.request_manager_boot(reset=False)
+            except Exception:
+                pass
+        self.reset_fn()
+
+    def state_response(self, query):
+        return self.snapshot()
+
+    def error_status(self, exc):
+        return None
+
+    def internal_error_response(self, exc):
+        return http.json_response(500, {"error": "internal error: %s" % (exc,)})
+
+    def _dispatch(self, method, path, body=b"", headers=None):
+        method = (method or "GET").upper()
+        path_only, query = http.split_path(path)
+        response = None
+        static = getattr(self, "_static", None)
+        if static is not None:
+            response = static.response(method, path_only, headers)
+        if response is None:
+            response = shared_asset_response(method, path_only, headers)
+        if response is not None:
+            return response
+        try:
+            session = self.web_session.session_route(
+                method, path_only, body, headers
+            )
+            if session is not None:
+                return session
+            if not self.web_session.authorized(headers):
+                return 401, "application/json", UNAUTHORIZED_BODY
+            if method == "GET" and path_only == "/api/state":
+                return http.json_response(200, self.state_response(query))
+            if method == "POST" and path_only == "/api/security":
+                return http.json_response(
+                    400, {"error": "the shared web password is managed in manager mode"}
+                )
+            if method == "POST" and path_only == "/api/manager":
+                return http.json_response(200, self.request_reboot(True))
+            if method == "POST" and path_only == "/api/reboot":
+                return http.json_response(200, self.request_reboot(False))
+            handler = getattr(self, "handle_api", None)
+            if handler is not None:
+                return handler(method, path_only, query, body, headers)
+            return http.json_response(404, {"error": "not found: " + path_only})
+        except KeyError as exc:
+            return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
+        except AuthError as exc:
+            return http.json_response(401, {"error": str(exc), "auth": "required"})
+        except ValueError as exc:
+            return http.json_response(400, {"error": str(exc)})
+        except Exception as exc:
+            status = self.error_status(exc)
+            if status:
+                return http.json_response(status, {"error": str(exc)})
+            return self.internal_error_response(exc)
+
+    def dispatch(self, method, path, body=b"", headers=None):
+        result = self._dispatch(method, path, body, headers)
+        return self.web_session.refresh(result, headers)
 
 
 async def app_client(

@@ -36,6 +36,14 @@ class ScreenshotFixtureTests(unittest.TestCase):
         root_paths = [e["path"] for e in manager["files"]["/"]["entries"]]
         self.assertEqual(root_paths, ["/apps", "/config"])
 
+        launcher = shots.load_fixture("launcher")
+        self.assertEqual(launcher["state"]["app"]["port"], 80)
+        self.assertEqual(
+            [a["id"] for a in launcher["state"]["apps"]][:2],
+            ["repeater", "companions"],
+        )
+        self.assertIsNone(launcher["state"]["apps"][-1]["port"])
+
         companions = shots.load_fixture("companions")
         self.assertEqual(companions["state"]["app"]["port"], 8100)
         self.assertEqual(
@@ -60,6 +68,17 @@ class ScreenshotFixtureTests(unittest.TestCase):
         self.assertGreater(len(repeater["packets"]), 0)
         self.assertGreater(len(repeater["filters"]["nodes"]), 0)
 
+        with shots.FixtureServer("launcher", launcher) as server:
+            html = self._get_text(server.url)
+            self.assertIn("mcmpy Launcher", html)
+            self.assertIn('data-mcmpy-page="launcher"', html)
+            state = self._get_json(server.url + "api/state")
+            self.assertEqual(state["apps"][0]["port"], 8000)
+            session = self._get_json(server.url + "api/session")
+            self.assertTrue(session["authenticated"])
+            style = self._get_text(server.url + "style.css")
+            self.assertIn(".launcher-grid", style)
+
         with shots.FixtureServer("manager", manager) as server:
             html = self._get_text(server.url)
             self.assertIn("mcmpy Manager", html)
@@ -82,7 +101,9 @@ class ScreenshotFixtureTests(unittest.TestCase):
         with shots.FixtureServer("companions", companions) as server:
             html = self._get_text(server.url)
             self.assertIn("mcmpy Companions", html)
-            self.assertIn("Sign in to continue", html)
+            self.assertIn('id="mcNav"', html)
+            app_js = self._get_text(server.url + "app.js")
+            self.assertIn("McmpyUI.authFlow", app_js)
             session = self._get_json(server.url + "api/session")
             self.assertTrue(session["auth_required"])
             self.assertTrue(session["authenticated"])
@@ -93,9 +114,12 @@ class ScreenshotFixtureTests(unittest.TestCase):
             self.assertNotIn("radio", state)
             self.assertEqual(state["app"]["id"], "companions")
             self.assertNotIn("needs_setup", state["device"])
-            with urllib.request.urlopen(server.url + "fonts/instrument-sans.woff2", timeout=5) as resp:
-                self.assertEqual(resp.headers.get_content_type(), "font/woff2")
-                self.assertTrue(resp.read().startswith(b"wOF2"))
+            with urllib.request.urlopen(server.url + "mcmpy-ui.css", timeout=5) as resp:
+                self.assertEqual(resp.headers.get_content_type(), "text/css")
+                self.assertIn(b"--mc-bg", resp.read())
+            with urllib.request.urlopen(server.url + "mcmpy-icons.svg", timeout=5) as resp:
+                self.assertEqual(resp.headers.get_content_type(), "image/svg+xml")
+                self.assertIn(b"mc-close", resp.read())
 
         with shots.FixtureServer("repeater", repeater) as server:
             html = self._get_text(server.url)

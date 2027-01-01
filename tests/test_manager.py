@@ -188,23 +188,28 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertIn(b'<script src="app.js"></script>', html)
         self.assertIn(b'<link rel="icon" type="image/svg+xml" href="/favicon.svg">', html)
         for marker in (b"Apps", b"Files", b"Device", b"mcmpy Manager",
-                       b"Restore backup", b"Extract zip", b'id="sideVersion"',
-                       b'id="memoryText"', b'id="sideMemoryBar"', b'id="deviceMemoryBar"',
+                       b"Restore backup", b"Extract zip",
+                       b'id="mcTopbar"', b'id="mcNav"', b'id="viewTitle"', b'id="viewSubtitle"',
+                       b'id="deviceMemoryBar"',
                        b"Storage and memory", b'id="newFileBtn"',
                        b'id="i-rename"', b'id="i-file-plus"',
                        b'id="i-wrap"', b'id="i-format"',
                        b'id="wifiMode"', b"STA only (fallback AP)",
-                       b'data-nav="wifi"', b'data-nav="lora"', b'data-nav="power"',
                        b'id="viewWifi"', b'id="viewLora"', b'id="viewPower"',
                        b'id="loraForm"', b'id="powerForm"', b'id="powerWifiAutoStop"',
                        b'id="powerPreset"',
-                       b'id="loraRxps"', b'id="loraCad"'):
+                       b'id="loraRxps"', b'id="loraCad"',
+                       b'class="mc-check"', b'class="mc-divider"'):
             self.assertIn(marker, html)
         self.assertNotIn(b'data-nav="configs"', html)
         self.assertNotIn(b"<style>", html)
         for removed in (
             b'id="sideConn"', b'id="pillConn"', b'id="connText"',
             b'id="loraIntThresh"', b'id="loraAgcReset"',
+            b"appsActiveBadge", b"logoutBtn", b"pillDevice",
+            b"pillStorage", b"pillMemory", b"data-mc-theme-choice",
+            b'id="mobileNav"', b'class="mc-mobile-nav"', b'id="sideVersion"',
+            b'id="rebootBar"', b'id="authScreen"', b'id="modalHost"',
         ):
             self.assertNotIn(removed, html)
         status, ctype, css, css_headers = self.call("GET", "/style.css", auth=False)
@@ -217,15 +222,25 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertEqual((status, css304), (304, b""))
         self.assertEqual(css304_headers["ETag"], css_headers["ETag"])
         self.assertIn(b".file-shell", css)
-        self.assertIn(b"input[type=number]", css)
-        self.assertIn(b"color-scheme:dark", css)
+        self.assertIn(b"/mcmpy-ui.css", html)
+        self.assertIn(b"/mcmpy-ui.js", html)
+        self.assertIn(b'class="mc-app"', html)
+        self.assertNotIn(b"mcmpy_manager_theme", html)
+        status, _ctype, icon_svg, _ = self.call("GET", "/mcmpy-icons.svg", auth=False)
+        self.assertEqual(status, 200)
+        self.assertIn(b"mc-close", icon_svg)
+        status, _ctype, shared_css, _ = self.call("GET", "/mcmpy-ui.css", auth=False)
+        self.assertEqual(status, 200)
+        shared_css = gzip.decompress(shared_css) if shared_css[:2] == b"\x1f\x8b" else shared_css
+        self.assertIn(b"input:not([type=\"checkbox\"])", shared_css)
+        self.assertIn(b'[data-mc-theme="dark"]', shared_css)
+        self.assertIn(b".mc-dialog", shared_css)
         self.assertIn(b".editor-body:focus-within::after", css)
         self.assertIn(b".editor-body.wrap textarea", css)
         self.assertIn(b".file-row:hover .name-rename", css)
         self.assertIn(b".editor textarea:focus", css)
-        backdrop_z = int(re.search(rb"\.backdrop\{[^}]*z-index:(\d+)", css).group(1))
         editor_z = int(re.search(rb"\.editor\{[^}]*z-index:(\d+)", css).group(1))
-        self.assertGreater(backdrop_z, editor_z)
+        self.assertGreater(editor_z, 0)
         status, ctype, js, _js_headers = self.call("GET", "/app.js", auth=False)
         self.assertEqual((status, ctype), (200, "application/javascript"))
         for marker in (b"HttpTransport", b"readZipFile", b"backupApp", b"rebootDevice",
@@ -233,7 +248,12 @@ class ManagerAuthAndFileTests(ManagerBase):
                        b"async function newFile", b"name-rename", b'icon("rename")',
                        b"isJsonPath", b"editorWrap", b"editorFormat",
                        b"mcmpy_manager_wrap", b"Invalid JSON: ",
-                       b'value=state.files.path||"/"'):
+                       b'value=state.files.path||"/"',
+                       b"McmpyUI.topbar(", b"showManager:false",
+                       b"showLauncher:false", b"data-mcmpy-page=\"launcher\"",
+                       b"McmpyUI.nav(", b"McmpyUI.authFlow(",
+                       b"McmpyUI.dialog(", b"McmpyUI.restartNotice(",
+                       b"McmpyUI.unsaved("):
             self.assertIn(marker, js)
         self.assertNotIn(b"Manager port", js)
         self.assertNotIn(b"Web Bluetooth", js)
@@ -549,6 +569,21 @@ class ManagerPowerTests(ManagerBase):
             radio_mod.init = old_init
             radio_mod._initialized = old_initialized
             radio_mod._profile = old_profile
+
+    def test_manifest_port_metadata_and_validation(self):
+        self.setup_password()
+        self.install_app("web", manifest=make_manifest("web", port=8123))
+        doc = self.json_call("GET", "/api/apps")
+        app = doc["apps"][0]
+        self.assertEqual(app["port"], 8123)
+        self.assertEqual(app["manifest"]["port"], 8123)
+        self.json_call("POST", "/api/apps/stage", {"id": "bad"})
+        self.write_chunk("/apps/.staging/bad/app.json", make_manifest("bad", port=80))
+        self.write_chunk("/apps/.staging/bad/__init__.py", b"")
+        self.write_chunk("/apps/.staging/bad/main.py", b"def setup(app):\n    pass\n")
+        self.json_call("POST", "/api/apps/install", {"id": "bad"}, expect=400)
+        self.write_chunk("/apps/.staging/bad/app.json", make_manifest("bad", port="8100"))
+        self.json_call("POST", "/api/apps/install", {"id": "bad"}, expect=400)
 
     def test_manifest_network_validation(self):
         from mcmpy import _apps as apps_mod
@@ -982,11 +1017,11 @@ class ManagerHttpTests(ManagerBase):
             spec.loader.exec_module(mod)
             old_module = sys.modules.get("mcmpy._manager_assets")
             old_attr = getattr(mesh, "_manager_assets", None)
-            old_cache = manager_mod._MANAGER_ASSETS
+            old_cache = manager_mod._MANAGER_PAGE
             try:
                 sys.modules["mcmpy._manager_assets"] = mod
                 mesh._manager_assets = mod
-                manager_mod._MANAGER_ASSETS = None
+                manager_mod._MANAGER_PAGE = None
                 status, ctype, payload, headers = self.call(
                     "GET", "/style.css", auth=False
                 )
@@ -1020,7 +1055,7 @@ class ManagerHttpTests(ManagerBase):
                         pass
                 else:
                     mesh._manager_assets = old_attr
-                manager_mod._MANAGER_ASSETS = old_cache
+                manager_mod._MANAGER_PAGE = old_cache
 
     def test_upload_preflight_validates_manifest_shape(self):
         with open(os.path.join(ROOT, "manager", "app.js"), "r") as f:
@@ -1029,6 +1064,8 @@ class ManagerHttpTests(ManagerBase):
         self.assertIn("app.json files must be a non-empty list", js)
         self.assertIn("app.json files must include entry source", js)
         self.assertIn("Unknown app manifest field", js)
+        self.assertIn("app.json port must be an integer 1..65535", js)
+        self.assertIn("app.json port 80 is reserved for manager mode and the launcher", js)
 
     def test_http_server_serves_ui_and_api(self):
         async def exchange():

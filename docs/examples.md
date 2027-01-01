@@ -434,8 +434,10 @@ asyncio device loop without blocking LoRa processing.
 ESP32 MicroPython builds include WiFi and ESP-IDF mDNS hostname
 responder/query support (`.local`). `mcmpy.http` provides the small HTTP
 server, request parsing, JSON responses, validation, static file and SSE
-helpers, and `mcmpy.web` supplies the shared session/SSE app helpers. Set the
-hostname through `net.start_sta(..., hostname=...)` or `net.hostname(...)`:
+helpers, and `mcmpy.web` supplies the shared session/SSE app helpers, the
+`WebApp` lifecycle base and shared `/mcmpy-ui.css` and `/mcmpy-ui.js` browser
+assets. Set the hostname through `net.start_sta(..., hostname=...)` or
+`net.hostname(...)`:
 
 ```python
 import mcmpy as mesh
@@ -482,10 +484,14 @@ for `index.html` and `/favicon.ico` for `favicon.svg`), preferring a sibling
 `Cache-Control: public, no-cache`, and answering matching `If-None-Match`
 requests with `304 Not Modified`. JSON request fields are validated with the
 strict `http.want_int`/`want_str`/`want_float`/`want_bool` helpers. Device web
-apps use the manager-owned `mesh.auth` service through `mesh.web.SessionGate`
+apps use the manager-owned `mesh.auth` service through `mesh.web.WebApp`
 (shared `mcmpy_session` SSO cookie for browsers and
 `Authorization: Bearer <token>` for non-browser clients), plus `http.cookie`,
-`http.set_cookie_header` and `http.clear_cookie_header`.
+`http.set_cookie_header` and `http.clear_cookie_header`. `WebApp.dispatch`
+owns the shared session, security, reboot, manager-mode and state envelope;
+apps implement `handle_api(...)` for their own routes. The shared browser
+helper is loaded from `/mcmpy-ui.js` and its base stylesheet/fonts from
+`/mcmpy-ui.css`.
 
 ## 9. Sensor telemetry companion
 
@@ -782,9 +788,9 @@ share one radio and one manager-owned web password:
   Repeater node. It provides Home, Network (contacts, neighbours, regions, ACL,
   routes and traces), Traffic (live packet stream, inspector, adverts and RF
   diagnostics), and Configure (identity/position, adverts, forwarding,
-  passwords, per-node filters/policies and console). Restart is in the
-  Configure header and top bar; Return to manager is in the sidebar and account
-  menu. App backup and restore live in manager mode.
+  passwords, per-node filters/policies and console). Restart is in the profile
+  menu and Configure header; Return to manager is in the profile menu. App
+  backup and restore live in manager mode.
 - **`apps/companions/`** (app id `companions`, port `8100`) is a focused
   companion manager for multiple Companion nodes. It provides **Companions**
   (companion cards with add/edit/remove, endpoint ports in `8101-8199`,
@@ -795,7 +801,10 @@ share one radio and one manager-owned web password:
   node config directory. It has no console, clock sync, access, power, Traffic
   view or filter editor.
 
-Both apps use the same manager-owned password and `mcmpy_session` SSO cookie.
+Both apps use the shared responsive navigation, auth flow, dialogs and topbar,
+including **Open launcher**, and the same manager-owned password and
+`mcmpy_session` SSO cookie. Their manifests declare ports `8000` and `8100`,
+so the built-in launcher links to them while apps run on port `80`.
 Manager mode sets the salted hash in `/config/manager/config.json`; apps call
 `mesh.auth` read-only and accept the cookie (or an `Authorization: Bearer
 <token>` header from a non-browser client). One sign-in covers manager and all
@@ -828,8 +837,10 @@ backup/restore is handled in manager mode. Covered by `tests/test_repeater.py`,
 `tests/mpy_companions_smoke.py`.
 
 Install from manager mode with `tools/package_app.py apps/repeater` or
-`apps/companions`, upload the zip, enable it, restart and open
-`http://<device-ip>:8000/` or `:8100/`. Both include **Return to manager**.
+`apps/companions`, upload the zip, enable it, restart and open the launcher at
+`http://<device-ip>/`, or go directly to `http://<device-ip>:8000/` or
+`:8100/`. Both include **Open launcher** and **Return to manager** in the
+profile menu.
 
 ## 17. Channel Bots app
 
@@ -857,8 +868,8 @@ The web UI provides bot cards and a rule editor with device-side **Try it**
 preview (same MicroPython regex and renderer, no transmission), channel
 management with write-only private keys, a live bounded activity feed and
 settings with manager-managed access status, station identity, read-only
-network status and **Return to manager**. Open access is the default when no
-manager password is set and is clearly marked.
+network status and **Return to manager** in the profile menu. Open access is
+the default when no manager password is set.
 
 Configuration persists in `/config/apps/bot/state.json` and the station node
 config under `/config/apps/bot/station/`. The app has CPython tests in

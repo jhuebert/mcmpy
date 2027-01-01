@@ -29,8 +29,9 @@ use port `0`.
 The app has no messaging, contacts, channels, regions, neighbours, routes,
 traces, path discovery, console, clock sync, access or power screens. Those
 stay in the SDK, companion protocol, Repeater app and client apps. The shared
-web password is managed in manager mode; the account menu keeps appearance,
-return to manager and sign out.
+web password is managed in manager mode; the shared nav, topbar and auth flow
+provide the theme cycle button, profile menu and sign-in for restart, return to
+manager and sign out.
 
 ## Companion cap and ports
 
@@ -60,7 +61,7 @@ state starts with an empty companion list. Existing WebUI data under
 Manager mode owns the shared web password. Apps read it through `mesh.auth`
 read-only and use the shared `mcmpy_session` SSO cookie (or an
 `Authorization: Bearer <token>` header for non-browser clients). With no
-password set, the app runs in open access and shows a warning. Signing out
+password set, the app runs in open access. Signing out
 clears the shared cookie for all apps on this host. WiFi credentials and mode
 come from `/config/network/config.json` and are configured in manager mode;
 the app does not duplicate provisioning or override the saved hostname.
@@ -74,8 +75,7 @@ the app does not duplicate provisioning or override the saved hostname.
 
 From manager mode, open **Apps**, choose **Install app** and select
 `mcmpy-app-companions-1.0.0.zip`. Enable it, restart, then open
-`http://<device-ip>:8100/`. Use **Return to manager** from the sidebar or
-account menu.
+`http://<device-ip>:8100/`. Use **Return to manager** from the profile menu.
 
 Package a local checkout with:
 

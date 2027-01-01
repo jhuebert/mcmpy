@@ -11,7 +11,7 @@ import hashlib
 import os
 
 import mcmpy as mesh
-from mcmpy import auth, clock, filtering as flt, http, storage, system, util, web
+from mcmpy import clock, filtering as flt, http, storage, system, util, web
 
 APP_ID = "bbs"
 APP_NAME = "BBS"
@@ -559,7 +559,7 @@ class _Session:
         self.ended = False
 
 
-class _Bbs:
+class _Bbs(web.WebApp):
     def __init__(
         self,
         node,
@@ -572,9 +572,8 @@ class _Bbs:
     ):
         self.node = node
         self.app = app
-        self.port = int(port)
+        self.init_web(reset_fn=reset_fn, port=port)
         self.version = version
-        self.reset_fn = reset_fn or system.reset
         if asset_dir is None and app is not None:
             asset_dir = getattr(app, "app_dir", None)
         self.asset_dir = asset_dir or web.default_asset_dir(
@@ -591,9 +590,6 @@ class _Bbs:
         self.activity = []
         self._activity_seq = 0
         self.events = util.EventLog(MAX_EVENTS)
-        self.web_session = web.SessionGate()
-        self.pending_reboot = False
-        self.pending_manager = False
         self._setup_contacts()
         node.listen(
             flt.Events.MESSAGE,
@@ -3832,7 +3828,7 @@ class _Bbs:
         except Exception:
             contacts = 0
         pubkey = bytes(self.node.pubkey).hex().upper()
-        return {
+        return self.with_auth({
             "ok": True,
             "app": {
                 "id": APP_ID,
@@ -3855,9 +3851,6 @@ class _Bbs:
                 ),
                 "guest_room": self.state["policy"].get("guest_room", ""),
             },
-            "open_access": not auth.required(),
-            "password_set": auth.required(),
-            "manager_managed_auth": True,
             "stats": self._stats_snapshot(),
             "rooms": rooms,
             "users": users,
@@ -3888,7 +3881,7 @@ class _Bbs:
                 "max_activity": MAX_ACTIVITY,
             },
             "network": self._network_snapshot(),
-        }
+        }, open_access=True)
 
     def room_messages(self, room_id):
         room = self._room(room_id)
@@ -3935,61 +3928,28 @@ class _Bbs:
 
     # -- HTTP dispatch -----------------------------------------------------
 
-    def _dispatch(self, method, path, body=b"", headers=None):
-        method = (method or "GET").upper()
-        path_only, query = http.split_path(path)
-        response = self._static.response(method, path_only, headers)
-        if response is not None:
-            return response
-        try:
-            session = self.web_session.session_route(
-                method, path_only, body, headers
+    def handle_api(self, method, path_only, query, body, headers):
+        if method == "GET" and path_only == "/api/activity":
+            return http.json_response(200, self.activity_list())
+        if method == "DELETE" and path_only == "/api/activity":
+            return http.json_response(200, self.clear_activity())
+        if method == "GET" and path_only == "/api/events":
+            since = int(query.get("since", 0) or 0)
+            return web.sse_payload(self.events_after, since)
+        if path_only.startswith("/api/rooms/") and method == "GET" and path_only.endswith("/messages"):
+            rest = path_only[len("/api/rooms/") : -len("/messages")]
+            rid = _parse_int(rest)
+            if rid is None or "/" in rest:
+                raise KeyError("Room not found.")
+            return http.json_response(200, self.room_messages(rid))
+        if path_only.startswith("/api/"):
+            data = (
+                http.parse_json_body(body)
+                if method in ("POST", "PUT", "PATCH")
+                else {}
             )
-            if session is not None:
-                return session
-            if not self.web_session.authorized(headers):
-                return 401, "application/json", web.UNAUTHORIZED_BODY
-            if method == "GET" and path_only == "/api/state":
-                return http.json_response(200, self.snapshot())
-            if method == "GET" and path_only == "/api/activity":
-                return http.json_response(200, self.activity_list())
-            if method == "DELETE" and path_only == "/api/activity":
-                return http.json_response(200, self.clear_activity())
-            if method == "GET" and path_only == "/api/events":
-                since = int(query.get("since", 0) or 0)
-                return web.sse_payload(self.events_after, since)
-            if path_only.startswith("/api/rooms/") and method == "GET" and path_only.endswith("/messages"):
-                rest = path_only[len("/api/rooms/") : -len("/messages")]
-                rid = _parse_int(rest)
-                if rid is None or "/" in rest:
-                    raise KeyError("Room not found.")
-                return http.json_response(200, self.room_messages(rid))
-            if path_only.startswith("/api/"):
-                data = (
-                    http.parse_json_body(body)
-                    if method in ("POST", "PUT", "PATCH")
-                    else {}
-                )
-                return self._dispatch_api(method, path_only, data)
-            return http.json_response(404, {"error": "not found: " + path_only})
-        except KeyError as exc:
-            return http.json_response(404, {"error": str(exc).strip("'") or "not found"})
-        except web.AuthError as exc:
-            return http.json_response(401, {"error": str(exc), "auth": "required"})
-        except _Forbidden as exc:
-            return http.json_response(403, {"error": str(exc)})
-        except ValueError as exc:
-            return http.json_response(400, {"error": str(exc)})
-        except Exception as exc:
-            try:
-                print("mcmpy BBS http error: %s" % exc)
-            except Exception:
-                pass
-            return http.json_response(500, {"error": "internal error"})
-
-    def dispatch(self, method, path, body=b"", headers=None):
-        result = self._dispatch(method, path, body, headers)
-        return self.web_session.refresh(result, headers)
+            return self._dispatch_api(method, path_only, data)
+        return http.json_response(404, {"error": "not found: " + path_only})
 
     def _find_user_or_404(self, uid):
         user = self._user_by_id(uid)
@@ -4133,28 +4093,19 @@ class _Bbs:
             return http.json_response(200, {"ok": True, "state": self.snapshot()})
         if path == "/api/advert" and method == "POST":
             return http.json_response(200, self.send_manual_advert())
-        if path == "/api/security":
-            return http.json_response(
-                400, {"error": "the shared web password is managed in manager mode"}
-            )
-        if path == "/api/manager" and method == "POST":
-            self.pending_reboot = True
-            self.pending_manager = True
-            return http.json_response(200, {"ok": True, "reboot": True, "manager": True})
         return http.json_response(404, {"error": "not found: " + path})
 
-    # -- reboot ------------------------------------------------------------
+    def error_status(self, exc):
+        if isinstance(exc, _Forbidden):
+            return 403
+        return None
 
-    def reboot_now(self):
-        to_manager = self.pending_manager
-        self.pending_reboot = False
-        self.pending_manager = False
-        if to_manager:
-            try:
-                system.request_manager_boot(reset=False)
-            except Exception:
-                pass
-        self.reset_fn()
+    def internal_error_response(self, exc):
+        try:
+            print("mcmpy BBS http error: %s" % exc)
+        except Exception:
+            pass
+        return http.json_response(500, {"error": "internal error"})
 
 
 
@@ -4208,6 +4159,7 @@ def setup(app):
         app=app,
         asset_dir=app.app_dir,
         version=getattr(app, "version", APP_VERSION),
+        port=app.port or BBS_PORT,
     )
 
     @app.boot

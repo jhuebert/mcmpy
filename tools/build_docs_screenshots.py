@@ -26,10 +26,13 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANAGER_DIR = os.path.join(ROOT, "manager")
+LAUNCHER_DIR = os.path.join(ROOT, "launcher")
 REPEATER_DIR = os.path.join(ROOT, "apps", "repeater")
 COMPANIONS_DIR = os.path.join(ROOT, "apps", "companions")
+WEBUI_DIR = os.path.join(ROOT, "webui")
 ASSET_DIRS = {
     "manager": MANAGER_DIR,
+    "launcher": LAUNCHER_DIR,
     "repeater": REPEATER_DIR,
     "companions": COMPANIONS_DIR,
 }
@@ -37,6 +40,14 @@ FIXTURE_DIR = os.path.join(ROOT, "tests", "fixtures", "screenshots")
 DEFAULT_OUTPUT_DIR = os.path.join(ROOT, "docs", "images")
 
 SHOTS = (
+    {
+        "name": "launcher/home",
+        "kind": "launcher",
+        "query": {},
+        "width": 1440,
+        "height": 900,
+        "budget": 8000,
+    },
     {
         "name": "manager/apps",
         "kind": "manager",
@@ -252,19 +263,19 @@ def _route_static(handler, root, path, query, head_only, page):
             payload = read_text(os.path.join(root, filename)).encode()
             _http_send(handler, 200, ctype, payload, head_only)
             return True
+    for route, filename, ctype in (
+        ("/mcmpy-ui.css", "mcmpy-ui.css", "text/css"),
+        ("/mcmpy-ui.js", "mcmpy-ui.js", "application/javascript"),
+        ("/mcmpy-icons.svg", "icon-sprite.svg", "image/svg+xml"),
+    ):
+        if path == route:
+            payload = read_text(os.path.join(WEBUI_DIR, filename)).encode()
+            _http_send(handler, 200, ctype, payload, head_only)
+            return True
     if path in ("/favicon.svg", "/favicon.ico"):
         payload = read_text(os.path.join(root, "favicon.svg")).encode()
         _http_send(handler, 200, "image/svg+xml", payload, head_only)
         return True
-    if path.startswith("/fonts/"):
-        fonts_dir = os.path.join(root, "fonts")
-        full = os.path.normpath(os.path.join(fonts_dir, path[len("/fonts/"):]))
-        if full.startswith(fonts_dir + os.sep) and os.path.isfile(full):
-            with open(full, "rb") as f:
-                payload = f.read()
-            ctype = "font/woff2" if full.endswith(".woff2") else "text/plain"
-            _http_send(handler, 200, ctype, payload, head_only)
-            return True
     return False
 
 
@@ -350,6 +361,33 @@ def make_manager_handler(fixture):
     return ManagerHandler
 
 
+def make_launcher_handler(fixture):
+    state = fixture["state"]
+
+    class LauncherHandler(_FixtureHandler):
+        asset_root = LAUNCHER_DIR
+        page_builder = staticmethod(lambda index_html, query: index_html)
+
+        def _api_route(self, path, query, head_only):
+            if path == "/api/state":
+                _http_send(self, 200, "application/json", _json_payload(state), head_only)
+                return True
+            if path == "/api/session":
+                doc = {
+                    "ok": True,
+                    "auth_required": True,
+                    "authenticated": True,
+                    "open_access": False,
+                    "manager_managed": True,
+                    "expires_in_s": 43200,
+                }
+                _http_send(self, 200, "application/json", _json_payload(doc), head_only)
+                return True
+            return False
+
+    return LauncherHandler
+
+
 def make_app_handler(kind, fixture):
     state = fixture["state"]
     messages = fixture.get("messages") or []
@@ -423,6 +461,8 @@ class FixtureServer:
     def __init__(self, kind, fixture):
         if kind == "manager":
             handler = make_manager_handler(fixture)
+        elif kind == "launcher":
+            handler = make_launcher_handler(fixture)
         else:
             handler = make_app_handler(kind, fixture)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)

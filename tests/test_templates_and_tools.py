@@ -105,7 +105,7 @@ class AppTemplateTests(unittest.TestCase):
                 self.assertNotIn("style.css", names)
                 self.assertNotIn("app.js", names)
                 self.assertIn("favicon.svg", names)
-                self.assertIn("fonts/instrument-sans.woff2", names)
+                self.assertNotIn("fonts/instrument-sans.woff2", names)
                 self.assertNotIn("README.md", names)
                 doc = json.loads(zf.read("app.json").decode())
                 self.assertEqual(doc["entry"], "main")
@@ -135,6 +135,7 @@ class AppTemplateTests(unittest.TestCase):
                     self.assertEqual(doc["entry"], "main")
             for name in ("index.html", "style.css", "app.js", "favicon.svg"):
                 self.assertTrue(os.path.exists(os.path.join(ROOT, "manager", name)))
+                self.assertTrue(os.path.exists(os.path.join(ROOT, "launcher", name)))
 
     def test_package_app_rejects_missing_listed_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -331,6 +332,15 @@ class ManifestValidationTests(unittest.TestCase):
                 ])
             )
 
+    def test_manifest_port_is_optional_and_validated(self):
+        self.assertIsNone(self.apps.validate_manifest(self.manifest())["port"])
+        self.assertEqual(
+            self.apps.validate_manifest(self.manifest(port=8100))["port"], 8100
+        )
+        for bad in (0, 65536, -1, True, "8100", None, 80, 80.0):
+            with self.assertRaises(ValueError):
+                self.apps.validate_manifest(self.manifest(port=bad))
+
     def test_manifest_rejects_unknown_and_bad_fields(self):
         cases = [
             self.manifest(extra=True),
@@ -426,6 +436,8 @@ class ToolTests(unittest.TestCase):
             self.assertIn(allowed, packer)
         for stale in ('"ntptime"', '"urequests"', '"websocket"', '"webreq"'):
             self.assertNotIn(stale, packer)
+        self.assertIn("mcmpy/_launcher_assets.py", manifest)
+        self.assertIn("write_launcher_assets_module", manifest)
         with open(os.path.join(ROOT, "tools", "build_image.sh"), "r") as f:
             build = f.read()
         self.assertIn('export MCMPY_PORT="$port"', build)

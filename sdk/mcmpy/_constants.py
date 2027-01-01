@@ -3,6 +3,9 @@
 VERSION = "0.4.0"
 API_VERSION = 2
 
+# Device-global HTTP port shared by manager mode and the station launcher.
+CORE_WEB_PORT = 80
+
 # Route types (MeshCore wire format).
 ROUTE_TRANSPORT_FLOOD = 0
 ROUTE_FLOOD = 1

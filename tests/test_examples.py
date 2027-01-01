@@ -52,11 +52,6 @@ class ExampleCompileTests(unittest.TestCase):
             "style.css",
             "app.js",
             "favicon.svg",
-            "fonts/instrument-sans.woff2",
-            "fonts/plex-mono-400.woff2",
-            "fonts/plex-mono-500.woff2",
-            "fonts/LICENSE-instrument-sans.txt",
-            "fonts/LICENSE-ibm-plex-mono.txt",
         )
         for app_dir in app_dirs:
             app_id = os.path.basename(app_dir)
@@ -72,10 +67,28 @@ class ExampleCompileTests(unittest.TestCase):
                 self.assertTrue(files[name].get("compress"), (app_id, name))
             with open(os.path.join(app_dir, "index.html")) as f:
                 html = f.read()
+            self.assertIn('href="/mcmpy-ui.css"', html)
+            self.assertIn('src="/mcmpy-ui.js"', html)
             self.assertIn('href="/style.css"', html)
             self.assertIn('src="/app.js"', html)
-            self.assertIn('/fonts/instrument-sans.woff2', html)
-            self.assertIn("Return to manager", html)
+            self.assertNotIn('/fonts/', html)
+            self.assertIn('id="mcTopbar"', html)
+            with open(os.path.join(app_dir, "app.js")) as f:
+                app_js = f.read()
+            self.assertIn("McmpyUI.topbar(", app_js)
+            self.assertIn("McmpyUI.authFlow(", app_js)
+            self.assertNotIn("confirmDialog(", app_js)
+            self.assertNotIn("id=\"appDialog\"", html)
+            self.assertNotIn("data-mc-theme-choice", html)
+            self.assertNotIn("connection-pill", html)
+            self.assertNotIn("mc-mobile-nav", html)
+            self.assertNotIn("id=\"loginForm\"", html)
+            self.assertNotIn("id=\"boot\"", html)
+            if app_id == "stats":
+                self.assertNotIn('id="mcNav"', html)
+            else:
+                self.assertIn('id="mcNav"', html)
+                self.assertIn("McmpyUI.nav(", app_js)
             lowered = html.lower()
             for marker in ("cdn", "googleapis", "unpkg", "jsdelivr"):
                 self.assertNotIn(marker, lowered)
@@ -86,8 +99,40 @@ class ExampleCompileTests(unittest.TestCase):
                 self.assertNotIn("https://", text)
             with open(os.path.join(app_dir, "style.css")) as f:
                 css = f.read()
-            self.assertIn('url("/fonts/instrument-sans.woff2")', css)
-            self.assertIn('url("/fonts/plex-mono-400.woff2")', css)
+            self.assertNotIn("@font-face", css)
+        with open(os.path.join(ROOT, "webui", "mcmpy-ui.css")) as f:
+            shared_css = f.read()
+        self.assertNotIn("@font-face", shared_css)
+        self.assertIn("--mc-font-sans", shared_css)
+        self.assertIn("--mc-bg", shared_css)
+        with open(os.path.join(ROOT, "webui", "mcmpy-ui.js")) as f:
+            shared_js = f.read()
+        for marker in (
+            "function topbar(", "function nav(", "function authFlow(",
+            "function dialog(", "function restartNotice(", "function saveBar(",
+            "function unsavedGuard(", "data-mc-theme-cycle", "data-mc-profile-action",
+            "function launcherUrl(", 'data-mc-profile-action="launcher"',
+        ):
+            self.assertIn(marker, shared_js)
+        self.assertIn("Return to manager", shared_js)
+        self.assertIn("Restart station", shared_js)
+        self.assertIn("Sign out", shared_js)
+        self.assertIn("Open launcher", shared_js)
+        expected_ports = {
+            "companions": 8100, "repeater": 8000, "bot": 8200,
+            "bbs": 8300, "observer": 8400, "stats": 8500,
+        }
+        seen_ports = set()
+        for app_id, port in expected_ports.items():
+            with open(os.path.join(ROOT, "apps", app_id, "app.json")) as f:
+                manifest = json.load(f)
+            self.assertEqual(manifest.get("port"), port, app_id)
+            self.assertNotIn(port, seen_ports)
+            seen_ports.add(port)
+        for app_id in ("repeater", "companion_ble", "companion_tcp", "python_cli"):
+            with open(os.path.join(ROOT, "examples", app_id, "app.json")) as f:
+                manifest = json.load(f)
+            self.assertNotIn("port", manifest, app_id)
 
 class ExampleBehaviourTests(unittest.TestCase):
     def setUp(self):

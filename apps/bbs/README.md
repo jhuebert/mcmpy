@@ -14,7 +14,7 @@ private between BBS accounts and are hidden from the web UI and API.
 Install `bbs` from manager mode, enable it and reboot. Open
 `http://<device-ip>:8300/` using the shared WiFi settings. The console uses
 the shared manager-owned password and `mcmpy_session` single sign-on cookie,
-or runs in open access with a visible warning when no password is set.
+or runs in open access when no password is set.
 
 On the device the app creates a `Companion` node named `bbs`. Users add that
 node's public key as a contact in their MeshCore client and send direct
@@ -29,9 +29,9 @@ own app or script if you want a periodic advert.
 
 ## Web UI
 
-The offline console shares the field-console layout, bundled Instrument Sans
-and IBM Plex Mono fonts, day and night themes and **Return to manager** action
-used by the other premier apps.
+The offline console shares the responsive navigation, system typography,
+auth flow, dialogs, theme cycle button and profile menu used by the other
+apps.
 
 - **Overview**: account, room, post and session counts; BBS policy summary;
   node public key and contact usage; active radio sessions; recent activity.

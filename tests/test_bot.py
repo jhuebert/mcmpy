@@ -170,9 +170,11 @@ class BotAppTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/html")
         self.assertIn(b"mcmpy Bots", body)
+        self.assertIn(b"/mcmpy-ui.css", body)
+        self.assertIn(b"/mcmpy-ui.js", body)
         self.assertIn(b"/style.css", body)
         self.assertIn(b"/app.js", body)
-        self.assertIn(b"Return to manager", body)
+        self.assertIn(b'id="mcTopbar"', body)
         self.assertEqual(headers["Cache-Control"], "public, no-cache")
         self.assertIn("ETag", headers)
         status, _ctype, body304, headers304 = self.static(
@@ -185,11 +187,15 @@ class BotAppTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/css")
         self.assertIn(b".editor-layout", body)
+        shared = self.static("/mcmpy-ui.js")
+        self.assertEqual(shared[0], 200)
+        shared_body = gzip.decompress(shared[2]) if shared[2][:2] == b"\x1f\x8b" else shared[2]
+        self.assertIn(b'credentials: "same-origin"', shared_body)
+        self.assertIn(b"/api/session", shared_body)
         self.assertIn(b".activity-card", body)
         status, ctype, body, _ = self.static("/app.js")
         self.assertEqual(status, 200)
-        self.assertIn(b'credentials: "same-origin"', body)
-        self.assertIn(b"/api/session", body)
+        self.assertIn(b"McmpyUI", body)
         self.assertNotIn(b"sessionStorage", body)
         self.assertIn(b"/api/test", body)
         self.assertNotIn(b"event: activity", body)
@@ -200,10 +206,10 @@ class BotAppTests(unittest.TestCase):
         status, ctype, body, _ = self.static("/favicon.svg")
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "image/svg+xml")
-        status, ctype, body, _ = self.static("/fonts/instrument-sans.woff2")
+        status, ctype, body, _ = self.static("/style.css")
         self.assertEqual(status, 200)
-        self.assertEqual(ctype, "font/woff2")
-        self.assertEqual(body[:4], b"wOF2")
+        self.assertEqual(ctype, "text/css")
+        self.assertNotIn(b"@font-face", body)
         for path in ("/index.html", "/style.css", "/app.js"):
             _s, _ct, payload, _h = self.static(path)
             self.assertNotIn(b"http://", payload.lower())
@@ -220,11 +226,10 @@ class BotAppTests(unittest.TestCase):
         paths = {item["path"] for item in manifest["files"]}
         for required in (
             "__init__.py", "main.py", "index.html", "style.css", "app.js",
-            "favicon.svg", "fonts/instrument-sans.woff2",
-            "fonts/plex-mono-400.woff2", "fonts/plex-mono-500.woff2",
-            "fonts/LICENSE-instrument-sans.txt", "fonts/LICENSE-ibm-plex-mono.txt",
+            "favicon.svg",
         ):
             self.assertIn(required, paths)
+        self.assertFalse(any(path.startswith("fonts/") for path in paths))
 
     # -- station and channels --------------------------------------------------
 

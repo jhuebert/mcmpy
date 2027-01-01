@@ -9,7 +9,7 @@ point for your own app.
 
 ```bash
 cp -r examples/repeater my_app
-# edit my_app/app.json (id, name, version, description, entry, files)
+# edit my_app/app.json (id, name, version, description, entry, files, optional port)
 # and my_app/main.py
 tools/package_app.py my_app
 # upload the resulting zip in manager mode (Apps -> Install app)
@@ -24,6 +24,7 @@ stylesheet and a plain favicon uses:
 
 ```json
 {
+  "port": 8123,
   "files": [
     {"path": "__init__.py"},
     {"path": "main.py"},
@@ -40,7 +41,12 @@ non-Python files; compressed files are stored as `.gz` and served with
 `Content-Encoding: gzip`. The entry source and `__init__.py` must
 be listed. `.mpy`, `.pyc`, `.pyo` and temporary inputs are rejected, and
 `compress` cannot be used on Python files or a name already ending in `.gz`.
-`app.json` is always included implicitly. The optional manifest field
+`app.json` is always included implicitly. The optional manifest field `port`
+is an integer `1..65535` for a web UI; port `80` is reserved for manager mode
+and the built-in launcher. Omit `port` for a headless app. The launcher lists
+every successfully started app; apps with a port get an Open link, headless
+apps show a No web UI badge. Built-in web apps pass `app.port` into their
+server so the manifest and link stay aligned. The optional manifest field
 `network` is `"optional"` by default or `"required"` for apps that need
 internet/WiFi for their function (for example Observer's MQTT uplinks). Under
 device power saving such an app holds a WiFi session while it runs instead of
@@ -65,8 +71,15 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 | [`observer/`](observer/README.md) | `8400` | Receive-only MeshCore observer with six MQTT/WebSocket uplinks, a web UI and passive neighbour publication |
 | [`stats/`](stats/README.md) | `8500` | Read-only device and kernel diagnostics dashboard for system, memory, flash, radio, network, traffic and resource usage |
 
-Every app under `apps/` ships an offline web UI with local fonts, static
-assets listed in its manifest and a **Return to manager** action. Starter
+Every app under `apps/` ships an offline web UI with system fonts, static
+assets listed in its manifest and the shared responsive navigation, topbar,
+auth flow, dialogs and profile menu for **Open launcher**, **Restart station**,
+**Return to manager** and **Sign out**. The built-in read-only launcher is
+served on port `80` alongside enabled apps and is not an installed app. The
+SDK serves shared `/mcmpy-ui.css` tokens and components, `/mcmpy-ui.js` browser
+helpers and
+`/mcmpy-icons.svg` generic icons. Apps can use any part of the foundation; see
+[docs/webui.md](../docs/webui.md). Starter
 example app packages under `examples/`: `repeater`, `companion_ble`,
 `companion_tcp` and `python_cli`. They are not published as release bundles.
 
@@ -159,20 +172,24 @@ Web apps share one manager-owned password and single sign-on session cookie:
   `mesh.auth.issue_session()`, `verify_session(token)` and
   `refresh_session(token)` manage stateless HMAC-signed tokens derived from the
   stored credential. Changing the password invalidates all existing sessions.
-  Installed apps should use `mesh.web.SessionGate` and its session routes rather
-  than reimplementing login/lockout/session refresh plumbing.
+  Installed apps should subclass `mesh.web.WebApp` and use its shared
+  authentication, lifecycle routes and snapshots rather than reimplementing
+  login, reboot or manager-mode plumbing. `WebApp` also serves the SDK shared
+  `/mcmpy-ui.css` and `/mcmpy-ui.js` assets.
 - The shared `mcmpy_session` cookie is HttpOnly and scoped to host (not port),
   so one sign-in covers manager and every enabled web app on the same host.
   Non-browser clients can send `Authorization: Bearer <token>` instead.
   Signing out clears the cookie for all apps in that browser. Password expiry
   is 12 hours and slides on use when the app refreshes near half-life.
-- With no manager password set, web apps run open access and show a warning.
+- With no manager password set, web apps run open access without a warning
+  chip or banner.
 
 App web ports are 100 apart, one block per app:
 
 | Service | Port block |
 |---|---:|
 | Manager mode | `80` |
+| Launcher (app mode) | `80` (manager and launcher are never active together) |
 | Repeater app | `8000-8099` |
 | Companions app | `8100-8199` (`8100` UI, companion TCP endpoints `8101-8199`) |
 | Bot app | `8200-8299` |
@@ -197,7 +214,11 @@ node-pool exhaustion per companion instead of taking down the app.
 Manager mode enables a set of apps in `/config/manager/apps.json`. Enabled apps
 are loaded together on the next boot into one shared MicroPython VM, heap,
 event loop and radio loop. Enabling or disabling an app requires a reboot.
-Manager mode is not an app and never runs alongside enabled apps.
+Manager mode is not an app and never runs alongside enabled apps. When at
+least one app starts successfully, the built-in read-only launcher also starts
+on port `80`; failed apps are omitted from its running list and a launcher
+startup failure is logged while the apps keep running. Manager mode remains
+the fallback when no runnable app remains.
 
 If an app fails during setup or startup, the runtime removes its listeners,
 timers, hooks, tasks, servers, nodes and partial registrations, records the
@@ -216,9 +237,13 @@ shared device.
 Manager mode is built into firmware and is not an installed app.
 Apps with a browser UI or other user-facing control surface should include an
 obvious **Return to manager** action that confirms and then calls
-`mesh.reboot_to_manager()`. That sets `/config/manager/manager.flag` and resets
-the board; the frozen boot hook starts manager mode on the next boot instead
-of enabled apps. The `companions`, `repeater`, `bot`, `bbs`, `observer` and `stats` apps include
+`mesh.reboot_to_manager()`. Browser apps that use the shared nav and topbar get this
+from the profile menu and redirect to manager mode after the reboot. The
+launcher and every built-in app also have **Open launcher** in the profile menu
+where applicable, and manager reboots into apps open the launcher. That sets
+`/config/manager/manager.flag` and resets the board; the frozen boot hook
+starts manager mode on the next boot instead of enabled apps. The
+`companions`, `repeater`, `bot`, `bbs`, `observer` and `stats` apps include
 this in their interface.
 
 Apps without a browser UI have no in-app surface. Document how users get back

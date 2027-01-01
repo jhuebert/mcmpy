@@ -3,6 +3,7 @@
   "name": "Companions",
   "version": "1.0.0",
   "description": "Companion manager for multiple MeshCore companion endpoints, ports, BLE selection and adverts.",
+  "port": 8100,
   "api_version": 1,
   "entry": "main",
   "files": [
@@ -26,21 +27,6 @@
     },
     {
       "path": "favicon.svg"
-    },
-    {
-      "path": "fonts/instrument-sans.woff2"
-    },
-    {
-      "path": "fonts/plex-mono-400.woff2"
-    },
-    {
-      "path": "fonts/plex-mono-500.woff2"
-    },
-    {
-      "path": "fonts/LICENSE-instrument-sans.txt"
-    },
-    {
-      "path": "fonts/LICENSE-ibm-plex-mono.txt"
     }
   ]
 }

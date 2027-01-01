@@ -81,7 +81,7 @@ configuration and are skipped.
 ## Web UI
 
 The web UI is fully offline and follows the shared field console style, with
-bundled Instrument Sans and IBM Plex Mono fonts and light and night palettes.
+system typography and light and night palettes.
 
 - **Bots**: cards with status, channels, pacing and last reply, plus a bot
   editor with channel selection, ordered rule cards, reply token chips and a
@@ -104,8 +104,7 @@ bundled Instrument Sans and IBM Plex Mono fonts and light and night palettes.
 Manager mode owns the shared web password and single sign-on cookie. Installed
 web apps read it through `mesh.auth` and accept the shared `mcmpy_session`
 cookie; the Bots app has no local password setting or password route. With no
-manager password set, the app runs in open access and shows a persistent
-**Open access** chip in the header. One sign-in covers manager and
+manager password set, the app runs in open access. One sign-in covers manager and
 every enabled app on the same host, and signing out clears the shared cookie
 for all apps in that browser. Tokens are signed, slide on use, expire after 12
 hours of inactivity and are invalidated when the manager password changes.
@@ -121,7 +120,7 @@ counters are RAM-only.
 
 From manager mode, open **Apps**, choose **Install app** and select
 `mcmpy-app-bot-1.0.0.zip`. Enable it, restart, then open
-`http://<device-ip>:8200/`. Use **Return to manager** from the sidebar or account menu to switch apps or manage files.
+`http://<device-ip>:8200/`. Use **Return to manager** from the profile menu to switch apps or manage files.
 
 Package a local checkout with:
 

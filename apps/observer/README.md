@@ -21,7 +21,7 @@ and `"repeat": false`.
 
 The UI shows whether the clock, region and brokers are ready. Shared WiFi and
 LoRa settings are never duplicated or edited here. Use **Return to manager**
-to change networks, radio settings or switch apps.
+in the profile menu to change networks, radio settings or switch apps.
 
 ## Broker slots
 

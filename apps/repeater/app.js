@@ -7,8 +7,6 @@
   var ADVERTS = [];
   var TRACES = [];
   var PATH_DISC = [];
-  var authRequired = false;
-  var authenticated = false;
   var appActive = false;
   var storageId = "";
   var lastEventSeq = 0;
@@ -18,11 +16,10 @@
   var pollTick = 0;
   var pollTimer = null;
   var stateTimer = null;
-  var rebooting = false;
-  var rebootTimers = [];
-  var dialogSubmit = null;
-  var commandItems = [];
-  var commandActive = 0;
+  var topbar = null;
+  var nav = null;
+  var auth = null;
+  var restartNotice = null;
   var decoder = window.TextDecoder ? new TextDecoder() : null;
   var encoder = window.TextEncoder ? new TextEncoder() : null;
 
@@ -35,7 +32,6 @@
     muted: [],
     nodeId: "",
     lastConvKey: "",
-    theme: "system",
     wizardDismissed: false
   };
 
@@ -71,17 +67,24 @@
     pendingChatOpen: false
   };
 
+  var guard = McmpyUI.unsaved({
+    title: "Discard unsaved changes?",
+    message: "The repeater form has changes that have not been applied.",
+    confirmLabel: "Discard and leave",
+    cancelLabel: "Keep editing",
+    onChange: function () {
+      updateChangeBar();
+    }
+  });
+
   var ICONS = {
     home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-7h6v7"/>',
     network: '<circle cx="12" cy="5" r="2.2"/><circle cx="5" cy="18" r="2.2"/><circle cx="19" cy="18" r="2.2"/><path d="M12 7.2 6.5 16M12 7.2l5.5 8.8M7.2 18h9.6"/>',
     message: '<path d="M21 12a8 8 0 0 1-8 8H4l2.2-3.2A8 8 0 1 1 21 12Z"/>',
     activity: '<path d="M3 12h4l2.5-7 5 14 2.5-7h4"/>',
     sliders: '<path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h7M15 18h5"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="13" cy="18" r="2"/>',
-    exit: '<path d="M10 4H5v16h5"/><path d="M14 8l4 4-4 4"/><path d="M18 12H9"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/>',
-    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     shield: '<path d="M12 3 4.5 6v6c0 4.4 3 7.7 7.5 9 4.5-1.3 7.5-4.6 7.5-9V6L12 3Z"/><path d="m9 12 2 2 4-4"/>',
-    logout: '<path d="M10 4H5v16h5"/><path d="m15 8 4 4-4 4"/><path d="M19 12H9"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-2.3 6.7"/><path d="M20 4v7h-7"/>',
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
@@ -148,20 +151,10 @@
     return '<span' + (cls ? ' class="' + cls + '"' : "") + ' data-icon="' + esc(name) + '"></span>';
   }
   function toast(message, isError) {
-    var box = $("toasts");
-    var el = document.createElement("div");
-    el.className = "toast" + (isError ? " error" : "");
-    el.innerHTML = icon(isError ? "alert-circle" : "check-circle") + "<span>" + esc(message) + "</span>";
-    box.appendChild(el);
-    hydrateIcons(el);
-    setTimeout(function () {
-      el.classList.add("out");
-      setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
-    }, isError ? 4800 : 3200);
+    McmpyUI.toast(message, isError ? "error" : "ok", { timeout: isError ? 4800 : 3200 });
   }
   function byteLen(text) { return encoder ? encoder.encode(String(text || "")).length : String(text || "").length; }
   var dateFormatterCache = {};
-  var relativeFormatter = null;
   function localeFormat(ms, options) {
     var date = new Date(Number(ms));
     if (isNaN(date.getTime())) return "";
@@ -176,11 +169,11 @@
   }
   function formatTime(seconds) {
     if (!seconds) return "";
-    return localeFormat(Number(seconds) * 1000, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+    return McmpyUI.format.time(seconds);
   }
   function formatDateTime(seconds) {
     if (!seconds) return "";
-    return localeFormat(Number(seconds) * 1000, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+    return McmpyUI.format.shortDateTime(seconds, { year: true, seconds: true });
   }
   function parseDateValue(value) {
     if (!value) return null;
@@ -189,36 +182,21 @@
   }
   function formatIsoTime(value) {
     var d = parseDateValue(value);
-    return d ? localeFormat(d.getTime(), { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "";
+    return d ? McmpyUI.format.time(d.getTime() / 1000) : "";
   }
   function formatIsoDateTime(value) {
     var d = parseDateValue(value);
-    return d ? localeFormat(d.getTime(), { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }) : "";
+    return d ? McmpyUI.format.shortDateTime(d.getTime() / 1000, { year: true, seconds: true }) : "";
   }
   function formatMsTime(value) {
     if (!value) return "";
     var d = new Date(Number(value));
-    return isNaN(d.getTime()) ? "" : localeFormat(d.getTime(), { hour: "numeric", minute: "2-digit", second: "2-digit" });
+    return isNaN(d.getTime()) ? "" : McmpyUI.format.time(d.getTime() / 1000);
   }
   function fmtAgo(epoch) {
     if (!epoch) return "never";
     var now = Number(S && S.device && S.device.epoch ? S.device.epoch : Date.now() / 1000);
-    var s = Math.max(0, Math.floor(now - Number(epoch)));
-    var value, unit;
-    if (s < 60) { value = s; unit = "second"; }
-    else if (s < 3600) { value = Math.floor(s / 60); unit = "minute"; }
-    else if (s < 86400) { value = Math.floor(s / 3600); unit = "hour"; }
-    else { value = Math.floor(s / 86400); unit = "day"; }
-    try {
-      if (typeof Intl !== "undefined" && Intl.RelativeTimeFormat) {
-        if (!relativeFormatter) relativeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-        return relativeFormatter.format(-value, unit);
-      }
-    } catch (e) { /* fall through */ }
-    if (unit === "second") return value + "s ago";
-    if (unit === "minute") return value + "m ago";
-    if (unit === "hour") return value + "h ago";
-    return value + "d ago";
+    return McmpyUI.format.relativeTime(epoch, now);
   }
   function clockLabel(epoch) { return formatTime(epoch); }
   function dayLabel(ms) {
@@ -245,26 +223,13 @@
     var text = String(name || "?").replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "?";
     var tone = 0;
     for (var i = 0; i < String(name || "").length; i++) tone = (tone + String(name || "").charCodeAt(i)) % 4;
-    return '<span class="avatar' + (cls ? " " + cls : "") + (tone ? " c" + (tone + 1) : "") + '">' + esc(text) + "</span>";
+    return '<span class="mc-avatar' + (cls ? " " + cls : "") + (tone ? " av-" + (tone + 1) : "") + '">' + esc(text) + "</span>";
   }
   function badge(text, cls) {
-    return '<span class="badge' + (cls ? " " + cls : "") + '">' + esc(text) + "</span>";
+    return '<span class="mc-badge' + (cls ? " mc-badge-" + cls : "") + '">' + esc(text) + "</span>";
   }
   function copyText(text, label) {
-    function done() { toast((label || "Copied") + " to clipboard"); }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(String(text || "")).then(done, function () { toast(String(text || ""), true); });
-    } else {
-      try {
-        var ta = document.createElement("textarea");
-        ta.value = String(text || "");
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
-        done();
-      } catch (e) { toast(String(text || "")); }
-    }
+    McmpyUI.copy(text, { message: (label || "Copied") + " to clipboard" }).catch(function () {});
   }
   // -- local browser mirror ---------------------------------------------------
 
@@ -355,208 +320,13 @@
 
   // -- session and HTTP -------------------------------------------------------
 
-  function readStoredToken() { return ""; }
-  function storeToken() {}
   function api(path, body, method, extra) {
     var verb = method || (body !== undefined && body !== null ? "POST" : "GET");
     var allowUnauthorized = !!(extra && extra.allowUnauthorized);
-    var headers = { "Accept": "application/json" };
-    var init = { method: verb, headers: headers, cache: "no-store", credentials: "same-origin" };
-    if (verb !== "GET" && verb !== "HEAD") {
-      init.headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(body === undefined || body === null ? {} : body);
-    }
-    return fetch(path, init).then(function (response) {
-      return response.json().catch(function () { return {}; }).then(function (doc) {
-        if (response.status === 401 && !allowUnauthorized) {
-          var err = new Error(doc.error || "Sign in required");
-          err.unauthorized = true;
-          handleUnauthorized(path.indexOf("/api/session") === 0 ? "" : "Session ended. Sign in again.");
-          throw err;
-        }
-        if (!response.ok) {
-          var error = new Error(doc.error || ("HTTP " + response.status));
-          error.status = response.status;
-          throw error;
-        }
-        return doc;
-      });
-    });
-  }
-
-  function clearAuthTimers() {
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-    clearTimeout(stateTimer);
-    stateTimer = null;
-    stopSSE();
-  }
-  function hidePanels() {
-    $("boot").hidden = true;
-    $("login").hidden = true;
-    $("app").hidden = true;
-  }
-  function showBoot() {
-    hidePanels();
-    var boot = $("boot");
-    if (!boot.querySelector(".boot-mark")) {
-      boot.innerHTML = '<div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>Connecting to station</p>';
-    }
-    boot.hidden = false;
-    boot.classList.remove("is-done");
-  }
-  function showBootError(message) {
-    hidePanels();
-    var boot = $("boot");
-    boot.hidden = false;
-    boot.innerHTML = '<div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>' + esc(message) + '</p><button type="button" class="btn" id="bootRetry">Try again</button>';
-    var retry = $("bootRetry");
-    if (retry) retry.addEventListener("click", startSession);
-  }
-  function showLogin(message) {
-    hidePanels();
-    appActive = false;
-    clearAuthTimers();
-    var login = $("login");
-    login.hidden = false;
-    var err = $("loginError");
-    if (message) {
-      err.textContent = message;
-      err.hidden = false;
-    } else {
-      err.hidden = true;
-      err.textContent = "";
-    }
-    $("loginPassword").value = "";
-    $("loginSubmit").disabled = false;
-    $("loginSubmit").textContent = "Sign in";
-    if (document.activeElement !== $("loginPassword")) {
-      setTimeout(function () { try { $("loginPassword").focus(); } catch (e) {} }, 30);
-    }
-  }
-  function handleUnauthorized(message) {
-    if (!appActive && !$("login").hidden) return;
-    storeToken("");
-    authenticated = false;
-    clearAuthTimers();
-    closeDialog();
-    closeCommandPalette();
-    $("app").hidden = true;
-    $("view").innerHTML = "";
-    showLogin(message || "Sign in required.");
-  }
-
-  function startSession() {
-    storeToken(readStoredToken());
-    showBoot();
-    var headers = {};
-    fetch("/api/session", { headers: headers, cache: "no-store", credentials: "same-origin" }).then(function (response) {
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      return response.json();
-    }).then(function (doc) {
-      authRequired = !!doc.auth_required;
-      authenticated = !!doc.authenticated;
-      if (!authenticated) {
-        storeToken("");
-        showLogin("");
-        return;
-      }
-      enterApp();
-    }).catch(function () {
-      showBootError("Could not reach the station.");
-    });
-  }
-  function submitLogin(event) {
-    event.preventDefault();
-    var password = $("loginPassword").value;
-    var err = $("loginError");
-    if (!password) {
-      err.textContent = "Enter the shared device password.";
-      err.hidden = false;
-      return;
-    }
-    var submit = $("loginSubmit");
-    submit.disabled = true;
-    submit.textContent = "Signing in...";
-    err.hidden = true;
-    fetch("/api/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/json" },
-      body: JSON.stringify({ password: password }),
-      cache: "no-store",
-      credentials: "same-origin"
-    }).then(function (response) {
-      return response.json().catch(function () { return {}; }).then(function (doc) {
-        if (!response.ok) throw new Error(doc.error || "Sign in failed");
-        return doc;
-      });
-    }).then(function (doc) {
-      authRequired = true;
-      authenticated = true;
-      storeToken(doc.token || "");
-      $("loginPassword").value = "";
-      enterApp();
-    }).catch(function (error) {
-      submit.disabled = false;
-      submit.textContent = "Sign in";
-      err.textContent = error.message || "Sign in failed";
-      err.hidden = false;
-      $("loginPassword").select();
-    });
-  }
-  function logout() {
-    var done = api("/api/session", null, "DELETE", { allowUnauthorized: true }).catch(function () {});
-    done.then(function () {
-      storeToken("");
-      authRequired = true;
-      authenticated = false;
-      $("app").hidden = true;
-      $("view").innerHTML = "";
-      clearAuthTimers();
-      showLogin("");
-    });
-  }
-
-  // -- dialogs ---------------------------------------------------------------
-
-  function openDialog(html, onSubmit) {
-    var dialog = $("appDialog");
-    dialog.innerHTML = html;
-    dialogSubmit = onSubmit || null;
-    if (dialog.open) dialog.close();
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.setAttribute("open", "");
-    hydrateIcons(dialog);
-    var first = dialog.querySelector("input, select, textarea, .btn.primary");
-    if (first) setTimeout(function () { try { first.focus(); } catch (e) {} }, 30);
-  }
-  function closeDialog() {
-    var dialog = $("appDialog");
-    dialogSubmit = null;
-    if (dialog.open && typeof dialog.close === "function") dialog.close();
-    else dialog.removeAttribute("open");
-  }
-  function dialogError(message) {
-    var box = $("appDialog").querySelector(".form-error");
-    if (box) {
-      box.textContent = message;
-      box.hidden = false;
-    } else {
-      toast(message, true);
-    }
-  }
-  function confirmDialog(options) {
-    var points = options.points && options.points.length ? '<ul class="confirm-points">' + options.points.map(function (p) { return "<li>" + esc(p) + "</li>"; }).join("") + "</ul>" : "";
-    var html = '<form class="dialog-form" method="dialog">' +
-      '<div class="dialog-head"><div><span class="eyebrow">' + esc(options.eyebrow || "Confirm") + "</span><h2>" + esc(options.title || "Are you sure?") + "</h2>" +
-      (options.message ? '<p class="dialog-copy">' + esc(options.message) + "</p>" : "") + "</div>" +
-      '<button type="button" class="icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
-      (points ? '<div class="dialog-body">' + points + "</div>" : "") +
-      '<div class="dialog-foot"><button type="button" class="btn" data-dialog-close>' + esc(options.cancelLabel || "Cancel") + "</button>" +
-      '<button type="submit" class="btn ' + (options.danger ? "danger solid" : "primary") + '">' + esc(options.confirmLabel || "Continue") + "</button></div></form>";
-    openDialog(html, function (event, form) {
-      event.preventDefault();
-      closeDialog();
-      if (options.onConfirm) options.onConfirm();
+    return McmpyUI.request(path, {
+      method: verb,
+      body: body,
+      allowUnauthorized: allowUnauthorized
     });
   }
 
@@ -646,10 +416,10 @@
     return escaped.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noreferrer noopener">$1</a>');
   }
   function emptyState(iconName, title, text, compact) {
-    return '<div class="empty-state' + (compact ? " compact" : "") + '"><div class="empty-icon">' + icon(iconName) + "</div><strong>" + esc(title) + "</strong>" + (text ? "<p>" + esc(text) + "</p>" : "") + "</div>";
+    return '<div class="mc-empty-state' + (compact ?" compact" : "") + '"><div class="mc-empty-icon">' + icon(iconName) + "</div><strong>" + esc(title) + "</strong>" + (text ? "<p>" + esc(text) + "</p>" : "") + "</div>";
   }
   function pageHead(eyebrow, title, description, actions) {
-    return '<div class="page-head"><div><span class="eyebrow">' + esc(eyebrow) + "</span><h1>" + esc(title) + "</h1>" + (description ? "<p>" + esc(description) + "</p>" : "") + "</div>" + (actions ? '<div class="page-actions">' + actions + "</div>" : "") + "</div>";
+    return '<div class="mc-page-head"><div><span class="mc-eyebrow">' + esc(eyebrow) + "</span><h1>" + esc(title) + "</h1>" + (description ? "<p>" + esc(description) + "</p>" : "") + "</div>" + (actions ? '<div class="mc-page-actions">' + actions + "</div>" : "") + "</div>";
   }
   function pageUsesScope() {
     if (ui.page === "network" || ui.page === "messages") return true;
@@ -700,10 +470,7 @@
   function updateChrome() {
     if (!S) return;
     var dev = S.device || {};
-    var check = document.querySelectorAll("[data-nav]");
-    Array.prototype.forEach.call(check, function (el) {
-      el.classList.toggle("active", el.getAttribute("data-nav") === ui.page);
-    });
+    if (nav) nav.setActive(ui.page);
     var unread = totalUnread();
     ["msgBadge", "msgBadgeMobile"].forEach(function (id) {
       var el = $(id);
@@ -711,29 +478,12 @@
       el.textContent = unread > 99 ? "99+" : String(unread);
       el.hidden = !unread;
     });
-    $("restartChip").hidden = !dev.reboot_required;
-    var authOn = !!dev.webui_auth;
-    $("logoutMenu").hidden = !(authRequired && authenticated && authOn);
-    var node = selectedNode();
-    $("sideStationLabel").textContent = node ? (node.name || node.id) : "Station console";
-    $("topbarCrumb").textContent = crumbLabel();
+    if (topbar) topbar.setSignOutVisible(!!dev.webui_auth);
+    if (restartNotice) {
+      var pending = allNodes().some(function (n) { return n.pending; });
+      restartNotice.setNeeded(!!(dev.reboot_required || pending), rebootSummaryText());
+    }
     document.title = unread ? "(" + unread + ") mcmpy Repeater" : "mcmpy Repeater";
-  }
-  function crumbLabel() {
-    if (ui.page === "home") return "Overview";
-    if (ui.page === "network") return "Network / " + networkTabLabel(ui.networkTab);
-    if (ui.page === "messages") return "Messages";
-    if (ui.page === "traffic") return "Traffic";
-    if (ui.page === "configure") return "Configure / " + configTabLabel(ui.configTab);
-    return "mcmpy Repeater";
-  }
-  function setConnection(state, label) {
-    var pill = $("connectionPill");
-    pill.setAttribute("data-state", state);
-    $("connectionLabel").textContent = label;
-    var dot = $("sideConnDot");
-    dot.className = "connection-dot" + (state === "live" ? " is-live" : state === "connecting" ? " is-connecting" : state === "stale" ? " is-stale" : " is-offline");
-    $("sideConnLabel").textContent = label;
   }
   function isEditing() {
     var active = document.activeElement;
@@ -746,25 +496,6 @@
     if (ui.page !== "configure") return false;
     if (ui.configTab === "repeater") return repeaterDirty();
     return false;
-  }
-
-  // -- theme -----------------------------------------------------------------
-
-  function resolveTheme(pref) {
-    if (pref === "system") {
-      return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-    }
-    return pref === "dark" ? "dark" : "light";
-  }
-  function applyTheme(pref) {
-    pref = pref === "light" || pref === "dark" ? pref : "system";
-    local.theme = pref;
-    document.documentElement.setAttribute("data-theme-pref", pref);
-    document.documentElement.setAttribute("data-theme", resolveTheme(pref));
-    try { window.localStorage.setItem("mcmpy-repeater:v1:theme", pref); } catch (e) {}
-    Array.prototype.forEach.call(document.querySelectorAll("[data-theme-choice]"), function (btn) {
-      btn.classList.toggle("active", btn.getAttribute("data-theme-choice") === pref);
-    });
   }
 
   // -- home view -------------------------------------------------------------
@@ -793,9 +524,6 @@
   function attentionItems() {
     var dev = S.device || {};
     var items = [];
-    if (dev.reboot_required) {
-      items.push({ tone: "warn", icon: "power", title: "Restart needed", text: rebootSummaryText(), action: '<button type="button" class="btn sm" data-action="reboot">Review restart</button>' });
-    }
     if (dev.needs_setup && !local.wizardDismissed) {
       var liveNow = allNodes().some(function (n) { return n.live; });
       items.push({
@@ -803,22 +531,15 @@
         icon: "compass",
         title: liveNow ? "Finish station setup" : "Station setup",
         text: liveNow ? "Set the repeater name, position and optional passwords." : "Enable the repeater or add a companion to start.",
-        action: '<button type="button" class="btn sm" data-action="setup">Open setup</button>'
+        action: '<button type="button" class="mc-btn mc-btn-sm" data-action="setup">Open setup</button>'
       });
     }
     if (clockUnsynced(dev)) {
-      items.push({ tone: "warn", icon: "clock", title: "Device clock not synced", text: "Time looks unset. Connect WiFi and sync the clock.", action: '<button type="button" class="btn sm" data-action="sync-clock">Sync clock</button>' });
-    }
-    if (!dev.webui_auth) {
-      items.push({ tone: "warn", icon: "lock", title: "Open access", text: "Anyone on this network can open the console and change settings. Set the shared password in manager mode.", action: '<button type="button" class="btn sm" data-action="manager">Open manager</button>' });
+      items.push({ tone: "warn", icon: "clock", title: "Device clock not synced", text: "Time looks unset. Connect WiFi and sync the clock.", action: '<button type="button" class="mc-btn mc-btn-sm" data-action="sync-clock">Sync clock</button>' });
     }
     var errors = errorsList();
     if (errors.length) {
-      items.push({ tone: "danger", icon: "alert-triangle", title: errors.length + " recorded error" + (errors.length === 1 ? "" : "s"), text: errors[errors.length - 1].where + ": " + errors[errors.length - 1].error, action: '<a class="btn sm" href="#/traffic">Inspect traffic</a>' });
-    }
-    var pending = allNodes().filter(function (n) { return n.pending; });
-    if (pending.length && !dev.reboot_required) {
-      items.push({ tone: "warn", icon: "cpu", title: "Node slots changed", text: pending.map(function (n) { return n.name || n.id; }).join(", ") + " waiting for restart.", action: '<button type="button" class="btn sm" data-action="reboot">Review restart</button>' });
+      items.push({ tone: "danger", icon: "alert-triangle", title: errors.length + " recorded error" + (errors.length === 1 ? "" : "s"), text: errors[errors.length - 1].where + ": " + errors[errors.length - 1].error, action: '<a class="mc-btn mc-btn-sm" href="#/traffic">Inspect traffic</a>' });
     }
     return items;
   }
@@ -837,7 +558,8 @@
     var rx = Number(last.rx_total || 0), tx = Number(last.tx_total || 0), fwd = Number(last.rx_forwarded || 0);
     var items = attentionItems();
     var attentionHtml = items.length ? '<div class="attention-list">' + items.map(function (item) {
-      return '<div class="attention-item ' + item.tone + '"><span class="attention-icon">' + icon(item.icon) + '</span><div class="attention-copy"><strong>' + esc(item.title) + "</strong> <span>" + esc(item.text) + "</span></div>" + item.action + "</div>";
+      var bannerTone = item.tone === "danger" ? " mc-banner-danger" : (item.tone === "info" ? " mc-banner-info" : " mc-banner-warn");
+      return '<div class="mc-banner' + bannerTone + '">' + icon(item.icon) + '<div class="mc-banner-body"><strong>' + esc(item.title) + "</strong><span>" + esc(item.text) + "</span></div>" + item.action + "</div>";
     }).join("") + "</div>" : "";
     var ns = rep.stats || {};
     var nodeRows = nodes.length ? nodes.map(function (n) {
@@ -850,29 +572,29 @@
         '<div class="node-main"><div class="node-title"><strong>' + esc(n.name || n.id) + "</strong>" + badges.join("") + '</div><div class="node-meta">' + esc(meta) + "</div></div></div>";
     }).join("") : emptyState("cpu", "No repeater node", "The app did not create the repeater node.");
     var quick = [
-      '<button type="button" class="btn sm" data-action="send-advert" data-mode="flood">' + icon("radio") + "Send advert</button>",
-      '<button type="button" class="btn sm" data-action="discover">' + icon("compass") + "Discover neighbours</button>",
-      '<a class="btn sm" href="#/configure/filters">' + icon("shield") + "Filters and policies</a>",
-      '<a class="btn sm" href="#/configure/console">' + icon("terminal") + "Advanced console</a>",
-      '<button type="button" class="btn sm" data-action="sync-clock">' + icon("clock") + "Sync clock</button>"
+      '<button type="button" class="mc-btn mc-btn-sm" data-action="send-advert" data-mode="flood">' + icon("radio") + "Send advert</button>",
+      '<button type="button" class="mc-btn mc-btn-sm" data-action="discover">' + icon("compass") + "Discover neighbours</button>",
+      '<a class="mc-btn mc-btn-sm" href="#/configure/filters">' + icon("shield") + "Filters and policies</a>",
+      '<a class="mc-btn mc-btn-sm" href="#/configure/console">' + icon("terminal") + "Advanced console</a>",
+      '<button type="button" class="mc-btn mc-btn-sm" data-action="sync-clock">' + icon("clock") + "Sync clock</button>"
     ].join("");
     var view = pageHead("Repeater overview", rep.name && rep.name !== "repeater" ? rep.name : "Repeater",
       "Live radio, forwarding and policy activity from this station.",
-      '<button type="button" class="btn" data-action="send-advert" data-mode="flood">' + icon("radio") + "Send advert</button>" +
-      '<a class="btn primary" href="#/configure/filters">' + icon("shield") + "Filters</a>") +
+      '<button type="button" class="mc-btn" data-action="send-advert" data-mode="flood">' + icon("radio") + "Send advert</button>" +
+      '<a class="mc-btn mc-btn-primary" href="#/configure/filters">' + icon("shield") + "Filters</a>") +
       attentionHtml +
-      '<div class="home-grid"><div class="stack">' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Radio activity</h2><p class="panel-sub">RX and TX counters sampled on the device</p></div><a class="panel-link" href="#/traffic">Traffic ' + icon("arrow-up-right") + "</a></div>" +
+      '<div class="home-grid"><div class="mc-stack">' +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Radio activity</h2><p class="mc-panel-sub">RX and TX counters sampled on the device</p></div><a class="panel-link" href="#/traffic">Traffic ' + icon("arrow-up-right") + "</a></div>" +
       '<div class="activity-stats"><div class="stat-inline"><span class="label">RX total</span><span class="value">' + rx + '</span></div><div class="stat-inline"><span class="label">TX total</span><span class="value">' + tx + '</span></div><div class="stat-inline"><span class="label">Forwarded</span><span class="value signal">' + fwd + "</span></div></div>" +
       '<div class="activity-chart">' + (hist.length ? historyChartSvg(hist) : emptyState("activity", "Waiting for samples", "Activity appears after the first history sample.", true)) + "</div>" +
       '<div class="chart-legend"><span><i class="legend-dot rx"></i>RX packets</span><span><i class="legend-dot tx"></i>TX packets</span></div>' +
       '<div class="activity-foot"><span>' + hist.length + " samples / " + (Number(last.rx_total || 0) - Number(prev.rx_total || 0) >= 0 ? "+" : "") + (Number(last.rx_total || 0) - Number(prev.rx_total || 0)) + ' RX since last sample</span><span>' + esc(last.time ? formatIsoDateTime(last.time) : "") + "</span></div></section>" +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Repeater node</h2><p class="panel-sub">' + nodes.length + ' configured</p></div><a class="panel-link" href="#/configure/repeater">Repeater settings ' + icon("chevron-right") + "</a></div>" +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Repeater node</h2><p class="mc-panel-sub">' + nodes.length + ' configured</p></div><a class="panel-link" href="#/configure/repeater">Repeater settings ' + icon("chevron-right") + "</a></div>" +
       '<div class="node-list">' + nodeRows + "</div></section></div>" +
-      '<div class="home-side stack">' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Forwarding stats</h2><p class="panel-sub">Repeater core counters</p></div></div>' +
+      '<div class="home-side mc-stack">' +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Forwarding stats</h2><p class="mc-panel-sub">Repeater core counters</p></div></div>' +
       '<div class="storage-panel"><div class="storage-copy"><span>RX valid</span><b>' + Number(ns.rx_valid || 0) + '</b></div><div class="storage-copy"><span>Forwarded</span><b>' + Number(ns.rx_forwarded || 0) + '</b></div><div class="storage-copy"><span>Deduplicated</span><b>' + Number(ns.rx_dup || 0) + '</b></div><div class="storage-copy"><span>TX packets</span><b>' + Number(ns.tx_total || 0) + '</b></div></div></section>' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Quick actions</h2><p class="panel-sub">Repeater tools</p></div></div><div class="quick-actions">' + quick + "</div></section>" +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Quick actions</h2><p class="mc-panel-sub">Repeater tools</p></div></div><div class="quick-actions">' + quick + "</div></section>" +
       "</div></div>";
     $("view").innerHTML = view;
     hydrateIcons($("view"));
@@ -908,7 +630,7 @@
     if (node.kind === "repeater") tabs.push(["acl", "ACL", (node.acl_clients || []).length]);
     tabs.push(["routes", "Routes and traces", null]);
     return '<nav class="page-tabs" aria-label="Network sections">' + tabs.map(function (tab) {
-      return '<a class="page-tab' + (ui.networkTab === tab[0] ? " active" : "") + '" href="#/network/' + tab[0] + '">' + esc(tab[1]) +
+      return '<a class="page-tab' + (ui.networkTab === tab[0] ?" active" : "") + '" href="#/network/' + tab[0] + '">' + esc(tab[1]) +
         (tab[2] != null ? '<span class="tab-count">' + tab[2] + "</span>" : "") + "</a>";
     }).join("") + "</nav>";
   }
@@ -927,10 +649,10 @@
       ui.networkTab = tab;
     }
     var action = "";
-    if (node && ui.networkTab === "contacts") action = '<button type="button" class="btn primary" data-action="open-add-contact">' + icon("plus") + "Add contact</button>";
-    if (node && ui.networkTab === "neighbors" && node.kind === "repeater") action = '<button type="button" class="btn" data-action="discover">' + icon("compass") + "Discover neighbours</button>";
-    if (node && ui.networkTab === "channels") action = '<button type="button" class="btn" data-scroll="channelAddForm">' + icon("plus") + "Add channel</button>";
-    if (node && ui.networkTab === "regions") action = '<button type="button" class="btn" data-scroll="regionAddForm">' + icon("plus") + "Add region</button>";
+    if (node && ui.networkTab === "contacts") action = '<button type="button" class="mc-btn mc-btn-primary" data-action="open-add-contact">' + icon("plus") + "Add contact</button>";
+    if (node && ui.networkTab === "neighbors" && node.kind === "repeater") action = '<button type="button" class="mc-btn" data-action="discover">' + icon("compass") + "Discover neighbours</button>";
+    if (node && ui.networkTab === "channels") action = '<button type="button" class="mc-btn" data-scroll="channelAddForm">' + icon("plus") + "Add channel</button>";
+    if (node && ui.networkTab === "regions") action = '<button type="button" class="mc-btn" data-scroll="regionAddForm">' + icon("plus") + "Add region</button>";
     var description = node && node.kind === "repeater"
       ? "Neighbours, regions, ACL clients and traces for the repeater."
       : "Contacts, neighbours, channels, regions and routes for the selected companion.";
@@ -984,11 +706,11 @@
     var tokens = String(contact.out_path || "").trim().split(/\s+/).filter(Boolean);
     var parts = ['<span class="route-node">' + esc(node.name || node.id) + "</span>"];
     if (Number(contact.out_path_len) === 255 || !tokens.length) {
-      parts.push('<span class="route-link">' + icon("chevron-right") + '</span><span class="route-node muted">Flood / path not learned</span><span class="route-link">' + icon("chevron-right") + '</span><span class="route-node end">' + esc(contact.name || shortPub(contact.pubkey)) + "</span>");
+      parts.push('<span class="route-link">' + icon("chevron-right") + '</span><span class="route-node mc-muted">Flood / path not learned</span><span class="route-link">' + icon("chevron-right") + '</span><span class="route-node end">' + esc(contact.name || shortPub(contact.pubkey)) + "</span>");
       return '<div class="route-chain">' + parts.join("") + '</div><p class="route-note">No direct route is stored yet. The node floods until a path is discovered or learned from an advert reply.</p>';
     }
     tokens.forEach(function (token) {
-      parts.push('<span class="route-link">' + icon("chevron-right") + '</span><span class="route-node muted">' + esc(token) + "</span>");
+      parts.push('<span class="route-link">' + icon("chevron-right") + '</span><span class="route-node mc-muted">' + esc(token) + "</span>");
     });
     parts.push('<span class="route-link">' + icon("chevron-right") + '</span><span class="route-node end">' + esc(contact.name || shortPub(contact.pubkey)) + "</span>");
     return '<div class="route-chain">' + parts.join("") + '</div><p class="route-note">' + esc((Number(contact.out_hops) || 0) + " hop" + (Number(contact.out_hops) === 1 ? "" : "s") + " using " + (Number(contact.path_hash_size) || 1) + "-byte" + (Number(contact.path_hash_size) === 1 ? "" : "s") + " per hop.") + "</p>";
@@ -999,89 +721,89 @@
     if (!selected && contacts.length) selected = contacts[0];
     var rows = contacts.map(function (c) {
       var active = selected && c.pubkey === selected.pubkey;
-      return '<button type="button" class="entity-row' + (active ? " active" : "") + '" data-contact="' + esc(c.pubkey) + '">' +
+      return '<button type="button" class="entity-row' + (active ?" active" : "") + '" data-contact="' + esc(c.pubkey) + '">' +
         avatarFor(c.name || c.pubkey) +
         '<span class="entity-copy"><span class="entity-name">' + esc(c.name || shortPub(c.pubkey)) + '</span><span class="entity-sub">' + esc(shortPub(c.pubkey, 16)) + '</span></span>' +
         '<span class="entity-side"><span>' + esc(contactTypeLabel(c.type)) + "</span><span>" + esc(fmtAgo(c.last_seen || c.last_advert)) + "</span></span></button>";
     }).join("");
     var detail = selected ? renderContactDetail(node, selected) : emptyState("network", "No contact selected", "Add a contact or select one from the list to inspect its route.", true);
-    return '<div class="toolbar"><div class="search-box">' + icon("search") + '<input type="search" id="contactSearch" data-filter="contacts" placeholder="Search contacts" value="' + esc(ui.contactSearch) + '"></div>' +
-      '<span class="toolbar-spacer"></span><span class="context-meta">' + (node.contacts || []).length + " contacts</span></div>" +
-      '<div class="split-view' + (ui.contactPub ? " show-detail" : "") + '" id="contactSplit">' +
+    return '<div class="mc-toolbar"><div class="search-box">' + icon("search") + '<input type="search" id="contactSearch" data-filter="contacts" placeholder="Search contacts" value="' + esc(ui.contactSearch) + '"></div>' +
+      '<span class="mc-toolbar-spacer"></span><span class="context-meta">' + (node.contacts || []).length + " contacts</span></div>" +
+      '<div class="split-view' + (ui.contactPub ?" show-detail" : "") + '" id="contactSplit">' +
       '<div class="list-pane"><div class="list-pane-head"><span>' + nodeName(node.id) + ' / contacts</span><span>' + (node.contacts || []).length + '</span></div><div class="entity-list" id="contactList">' +
       (rows || emptyState("network", ui.contactSearch ? "No matches" : "No contacts yet", ui.contactSearch ? "Try another search." : "Add a contact or let adverts auto-add one when policy allows.", true)) +
       '</div></div><div class="detail-pane" id="contactDetail">' + detail + "</div></div>";
   }
   function renderContactDetail(node, c) {
     var chatButton = contactMessageable(c)
-      ? '<button type="button" class="btn sm primary" data-action="chat-contact" data-pub="' + esc(c.pubkey) + '">' + icon("message") + "Chat</button>"
+      ? '<button type="button" class="mc-btn mc-btn-sm mc-btn-primary" data-action="chat-contact" data-pub="' + esc(c.pubkey) + '">' + icon("message") + "Chat</button>"
       : "";
     return '<button type="button" class="back-link" data-action="contact-back">' + icon("arrow-left") + "All contacts</button>" +
       '<div class="detail-head"><div class="detail-identity">' + avatarFor(c.name || c.pubkey, "lg") +
       '<div><h2>' + esc(c.name || shortPub(c.pubkey)) + '</h2><p>' + esc(contactTypeLabel(c.type)) + " / last seen " + esc(fmtAgo(c.last_seen || c.last_advert)) + "</p></div></div>" +
-      '<div class="page-actions">' + chatButton +
-      '<button type="button" class="btn sm" data-action="discover-contact" data-pub="' + esc(c.pubkey) + '">' + icon("route") + "Path discovery</button></div></div>" +
+      '<div class="mc-page-actions">' + chatButton +
+      '<button type="button" class="mc-btn mc-btn-sm" data-action="discover-contact" data-pub="' + esc(c.pubkey) + '">' + icon("route") + "Path discovery</button></div></div>" +
       '<div class="detail-grid"><div><div class="detail-section"><div class="detail-section-title"><span>Public key</span></div>' +
-      '<div class="pubkey-box"><code>' + esc(c.pubkey) + '</code><button type="button" class="icon-btn" data-copy="' + esc(c.pubkey) + '" aria-label="Copy public key">' + icon("copy") + "</button></div></div>" +
-      '<div class="detail-section"><div class="detail-section-title"><span>Details</span></div><dl class="data-list compact">' +
+      '<div class="pubkey-box"><code>' + esc(c.pubkey) + '</code><button type="button" class="mc-icon-btn" data-copy="' + esc(c.pubkey) + '" aria-label="Copy public key">' + icon("copy") + "</button></div></div>" +
+      '<div class="detail-section"><div class="detail-section-title"><span>Details</span></div><dl class="mc-data-list compact">' +
       '<div><dt>Last advert</dt><dd>' + esc(c.last_advert ? formatDateTime(c.last_advert) : "none") + "</dd></div>" +
       '<div><dt>Last seen</dt><dd>' + esc(c.last_seen ? formatDateTime(c.last_seen) : "never") + "</dd></div>" +
       '<div><dt>Hash width</dt><dd>' + esc((c.path_hash_size || 1) + " byte" + (Number(c.path_hash_size) === 1 ? "" : "s")) + "</dd></div>" +
       '<div><dt>Route mode</dt><dd>' + esc(Number(c.out_path_len) === 255 ? "Flood" : "Direct") + "</dd></div></dl></div></div>" +
       '<div><div class="detail-section"><div class="detail-section-title"><span>Route</span><span>' + esc((Number(c.out_hops) || 0) + (Number(c.out_hops) === 1 ? " hop" : " hops")) + "</span></div>" + routeChainHtml(node, c) + "</div>" +
       '<div class="detail-section"><div class="detail-section-title"><span>Actions</span></div><div class="action-list">' +
-      (contactMessageable(c) ? '<div class="action-row"><div class="action-copy"><strong>Send message</strong><span>Open a direct conversation with this contact.</span></div><button type="button" class="btn sm" data-action="chat-contact" data-pub="' + esc(c.pubkey) + '">Chat</button></div>' : "") +
-      '<div class="action-row"><div class="action-copy"><strong>Path discovery</strong><span>Ask the contact for its return path.</span></div><button type="button" class="btn sm" data-action="discover-contact" data-pub="' + esc(c.pubkey) + '">Discover</button></div>' +
-      '<div class="action-row"><div class="action-copy"><strong>Remove contact</strong><span>Deletes the saved contact from this node.</span></div><button type="button" class="btn sm danger" data-action="remove-contact" data-pub="' + esc(c.pubkey) + '">Remove</button></div>' +
+      (contactMessageable(c) ? '<div class="action-row"><div class="action-copy"><strong>Send message</strong><span>Open a direct conversation with this contact.</span></div><button type="button" class="mc-btn mc-btn-sm" data-action="chat-contact" data-pub="' + esc(c.pubkey) + '">Chat</button></div>' : "") +
+      '<div class="action-row"><div class="action-copy"><strong>Path discovery</strong><span>Ask the contact for its return path.</span></div><button type="button" class="mc-btn mc-btn-sm" data-action="discover-contact" data-pub="' + esc(c.pubkey) + '">Discover</button></div>' +
+      '<div class="action-row"><div class="action-copy"><strong>Remove contact</strong><span>Deletes the saved contact from this node.</span></div><button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-contact" data-pub="' + esc(c.pubkey) + '">Remove</button></div>' +
       "</div></div></div></div>";
   }
   function renderNeighborsPane(node) {
     var rows = (node.neighbors || []).map(function (n) {
-      return "<tr><td><div class=\"cell-main\">" + avatarFor(n.name || n.pubkey, "sm") + '<div class="cell-copy"><strong>' + esc(n.name || shortPub(n.pubkey)) + '</strong><span class="mono">' + esc(shortPub(n.pubkey, 18)) + "</span></div></div></td>" +
+      return "<tr><td><div class=\"cell-main\">" + avatarFor(n.name || n.pubkey, "sm") + '<div class="cell-copy"><strong>' + esc(n.name || shortPub(n.pubkey)) + '</strong><span class="mc-mono">' + esc(shortPub(n.pubkey, 18)) + "</span></div></div></td>" +
         "<td>" + snrHtml(n.snr) + "</td><td>" + esc(fmtAgo(n.heard_timestamp)) + "</td><td class=\"hide-sm\">" + esc(n.advert_timestamp ? fmtAgo(n.advert_timestamp) : "none") + "</td>" +
-        '<td class="actions"><button type="button" class="btn sm" data-action="discover-contact" data-pub="' + esc(n.pubkey) + '">Path</button><button type="button" class="btn sm danger" data-action="remove-neighbor" data-pub="' + esc(n.pubkey) + '">Forget</button></td></tr>';
+        '<td class="actions"><button type="button" class="mc-btn mc-btn-sm" data-action="discover-contact" data-pub="' + esc(n.pubkey) + '">Path</button><button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-neighbor" data-pub="' + esc(n.pubkey) + '">Forget</button></td></tr>';
     }).join("");
     var body = rows || '<tr><td colspan="5">' + emptyState("compass", "No neighbours heard", "Run neighbour discovery from the repeater or wait for adverts.") + "</td></tr>";
     var note = node.kind === "repeater" ? "" : '<div class="inline-note" style="margin-bottom:14px">' + icon("info") + "<span>Neighbour discovery runs on the repeater. This table shows what the selected companion has heard.</span></div>";
-    return note + '<div class="toolbar"><span class="context-meta">' + (node.neighbors || []).length + " heard by " + esc(node.name || node.id) + '</span><span class="toolbar-spacer"></span><span class="context-meta">Last heard</span></div>' +
+    return note + '<div class="mc-toolbar"><span class="context-meta">' + (node.neighbors || []).length + " heard by " + esc(node.name || node.id) + '</span><span class="mc-toolbar-spacer"></span><span class="context-meta">Last heard</span></div>' +
       '<div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Neighbour</th><th>Signal</th><th>Heard</th><th class="hide-sm">Advert</th><th class="actions">Actions</th></tr></thead><tbody>' + body + "</tbody></table></div></div>";
   }
   function renderChannelsPane(node) {
     var list = (node.channels || []).map(function (ch) {
       var hash = ch.hash != null ? "0x" + ("0" + Number(ch.hash).toString(16)).slice(-2).toUpperCase() : "hash pending";
       return '<div class="data-row"><div class="data-row-main">' + avatarFor(ch.name || "#", "sm") + '<strong>' + esc(ch.name) + '</strong><span class="hash">' + esc(hash) + "</span></div>" +
-        '<div class="page-actions"><button type="button" class="btn sm" data-action="chat-channel" data-channel="' + esc(ch.name) + '">Chat</button><button type="button" class="btn sm danger" data-action="remove-channel" data-name="' + esc(ch.name) + '">Remove</button></div></div>';
+        '<div class="mc-page-actions"><button type="button" class="mc-btn mc-btn-sm" data-action="chat-channel" data-channel="' + esc(ch.name) + '">Chat</button><button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-channel" data-name="' + esc(ch.name) + '">Remove</button></div></div>';
     }).join("");
     var body = list || emptyState("message", "No channels yet", "Add a hashtag channel or a shared key channel for this companion.", true);
-    return '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Channels</h3><p class="panel-sub">' + esc((node.name || node.id) + " / " + (node.channels || []).length + " configured") + '</p></div><span class="badge">Companion</span></div>' +
+    return '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Channels</h3><p class="mc-panel-sub">' + esc((node.name || node.id) + " / " + (node.channels || []).length + " configured") + '</p></div><span class="mc-badge">Companion</span></div>' +
       '<div class="data-row-list">' + body + "</div>" +
       '<form class="add-inline-form" id="channelAddForm" data-form="add-channel" data-node="' + esc(node.id) + '">' +
-      '<div class="field"><label for="chan_name">Channel name</label><input id="chan_name" name="name" maxlength="63" placeholder="#weather or home" required></div>' +
-      '<div class="field"><label for="chan_psk">PSK hex (private only)</label><input id="chan_psk" name="psk_hex" maxlength="128" placeholder="optional"></div>' +
-      '<button type="submit" class="btn primary">' + icon("plus") + "Add channel</button></form></section>";
+      '<div class="mc-field"><label for="chan_name">Channel name</label><input id="chan_name" name="name" maxlength="63" placeholder="#weather or home" required></div>' +
+      '<div class="mc-field"><label for="chan_psk">PSK hex (private only)</label><input id="chan_psk" name="psk_hex" maxlength="128" placeholder="optional"></div>' +
+      '<button type="submit" class="mc-btn mc-btn-primary">' + icon("plus") + "Add channel</button></form></section>";
   }
   function renderRegionsPane(node) {
     var list = (node.regions || []).map(function (r) {
-      return '<div class="data-row"><div class="data-row-main"><strong>' + esc(r.name) + '</strong><span class="hash">region</span></div><div class="page-actions"><button type="button" class="btn sm danger" data-action="remove-region" data-name="' + esc(r.name) + '">Remove</button></div></div>';
+      return '<div class="data-row"><div class="data-row-main"><strong>' + esc(r.name) + '</strong><span class="hash">region</span></div><div class="mc-page-actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-region" data-name="' + esc(r.name) + '">Remove</button></div></div>';
     }).join("");
     var body = list || emptyState("layers", "No regions yet", "Regions scope flood traffic beyond the default region.", true);
-    return '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Regions and flood scopes</h3><p class="panel-sub">' + esc(node.name || node.id) + '</p></div></div>' +
+    return '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Regions and flood scopes</h3><p class="mc-panel-sub">' + esc(node.name || node.id) + '</p></div></div>' +
       '<div class="data-row-list">' + body + "</div>" +
       '<form class="add-inline-form" id="regionAddForm" data-form="add-region" data-node="' + esc(node.id) + '">' +
-      '<div class="field"><label for="region_name">Region name</label><input id="region_name" name="name" maxlength="31" placeholder="#oma" required></div>' +
-      '<div class="field"><label for="region_psk">Key hex (16 bytes, optional)</label><input id="region_psk" name="psk_hex" maxlength="32"></div>' +
-      '<button type="submit" class="btn primary">' + icon("plus") + "Add region</button></form></section>";
+      '<div class="mc-field"><label for="region_name">Region name</label><input id="region_name" name="name" maxlength="31" placeholder="#oma" required></div>' +
+      '<div class="mc-field"><label for="region_psk">Key hex (16 bytes, optional)</label><input id="region_psk" name="psk_hex" maxlength="32"></div>' +
+      '<button type="submit" class="mc-btn mc-btn-primary">' + icon("plus") + "Add region</button></form></section>";
   }
   function renderAclPane(node) {
     if (node.kind !== "repeater") {
       return emptyState("shield", "Repeater ACL only", "Select the repeater in node scope to inspect its ACL clients.");
     }
     var rows = (node.acl_clients || []).map(function (c) {
-      return "<tr><td><div class=\"cell-main\">" + avatarFor(c.name || c.pubkey, "sm") + '<div class="cell-copy"><strong>' + esc(c.name || shortPub(c.pubkey)) + '</strong><span class="mono">' + esc(shortPub(c.pubkey, 18)) + "</span></div></div></td>" +
+      return "<tr><td><div class=\"cell-main\">" + avatarFor(c.name || c.pubkey, "sm") + '<div class="cell-copy"><strong>' + esc(c.name || shortPub(c.pubkey)) + '</strong><span class="mc-mono">' + esc(shortPub(c.pubkey, 18)) + "</span></div></div></td>" +
         "<td>" + esc(c.permissions) + (c.shared_login ? " shared" : "") + "</td><td>" + esc(fmtAgo(c.last_activity || c.last_timestamp)) + "</td>" +
-        '<td class="actions"><button type="button" class="btn sm danger" data-action="remove-acl" data-pub="' + esc(c.pubkey) + '">Remove</button></td></tr>';
+        '<td class="actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-acl" data-pub="' + esc(c.pubkey) + '">Remove</button></td></tr>';
     }).join("");
-    return '<div class="toolbar"><span class="context-meta">' + (node.acl_clients || []).length + " persisted ACL client" + ((node.acl_clients || []).length === 1 ? "" : "s") + '</span></div>' +
+    return '<div class="mc-toolbar"><span class="context-meta">' + (node.acl_clients || []).length + " persisted ACL client" + ((node.acl_clients || []).length === 1 ? "" : "s") + '</span></div>' +
       '<div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Client</th><th>Permissions</th><th>Last activity</th><th class="actions">Actions</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="4">' + emptyState("shield", "No persisted ACL clients", "Clients appear here after they authenticate with the repeater.") + "</td></tr>") +
       "</tbody></table></div></div>";
@@ -1135,25 +857,25 @@
     var traces = TRACES.filter(function (t) { return !t.node_id || t.node_id === node.id; }).slice().reverse();
     var discHtml = disc.length ? disc.slice(0, 8).map(function (r) {
       return '<div class="result-item"><div class="result-item-head"><strong>' + esc(nodeName(node.id)) + " to " + esc(shortPub(r.peer, 12)) + '</strong><span>tag ' + esc(r.tag) + "</span></div>" +
-        '<div class="result-kv"><span>return path: <b class="mono">' + esc(r.in_path || "-") + '</b></span><span>learned forward: <b class="mono">' + esc(r.out_path || "pending") + "</b></span></div></div>";
-    }).join("") : '<p class="panel-sub">No path discovery results yet.</p>';
-    var tracesHtml = traces.length ? traces.slice(0, 8).map(function (t) { return traceResultHtml(t, node); }).join("") : '<p class="panel-sub">No traces captured yet.</p>';
+        '<div class="result-kv"><span>return path: <b class="mc-mono">' + esc(r.in_path || "-") + '</b></span><span>learned forward: <b class="mc-mono">' + esc(r.out_path || "pending") + "</b></span></div></div>";
+    }).join("") : '<p class="mc-panel-sub">No path discovery results yet.</p>';
+    var tracesHtml = traces.length ? traces.slice(0, 8).map(function (t) { return traceResultHtml(t, node); }).join("") : '<p class="mc-panel-sub">No traces captured yet.</p>';
     var traceHash = String(ui.traceHash || "1");
     var hashOptions = [[1, "1 byte"], [2, "2 bytes"], [4, "4 bytes"]].map(function (opt) {
       return '<option value="' + opt[0] + '"' + (traceHash === String(opt[0]) ? " selected" : "") + ">" + opt[1] + "</option>";
     }).join("");
-    var sentNote = ui.traceSentPath ? '<div class="inline-note" style="margin-top:12px">' + icon("route") + '<span>Last sent hop path: <b class="mono">' + esc(ui.traceSentPath) + "</b></span></div>" : "";
+    var sentNote = ui.traceSentPath ? '<div class="inline-note" style="margin-top:12px">' + icon("route") + '<span>Last sent hop path: <b class="mc-mono">' + esc(ui.traceSentPath) + "</b></span></div>" : "";
     var discoveryCard = node.kind === "companion"
-      ? '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Path discovery</h3><p class="panel-sub">Ask a contact for its return route.</p></div></div>' +
-        '<div class="field"><label for="pdContactSel">Contact</label><select id="pdContactSel" name="pubkey">' + (contactOptions || '<option value="">No contacts on this node</option>') + "</select></div>" +
-        '<div class="form-actions" style="margin-top:14px"><button type="button" class="btn primary" data-action="run-path-discovery"' + (contacts.length ? "" : " disabled") + ">" + icon("route") + "Run path discovery</button></div>" +
+      ? '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Path discovery</h3><p class="mc-panel-sub">Ask a contact for its return route.</p></div></div>' +
+        '<div class="mc-field"><label for="pdContactSel">Contact</label><select id="pdContactSel" name="pubkey">' + (contactOptions || '<option value="">No contacts on this node</option>') + "</select></div>" +
+        '<div class="mc-form-actions" style="margin-top:14px"><button type="button" class="mc-btn mc-btn-primary" data-action="run-path-discovery"' + (contacts.length ? "" : " disabled") + ">" + icon("route") + "Run path discovery</button></div>" +
         '<div class="result-list" id="pdResults">' + discHtml + "</div></section>"
       : "";
     return '<div class="route-forms">' + discoveryCard +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Trace</h3><p class="panel-sub">Send a direct trace and read per-hop SNR.</p></div></div>' +
-      '<div class="form-grid"><div class="field span-2"><label for="traceHops">Hops</label><input id="traceHops" name="hops" value="' + esc(ui.traceHops || "") + '" placeholder="' + (node.kind === "companion" ? "pubkey prefixes or contact names, comma separated" : "pubkey prefixes, comma separated") + '"><span class="hint">' + (node.kind === "companion" ? "Each hop is a hex prefix of the selected hash width, or a contact name." : "Each hop is a hex prefix of the selected hash width.") + "</span></div>" +
-      '<div class="field"><label for="traceHashSel">Hop width</label><select id="traceHashSel" name="hash_size">' + hashOptions + "</select></div></div>" +
-      '<div class="form-actions" style="margin-top:14px"><button type="button" class="btn" data-action="send-trace">' + icon("route") + "Send trace</button></div>" + sentNote +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Trace</h3><p class="mc-panel-sub">Send a direct trace and read per-hop SNR.</p></div></div>' +
+      '<div class="mc-form-grid"><div class="mc-field mc-span-2"><label for="traceHops">Hops</label><input id="traceHops" name="hops" value="' + esc(ui.traceHops || "") + '" placeholder="' + (node.kind === "companion" ? "pubkey prefixes or contact names, comma separated" : "pubkey prefixes, comma separated") + '"><span class="mc-hint">' + (node.kind === "companion" ? "Each hop is a hex prefix of the selected hash width, or a contact name." : "Each hop is a hex prefix of the selected hash width.") + "</span></div>" +
+      '<div class="mc-field"><label for="traceHashSel">Hop width</label><select id="traceHashSel" name="hash_size">' + hashOptions + "</select></div></div>" +
+      '<div class="mc-form-actions" style="margin-top:14px"><button type="button" class="mc-btn" data-action="send-trace">' + icon("route") + "Send trace</button></div>" + sentNote +
       '<div class="result-list" id="traceResults">' + tracesHtml + "</div></section></div>";
   }
 
@@ -1220,9 +942,9 @@
   }
   function notifButton() {
     if (!("Notification" in window)) return "";
-    if (Notification.permission === "granted") return '<button type="button" class="btn" data-action="notify">' + icon("bell") + "Notifications on</button>";
-    if (Notification.permission === "denied") return '<button type="button" class="btn" disabled>' + icon("bell") + "Notifications blocked</button>";
-    return '<button type="button" class="btn" data-action="notify">' + icon("bell") + "Enable notifications</button>";
+    if (Notification.permission === "granted") return '<button type="button" class="mc-btn" data-action="notify">' + icon("bell") + "Notifications on</button>";
+    if (Notification.permission === "denied") return '<button type="button" class="mc-btn" disabled>' + icon("bell") + "Notifications blocked</button>";
+    return '<button type="button" class="mc-btn" data-action="notify">' + icon("bell") + "Enable notifications</button>";
   }
   function renderMessages() {
     var node = selectedNode();
@@ -1230,23 +952,23 @@
       var comps = allCompanionNodes();
       var pick = comps.filter(function (n) { return n.live; })[0] || comps[0] || null;
       var switchAction = pick
-        ? '<button type="button" class="btn primary" data-action="switch-companion">' + icon("message") + "Switch to " + esc(pick.name || pick.id) + "</button>"
-        : '<a class="btn primary" href="#/configure/companions">' + icon("plus") + "Add companion</a>";
+        ? '<button type="button" class="mc-btn mc-btn-primary" data-action="switch-companion">' + icon("message") + "Switch to " + esc(pick.name || pick.id) + "</button>"
+        : '<a class="mc-btn mc-btn-primary" href="#/configure/companions">' + icon("plus") + "Add companion</a>";
       $("view").innerHTML = pageHead("Messages", "Conversations", "Channel and direct messages are available on companion nodes.", "") +
-        '<section class="panel">' + emptyState("message", "Messages are for companions", comps.length ? "Select a companion in node scope to view its channels and contacts." : "Add a companion to use messaging.", false) +
-        '<div class="form-actions" style="justify-content:center;margin-top:16px">' + switchAction + "</div></section>";
+        '<section class="mc-panel">' + emptyState("message", "Messages are for companions", comps.length ? "Select a companion in node scope to view its channels and contacts." : "Add a companion to use messaging.", false) +
+        '<div class="mc-form-actions" style="justify-content:center;margin-top:16px">' + switchAction + "</div></section>";
       hydrateIcons($("view"));
       return;
     }
     ensureActiveConv(node.id);
     $("view").innerHTML = pageHead("Messages", "Conversations", "Channel and direct messages observed by this station. Browser history stays on this device.",
-      notifButton() + '<button type="button" class="btn" data-action="messages-mark-read">' + icon("check") + "Mark read</button>") +
-      '<div class="messenger' + (ui.mobileChat ? " chat-open" : "") + '" id="messenger">' +
+      notifButton() + '<button type="button" class="mc-btn" data-action="messages-mark-read">' + icon("check") + "Mark read</button>") +
+      '<div class="messenger' + (ui.mobileChat ?" chat-open" : "") + '" id="messenger">' +
       '<aside class="msg-sidebar"><div class="msg-side-head"><div class="search-box">' + icon("search") +
       '<input type="search" id="convListSearch" placeholder="Search channels and contacts" value="' + esc(ui.convSearch) + '"></div></div>' +
       '<div class="msg-side-scroll" id="convList"></div>' +
       '<div class="msg-side-foot"><span id="mirrorInfo">' + MESSAGES.length + " messages mirrored</span>" +
-      '<button type="button" class="link-btn" data-action="clear-local">Clear browser history</button></div></aside>' +
+      '<button type="button" class="mc-link-btn" data-action="clear-local">Clear browser history</button></div></aside>' +
       '<section class="chat-pane" id="chatPane">' +
       '<div id="chatHead"></div>' +
       '<div class="filter-bar" id="chatFilterBar"><div class="search-box">' + icon("search") + '<input type="search" id="chatSearch" data-filter="chat" placeholder="Filter loaded messages" value="' + esc(ui.chatFilter) + '"></div></div>' +
@@ -1292,7 +1014,7 @@
       if (!group.items.length) return;
       html += '<div class="conv-group"><div class="conv-group-label">' + esc(group.label) + "</div>" + group.items.map(function (c) {
         var isChannel = parseConvKey(c.key).type === "channel";
-        return '<button type="button" class="conv-row' + (isChannel ? " channel" : "") + (c.key === ui.convKey ? " active" : "") + '" data-conv="' + esc(c.key) + '">' +
+        return '<button type="button" class="conv-row' + (isChannel ?" channel" : "") + (c.key === ui.convKey ? " active" : "") + '" data-conv="' + esc(c.key) + '">' +
           avatarFor(isChannel ? "#" + c.name.replace(/^#/, "") : c.name) +
           '<span class="conv-main"><span class="conv-top"><span class="conv-name">' + esc(c.name) + '</span><span class="conv-time">' + esc(c.last ? clockLabel(c.last.timestamp || (c.last.timestamp_ms || 0) / 1000) : "") + "</span></span>" +
           '<span class="conv-bottom"><span class="conv-preview">' + esc((c.muted ? "Muted: " : "") + (c.preview || "No messages yet")) + "</span>" +
@@ -1325,11 +1047,11 @@
       (info.type === "contact" ? " / " + shortPub(info.id, 12) : "") +
       (conv.last ? " / last " + clockLabel(conv.last.timestamp || (conv.last.timestamp_ms || 0) / 1000) : "");
     var isFav = local.favorites.indexOf(conv.key) >= 0;
-    head.innerHTML = '<div class="chat-head"><button type="button" class="icon-btn chat-back" data-action="chat-back" aria-label="Back to conversations">' + icon("arrow-left") + "</button>" +
+    head.innerHTML = '<div class="chat-head"><button type="button" class="mc-icon-btn chat-back" data-action="chat-back" aria-label="Back to conversations">' + icon("arrow-left") + "</button>" +
       avatarFor(info.type === "channel" ? "#" + conv.name.replace(/^#/, "") : conv.name) +
       '<div class="chat-title-wrap"><div class="chat-title">' + esc(conv.name) + '</div><div class="chat-sub">' + esc(sub) + "</div></div>" +
-      '<button type="button" class="icon-btn' + (isFav ? " active" : "") + '" data-action="toggle-favorite" aria-label="Toggle favorite" title="' + (isFav ? "Remove favorite" : "Add favorite") + '" aria-pressed="' + (isFav ? "true" : "false") + '">' + icon("star") + "</button>" +
-      '<button type="button" class="icon-btn' + (conv.muted ? " active" : "") + '" data-action="toggle-mute" aria-label="Toggle mute" title="' + (conv.muted ? "Unmute conversation" : "Mute conversation") + '" aria-pressed="' + (conv.muted ? "true" : "false") + '">' + icon("bell") + "</button></div>";
+      '<button type="button" class="mc-icon-btn' + (isFav ?" active" : "") + '" data-action="toggle-favorite" aria-label="Toggle favorite" title="' + (isFav ? "Remove favorite" : "Add favorite") + '" aria-pressed="' + (isFav ? "true" : "false") + '">' + icon("star") + "</button>" +
+      '<button type="button" class="mc-icon-btn' + (conv.muted ?" active" : "") + '" data-action="toggle-mute" aria-label="Toggle mute" title="' + (conv.muted ? "Unmute conversation" : "Mute conversation") + '" aria-pressed="' + (conv.muted ? "true" : "false") + '">' + icon("bell") + "</button></div>";
     hydrateIcons(head);
     var fbar = $("chatFilterBar");
     if (fbar) fbar.hidden = false;
@@ -1381,7 +1103,7 @@
       } else if (m.attempt) {
         meta.push('<span class="sep"></span><span>attempt ' + esc(m.attempt) + "</span>");
       }
-      html += '<div class="msg-item' + (isOut ? " out" : "") + '">' +
+      html += '<div class="msg-item' + (isOut ?" out" : "") + '">' +
         (!isOut && (parseConvKey(conv.key).type === "channel" || m.contact_name) ? '<button type="button" class="msg-sender" data-mention="' + esc(sender) + '">' + esc(sender) + "</button>" : "") +
         '<div class="msg-bubble">' + body + "</div>" + '<div class="msg-meta">' + meta.join("") + "</div></div>";
     });
@@ -1514,7 +1236,7 @@
     bars.forEach(function (b) {
       var h = Math.max(4, Math.round((b.total / max) * 100));
       var when = b.time ? formatIsoTime(b.time) : "";
-      out.push('<span class="pulse-bar' + (b.tx > b.rx ? " tx" : "") + '" style="height:' + h + '%" title="' + esc((when ? when + ": " : "") + "+" + b.rx + " RX / +" + b.tx + " TX") + '"></span>');
+      out.push('<span class="pulse-bar' + (b.tx > b.rx ?" tx" : "") + '" style="height:' + h + '%" title="' + esc((when ? when + ": " : "") + "+" + b.rx + " RX / +" + b.tx + " TX") + '"></span>');
     });
     return out.join("");
   }
@@ -1524,24 +1246,24 @@
     var lastTime = history.length ? formatIsoDateTime(history[history.length - 1].time || "") : "";
     var avg = stats.snrs.length ? (stats.snrs.reduce(function (a, b) { return a + b; }, 0) / stats.snrs.length) : 0;
     var view = pageHead("Traffic and packets", "Traffic", "Live packet stream, adverts and recorded errors for this station.",
-      '<button type="button" class="btn" data-action="toggle-packet-pause">' + icon(ui.pktPaused ? "play" : "pause") + (ui.pktPaused ? "Resume stream" : "Pause stream") + "</button>") +
+      '<button type="button" class="mc-btn" data-action="toggle-packet-pause">' + icon(ui.pktPaused ? "play" : "pause") + (ui.pktPaused ? "Resume stream" : "Pause stream") + "</button>") +
       '<div class="metric-band">' +
       '<div class="metric"><div class="metric-label">Packets in mirror</div><div class="metric-value">' + PACKETS.length + '</div><div class="metric-sub">device ring ' + Number((S && S.counts && S.counts.packets) || PACKETS.length) + "</div></div>" +
       '<div class="metric"><div class="metric-label">Payload types</div><div class="metric-value">' + esc(stats.types.slice(0, 2).map(function (x) { return x[0] + " " + x[1]; }).join(" / ") || "-") + '</div><div class="metric-sub">' + stats.types.length + " types observed</div></div>" +
       '<div class="metric"><div class="metric-label">Routes</div><div class="metric-value">' + esc(stats.routes.slice(0, 2).map(function (x) { return x[0] + " " + x[1]; }).join(" / ") || "-") + '</div><div class="metric-sub">' + (stats.routes.length ? "flood and direct mix" : "no packets yet") + "</div></div>" +
       '<div class="metric"><div class="metric-label">Signal</div><div class="metric-value">' + (stats.snrs.length ? esc(avg.toFixed(1)) + " dB" : "-") + '</div><div class="metric-sub">' + (stats.rssis != null ? "best RSSI " + esc(stats.rssis) + " dBm" : "no SNR samples") + "</div></div>" +
       "</div>" +
-      '<section class="panel pulse-panel"><div class="pulse-head"><div><span class="eyebrow">Packet activity</span><h2 class="panel-title">Activity history</h2><p class="panel-sub">RX and TX counter movement between history samples<span id="pulseLastSample">' + (lastTime ? " / last sample " + esc(formatIsoDateTime(lastTime)) : "") + '</span></p></div></div><div class="pulse-chart-wrap"><div class="pulse-chart" id="pulseChart">' + pulseBarsHtml(history) + '</div></div><div class="pulse-axis"><span>RX history</span><span>' + history.length + ' samples</span><span>Now</span></div></section>' +
-      '<div class="traffic-layout"><div class="stream-panel"><div class="stream-head"><div><h2>Packet stream</h2><p class="panel-sub">Device RAM ring mirrored in this browser. Select a packet for payload and raw hex.</p></div><span class="badge" id="streamCount">' + PACKETS.length + ' captured</span></div>' +
+      '<section class="mc-panel pulse-panel"><div class="pulse-head"><div><span class="mc-eyebrow">Packet activity</span><h2 class="mc-panel-title">Activity history</h2><p class="mc-panel-sub">RX and TX counter movement between history samples<span id="pulseLastSample">' + (lastTime ? " / last sample " + esc(formatIsoDateTime(lastTime)) : "") + '</span></p></div></div><div class="pulse-chart-wrap"><div class="pulse-chart" id="pulseChart">' + pulseBarsHtml(history) + '</div></div><div class="pulse-axis"><span>RX history</span><span>' + history.length + ' samples</span><span>Now</span></div></section>' +
+      '<div class="traffic-layout"><div class="stream-panel"><div class="stream-head"><div><h2>Packet stream</h2><p class="mc-panel-sub">Device RAM ring mirrored in this browser. Select a packet for payload and raw hex.</p></div><span class="mc-badge" id="streamCount">' + PACKETS.length + ' captured</span></div>' +
       '<div class="filter-bar"><div class="search-box">' + icon("search") + '<input type="search" id="pktSearch" placeholder="Search hash, type, path" value="' + esc(ui.pktSearch) + '"></div>' +
       '<select id="pktTypeSel" aria-label="Filter packet type"><option value="">All types</option>' + packetTypeOptions() + "</select>" +
       '<select id="pktRouteSel" aria-label="Filter route"><option value="">All routes</option><option value="Flood"' + (ui.pktRoute === "Flood" ? " selected" : "") + '>Flood</option><option value="Direct"' + (ui.pktRoute === "Direct" ? " selected" : "") + '>Direct</option></select>' +
-      '<label class="switch-field" style="margin-left:auto"><input type="checkbox" id="pktPause"' + (ui.pktPaused ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Pause</strong></span></label></div>' +
+      '<label class="mc-switch-field" style="margin-left:auto"><input type="checkbox" id="pktPause"' + (ui.pktPaused ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Pause</strong></span></label></div>' +
       '<div class="packet-list" id="pktRows">' + renderPacketRowsHtml() + '</div></div>' +
       '<aside class="inspector-panel" id="packetInspector">' + renderPacketInspectorHtml() + "</aside></div>" +
-      '<div class="traffic-secondary grid-2">' +
-      '<section class="panel"><div class="panel-head"><div><h3 class="panel-title">Recent adverts</h3><p class="panel-sub">Zero-hop and flood adverts captured by the station</p></div><span class="badge">' + (S && S.adverts ? S.adverts.length : ADVERTS.length) + "</span></div><div class=\"mini-feed\" id=\"advertFeed\">" + renderAdvertFeedHtml() + "</div></section>" +
-      '<section class="panel"><div class="panel-head"><div><h3 class="panel-title">Recorded errors</h3><p class="panel-sub">Device and node errors from the kernel rings</p></div><span class="badge ' + (errorsList().length ? "danger" : "") + '">' + errorsList().length + "</span></div><div class=\"mini-feed\" id=\"errorFeed\">" + renderErrorFeedHtml() + "</div></section>" +
+      '<div class="traffic-secondary mc-grid-2">' +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Recent adverts</h3><p class="mc-panel-sub">Zero-hop and flood adverts captured by the station</p></div><span class="mc-badge">' + (S && S.adverts ? S.adverts.length : ADVERTS.length) + "</span></div><div class=\"mini-feed\" id=\"advertFeed\">" + renderAdvertFeedHtml() + "</div></section>" +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Recorded errors</h3><p class="mc-panel-sub">Device and node errors from the kernel rings</p></div><span class="mc-badge ' + (errorsList().length ?"danger" : "") + '">' + errorsList().length + "</span></div><div class=\"mini-feed\" id=\"errorFeed\">" + renderErrorFeedHtml() + "</div></section>" +
       "</div>";
     $("view").innerHTML = view;
     hydrateIcons($("view"));
@@ -1568,8 +1290,8 @@
     var current = selectedPacket();
     return rows.map(function (p) {
       var selected = current && Number(p.seq) === Number(current.seq);
-      return '<button type="button" class="packet-row' + (selected ? " selected" : "") + '" data-packet-seq="' + esc(p.seq) + '">' +
-        '<span class="dir-chip ' + (p.direction === "tx" ? "tx" : "") + '">' + esc(p.direction || "rx") + "</span>" +
+      return '<button type="button" class="packet-row' + (selected ?" selected" : "") + '" data-packet-seq="' + esc(p.seq) + '">' +
+        '<span class="dir-chip ' + (p.direction ==="tx" ? "tx" : "") + '">' + esc(p.direction || "rx") + "</span>" +
         '<span class="packet-type">' + esc(p.payload_type_name || p.payload_type) + "</span>" +
         '<span class="packet-dim packet-route">' + esc(p.route_name || p.route) + "</span>" +
         '<span class="packet-dim packet-signal" title="' + esc((Number(p.hops) || 0) + " hops, SNR " + Number(p.snr || 0).toFixed(1) + " dB") + '">' + esc(Number(p.hops) || 0) + "h / " + esc(Number(p.snr || 0).toFixed(1)) + "</span>" +
@@ -1583,16 +1305,16 @@
       return '<div class="inspector-head"><div><h2>Packet inspector</h2><p>Select a packet from the stream</p></div></div><div class="inspector-body">' + emptyState("activity", "No packet selected", "Payload, path and raw frame bytes appear here.", true) + "</div>";
     }
     var when = p.timestamp_ms ? formatMsTime(p.timestamp_ms) : "";
-    return '<div class="inspector-head"><div><span class="eyebrow">' + esc(p.direction === "tx" ? "Transmit" : "Receive") + (when ? " / " + esc(when) : "") + '</span><h2>' + esc(p.payload_type_name || ("Type " + p.payload_type)) + '</h2><p>' + esc(p.route_name || p.route) + (p.forwarded ? " / forwarded" : "") + (p.dropped ? " / dropped" : "") + "</p></div>" + badge(p.direction === "tx" ? "TX" : "RX", p.direction === "tx" ? "info" : "") + '</div><div class="inspector-body"><dl class="data-list compact">' +
-      "<div><dt>Packet hash</dt><dd class=\"mono\">" + esc(p.packet_hash || "-") + "</dd></div>" +
+    return '<div class="inspector-head"><div><span class="mc-eyebrow">' + esc(p.direction === "tx" ? "Transmit" : "Receive") + (when ? " / " + esc(when) : "") + '</span><h2>' + esc(p.payload_type_name || ("Type " + p.payload_type)) + '</h2><p>' + esc(p.route_name || p.route) + (p.forwarded ? " / forwarded" : "") + (p.dropped ? " / dropped" : "") + "</p></div>" + badge(p.direction === "tx" ? "TX" : "RX", p.direction === "tx" ? "info" : "") + '</div><div class="inspector-body"><dl class="mc-data-list compact">' +
+      "<div><dt>Packet hash</dt><dd class=\"mc-mono\">" + esc(p.packet_hash || "-") + "</dd></div>" +
       "<div><dt>Hops</dt><dd>" + esc(p.hops != null ? p.hops : 0) + " / " + esc((p.path_hash_size || 1) + "-byte hashes") + "</dd></div>" +
       "<div><dt>Signal</dt><dd>" + esc(Number(p.snr || 0).toFixed(1)) + " dB SNR / " + esc(p.rssi || 0) + " dBm</dd></div>" +
-      "<div><dt>Path</dt><dd class=\"mono\">" + esc(p.path || "-") + "</dd></div>" +
+      "<div><dt>Path</dt><dd class=\"mc-mono\">" + esc(p.path || "-") + "</dd></div>" +
       "<div><dt>Origin node</dt><dd>" + esc(p.origin_id ? nodeName(p.origin_id) : "device / on-air") + "</dd></div>" +
       "<div><dt>Payload size</dt><dd>" + esc(p.payload_len != null ? p.payload_len : (p.payload_hex ? Math.ceil(String(p.payload_hex).length / 2) : "-")) + " bytes</dd></div></dl>" +
-      '<div class="hex-label"><span>Payload hex</span><button type="button" class="link-btn" data-copy="' + esc(p.payload_hex || "") + '">Copy</button></div>' +
+      '<div class="hex-label"><span>Payload hex</span><button type="button" class="mc-link-btn" data-copy="' + esc(p.payload_hex || "") + '">Copy</button></div>' +
       '<pre class="hex-block">' + esc(p.payload_hex || "(empty)") + "</pre>" +
-      '<div class="hex-label"><span>Raw frame</span><button type="button" class="link-btn" data-copy="' + esc(p.raw_hex || "") + '">Copy</button></div>' +
+      '<div class="hex-label"><span>Raw frame</span><button type="button" class="mc-link-btn" data-copy="' + esc(p.raw_hex || "") + '">Copy</button></div>' +
       '<pre class="hex-block">' + esc(p.raw_hex || "(empty)") + "</pre></div>";
   }
   function renderAdvertFeedHtml() {
@@ -1600,7 +1322,7 @@
     if (!list.length) return emptyState("radio", "No adverts captured", "Adverts heard on air appear here.", true);
     return list.slice(-10).reverse().map(function (a) {
       var name = a.name || shortPub(a.pubkey);
-      return '<div class="mini-feed-item"><span class="attention-icon">' + icon("radio") + '</span><div class="mini-feed-copy"><strong>' + esc(name) + "</strong><p>" + esc("type " + (a.adv_type != null ? a.adv_type : "-") + " / " + (a.verified ? "verified" : "unverified")) + " / SNR " + esc(Number(a.snr || 0).toFixed(1)) + ' dB</p><p class="mono">' + esc(shortPub(a.pubkey, 22)) + '</p></div><span class="mini-feed-side">' + esc(a.time ? formatIsoTime(a.time) : (a.timestamp ? fmtAgo(a.timestamp) : "")) + "</span></div>";
+      return '<div class="mini-feed-item"><span class="attention-icon">' + icon("radio") + '</span><div class="mini-feed-copy"><strong>' + esc(name) + "</strong><p>" + esc("type " + (a.adv_type != null ? a.adv_type : "-") + " / " + (a.verified ? "verified" : "unverified")) + " / SNR " + esc(Number(a.snr || 0).toFixed(1)) + ' dB</p><p class="mc-mono">' + esc(shortPub(a.pubkey, 22)) + '</p></div><span class="mini-feed-side">' + esc(a.time ? formatIsoTime(a.time) : (a.timestamp ? fmtAgo(a.timestamp) : "")) + "</span></div>";
     }).join("");
   }
   function renderErrorFeedHtml() {
@@ -1765,53 +1487,55 @@
     }
     var idStrip = '<div class="identity-strip">' + avatarFor(rep.name || "R", "lg") +
       '<div class="grow"><h3>' + esc(rep.name || "Repeater") + "</h3><p>" + (live ? esc(shortPub(pub, 28)) : "Pending restart or disabled") + "</p></div>" +
-      (live ? '<button type="button" class="btn sm" data-action="copy-repeater-key">' + icon("copy") + "Copy public key</button>" : "") + "</div>";
+      (live ? '<button type="button" class="mc-btn mc-btn-sm" data-action="copy-repeater-key">' + icon("copy") + "Copy public key</button>" : "") + "</div>";
     var body = '<div class="settings-title"><h2>Repeater</h2><p>Identity, advert schedule, forwarding policy and admin access for the repeater node. Changes save to its config on the device.</p></div>' + pendingNote +
       '<form id="repeaterForm" data-form="repeater" novalidate><div class="settings-stack">' +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Identity and position</h3><p class="panel-sub">Name and coordinates are shared in adverts when policy allows.</p></div>' + badge(live ? "Active" : "Unavailable", live ? "ok" : "pending") + "</div>" + idStrip +
-      '<div class="form-grid">' +
-      '<div class="field"><label for="r_name">Node name</label><input id="r_name" name="name" maxlength="31" value="' + esc(vals.name) + '"' + dis + '></div>' +
-      '<div class="field"><label for="r_lat">Latitude</label><input id="r_lat" name="latitude" type="number" step="0.000001" min="-90" max="90" value="' + esc(fmtInputNum(vals.latitude)) + '"' + dis + '></div>' +
-      '<div class="field"><label for="r_lon">Longitude</label><input id="r_lon" name="longitude" type="number" step="0.000001" min="-180" max="180" value="' + esc(fmtInputNum(vals.longitude)) + '"' + dis + '></div>' +
-      '<div class="field span-2"><label for="r_owner">Owner info</label><input id="r_owner" name="owner_info" maxlength="120" value="' + esc(vals.owner_info) + '"' + dis + '></div>' +
-      '</div><div class="form-actions" style="margin-top:14px"><button type="button" class="btn sm" data-action="geo"' + dis + ">" + icon("map-pin") + "Use browser location</button></div></section>" +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Adverts, hashing and forwarding</h3><p class="panel-sub">Periodic advert timing is owned by the repeater core. Zero disables a schedule.</p></div></div>' +
-      '<div class="form-grid">' +
-      '<div class="field"><label for="r_locpol">Advert location policy</label><select id="r_locpol" name="advert_loc_policy"' + dis + '><option value="0"' + (vals.advert_loc_policy === 0 ? " selected" : "") + '>Share none</option><option value="1"' + (vals.advert_loc_policy === 1 ? " selected" : "") + '>Share</option><option value="2"' + (vals.advert_loc_policy === 2 ? " selected" : "") + '>Share per preferences</option></select></div>' +
-      '<div class="field"><label for="r_phm">Path hash mode</label><select id="r_phm" name="path_hash_mode"' + dis + '><option value="0"' + (vals.path_hash_mode === 0 ? " selected" : "") + '>1-byte hops</option><option value="1"' + (vals.path_hash_mode === 1 ? " selected" : "") + '>2-byte hops</option><option value="2"' + (vals.path_hash_mode === 2 ? " selected" : "") + '>3-byte hops</option></select></div>' +
-      '<div class="field"><label for="r_advint">Zero-hop advert (hours, 0 = off)</label><input id="r_advint" name="advert_interval_h" type="number" min="0" step="any" value="' + esc(hours(vals.advert_interval_s)) + '"' + dis + '></div>' +
-      '<div class="field"><label for="r_floodint">Flood advert (hours, 0 = off)</label><input id="r_floodint" name="flood_advert_interval_h" type="number" min="0" step="any" value="' + esc(hours(vals.flood_advert_interval_s)) + '"' + dis + '></div>' +
-      '<label class="switch-field field"><input type="checkbox" id="r_repeat"' + (vals.repeat ? " checked" : "") + dis + '><span class="switch"></span><span class="switch-copy"><strong>Repeat and forward packets</strong><small>Allows this node to relay traffic for the mesh.</small></span></label>' +
-      '<label class="switch-field field"><input type="checkbox" id="r_allowro"' + (vals.allow_read_only ? " checked" : "") + dis + '><span class="switch"></span><span class="switch-copy"><strong>Allow read-only logins</strong><small>Accepts clients with the read-only password.</small></span></label>' +
-      '<label class="switch-field field"><input type="checkbox" id="r_multi"' + (vals.multi_acks ? " checked" : "") + dis + '><span class="switch"></span><span class="switch-copy"><strong>Multi-ACK direct messages</strong><small>Accept acknowledgements from multiple repeaters.</small></span></label>' +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Identity and position</h3><p class="mc-panel-sub">Name and coordinates are shared in adverts when policy allows.</p></div>' + badge(live ? "Active" : "Unavailable", live ? "ok" : "pending") + "</div>" + idStrip +
+      '<div class="mc-form-grid">' +
+      '<div class="mc-field"><label for="r_name">Node name</label><input id="r_name" name="name" maxlength="31" value="' + esc(vals.name) + '"' + dis + '></div>' +
+      '<div class="mc-field"><label for="r_lat">Latitude</label><input id="r_lat" name="latitude" type="number" step="0.000001" min="-90" max="90" value="' + esc(fmtInputNum(vals.latitude)) + '"' + dis + '></div>' +
+      '<div class="mc-field"><label for="r_lon">Longitude</label><input id="r_lon" name="longitude" type="number" step="0.000001" min="-180" max="180" value="' + esc(fmtInputNum(vals.longitude)) + '"' + dis + '></div>' +
+      '<div class="mc-field mc-span-2"><label for="r_owner">Owner info</label><input id="r_owner" name="owner_info" maxlength="120" value="' + esc(vals.owner_info) + '"' + dis + '></div>' +
+      '</div><div class="mc-form-actions" style="margin-top:14px"><button type="button" class="mc-btn mc-btn-sm" data-action="geo"' + dis + ">" + icon("map-pin") + "Use browser location</button></div></section>" +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Adverts, hashing and forwarding</h3><p class="mc-panel-sub">Periodic advert timing is owned by the repeater core. Zero disables a schedule.</p></div></div>' +
+      '<div class="mc-form-grid">' +
+      '<div class="mc-field"><label for="r_locpol">Advert location policy</label><select id="r_locpol" name="advert_loc_policy"' + dis + '><option value="0"' + (vals.advert_loc_policy === 0 ? " selected" : "") + '>Share none</option><option value="1"' + (vals.advert_loc_policy === 1 ? " selected" : "") + '>Share</option><option value="2"' + (vals.advert_loc_policy === 2 ? " selected" : "") + '>Share per preferences</option></select></div>' +
+      '<div class="mc-field"><label for="r_phm">Path hash mode</label><select id="r_phm" name="path_hash_mode"' + dis + '><option value="0"' + (vals.path_hash_mode === 0 ? " selected" : "") + '>1-byte hops</option><option value="1"' + (vals.path_hash_mode === 1 ? " selected" : "") + '>2-byte hops</option><option value="2"' + (vals.path_hash_mode === 2 ? " selected" : "") + '>3-byte hops</option></select></div>' +
+      '<div class="mc-field"><label for="r_advint">Zero-hop advert (hours, 0 = off)</label><input id="r_advint" name="advert_interval_h" type="number" min="0" step="any" value="' + esc(hours(vals.advert_interval_s)) + '"' + dis + '></div>' +
+      '<div class="mc-field"><label for="r_floodint">Flood advert (hours, 0 = off)</label><input id="r_floodint" name="flood_advert_interval_h" type="number" min="0" step="any" value="' + esc(hours(vals.flood_advert_interval_s)) + '"' + dis + '></div>' +
+      '<label class="mc-switch-field mc-field"><input type="checkbox" id="r_repeat"' + (vals.repeat ? " checked" : "") + dis + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Repeat and forward packets</strong><small>Allows this node to relay traffic for the mesh.</small></span></label>' +
+      '<label class="mc-switch-field mc-field"><input type="checkbox" id="r_allowro"' + (vals.allow_read_only ? " checked" : "") + dis + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Allow read-only logins</strong><small>Accepts clients with the read-only password.</small></span></label>' +
+      '<label class="mc-switch-field mc-field"><input type="checkbox" id="r_multi"' + (vals.multi_acks ? " checked" : "") + dis + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Multi-ACK direct messages</strong><small>Accept acknowledgements from multiple repeaters.</small></span></label>' +
       '</div></section>' +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Access passwords</h3><p class="panel-sub">Admin password controls owner commands and remote administration. Leave new password blank to keep it.</p></div></div>' +
-      '<div class="form-grid">' +
-      '<div class="field"><label for="r_guest">Guest password</label><input id="r_guest" name="guest_password" maxlength="15" value="' + esc(vals.guest_password) + '"' + dis + '></div>' +
-      '<div class="field"><label for="r_ropw">Read-only password</label><input id="r_ropw" name="read_only_password" maxlength="15" value="' + esc(vals.read_only_password) + '"' + dis + '></div>' +
-      '<div class="field"><label for="r_adminpw">New admin password</label><input id="r_adminpw" name="admin_password" type="password" maxlength="64" placeholder="Blank = keep current" autocomplete="new-password"' + dis + '></div>' +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Access passwords</h3><p class="mc-panel-sub">Admin password controls owner commands and remote administration. Leave new password blank to keep it.</p></div></div>' +
+      '<div class="mc-form-grid">' +
+      '<div class="mc-field"><label for="r_guest">Guest password</label><input id="r_guest" name="guest_password" maxlength="15" value="' + esc(vals.guest_password) + '"' + dis + '></div>' +
+      '<div class="mc-field"><label for="r_ropw">Read-only password</label><input id="r_ropw" name="read_only_password" maxlength="15" value="' + esc(vals.read_only_password) + '"' + dis + '></div>' +
+      '<div class="mc-field"><label for="r_adminpw">New admin password</label><input id="r_adminpw" name="admin_password" type="password" maxlength="64" placeholder="Blank = keep current" autocomplete="new-password"' + dis + '></div>' +
       '</div></section></div>' + changeBarHtml() + "</form>" +
-      '<div style="height:16px"></div><div class="settings-columns"><section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Adverts and discovery</h3><p class="panel-sub">Send an advert now or ask nearby repeaters to answer discovery. Replies appear in Network.</p></div></div>' +
-      '<div class="form-actions">' +
-      '<button type="button" class="btn" data-action="send-advert" data-mode="zero"' + (live ? "" : " disabled") + '>' + icon("radio") + "Zero-hop advert</button>" +
-      '<button type="button" class="btn" data-action="send-advert" data-mode="flood"' + (live ? "" : " disabled") + '>' + icon("radio") + "Flood advert</button>" +
-      '<button type="button" class="btn" data-action="discover"' + (live ? "" : " disabled") + '>' + icon("compass") + "Discover neighbours</button>" +
+      '<div style="height:16px"></div><div class="settings-columns"><section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Adverts and discovery</h3><p class="mc-panel-sub">Send an advert now or ask nearby repeaters to answer discovery. Replies appear in Network.</p></div></div>' +
+      '<div class="mc-form-actions">' +
+      '<button type="button" class="mc-btn" data-action="send-advert" data-mode="zero"' + (live ? "" : " disabled") + '>' + icon("radio") + "Zero-hop advert</button>" +
+      '<button type="button" class="mc-btn" data-action="send-advert" data-mode="flood"' + (live ? "" : " disabled") + '>' + icon("radio") + "Flood advert</button>" +
+      '<button type="button" class="mc-btn" data-action="discover"' + (live ? "" : " disabled") + '>' + icon("compass") + "Discover neighbours</button>" +
       "</div></section><div class=\"info-panel\"><h3>Repeater core schedule</h3><p>Default zero-hop advert: every 120 seconds. Flood advert: every 47 hours. Manual sends and app timers remain available. No advert is sent on boot.</p></div></div>";
     return body;
   }
   function changeBarHtml() {
-    return '<div class="change-bar" id="changeBar" hidden><div class="change-copy"><span class="change-count" id="changeCount">0</span><span id="changeText">unsaved changes</span></div><div class="change-actions"><button type="button" class="btn sm" data-action="discard-config">Discard</button><button type="button" class="btn sm primary" data-action="save-config">Apply changes</button></div></div>';
+    return '<div class="mc-save-bar" id="changeBar" hidden><div class="mc-save-copy"><span class="mc-save-count" id="changeCount">0</span><span class="mc-save-note" id="changeText">unsaved changes</span></div><div class="mc-save-actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="discard-config">Discard</button><button type="button" class="mc-btn mc-btn-sm mc-btn-primary" data-action="save-config">Apply changes</button></div></div>';
   }
   function updateChangeBar() {
-    var bar = $("changeBar");
-    if (!bar) return;
     var count = 0;
-    if (ui.configTab === "repeater") count = repeaterChangedCount();
-    bar.hidden = count === 0;
-    var c = $("changeCount");
-    if (c) c.textContent = String(count);
-    var t = $("changeText");
-    if (t) t.textContent = count === 1 ? "unsaved change" : "unsaved changes";
+    if (S && ui.page === "configure" && ui.configTab === "repeater") count = repeaterChangedCount();
+    var bar = $("changeBar");
+    if (bar) {
+      bar.hidden = count === 0;
+      var c = $("changeCount");
+      if (c) c.textContent = String(count);
+      var t = $("changeText");
+      if (t) t.textContent = count === 1 ? "unsaved change" : "unsaved changes";
+    }
+    guard.setDirty(count > 0);
   }
   function renderCompanionsSection() {
     var nodes = allNodes().filter(function (n) { return n.kind === "companion"; });
@@ -1830,11 +1554,11 @@
         '<div class="node-main"><div class="node-title"><strong>' + esc(n.name || n.id) + "</strong>" + badges.join("") + "</div>" +
         '<div class="node-meta">' + esc(endpoint + " / " + (n.live ? "live" : (n.pending ? "pending restart" : "not loaded")) + " / " + shortPub(n.pubkey, 16)) + "</div>" +
         '<div class="node-settings-actions">' +
-        '<button type="button" class="btn sm" data-action="edit-companion" data-id="' + esc(n.id) + '">' + icon("edit") + "Edit</button>" +
-        (n.live ? '<button type="button" class="btn sm" data-action="send-advert" data-mode="flood" data-node="' + esc(n.id) + '">' + icon("radio") + "Advert</button>" : "") +
-        (n.live ? '<button type="button" class="btn sm" data-action="ble-pin" data-id="' + esc(n.id) + '">' + icon("key") + "BLE PIN</button>" : "") +
-        (n.live ? '<button type="button" class="btn sm" data-copy="' + esc(n.pubkey) + '">' + icon("copy") + "Copy key</button>" : "") +
-        '<button type="button" class="btn sm danger" data-action="remove-companion" data-id="' + esc(n.id) + '">' + icon("trash") + "Remove</button></div></div>" +
+        '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon" data-action="edit-companion" data-id="' + esc(n.id) + '" title="Edit ' + esc(n.name || n.id) + '" aria-label="Edit ' + esc(n.name || n.id) + '">' + icon("edit") + "</button>" +
+        (n.live ? '<button type="button" class="mc-btn mc-btn-sm" data-action="send-advert" data-mode="flood" data-node="' + esc(n.id) + '">' + icon("radio") + "Advert</button>" : "") +
+        (n.live ? '<button type="button" class="mc-btn mc-btn-sm" data-action="ble-pin" data-id="' + esc(n.id) + '">' + icon("key") + "BLE PIN</button>" : "") +
+        (n.live ? '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon" data-copy="' + esc(n.pubkey) + '" data-copy-label="Public key" title="Copy public key" aria-label="Copy public key for ' + esc(n.name || n.id) + '">' + icon("copy") + "</button>" : "") +
+        '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-danger" data-action="remove-companion" data-id="' + esc(n.id) + '" title="Remove ' + esc(n.name || n.id) + '" aria-label="Remove ' + esc(n.name || n.id) + '">' + icon("trash") + "</button></div></div>" +
         '<div class="node-settings-side">' + badge(n.ble ? "BLE on" : (bre ? "BLE after restart" : "No BLE"), (n.ble || bre) ? "ok" : "") + "</div></div>";
     }).join("");
     var listHtml = cards || emptyState("layers", "No companions configured", "Add a companion to create a TCP endpoint, a BLE companion or a headless bot sharing this radio.", true);
@@ -1845,11 +1569,11 @@
     nodes.forEach(function (n) { if (n.id === (S && S.ble_id)) bleName = n.ble_name || n.name; });
     return '<div class="settings-title"><h2>Companions</h2><p>Logical nodes sharing one radio. TCP companions serve the MeshCore companion protocol on their port; headless companions have no endpoint. Endpoint, role and topology changes apply after a restart.</p></div>' +
       '<div class="settings-stack">' +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Configured companions</h3><p class="panel-sub">' + nodes.length + " configured / one BLE slot available</p></div>" +
-      '<button type="button" class="btn primary" data-action="add-companion">' + icon("plus") + "Add companion</button></div>" +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Configured companions</h3><p class="mc-panel-sub">' + nodes.length + " configured / one BLE slot available</p></div>" +
+      '<button type="button" class="mc-btn mc-btn-primary" data-action="add-companion">' + icon("plus") + "Add companion</button></div>" +
       '<div class="node-settings-list">' + listHtml + "</div></section>" +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">BLE companion</h3><p class="panel-sub">Exactly one companion can be exposed over BLE, or none. Current selection: ' + esc(bleName || "none") + ".</p></div></div>" +
-      '<form data-form="save-ble"><div class="ble-row"><div class="field"><label for="bleSel">Companion exposed via BLE</label><select id="bleSel">' + bleOptions + '</select><span class="hint">BLE name is MeshCore-&lt;node name&gt;. Reboot to apply a changed selection.</span></div><button type="submit" class="btn primary">' + icon("save") + "Save BLE selection</button></div></form></section>" +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">BLE companion</h3><p class="mc-panel-sub">Exactly one companion can be exposed over BLE, or none. Current selection: ' + esc(bleName || "none") + ".</p></div></div>" +
+      '<form data-form="save-ble"><div class="ble-row"><div class="mc-field"><label for="bleSel">Companion exposed via BLE</label><select id="bleSel">' + bleOptions + '</select><span class="mc-hint">BLE name is MeshCore-&lt;node name&gt;. Reboot to apply a changed selection.</span></div><button type="submit" class="mc-btn mc-btn-primary">' + icon("save") + "Save BLE selection</button></div></form></section>" +
       "</div>";
   }
   function renderConsoleSection() {
@@ -1860,12 +1584,12 @@
     if (node.kind === "companion") quick.push(["channels", "channels"], ["contacts", "contacts"]);
     quick.push(["neighbors", "neighbors"], ["advert zero", "advert zero"]);
     var quickHtml = quick.map(function (q) {
-      return '<button type="button" class="btn sm" data-action="run-terminal-cmd" data-cmd="' + esc(q[0]) + '">' + esc(q[0]) + "</button>";
+      return '<button type="button" class="mc-btn mc-btn-sm" data-action="run-terminal-cmd" data-cmd="' + esc(q[0]) + '">' + esc(q[0]) + "</button>";
     }).join("");
     return '<div class="settings-title"><h2>Advanced console</h2><p>Run the selected node CLI as owner. Try help, stats, neighbors, advert zero or get and set commands.</p></div>' +
-      '<details class="panel console-panel" open><summary class="console-summary"><div class="console-summary-copy">' + icon("terminal") + "<div><strong>" + esc(cliNode) + '</strong><span>Raw owner commands run locally on the device</span></div></div><span class="chev">' + icon("chevron-right") + "</span></summary>" +
+      '<details class="mc-panel console-panel" open><summary class="console-summary"><div class="console-summary-copy">' + icon("terminal") + "<div><strong>" + esc(cliNode) + '</strong><span>Raw owner commands run locally on the device</span></div></div><span class="chev">' + icon("chevron-right") + "</span></summary>" +
       '<div class="console-body"><div class="quick-cmd-row">' + quickHtml + "</div>" +
-      '<form data-form="terminal"><div class="field-row"><div class="field"><label for="termInput">Command</label><input id="termInput" maxlength="512" placeholder="help" autocomplete="off" spellcheck="false"></div><button type="submit" class="btn primary">' + icon("send") + "Run command</button></div></form>" +
+      '<form data-form="terminal"><div class="field-row"><div class="mc-field"><label for="termInput">Command</label><input id="termInput" maxlength="512" placeholder="help" autocomplete="off" spellcheck="false"></div><button type="submit" class="mc-btn mc-btn-primary">' + icon("send") + "Run command</button></div></form>" +
       '<pre class="console-output" id="termOut">' + esc(ui.termOutputs[nodeId] || "Output appears here.") + "</pre></div></details>";
   }
   function loadFilters(force) {
@@ -1894,26 +1618,26 @@
       var doc = n.document || {};
       var decisions = (n.decisions || []).slice(-6).reverse();
       var decisionRows = decisions.length ? decisions.map(function (d) {
-        return '<tr><td>' + esc(d.stage || "") + '</td><td>' + esc(d.source || "") + '</td><td class="mono">' + esc(d.rule_id || "-") + '</td><td>' + esc(d.verdict || "") + (d.enforce ? "" : " (shadow)") + '</td><td>' + esc(d.reason || "") + '</td><td>' + esc(d.time_us != null ? d.time_us + "us" : "") + '</td></tr>';
-      }).join("") : '<tr><td colspan="6" class="muted">No filter decisions recorded yet.</td></tr>';
+        return '<tr><td>' + esc(d.stage || "") + '</td><td>' + esc(d.source || "") + '</td><td class="mc-mono">' + esc(d.rule_id || "-") + '</td><td>' + esc(d.verdict || "") + (d.enforce ? "" : " (shadow)") + '</td><td>' + esc(d.reason || "") + '</td><td>' + esc(d.time_us != null ? d.time_us + "us" : "") + '</td></tr>';
+      }).join("") : '<tr><td colspan="6" class="mc-muted">No filter decisions recorded yet.</td></tr>';
       var err = n.error ? '<div class="inline-note warn" style="margin-bottom:12px">' + icon("alert-triangle") + '<span>' + esc(n.error) + '</span></div>' : "";
-      var dead = n.dead_pair ? '<p class="panel-sub">Dead-pair state: ' + esc(JSON.stringify(n.dead_pair)) + '</p>' : "";
-      return '<section class="panel form-panel" style="margin-bottom:16px">' +
-        '<div class="panel-head"><div><h3 class="panel-title">' + esc(n.name || n.id) + ' <span class="muted">(' + esc(n.kind) + ')</span></h3>' +
-        '<p class="panel-sub">Node ' + esc(n.id) + ' / revision ' + esc(n.revision) + ' / ' + esc((n.responders || []).length) + ' responders</p></div>' +
+      var dead = n.dead_pair ? '<p class="mc-panel-sub">Dead-pair state: ' + esc(JSON.stringify(n.dead_pair)) + '</p>' : "";
+      return '<section class="mc-panel form-panel" style="margin-bottom:16px">' +
+        '<div class="mc-panel-head"><div><h3 class="mc-panel-title">' + esc(n.name || n.id) + ' <span class="mc-muted">(' + esc(n.kind) + ')</span></h3>' +
+        '<p class="mc-panel-sub">Node ' + esc(n.id) + ' / revision ' + esc(n.revision) + ' / ' + esc((n.responders || []).length) + ' responders</p></div>' +
         badge(n.revision ? "Policy active" : "Defaults", n.revision ? "ok" : "") + '</div>' + err +
-        '<div class="field"><label for="filterDoc-' + esc(n.id) + '">Policy document (JSON)</label>' +
-        '<textarea id="filterDoc-' + esc(n.id) + '" rows="16" spellcheck="false" class="mono" style="width:100%">' + esc(filterDocumentText(doc)) + '</textarea>' +
-        '<span class="hint">Whole validated revisions replace the active policy atomically. The browser does not evaluate rules; matching uses MicroPython re on the node.</span></div>' +
-        '<div class="form-actions" style="margin-top:12px">' +
-        '<button type="button" class="btn primary" data-action="filter-save" data-node="' + esc(n.id) + '" data-revision="' + esc(n.revision) + '">' + icon("check") + 'Validate and apply</button>' +
-        '<button type="button" class="btn" data-action="filter-clear" data-node="' + esc(n.id) + '">' + icon("refresh") + 'Reset defaults</button></div>' + dead +
+        '<div class="mc-field"><label for="filterDoc-' + esc(n.id) + '">Policy document (JSON)</label>' +
+        '<textarea id="filterDoc-' + esc(n.id) + '" rows="16" spellcheck="false" class="mc-mono" style="width:100%">' + esc(filterDocumentText(doc)) + '</textarea>' +
+        '<span class="mc-hint">Whole validated revisions replace the active policy atomically. The browser does not evaluate rules; matching uses MicroPython re on the node.</span></div>' +
+        '<div class="mc-form-actions" style="margin-top:12px">' +
+        '<button type="button" class="mc-btn mc-btn-primary" data-action="filter-save" data-node="' + esc(n.id) + '" data-revision="' + esc(n.revision) + '">' + icon("check") + 'Validate and apply</button>' +
+        '<button type="button" class="mc-btn" data-action="filter-clear" data-node="' + esc(n.id) + '">' + icon("refresh") + 'Reset defaults</button></div>' + dead +
         '<div class="table-panel" style="margin-top:16px"><div class="table-wrap"><table class="data-table"><thead><tr><th>Stage</th><th>Source</th><th>Rule</th><th>Verdict</th><th>Reason</th><th>Time</th></tr></thead><tbody>' + decisionRows + '</tbody></table></div></div>' +
         '</section>';
     }).join("");
     if (!cards) cards = emptyState("shield", "No live nodes", "The repeater node is not available to configure filtering.", true);
     var catalog = FILTERS.catalog || {};
-    var summary = '<section class="panel info-panel"><h3>Catalog</h3><p>' +
+    var summary = '<section class="mc-panel info-panel"><h3>Catalog</h3><p>' +
       esc((catalog.events || []).length) + " events, " + esc((catalog.stages || []).length) + " stages, " +
       esc((catalog.operators || []).length) + " operators, " + esc((catalog.effects || []).length) + " effects. " +
       "Policies are stored under the Repeater app config directory in the filters/ folder." + '</p></section>';
@@ -1931,7 +1655,7 @@
       return '<a href="#/configure/' + tab[0] + '"' + (ui.configTab === tab[0] ? ' class="active"' : "") + '><span data-icon="' + tab[2] + '"></span>' + esc(tab[1]) + "</a>";
     }).join("");
     $("view").innerHTML = pageHead("Station setup", "Configure", "Repeater identity, policies and station services.",
-      '<button type="button" class="btn" data-action="reboot">' + icon("power") + "Restart</button>") +
+      '<button type="button" class="mc-btn" data-action="reboot">' + icon("power") + "Restart</button>") +
       '<div class="settings-layout"><nav class="settings-nav" aria-label="Configure sections"><div class="settings-nav-label">Settings</div>' + nav + "</nav>" +
       '<div class="settings-main">' + renderConfigureSection(ui.configTab) + "</div></div>";
     hydrateIcons($("view"));
@@ -1959,86 +1683,88 @@
       if (!(e && e.unauthorized)) toast((e && e.message) || "Could not refresh state", true);
     });
   }
-  function dialogHead(eyebrow, title, copy) {
-    return '<div class="dialog-head"><div><span class="eyebrow">' + esc(eyebrow) + "</span><h2>" + esc(title) + "</h2>" +
-      (copy ? '<p class="dialog-copy">' + esc(copy) + "</p>" : "") + '</div><button type="button" class="icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>";
-  }
-  function dialogFoot(submitLabel, danger) {
-    return '<div class="dialog-foot"><button type="button" class="btn" data-dialog-close>Cancel</button><button type="submit" class="btn ' + (danger ? "danger solid" : "primary") + '">' + esc(submitLabel) + "</button></div>";
-  }
   function openContactDialog() {
     var node = selectedNode();
     if (!node) { toast("Select a node first", true); return; }
-    var html = '<form class="dialog-form" method="dialog">' + dialogHead("Contact", "Add contact", "Saved on " + (node.name || node.id) + ". The public key is 64 hex characters.") +
-      '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="form-grid">' +
-      '<div class="field span-2"><label for="dl_contact_name">Name</label><input id="dl_contact_name" name="name" maxlength="31" required></div>' +
-      '<div class="field span-2"><label for="dl_contact_pub">Public key</label><input id="dl_contact_pub" name="pubkey" maxlength="64" autocomplete="off" spellcheck="false" placeholder="64 hex characters" required></div>' +
-      '<div class="field"><label for="dl_contact_type">Node type</label><select id="dl_contact_type" name="type"><option value="1">Client</option><option value="2">Repeater</option><option value="3">Room</option><option value="4" selected>Sensor</option><option value="0">Unknown</option></select></div>' +
-      '</div></div><div class="dialog-foot"><button type="button" class="btn" data-dialog-close>Cancel</button><button type="submit" class="btn primary">' + icon("plus") + "Add contact</button></div></form>";
-    openDialog(html, function (event) {
-      event.preventDefault();
-      var name = $("dl_contact_name").value.trim();
-      var pub = $("dl_contact_pub").value.trim();
-      var type = parseInt($("dl_contact_type").value, 10);
-      if (!name) { dialogError("Enter a contact name."); return; }
-      if (!/^[0-9a-fA-F]{64}$/.test(pub)) { dialogError("Public key must be 64 hex characters."); return; }
-      api("/api/nodes/" + encodeURIComponent(node.id) + "/contacts", { action: "add", name: name, pubkey: pub, type: type }).then(function () {
+    var body = '<div class="mc-form-grid">' +
+      '<div class="mc-field mc-span-2"><label for="dl_contact_name">Name</label><input id="dl_contact_name" name="name" maxlength="31" required></div>' +
+      '<div class="mc-field mc-span-2"><label for="dl_contact_pub">Public key</label><input id="dl_contact_pub" name="pubkey" maxlength="64" autocomplete="off" spellcheck="false" placeholder="64 hex characters" required></div>' +
+      '<div class="mc-field"><label for="dl_contact_type">Node type</label><select id="dl_contact_type" name="type"><option value="1">Client</option><option value="2">Repeater</option><option value="3">Room</option><option value="4" selected>Sensor</option><option value="0">Unknown</option></select></div>' +
+      '</div>';
+    McmpyUI.dialog({
+      eyebrow: "Contact",
+      title: "Add contact",
+      subtitle: "Saved on " + (node.name || node.id) + ". The public key is 64 hex characters.",
+      body: body,
+      submitLabel: "Add contact",
+      onSubmit: async function (form) {
+        var name = form.querySelector("#dl_contact_name").value.trim();
+        var pub = form.querySelector("#dl_contact_pub").value.trim();
+        var type = parseInt(form.querySelector("#dl_contact_type").value, 10);
+        if (!name) return "Enter a contact name.";
+        if (!/^[0-9a-fA-F]{64}$/.test(pub)) return "Public key must be 64 hex characters.";
+        await api("/api/nodes/" + encodeURIComponent(node.id) + "/contacts", { action: "add", name: name, pubkey: pub, type: type });
         ui.contactPub = pub.toUpperCase();
         ui.contactSearch = "";
-        closeDialog();
         toast("Contact added");
-        return reloadState();
-      }).catch(function (err) { dialogError(err.message); });
+        await reloadState();
+        return true;
+      }
     });
   }
   function openCompanionDialog(comp) {
     var editing = !!comp;
     var d = comp || { name: "", port: 5000, admin: true, read_only: false, allow_secrets: true };
     var port = d.port != null ? d.port : 0;
-    var html = '<form class="dialog-form" method="dialog">' + dialogHead(editing ? "Companion " + d.id : "New companion",
-      editing ? "Edit companion" : "Add companion",
-      editing ? "Name changes apply live. Endpoint and role changes apply after a restart." : "A new chat identity and config are created on first boot. Use port 0 for a headless bot or sensor.") +
-      '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="form-grid">' +
-      '<div class="field"><label for="dl_comp_name">Name</label><input id="dl_comp_name" maxlength="31" value="' + esc(d.name || "") + '" required></div>' +
-      '<div class="field"><label for="dl_comp_port">TCP port (0 = headless)</label><input id="dl_comp_port" type="number" min="0" max="65535" value="' + esc(port) + '"></div>' +
-      '<div class="field span-2"><label class="switch-field"><input type="checkbox" id="dl_comp_admin"' + (d.admin !== false ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Admin session</strong><small>Companion clients may authenticate as admin.</small></span></label>' +
-      '<label class="switch-field"><input type="checkbox" id="dl_comp_ro"' + (d.read_only ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Read-only session</strong><small>Allowed clients are restricted to read-only commands.</small></span></label>' +
-      '<label class="switch-field"><input type="checkbox" id="dl_comp_secrets"' + (d.allow_secrets !== false ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Allow secrets</strong><small>Permit secret-bearing companion commands.</small></span></label></div>' +
-      '</div></div><div class="dialog-foot"><button type="button" class="btn" data-dialog-close>Cancel</button><button type="submit" class="btn primary">' + esc(editing ? "Save companion" : "Add companion") + "</button></div></form>";
-    openDialog(html, function (event) {
-      event.preventDefault();
-      var name = $("dl_comp_name").value.trim();
-      if (!name) { dialogError("Enter a companion name."); return; }
-      var body = {
-        name: name,
-        port: intValue($("dl_comp_port").value, 0),
-        admin: $("dl_comp_admin").checked,
-        read_only: $("dl_comp_ro").checked,
-        allow_secrets: $("dl_comp_secrets").checked
-      };
-      var url = editing ? "/api/companions/" + encodeURIComponent(d.id) : "/api/companions";
-      api(url, body).then(function (res) {
-        closeDialog();
+    var body = '<div class="mc-form-grid">' +
+      '<div class="mc-field"><label for="dl_comp_name">Name</label><input id="dl_comp_name" maxlength="31" value="' + esc(d.name || "") + '" required></div>' +
+      '<div class="mc-field"><label for="dl_comp_port">TCP port (0 = headless)</label><input id="dl_comp_port" type="number" min="0" max="65535" value="' + esc(port) + '"></div>' +
+      '<div class="mc-field mc-span-2"><label class="mc-switch-field"><input type="checkbox" id="dl_comp_admin"' + (d.admin !== false ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Admin session</strong><small>Companion clients may authenticate as admin.</small></span></label>' +
+      '<label class="mc-switch-field"><input type="checkbox" id="dl_comp_ro"' + (d.read_only ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Read-only session</strong><small>Allowed clients are restricted to read-only commands.</small></span></label>' +
+      '<label class="mc-switch-field"><input type="checkbox" id="dl_comp_secrets"' + (d.allow_secrets !== false ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Allow secrets</strong><small>Permit secret-bearing companion commands.</small></span></label></div>' +
+      '</div>';
+    McmpyUI.dialog({
+      eyebrow: editing ? "Companion " + d.id : "New companion",
+      title: editing ? "Edit companion" : "Add companion",
+      subtitle: editing ? "Name changes apply live. Endpoint and role changes apply after a restart." : "A new chat identity and config are created on first boot. Use port 0 for a headless bot or sensor.",
+      body: body,
+      submitLabel: editing ? "Save companion" : "Add companion",
+      onSubmit: async function (form) {
+        var name = form.querySelector("#dl_comp_name").value.trim();
+        if (!name) return "Enter a companion name.";
+        var payload = {
+          name: name,
+          port: intValue(form.querySelector("#dl_comp_port").value, 0),
+          admin: form.querySelector("#dl_comp_admin").checked,
+          read_only: form.querySelector("#dl_comp_ro").checked,
+          allow_secrets: form.querySelector("#dl_comp_secrets").checked
+        };
+        var url = editing ? "/api/companions/" + encodeURIComponent(d.id) : "/api/companions";
+        var res = await api(url, payload);
         var note = editing ? "Companion endpoint or role changed. Restart needed." : "Companion added. Restart needed.";
         if (markReboot(res, note)) toast(editing && !res.reboot_required ? "Companion name saved" : (editing ? "Companion saved. Restart needed." : "Companion added. Restart needed."));
         else toast("Companion saved");
-        return reloadState();
-      }).catch(function (err) { dialogError(err.message); });
+        await reloadState();
+        return true;
+      }
     });
   }
   function openBlePinDialog(node) {
-    var html = '<form class="dialog-form" method="dialog">' + dialogHead("BLE pairing", "Set BLE PIN", "Six-digit pairing PIN for " + (node.name || node.id) + ". Use 0 for the default 123456. Applies live.") +
-      '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="field"><label for="dl_ble_pin">BLE PIN</label><input id="dl_ble_pin" type="number" min="0" max="999999" value="' + esc(node.ble_pin != null ? node.ble_pin : 0) + '"></div></div>' +
-      dialogFoot("Save PIN") + "</form>";
-    openDialog(html, function (event) {
-      event.preventDefault();
-      var pin = intValue($("dl_ble_pin").value, NaN);
-      if (isNaN(pin) || pin < 0 || pin > 999999) { dialogError("Enter a PIN from 0 to 999999."); return; }
-      api("/api/nodes/" + encodeURIComponent(node.id) + "/ble-pin", { pin: pin }).then(function () {
-        closeDialog();
+    var body = '<div class="mc-field"><label for="dl_ble_pin">BLE PIN</label><input id="dl_ble_pin" type="number" min="0" max="999999" value="' + esc(node.ble_pin != null ? node.ble_pin : 0) + '"></div>';
+    McmpyUI.dialog({
+      eyebrow: "BLE pairing",
+      title: "Set BLE PIN",
+      subtitle: "Six-digit pairing PIN for " + (node.name || node.id) + ". Use 0 for the default 123456. Applies live.",
+      body: body,
+      submitLabel: "Save PIN",
+      onSubmit: async function (form) {
+        var pin = intValue(form.querySelector("#dl_ble_pin").value, NaN);
+        if (isNaN(pin) || pin < 0 || pin > 999999) return "Enter a PIN from 0 to 999999.";
+        await api("/api/nodes/" + encodeURIComponent(node.id) + "/ble-pin", { pin: pin });
         toast("BLE PIN updated");
-        return reloadState();
-      }).catch(function (err) { dialogError(err.message); });
+        await reloadState();
+        return true;
+      }
     });
   }
   function openSetupDialog() {
@@ -2046,158 +1772,54 @@
     ui.setupOffered = true;
     var rep = nodeById("repeater") || {};
     if (!rep.live) {
-      confirmDialog({
+      McmpyUI.confirm({
         eyebrow: "Repeater unavailable",
         title: "Restart the station?",
         message: "The repeater node did not load in this boot. Restart the station and check recorded errors.",
-        confirmLabel: "Restart station",
-        onConfirm: openRebootDialog
+        confirmLabel: "Restart station"
+      }).then(function (ok) {
+        if (ok) topbar.restart();
       });
       return;
     }
-    var html = '<form class="dialog-form" method="dialog">' +
-      '<div class="dialog-head"><div><span class="eyebrow">Getting started</span><h2>Set up this repeater</h2><p class="dialog-copy">Runs entirely on the device and works offline. You can skip and finish later from Home.</p></div><button type="button" class="icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
-      '<div class="setup-progress" aria-hidden="true"><i class="done"></i><i></i></div>' +
-      '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="form-grid">' +
-      '<div class="field span-2"><label for="wz_name">Repeater name</label><input id="wz_name" maxlength="31" value="' + esc(rep.name && rep.name !== "repeater" ? rep.name : "") + '"></div>' +
-      '<div class="field"><label for="wz_lat">Latitude</label><input id="wz_lat" type="number" step="0.000001" min="-90" max="90" value="' + esc(rep.latitude != null && rep.live ? fmtInputNum(rep.latitude) : "") + '"></div>' +
-      '<div class="field"><label for="wz_lon">Longitude</label><input id="wz_lon" type="number" step="0.000001" min="-180" max="180" value="' + esc(rep.longitude != null && rep.live ? fmtInputNum(rep.longitude) : "") + '"></div>' +
-      '<div class="field"><label for="wz_admin">Repeater admin password</label><input id="wz_admin" type="password" maxlength="64" autocomplete="new-password" placeholder="Blank = keep current"></div>' +
-      '</div></div><div class="dialog-foot"><button type="button" class="btn" data-setup-skip>Skip for now</button><button type="submit" class="btn primary">Complete setup</button></div></form>';
-    openDialog(html, function (event) {
-      event.preventDefault();
-      var body = { repeater: { name: $("wz_name").value.trim(), latitude: numberValue($("wz_lat").value, 0), longitude: numberValue($("wz_lon").value, 0) } };
-      if (!body.repeater.name) { dialogError("Enter a repeater name."); return; }
-      var admin = $("wz_admin").value;
-      if (admin) body.repeater.admin_password = admin;
-      api("/api/setup", body).then(function () {
-        closeDialog();
+    var body = '<div class="setup-progress" aria-hidden="true"><i class="done"></i><i></i></div>' +
+      '<div class="mc-form-grid">' +
+      '<div class="mc-field mc-span-2"><label for="wz_name">Repeater name</label><input id="wz_name" maxlength="31" value="' + esc(rep.name && rep.name !== "repeater" ? rep.name : "") + '"></div>' +
+      '<div class="mc-field"><label for="wz_lat">Latitude</label><input id="wz_lat" type="number" step="0.000001" min="-90" max="90" value="' + esc(rep.latitude != null && rep.live ? fmtInputNum(rep.latitude) : "") + '"></div>' +
+      '<div class="mc-field"><label for="wz_lon">Longitude</label><input id="wz_lon" type="number" step="0.000001" min="-180" max="180" value="' + esc(rep.longitude != null && rep.live ? fmtInputNum(rep.longitude) : "") + '"></div>' +
+      '<div class="mc-field"><label for="wz_admin">Repeater admin password</label><input id="wz_admin" type="password" maxlength="64" autocomplete="new-password" placeholder="Blank = keep current"></div>' +
+      '</div>';
+    McmpyUI.dialog({
+      eyebrow: "Getting started",
+      title: "Set up this repeater",
+      subtitle: "Runs entirely on the device and works offline. You can skip and finish later from Home.",
+      body: body,
+      buttons: [
+        { label: "Skip for now", value: "skip", variant: "ghost" },
+        { label: "Complete setup", variant: "primary", submit: true }
+      ],
+      onSubmit: async function (form) {
+        var payload = { repeater: { name: form.querySelector("#wz_name").value.trim(), latitude: numberValue(form.querySelector("#wz_lat").value, 0), longitude: numberValue(form.querySelector("#wz_lon").value, 0) } };
+        if (!payload.repeater.name) return "Enter a repeater name.";
+        var admin = form.querySelector("#wz_admin").value;
+        if (admin) payload.repeater.admin_password = admin;
+        await api("/api/setup", payload);
         local.wizardDismissed = true;
         saveLocalSoon();
         toast("Setup saved");
-        return reloadState();
-      }).catch(function (err) { dialogError(err.message); });
-    });
-  }
-  function openRebootDialog() {
-    var points = [];
-    if (ui.rebootNotes.length) points = ui.rebootNotes.slice();
-    else {
-      allNodes().forEach(function (n) { if (n.pending) points.push((n.name || n.id) + " is waiting to load."); });
-    }
-    if (!points.length) points.push("Saved topology, companion or BLE changes apply after restart.");
-    points.push("The app signs out while the station restarts.");
-    points.push("Connected companion clients lose the device briefly.");
-    confirmDialog({
-      eyebrow: "Station restart",
-      title: "Restart the station now?",
-      message: "Restarting applies pending changes and briefly interrupts radio service.",
-      points: points,
-      confirmLabel: "Restart station",
-      onConfirm: doReboot
-    });
-  }
-  function showRebootOverlay(eyebrow, title, message) {
-    $("rebootEyebrow").textContent = eyebrow;
-    $("rebootTitle").textContent = title;
-    $("rebootMessage").textContent = message;
-    $("rebootOverlay").hidden = false;
-  }
-  function stopRebootTimers() {
-    rebootTimers.forEach(function (t) { clearTimeout(t); });
-    rebootTimers = [];
-  }
-  function finishReboot(needsLogin) {
-    rebooting = false;
-    stopRebootTimers();
-    $("rebootOverlay").hidden = true;
-    ui.rebootNotes = [];
-    ui.repeaterBaseline = null;
-    S = null;
-    lastEventSeq = 0;
-    ADVERTS = [];
-    TRACES = [];
-    PATH_DISC = [];
-    ui.repeaterBaseline = null;
-    if (needsLogin) {
-      storeToken("");
-      authenticated = false;
-      showLogin("Station restarted. Sign in again.");
-    } else {
-      showBoot();
-      startSession();
-    }
-  }
-  function doReboot() {
-    if (rebooting) return;
-    var oldBoot = (S && S.device && S.device.boot_id) || "";
-    var oldUptime = Number((S && S.device && S.device.uptime_s) || 0);
-    rebooting = true;
-    closeDialog();
-    closeCommandPalette();
-    clearAuthTimers();
-    showRebootOverlay("Station restart", "Restarting the station", "Waiting for the station to come back online. Keep this page open.");
-    api("/api/reboot", {}, "POST").catch(function () { /* connection may close as the station resets */ }).then(function () {
-      rebootTimers.push(setTimeout(rebootPoll, 2200));
-      function rebootPoll() {
-        fetch("/api/state", { cache: "no-store", credentials: "same-origin" }).then(function (response) {
-          if (response.status === 401) {
-            return fetch("/api/session", { cache: "no-store", credentials: "same-origin" }).then(function (sr) {
-              if (!sr.ok) throw new Error("HTTP " + sr.status);
-              return sr.json().then(function (doc) { finishReboot(!!doc.auth_required); });
-            });
-          }
-          if (!response.ok) throw new Error("HTTP " + response.status);
-          return response.json().then(function (doc) {
-            var dev = doc.device || {};
-            var bootChanged = dev.boot_id && oldBoot && dev.boot_id !== oldBoot;
-            var uptimeReset = dev.uptime_s != null && oldUptime > 0 && Number(dev.uptime_s) < oldUptime - 1;
-            if (bootChanged || uptimeReset) {
-              finishReboot(false);
-            } else {
-              throw new Error("still running old boot");
-            }
-          });
-        }).catch(function () {
-          if (!rebooting) return;
-          rebootPoll.attempts = (rebootPoll.attempts || 0) + 1;
-          if (rebootPoll.attempts < 60) {
-            rebootTimers.push(setTimeout(rebootPoll, 1600));
-          } else {
-            rebooting = false;
-            showRebootOverlay("Station offline", "The station did not return", "Check that the device has power and that this browser is on the same network, then reload the page.");
-          }
-        });
+        await reloadState();
+        return true;
+      }
+    }).then(function (value) {
+      if (value === "skip") {
+        local.wizardDismissed = true;
+        saveLocalSoon();
+        renderCurrent(true);
+        toast("You can finish setup from Home later");
       }
     });
   }
-  function doManagerReboot() {
-    confirmDialog({
-      eyebrow: "Manager mode",
-      title: "Return to manager mode?",
-      message: "The station will restart and this app will stop serving until you enable an app again.",
-      points: ["Shared WiFi provisioning lives in manager mode.", "This browser tab will disconnect from the console."],
-      confirmLabel: "Return to manager",
-      danger: true,
-      onConfirm: function () {
-        clearAuthTimers();
-        closeCommandPalette();
-        showRebootOverlay("Manager mode", "Restarting into manager mode", "This app will stop serving. The device is restarting into manager mode.");
-        api("/api/manager", {}, "POST").then(function () {
-          setTimeout(function () {
-            if (!$("rebootOverlay").hidden) {
-              $("rebootTitle").textContent = "Manager mode starting";
-              $("rebootMessage").textContent = "This app has stopped.";
-            }
-          }, 1400);
-        }).catch(function (err) {
-          $("rebootOverlay").hidden = true;
-          toast(err.message || "Could not request manager mode", true);
-          startSession();
-        });
-      }
-    });
-  }
+
   function discardConfig() {
     if (ui.configTab === "repeater") ui.repeaterBaseline = repeaterValuesFromState();
     toast("Changes discarded");
@@ -2250,20 +1872,20 @@
     }
   }
   function removeCompanionConfirm(node) {
-    confirmDialog({
+    McmpyUI.confirm({
       eyebrow: "Companion",
       title: "Remove " + (node.name || node.id) + "?",
       message: "The companion entry is removed from WebUI state. Its saved node config directory stays on the device.",
       points: ["Restart the station after removing a companion.", "If this companion owned the BLE slot, choose another or leave it empty."],
       confirmLabel: "Remove companion",
-      danger: true,
-      onConfirm: function () {
-        api("/api/companions/" + encodeURIComponent(node.id), {}, "DELETE").then(function (res) {
-          if (markReboot(res, "Companion removed. Restart needed.")) toast("Companion removed. Restart needed.");
-          else toast("Companion removed");
-          return reloadState();
-        }).catch(function (err) { toast(err.message, true); });
-      }
+      danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      api("/api/companions/" + encodeURIComponent(node.id), {}, "DELETE").then(function (res) {
+        if (markReboot(res, "Companion removed. Restart needed.")) toast("Companion removed. Restart needed.");
+        else toast("Companion removed");
+        return reloadState();
+      }).catch(function (err) { toast(err.message, true); });
     });
   }
   function saveBleSelection(select) {
@@ -2346,7 +1968,6 @@
       if (first) {
         storageId = location.host || "station";
         loadLocal();
-        applyTheme(local.theme || "system");
       }
       return doc;
     });
@@ -2369,7 +1990,7 @@
   function scheduleState() {
     clearTimeout(stateTimer);
     stateTimer = setTimeout(function () {
-      if (!S || rebooting || document.hidden) return;
+      if (!S || document.hidden) return;
       loadState(true).then(function () { if (appActive) softRefresh(); }).catch(function () {});
     }, 700);
   }
@@ -2399,16 +2020,11 @@
       var discardTarget = destination;
       ui.ignoreNextHash = true;
       location.hash = ui.activeHash || "#/home";
-      confirmDialog({
-        eyebrow: "Unsaved changes",
-        title: "Discard unsaved changes?",
-        message: "The repeater form has changes that have not been applied.",
-        confirmLabel: "Discard and leave",
-        danger: true,
-        onConfirm: function () {
-          ui.repeaterBaseline = null;
-          navigate(discardTarget);
-        }
+      guard.confirmLeave().then(function (ok) {
+        if (!ok) return;
+        ui.repeaterBaseline = null;
+        guard.reset();
+        navigate(discardTarget);
       });
       return;
     }
@@ -2434,7 +2050,7 @@
     else location.hash = hash;
   }
   function softRefresh() {
-    if (!S || rebooting) return;
+    if (!S) return;
     updateChrome();
     if (hasDirtyForm() || isEditing()) return;
     if (ui.page === "messages") updateMessagesLive();
@@ -2472,7 +2088,7 @@
   function scheduleSSERetry() {
     clearTimeout(sseRetryTimer);
     sseRetryTimer = setTimeout(function () {
-      if (!appActive || rebooting || document.hidden) return;
+      if (!appActive || document.hidden) return;
       if (!sseAbort) startSSE();
     }, 4000);
   }
@@ -2499,8 +2115,7 @@
   }
   function startSSE() {
     if (!window.fetch || !window.ReadableStream || !window.AbortController) {
-      setConnection("live", "Polling");
-      return;
+        return;
     }
     stopSSE();
     var controller = new AbortController();
@@ -2513,12 +2128,11 @@
       credentials: "same-origin"
     }).then(function (response) {
       if (response.status === 401) {
-        handleUnauthorized("Session ended. Sign in again.");
+        if (auth) auth.expire();
         return null;
       }
       if (!response.ok || !response.body) throw new Error("Live stream HTTP " + response.status);
       sseConnected = true;
-      setConnection("live", "Live");
       var reader = response.body.getReader();
       var buffer = "";
       function pump() {
@@ -2540,8 +2154,7 @@
       if (controller.signal && controller.signal.aborted) return;
       if (sseAbort === controller) sseAbort = null;
       sseConnected = false;
-      if (!appActive || rebooting) return;
-      setConnection("stale", "Polling");
+      if (!appActive) return;
       scheduleSSERetry();
     });
   }
@@ -2592,150 +2205,34 @@
     clearInterval(pollTimer);
     clearTimeout(stateTimer);
     stopSSE();
-    setConnection("connecting", "Connecting");
     startSSE();
     pollTimer = setInterval(function () {
-      if (document.hidden || rebooting) return;
+      if (document.hidden) return;
       loadState(true).then(function () {
         if (!appActive) return;
         if (!sseConnected) { loadMessages(); loadPackets(); }
         softRefresh();
-      }).catch(function () { if (appActive) setConnection("stale", "Offline"); });
+      }).catch(function () {});
     }, 15000);
-  }
-
-  // -- command palette -------------------------------------------------------
-  function commandPaletteItems() {
-    var items = [];
-    function add(group, title, meta, iconName, run) {
-      items.push({ group: group, title: title, meta: meta || "", icon: iconName, run: run });
-    }
-    add("Go to", "Home", "overview", "home", function () { navigate("#/home"); });
-    add("Go to", "Traffic", "packets and RF", "activity", function () { navigate("#/traffic"); });
-    add("Go to", "Network / Neighbours", "heard directly", "compass", function () { navigate("#/network/neighbors"); });
-    add("Go to", "Network / Regions", "flood scopes", "layers", function () { navigate("#/network/regions"); });
-    add("Go to", "Network / Routes and traces", "path discovery", "route", function () { navigate("#/network/routes"); });
-    CONFIG_TABS.forEach(function (tab) {
-      add("Configure", tab[1], "settings", tab[2], function () { navigate("#/configure/" + tab[0]); });
-    });
-    add("Actions", "Send flood advert", "repeater", "radio", function () { handleAction("send-advert", { getAttribute: function () { return "flood"; } }); });
-    add("Actions", "Send zero-hop advert", "repeater", "radio", function () { handleAction("send-advert", { getAttribute: function () { return "zero"; } }); });
-    add("Actions", "Discover neighbours", "repeater", "compass", function () { handleAction("discover", { getAttribute: function () { return ""; } }); });
-    add("Actions", "Sync clock", "NTP", "clock", function () { handleAction("sync-clock", { getAttribute: function () { return ""; } }); });
-    add("Actions", "Open setup", "station setup", "compass", function () { openSetupDialog(); });
-    add("Actions", "Restart station", "apply pending changes", "power", function () { openRebootDialog(); });
-    add("Actions", "Return to manager", "WiFi and apps", "exit", function () { doManagerReboot(); });
-    add("Appearance", "Day theme", "light", "eye", function () { applyTheme("light"); saveLocalSoon(); });
-    add("Appearance", "Night theme", "dark", "eye-off", function () { applyTheme("dark"); saveLocalSoon(); });
-    add("Appearance", "Auto theme", "follow system", "sliders", function () { applyTheme("system"); saveLocalSoon(); });
-    if (authRequired && authenticated && S && S.device && S.device.webui_auth) {
-      add("Actions", "Sign out", "end session", "logout", function () { logout(); });
-    }
-    allNodes().forEach(function (node) {
-      var scopeMeta = node.kind + (node.pending ? " / pending restart" : (node.live ? "" : " / disabled"));
-      add("Node scope", "Switch to " + (node.name || node.id), scopeMeta, "cpu", function () {
-        setNodeScope(node.id);
-        toast("Node scope set to " + (node.name || node.id));
-      });
-    });
-    var selNode = selectedNode();
-    if (selNode && selNode.kind === "companion") {
-      (selNode.channels || []).forEach(function (ch) {
-        add("Conversations", ch.name, nodeName(selectedNodeId()) + " / channel", "message", function () {
-          openConversation(selectedNodeId(), "channel", ch.name);
-        });
-      });
-      (selNode.contacts || []).filter(contactMessageable).slice(0, 40).forEach(function (c) {
-        add("Conversations", c.name || shortPub(c.pubkey), "direct message", "message", function () {
-          openConversation(selectedNodeId(), "contact", c.pubkey);
-        });
-      });
-    }
-    return items;
-  }
-  function renderCommandResults(query) {
-    var box = $("commandResults");
-    if (!box) return;
-    var q = String(query || "").toLowerCase().trim();
-    var items = commandPaletteItems().filter(function (item) {
-      if (!q) return true;
-      return (item.title + " " + item.meta + " " + item.group).toLowerCase().indexOf(q) >= 0;
-    });
-    commandItems = items.slice(0, 60);
-    if (commandActive >= commandItems.length) commandActive = 0;
-    if (!commandItems.length) {
-      box.innerHTML = '<div class="command-empty">No pages or actions match.</div>';
-      return;
-    }
-    var html = "";
-    var lastGroup = "";
-    commandItems.forEach(function (item, idx) {
-      if (item.group !== lastGroup) {
-        html += '<div class="command-group-label">' + esc(item.group) + "</div>";
-        lastGroup = item.group;
-      }
-      html += '<button type="button" class="command-item' + (idx === commandActive ? " active" : "") + '" data-command-index="' + idx + '">' +
-        icon(item.icon) + '<span class="ci-title">' + esc(item.title) + "</span>" +
-        (item.meta ? '<span class="ci-meta">' + esc(item.meta) + "</span>" : "") + "</button>";
-    });
-    box.innerHTML = html;
-    hydrateIcons(box);
-  }
-  function openCommandPalette() {
-    var dialog = $("commandDialog");
-    $("commandInput").value = "";
-    commandActive = 0;
-    renderCommandResults("");
-    if (typeof dialog.showModal === "function") {
-      if (!dialog.open) dialog.showModal();
-    } else dialog.setAttribute("open", "");
-    setTimeout(function () { try { $("commandInput").focus(); } catch (e) {} }, 20);
-  }
-  function closeCommandPalette() {
-    var dialog = $("commandDialog");
-    if (dialog.open && typeof dialog.close === "function") dialog.close();
-    else dialog.removeAttribute("open");
-  }
-  function runCommandItem(index) {
-    var item = commandItems[index];
-    if (!item) return;
-    closeCommandPalette();
-    setTimeout(function () { if (item.run) item.run(); }, 0);
   }
 
   // -- boot / auth entry -----------------------------------------------------
 
-  function enterApp() {
-    return loadState(false).then(function () {
-      return Promise.all([loadMessages(), loadPackets()]);
-    }).then(function () {
-      applyTheme(local.theme || "system");
-      $("login").hidden = true;
-      $("app").hidden = false;
-      appActive = true;
-      hydrateIcons(document);
-      if (!location.hash || location.hash === "#/" || location.hash === "#") location.hash = "#/home";
-      var parts = firstPathToken(location.hash);
-      ui.page = parts[0] || "home";
-      ui.sub = parts[1] || "";
-      if (ui.page === "network") ui.networkTab = networkTabLabel(ui.sub) ? ui.sub : "contacts";
-      if (ui.page === "configure") ui.configTab = configTabLabel(ui.sub) ? ui.sub : "repeater";
-      if (["home", "network", "traffic", "configure"].indexOf(ui.page) < 0) { ui.page = "home"; location.hash = "#/home"; }
-      ui.activeHash = routeHashFor(ui.page, ui.page === "network" ? ui.networkTab : (ui.page === "configure" ? ui.configTab : ""));
-      renderCurrent(true);
-      startLive();
-      setTimeout(function () {
-        var boot = $("boot");
-        if (boot) boot.classList.add("is-done");
-        setTimeout(function () { if (boot) boot.hidden = true; }, 220);
-      }, 30);
-      if (S && S.device && S.device.needs_setup && !local.wizardDismissed && !ui.setupOffered) {
-        setTimeout(openSetupDialog, 260);
-      }
-    }).catch(function (err) {
-      if (err && err.unauthorized) return;
-      showBootError("Could not load station state.");
-    });
+  function stopLive() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    clearTimeout(stateTimer);
+    stateTimer = null;
+    stopSSE();
+  }
+
+  function onLeave() {
+    appActive = false;
+    stopLive();
+    guard.reset();
+    ui.repeaterBaseline = null;
+    S = null;
+    $("view").innerHTML = "";
+    if (restartNotice) restartNotice.hide();
   }
 
   // -- actions and forms -----------------------------------------------------
@@ -2828,20 +2325,6 @@
       }
       return;
     }
-    if (action === "setup-enable-repeater") {
-      api("/api/repeater", { enabled: true }).then(function (res) {
-        closeDialog();
-        if (markReboot(res, "Repeater enabled. Restart needed.")) toast("Repeater enabled. Restart needed.");
-        else toast("Repeater already enabled");
-        return reloadState();
-      }).catch(function (err) { dialogError(err.message); });
-      return;
-    }
-    if (action === "setup-add-companion") {
-      closeDialog();
-      openCompanionDialog(null);
-      return;
-    }
     if (action === "open-add-contact") { openContactDialog(); return; }
     if (action === "edit-companion") { openCompanionDialog(nodeById(el.getAttribute("data-id"))); return; }
     if (action === "add-companion") { openCompanionDialog(null); return; }
@@ -2914,25 +2397,25 @@
       return;
     }
     if (action === "clear-local") {
-      confirmDialog({
+      McmpyUI.confirm({
         eyebrow: "Browser history",
         title: "Clear browser history?",
         message: "This clears the message, packet and draft mirror saved by this browser. Device configs and node state are not touched.",
         points: ["Device RAM rings still hold recent activity until the station restarts.", "Favorites and mute choices are kept."],
         confirmLabel: "Clear browser history",
-        danger: true,
-        onConfirm: function () {
-          local.messages = [];
-          local.packets = [];
-          local.seen = {};
-          local.drafts = {};
-          MESSAGES = [];
-          PACKETS = [];
-          saveLocal();
-          if (ui.page === "messages") renderMessages();
-          updateChrome();
-          toast("Browser history cleared");
-        }
+        danger: true
+      }).then(function (ok) {
+        if (!ok) return;
+        local.messages = [];
+        local.packets = [];
+        local.seen = {};
+        local.drafts = {};
+        MESSAGES = [];
+        PACKETS = [];
+        saveLocal();
+        if (ui.page === "messages") renderMessages();
+        updateChrome();
+        toast("Browser history cleared");
       });
       return;
     }
@@ -2982,40 +2465,40 @@
     }
     if (action === "filter-clear") {
       var cnode = el.getAttribute("data-node") || "";
-      confirmDialog({
+      McmpyUI.confirm({
         eyebrow: "Filters",
         title: "Reset " + nodeName(cnode) + " filter policy?",
         message: "This saves the default forwarding document and removes active responder policies for this node.",
         confirmLabel: "Reset defaults",
-        danger: true,
-        onConfirm: function () {
-          api("/api/filters/nodes/" + encodeURIComponent(cnode), {}, "DELETE").then(function () {
-            toast("Filter policy reset");
-            return api("/api/filters", null, "GET");
-          }).then(function (fresh) {
-            FILTERS = fresh;
-            renderCurrent(true);
-          }).catch(function (err) { toast(err.message, true); });
-        }
+        danger: true
+      }).then(function (ok) {
+        if (!ok) return;
+        api("/api/filters/nodes/" + encodeURIComponent(cnode), {}, "DELETE").then(function () {
+          toast("Filter policy reset");
+          return api("/api/filters", null, "GET");
+        }).then(function (fresh) {
+          FILTERS = fresh;
+          renderCurrent(true);
+        }).catch(function (err) { toast(err.message, true); });
       });
       return;
     }
     if (action === "remove-contact") {
       var cpub = el.getAttribute("data-pub") || "";
       var contact = contactByPub(node, cpub);
-      confirmDialog({
+      McmpyUI.confirm({
         eyebrow: "Contact",
         title: "Remove " + ((contact && contact.name) || shortPub(cpub)) + "?",
         message: "The saved contact is removed from this node. Direct conversations with it stay in the browser mirror.",
         confirmLabel: "Remove contact",
-        danger: true,
-        onConfirm: function () {
-          api("/api/nodes/" + encodeURIComponent(nodeId) + "/contacts", { action: "remove", pubkey: cpub }).then(function () {
-            ui.contactPub = "";
-            toast("Contact removed");
-            return reloadState();
-          }).catch(function (err) { toast(err.message, true); });
-        }
+        danger: true
+      }).then(function (ok) {
+        if (!ok) return;
+        api("/api/nodes/" + encodeURIComponent(nodeId) + "/contacts", { action: "remove", pubkey: cpub }).then(function () {
+          ui.contactPub = "";
+          toast("Contact removed");
+          return reloadState();
+        }).catch(function (err) { toast(err.message, true); });
       });
       return;
     }
@@ -3037,44 +2520,42 @@
     }
     if (action === "remove-channel") {
       var cname = el.getAttribute("data-name") || "";
-      confirmDialog({
+      McmpyUI.confirm({
         eyebrow: "Channel",
         title: "Remove " + cname + "?",
         message: "The channel and its PSK are removed from this node. Browser conversation history remains local.",
         confirmLabel: "Remove channel",
-        danger: true,
-        onConfirm: function () {
-          api("/api/nodes/" + encodeURIComponent(nodeId) + "/channels", { action: "remove", name: cname }).then(function () {
-            toast("Channel removed");
-            return reloadState();
-          }).catch(function (err) { toast(err.message, true); });
-        }
+        danger: true
+      }).then(function (ok) {
+        if (!ok) return;
+        api("/api/nodes/" + encodeURIComponent(nodeId) + "/channels", { action: "remove", name: cname }).then(function () {
+          toast("Channel removed");
+          return reloadState();
+        }).catch(function (err) { toast(err.message, true); });
       });
       return;
     }
     if (action === "remove-region") {
       var rname = el.getAttribute("data-name") || "";
-      confirmDialog({
+      McmpyUI.confirm({
         eyebrow: "Region",
         title: "Remove " + rname + "?",
         message: "The flood scope is removed from this node and its config.",
         confirmLabel: "Remove region",
-        danger: true,
-        onConfirm: function () {
-          api("/api/nodes/" + encodeURIComponent(nodeId) + "/regions", { action: "remove", name: rname }).then(function () {
-            toast("Region removed");
-            return reloadState();
-          }).catch(function (err) { toast(err.message, true); });
-        }
+        danger: true
+      }).then(function (ok) {
+        if (!ok) return;
+        api("/api/nodes/" + encodeURIComponent(nodeId) + "/regions", { action: "remove", name: rname }).then(function () {
+          toast("Region removed");
+          return reloadState();
+        }).catch(function (err) { toast(err.message, true); });
       });
       return;
     }
     if (action === "discard-config") { discardConfig(); return; }
     if (action === "toggle-packet-pause") { togglePacketPause(); return; }
-    if (action === "reboot") { openRebootDialog(); return; }
-    if (action === "manager") { doManagerReboot(); return; }
+    if (action === "reboot") { topbar.restart(); return; }
     if (action === "setup") { openSetupDialog(); return; }
-    if (action === "logout") { logout(); return; }
     if (action === "save-config") { saveConfig(); return; }
     toast("Unknown action: " + action, true);
   }
@@ -3097,91 +2578,54 @@
     el.value = value;
     try { el.focus(); if (el.setSelectionRange) el.setSelectionRange(value.length, value.length); } catch (e) { /* ignore */ }
   }
-  function closeAccountMenu() {
-    var menu = $("accountMenu");
-    if (menu) menu.open = false;
-  }
   function bindGlobalEvents() {
-    $("loginForm").addEventListener("submit", submitLogin);
-    var reveal = $("loginReveal");
-    reveal.innerHTML = iconSvg("eye");
-    reveal.addEventListener("click", function () {
-      var input = $("loginPassword");
-      var show = input.type === "password";
-      input.type = show ? "text" : "password";
-      reveal.innerHTML = iconSvg(show ? "eye-off" : "eye");
-      reveal.setAttribute("aria-pressed", show ? "true" : "false");
-      reveal.setAttribute("aria-label", show ? "Hide password" : "Show password");
-      input.focus();
+    nav = McmpyUI.nav({
+      mount: "#mcNav",
+      brand: {
+        app: "Repeater",
+        subtitle: "Repeater console",
+        href: "#/home",
+        ariaLabel: "mcmpy Repeater home"
+      },
+      label: "Primary navigation",
+      items: [
+        { id: "home", label: "Home", href: "#/home", icon: iconSvg("home") },
+        { id: "network", label: "Network", href: "#/network/contacts", icon: iconSvg("network") },
+        { id: "traffic", label: "Traffic", href: "#/traffic", icon: iconSvg("activity") },
+        { rule: true },
+        { id: "configure", label: "Configure", href: "#/configure/repeater", icon: iconSvg("sliders") }
+      ]
     });
-    $("commandBtn").addEventListener("click", openCommandPalette);
-    $("restartChip").addEventListener("click", openRebootDialog);
-    $("commandInput").addEventListener("input", function () {
-      commandActive = 0;
-      renderCommandResults($("commandInput").value);
-    });
-    $("commandInput").addEventListener("keydown", function (event) {
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        commandActive = Math.min(Math.max(0, commandItems.length - 1), commandActive + 1);
-        renderCommandResults($("commandInput").value);
-        var active = document.querySelector("#commandResults .command-item.active");
-        if (active && active.scrollIntoView) active.scrollIntoView({ block: "nearest" });
-      } else if (event.key === "ArrowUp") {
-        event.preventDefault();
-        commandActive = Math.max(0, commandActive - 1);
-        renderCommandResults($("commandInput").value);
-        var up = document.querySelector("#commandResults .command-item.active");
-        if (up && up.scrollIntoView) up.scrollIntoView({ block: "nearest" });
-      } else if (event.key === "Enter") {
-        event.preventDefault();
-        runCommandItem(commandActive);
-      } else if (event.key === "Escape") {
-        event.preventDefault();
-        closeCommandPalette();
+    topbar = McmpyUI.topbar({
+      mount: "#mcTopbar",
+      appName: "Repeater",
+      onSignOut: function () { if (auth) auth.signOut(); },
+      restartMessage: function () { return rebootSummaryText(); },
+      restartPoints: function () {
+        var points = ui.rebootNotes.length ? ui.rebootNotes.slice() : [];
+        if (!points.length) {
+          allNodes().forEach(function (n) { if (n.pending) points.push((n.name || n.id) + " is waiting to load."); });
+        }
+        if (!points.length) points.push("Saved topology, companion or BLE changes apply after restart.");
+        points.push("The app signs out while the station restarts.");
+        points.push("Connected companion clients lose the device briefly.");
+        return points;
       }
     });
-    $("commandDialog").addEventListener("click", function (event) {
-      if (event.target === $("commandDialog")) closeCommandPalette();
-    });
-    $("appDialog").addEventListener("submit", function (event) {
-      event.preventDefault();
-      if (dialogSubmit) dialogSubmit(event, event.target);
-    });
-    $("appDialog").addEventListener("click", function (event) {
-      if (event.target && event.target.closest && event.target.closest("[data-dialog-close]")) closeDialog();
-      else if (event.target === $("appDialog")) closeDialog();
-    });
-    $("appDialog").addEventListener("close", function () { dialogSubmit = null; });
-    $("appDialog").addEventListener("cancel", function () { dialogSubmit = null; });
-    $("appDialog").addEventListener("click", function (event) {
-      if (event.target && event.target.closest && event.target.closest("[data-setup-skip]")) {
-        closeDialog();
-        local.wizardDismissed = true;
-        saveLocalSoon();
-        renderCurrent(true);
-        toast("You can finish setup from Home later");
-      }
+    restartNotice = McmpyUI.restartNotice({
+      topbar: topbar,
+      onRestart: function () { topbar.restart(); }
     });
 
     document.addEventListener("click", function (event) {
       var target = event.target;
       if (!target || !target.closest) return;
-      var themeBtn = target.closest("[data-theme-choice]");
-      if (themeBtn) {
-        applyTheme(themeBtn.getAttribute("data-theme-choice"));
-        saveLocalSoon();
-        closeAccountMenu();
-        return;
-      }
       var copyBtn = target.closest("[data-copy]");
       if (copyBtn) {
         event.preventDefault();
         copyText(copyBtn.getAttribute("data-copy"), copyBtn.getAttribute("data-copy-label") || "Value");
         return;
       }
-      var closeBtn = target.closest("[data-dialog-close]");
-      if (closeBtn) { event.preventDefault(); closeDialog(); return; }
       var scrollBtn = target.closest("[data-scroll]");
       if (scrollBtn) {
         event.preventDefault();
@@ -3229,27 +2673,18 @@
         openConversation(parsed.nodeId, parsed.type, parsed.id);
         return;
       }
-      var commandBtn = target.closest("[data-command-index]");
-      if (commandBtn) {
-        runCommandItem(intValue(commandBtn.getAttribute("data-command-index"), 0));
-        return;
-      }
       var actionBtn = target.closest("[data-action]");
       if (actionBtn) {
         event.preventDefault();
         var action = actionBtn.getAttribute("data-action");
         handleAction(action, actionBtn, event);
-        if (action === "edit-companion" || action === "add-companion" || action === "ble-pin" || action === "open-add-contact" || action === "remove-companion" || action === "manager" || action === "logout") closeAccountMenu();
         return;
       }
-      if ($("accountMenu") && $("accountMenu").open && !$("accountMenu").contains(target)) closeAccountMenu();
-      if ($("accountMenu") && $("accountMenu").open && target.closest(".menu-item")) closeAccountMenu();
     });
 
     document.addEventListener("submit", function (event) {
       var form = event.target;
       if (!form || !form.getAttribute) return;
-      if (form.closest && form.closest("#appDialog")) return;
       var kind = form.getAttribute("data-form");
       if (!kind) return;
       event.preventDefault();
@@ -3316,12 +2751,6 @@
 
     document.addEventListener("keydown", function (event) {
       if (!appActive) return;
-      if ((event.ctrlKey || event.metaKey) && String(event.key).toLowerCase() === "k") {
-        event.preventDefault();
-        if ($("commandDialog").open) closeCommandPalette();
-        else openCommandPalette();
-        return;
-      }
       var target = event.target;
       if (target && target.id === "msgText" && event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -3336,21 +2765,58 @@
       saveLocal();
     });
     document.addEventListener("visibilitychange", function () {
-      if (document.hidden || !appActive || rebooting) return;
+      if (document.hidden || !appActive) return;
       loadState(true).then(function () {
         if (!sseConnected) { loadMessages(); loadPackets(); }
         softRefresh();
       }).catch(function () {});
     });
-    if (window.matchMedia) {
-      var media = window.matchMedia("(prefers-color-scheme: dark)");
-      var onMedia = function () { if ((local.theme || "system") === "system") applyTheme("system"); };
-      if (media.addEventListener) media.addEventListener("change", onMedia);
-      else if (media.addListener) media.addListener(onMedia);
-    }
   }
 
-  bindGlobalEvents();
-  applyTheme("system");
-  startSession();
+  function onEnter() {
+    appActive = true;
+    return loadState(false).then(function () {
+      return Promise.all([loadMessages(), loadPackets()]);
+    }).then(function () {
+      hydrateIcons(document);
+      if (!location.hash || location.hash === "#/" || location.hash === "#") location.hash = "#/home";
+      var parts = firstPathToken(location.hash);
+      ui.page = parts[0] || "home";
+      ui.sub = parts[1] || "";
+      if (ui.page === "network") ui.networkTab = networkTabLabel(ui.sub) ? ui.sub : "contacts";
+      if (ui.page === "configure") ui.configTab = configTabLabel(ui.sub) ? ui.sub : "repeater";
+      if (["home", "network", "traffic", "configure"].indexOf(ui.page) < 0) { ui.page = "home"; location.hash = "#/home"; }
+      ui.activeHash = routeHashFor(ui.page, ui.page === "network" ? ui.networkTab : (ui.page === "configure" ? ui.configTab : ""));
+      renderCurrent(true);
+      startLive();
+      if (S && S.device && S.device.needs_setup && !local.wizardDismissed && !ui.setupOffered) {
+        setTimeout(openSetupDialog, 260);
+      }
+    });
+  }
+
+  function boot() {
+    McmpyUI.enhance();
+    bindGlobalEvents();
+    auth = McmpyUI.authFlow({
+      app: "#app",
+      boot: { text: "Connecting to station" },
+      errorText: "Could not reach the station",
+      login: {
+        brand: { app: "Repeater" },
+        eyebrow: "Protected station",
+        title: "Sign in to continue",
+        description: "Enter the shared web password configured in manager mode.",
+        note: { label: "REPEATER CONSOLE", text: "Repeater, traffic and policies. Served entirely by the device." }
+      },
+      onEnter: onEnter,
+      onLeave: onLeave,
+      onSession: function (session) {
+        if (topbar) topbar.setSignOutVisible(!!(session && session.auth_required));
+      }
+    });
+    auth.start();
+  }
+
+  boot();
 })();
