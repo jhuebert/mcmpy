@@ -62,6 +62,14 @@ from .util import _elapsed, _mono_ms, _sleep_ms, _spawn
 from . import clock as _clock
 from . import radio as _radio
 
+
+def _hex_bytes(data):
+    try:
+        return binascii.hexlify(bytes(data)).decode()
+    except Exception:
+        return "".join("%02x" % byte for byte in bytes(data))
+
+
 FRAME_INBOUND_PREFIX = 0x3C
 FRAME_OUTBOUND_PREFIX = 0x3E
 MAX_FRAME_SIZE = 176
@@ -395,6 +403,9 @@ class MemoryByteTransport:
 
     async def write(self, data):
         await self._q_out.put(bytes(data))
+
+    def write_nowait(self, data):
+        self._q_out.put_nowait(bytes(data))
 
     def close(self):
         # Wake the peer reader (EOF) and any local reader blocked in
@@ -2061,6 +2072,172 @@ class MeshCoreCompanionSession:
             self.runtime.release_companion(self)
 
 
+async def _evict_active_companion(runtime):
+    """Close the active companion session and wait for its slot to clear."""
+    if not runtime.has_companion():
+        return True
+    active = runtime.active_companion()
+    if active is not None:
+        try:
+            active.transport.close()
+        except Exception:
+            pass
+    for _ in range(200):
+        if not runtime.has_companion():
+            return True
+        await _sleep_ms(10)
+    return not runtime.has_companion()
+
+
+def list_local_companions():
+    """Return live local companions that expose TCP and/or BLE."""
+    from . import _device
+    from .node import Companion
+
+    entries = []
+    for node in _device.get_device().nodes:
+        if not isinstance(node, Companion):
+            continue
+        if node.port is None and not node.ble:
+            continue
+        runtime = node.runtime
+        entries.append(
+            {
+                "pubkey": _hex_bytes(runtime.pubkey),
+                "name": str(runtime.name),
+                "port": node.port,
+                "ble": bool(node.ble),
+                "ble_name": node.ble_name() if node.ble else "",
+                "role": node.role,
+                "admin": bool(node.admin),
+                "read_only": bool(node.read_only),
+                "allow_secrets": bool(node.allow_secrets),
+                "allow_cli": bool(node.admin and not node.read_only),
+            }
+        )
+    return entries
+
+
+class LocalCompanionClient:
+    """In-process companion client attached through the normal session slot."""
+
+    def __init__(self, transport, session, task, meta):
+        self._transport = transport
+        self._session = session
+        self._task = task
+        self.meta = meta
+        self._closed = False
+
+    async def read_frame(self):
+        """Return the next outbound companion payload, or None on close."""
+        transport = self._transport
+        while not self._closed:
+            prefix = await transport.read_exact(1)
+            if prefix is None:
+                self._closed = True
+                return None
+            if prefix[0] != FRAME_OUTBOUND_PREFIX:
+                continue
+            raw_len = await transport.read_exact(2)
+            if raw_len is None:
+                self._closed = True
+                return None
+            length = struct.unpack("<H", raw_len)[0]
+            if length > MAX_FRAME_SIZE:
+                self._closed = True
+                return None
+            payload = await transport.read_exact(length)
+            if payload is None:
+                self._closed = True
+                return None
+            return payload
+        return None
+
+    def send(self, payload):
+        """Queue one inbound companion payload."""
+        if self._closed:
+            raise RuntimeError("local companion connection is closed")
+        payload = bytes(payload)
+        if not payload or len(payload) > MAX_PAYLOAD_SIZE:
+            raise ValueError("companion payload must be 1..%d bytes" % MAX_PAYLOAD_SIZE)
+        frame = (
+            bytes((FRAME_INBOUND_PREFIX,))
+            + struct.pack("<H", len(payload))
+            + payload
+        )
+        self._transport.write_nowait(frame)
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        self._transport.close()
+
+
+async def open_local_companion(pubkey):
+    """Open an in-process client to a local companion by public key."""
+    from . import _device
+    from .node import Companion
+
+    wanted = str(pubkey).lower()
+    target = None
+    for node in _device.get_device().nodes:
+        if not isinstance(node, Companion):
+            continue
+        if node.port is None and not node.ble:
+            continue
+        if _hex_bytes(node.runtime.pubkey) == wanted:
+            target = node
+            break
+    if target is None:
+        raise ValueError("local companion not found")
+
+    runtime = target.runtime
+    if not await _evict_active_companion(runtime):
+        raise RuntimeError("companion is busy")
+
+    server_transport, client_transport = MemoryByteTransport.pair()
+    acl = SessionACL(
+        admin=target.admin,
+        read_only=target.read_only,
+        allow_secrets=target.allow_secrets,
+    )
+    session = MeshCoreCompanionSession(
+        runtime,
+        server_transport,
+        acl=acl,
+        role=target.role,
+        idle_timeout=target.idle_timeout_s or None,
+        # The browser bridge has its own keepalives and cannot correlate an
+        # unsolicited CURR_TIME frame with the command currently in flight.
+        heartbeat_interval_s=0,
+        holds_network=False,
+    )
+    task = _spawn(session.run())
+    for _ in range(200):
+        if session.rejected:
+            break
+        if runtime.active_companion() is session:
+            break
+        await _sleep_ms(1)
+    if session.rejected or runtime.active_companion() is not session:
+        client_transport.close()
+        raise RuntimeError("companion is busy")
+    meta = {
+        "pubkey": wanted,
+        "name": str(runtime.name),
+        "port": target.port,
+        "ble": bool(target.ble),
+        "ble_name": target.ble_name() if target.ble else "",
+        "role": target.role,
+        "admin": bool(target.admin),
+        "read_only": bool(target.read_only),
+        "allow_secrets": bool(target.allow_secrets),
+        "allow_cli": bool(target.admin and not target.read_only),
+    }
+    return LocalCompanionClient(client_transport, session, task, meta)
+
+
 class CompanionTcpServer:
     """Wrapper around an asyncio server with session accounting.
 
@@ -2163,27 +2340,13 @@ async def start_meshcore_tcp_server(
     wrapper = None
 
     async def _client(reader, writer):
-        if runtime.has_companion():
-            active = runtime.active_companion()
-            if active is not None:
-                # Evict the active session whatever transport holds the
-                # slot (newest client wins, OpenHop-style), then wait
-                # for the slot to free.
-                try:
-                    active.transport.close()
-                except Exception:
-                    pass
-                for _ in range(200):
-                    if not runtime.has_companion():
-                        break
-                    await _sleep_ms(10)
-            if runtime.has_companion():
-                wrapper.rejected += 1
-                try:
-                    writer.close()
-                except Exception:
-                    pass
-                return
+        if not await _evict_active_companion(runtime):
+            wrapper.rejected += 1
+            try:
+                writer.close()
+            except Exception:
+                pass
+            return
         _configure_tcp_socket(writer)
         transport = StreamByteTransport(reader, writer)
         session = MeshCoreCompanionSession(

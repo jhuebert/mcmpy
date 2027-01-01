@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" data-mc-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3f1eb">
+  <title>mcmpy Companion Client</title>
+  <script src="/mcmpy-ui.js"></script>
+  <script>McmpyUI.themeControl.init();</script>
+  <link rel="stylesheet" href="/mcmpy-ui.css">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body class="mc-app">
+  <div id="app" class="mc-shell" hidden>
+    <aside id="mcNav"></aside>
+
+    <div class="mc-workspace">
+      <header id="mcTopbar"></header>
+
+      <main id="view" class="mc-view companion-view" tabindex="-1">
+        <div id="companionHead"></div>
+        <div id="viewBody"></div>
+      </main>
+    </div>
+  </div>
+
+  <script src="/client.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -71,6 +71,7 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 | [`observer/`](observer/README.md) | `8400` | Receive-only MeshCore observer with six MQTT/WebSocket uplinks, a web UI and passive neighbour publication |
 | [`stats/`](stats/README.md) | `8500` | Read-only device and kernel diagnostics dashboard for system, memory, flash, radio, network, traffic and resource usage |
 | [`aichat/`](aichat/README.md) | `8600` | Headless channel AI companion backed by an OpenAI-compatible model with tool calling, bounded memory, relative wake-ups and a configuration UI |
+| [`companion_client/`](companion_client/README.md) | `8700` | Chat-first browser client for locally exposed companions over an in-process session |
 
 Every app under `apps/` ships an offline web UI with system fonts, static
 assets listed in its manifest and the shared responsive navigation, topbar,
@@ -198,6 +199,7 @@ App web ports are 100 apart, one block per app:
 | Observer app | `8400-8499` (`8400` UI) |
 | Stats app | `8500-8599` (`8500` UI) |
 | AI Chat app | `8600-8699` (`8600` UI) |
+| Companion Client app | `8700-8799` (`8700` UI) |
 
 Companion TCP endpoints in the Companions app default to the next free port in
 `8101-8199`, and validation keeps endpoints inside that block. Standalone

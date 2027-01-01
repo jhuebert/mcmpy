@@ -204,6 +204,20 @@ def build_epoch():
     return BUILD_EPOCH
 
 
+def local_companions():
+    """Return live local companions that expose TCP and/or BLE."""
+    from .meshcore_companion import list_local_companions
+
+    return list_local_companions()
+
+
+async def open_local_companion(pubkey):
+    """Open an in-process client to a local companion by public key."""
+    from .meshcore_companion import open_local_companion as _open
+
+    return await _open(pubkey)
+
+
 __all__ = [
     "VERSION",
     "API_VERSION",
@@ -378,6 +392,8 @@ __all__ = [
     "format_path",
     "build_epoch",
     "BUILD_EPOCH",
+    "local_companions",
+    "open_local_companion",
     "reboot_to_manager",
 ]
 

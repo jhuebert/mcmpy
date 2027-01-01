@@ -132,7 +132,9 @@ Done:
   `companions` port `8100` with TCP endpoints `8101-8199`, `bot` port `8200`,
   `bbs` port `8300`, `observer` port `8400` with six MQTT/WebSocket uplinks,
   `stats` port `8500` with read-only aggregate device and kernel diagnostics,
-  `aichat` port `8600` with an OpenAI-compatible channel AI companion),
+  `aichat` port `8600` with an OpenAI-compatible channel AI companion,
+  `companion_client` port `8700` with an in-process client bridge for exposed
+  local companions),
   focused starter example app packages in
   `examples/` (`repeater`, `companion_ble`, `companion_tcp`, `python_cli`),
   explicit manifest `files` lists with optional gzip static assets,
@@ -190,6 +192,11 @@ Remaining validation and follow-ups:
   the radio loop, heap use during JSON prompt/response handling, on-air pacing
   and multi-app WiFi holds remain empirical. Host and MicroPython unix tests
   use a fake local endpoint and simulated channel sends.
+- Companion Client validation: CPython and MicroPython unix tests cover the
+  in-process attachment, ACL enforcement, bridge relay, shared web foundation
+  and static assets; browser interaction checks use host fixtures. Hardware
+  browser, phone layout, real radio messaging through the bridge and ESP32 heap
+  impact remain empirical.
 - Bench current measurements were taken on XIAO S3 WIO with a jittery meter
   in STA mode (`wifi_pm=max_modem`, RXPS `max`, `rx_boosted_gain=false`, TX
   22 dBm, MQTT brokers disabled and no HTTP traffic during readings). Average
