@@ -335,8 +335,8 @@ class SharedBootTests(MultiAppBase):
                 _apps.run_apps({"mode": "apps", "apps": [], "apps_dir": self.apps_dir})
         self.assertEqual(loaded, [])
 
-    def test_bundled_repeater_companions_bbs_bot_and_stats_load_together(self):
-        bundled = ("repeater", "companions", "bbs", "bot", "stats")
+    def test_bundled_repeater_companions_bbs_bot_stats_and_aichat_load_together(self):
+        bundled = ("repeater", "companions", "bbs", "bot", "stats", "aichat")
         for app_id in bundled:
             shutil.copytree(
                 os.path.join(ROOT, "apps", app_id),
@@ -352,6 +352,7 @@ class SharedBootTests(MultiAppBase):
         self.assertTrue(any(type(n).__name__ == "Repeater" for n in nodes))
         self.assertIn("bbs", [n.name() for n in nodes])
         self.assertIn("Bots Station", [n.name() for n in nodes])
+        self.assertIn("AI Chat Station", [n.name() for n in nodes])
         self.assertEqual(
             by_id["repeater"].config_dir(),
             os.path.join(self.root, "config", "apps", "repeater") + "/",

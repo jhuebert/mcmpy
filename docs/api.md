@@ -128,8 +128,8 @@ filters, handles and (for a repeater) forwards independently.
     a 120 second app boot window and while HTTP/SSE or companion TCP sessions
     are active, then stops after 120 seconds idle. The built-in launcher on
     port `80` uses the same on-demand startup in app mode. Apps with manifest
-    `network: "required"` (Observer) hold a WiFi session for as long as the app
-    runs. With `wifi_auto_stop` off, started WiFi stays up.
+    `network: "required"` (Observer and AI Chat) hold a WiFi session for as
+    long as the app runs. With `wifi_auto_stop` off, started WiFi stays up.
   - Light sleep is independent of the switch: it is used when CPU light sleep
     is enabled and the asyncio scheduler has no ready work. The native
     tickless wait lets FreeRTOS idle enter automatic sleep instead of polling
@@ -242,6 +242,16 @@ filters, handles and (for a repeater) forwards independently.
     connects (and re-syncs hourly with retry backoff while offline), so
     companion/repeater clocks track UTC; opt out with
     `net.configure(..., ntp=False)` or `start_sta(..., sync_ntp=False)`.
+  - Outbound HTTP: `await net.http_request(method, url, headers=None,
+    body=None, timeout_ms=15000, verify_tls=True, max_bytes=65536)` performs
+    one async HTTP(S) request and returns `(status, body_bytes)`.
+    `await net.http_get_json(url, headers=None, timeout_ms=15000,
+    verify_tls=True, max_bytes=65536)` decodes a JSON response and raises
+    `OSError` on non-2xx or invalid JSON. `net.parse_http_url(url)` returns
+    `(tls, host, port, path)`. The client uses asyncio streams, sends
+    `Connection: close` and `Accept-Encoding: identity`, handles chunked and
+    content-length responses and caps the response body without blocking the
+    radio loop.
 - **`mqtt`**: optional async MQTT 3.1.1 client (`mqtt.Client(url,
   client_id=..., username=..., password=..., keepalive=60, ssl=None,
   verify_tls=True)`): `await connect(timeout_ms=...)`,
@@ -1009,8 +1019,8 @@ Unknown fields are rejected. `port` is an optional integer `1..65535` for the
 app's HTTP UI; port `80` is reserved for manager mode and the launcher.
 Omitted `port` means a headless app, which the launcher still lists without a
 link. `network: "required"` marks an internet/WiFi-dependent app such as
-Observer; it holds WiFi up through a network session while the app runs
-instead of conflicting with `wifi_auto_stop`. `id` must be a valid lowercase
+Observer or AI Chat; it holds WiFi up through a network session while the app
+runs instead of conflicting with `wifi_auto_stop`. `id` must be a valid lowercase
 Python package identifier (`a-z`, `0-9`, `_`, starting with a letter). `entry`
 is a required extensionless Python module path such as `main` for `main.py`;
 mcmpy imports the app as

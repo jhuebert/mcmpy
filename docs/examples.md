@@ -876,6 +876,38 @@ config under `/config/apps/bot/station/`. The app has CPython tests in
 `tests/test_bot.py` and a MicroPython unix-port smoke test in
 `tests/mpy_bot_smoke.py`; it requires no C kernel or board image changes.
 
+## 18. AI Chat app
+
+`apps/aichat/` (app id `aichat`) is a standalone channel AI companion with a
+configuration web UI on port `8600` and a `network: "required"` manifest entry
+because model requests need WiFi. See
+[apps/aichat/README.md](../apps/aichat/README.md) for the full guide.
+
+The app owns one headless `Companion` with one configured hashtag or private
+channel. It never advertises, exposes no BLE or TCP companion endpoint, ignores
+direct messages and registers no commands. Every message on the configured
+channel is recorded in a bounded transcript and batched to an
+OpenAI-compatible chat completions endpoint. The model receives a fixed system
+prompt, tunable name and personality, relative ages, recent history and its own
+private memory notes. It acts only through three function tools:
+`send_message`, `set_wakeup` and `update_memory`. Plain assistant text is never
+posted. At most one channel message is sent per response, strictly under 140
+UTF-8 bytes and fitting the 160-byte wire message after the sender prefix.
+Wake-ups use relative uptime delays, live in RAM and are dropped on reboot.
+Pacing, hourly caps, one retry for failed message-triggered requests and stale
+reply discard run on the device. The API key and channel key are write-only,
+redacted from errors and never included in prompts; context is sent to the
+configured model endpoint.
+
+Configuration and memory persist in `/config/apps/aichat/state.json` and
+`/config/apps/aichat/memory.json`, with the station node config under the app
+directory. Shared async HTTP helpers live in `mcmpy.net` (`net.http_request`,
+`net.http_get_json`) and are tested in `tests/test_net_http.py` and
+`tests/mpy_net_http_smoke.py`. The app has CPython tests in
+`tests/test_aichat.py`, a MicroPython unix-port smoke test in
+`tests/mpy_aichat_smoke.py`, and no C kernel changes. The SDK net helper is
+frozen into firmware images, so images must be rebuilt for firmware updates.
+
 ## MicroPython networking notes
 
 - **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use
@@ -890,6 +922,10 @@ config under `/config/apps/bot/station/`. The app has CPython tests in
   a keepalive that also detects a stalled connection. Firmware images freeze
   micropython-lib `ssl`, `requests` and `mip` (`ssl` also supports `requests`
   and TLS clients).
+- **Outbound HTTP**: `mcmpy.net.http_request()` and `http_get_json()` perform
+  one async HTTP(S) request over asyncio streams with a response body cap and
+  optional TLS verification. Use them for model endpoints or other JSON APIs
+  instead of blocking `requests`; the AI Chat app uses this path.
 - **NTP**: `mcmpy.net.sync_time()` performs SNTP over UDP and steps the shared
   device clock; `net.start_sta(..., sync_ntp=True)` starts background time
   sync automatically.

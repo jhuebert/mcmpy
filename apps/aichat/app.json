@@ -1,0 +1,39 @@
+{
+  "id": "aichat",
+  "name": "AI Chat",
+  "version": "1.0.0",
+  "description": "Headless channel AI companion with tool-calling model turns, bounded memory, relative wake-ups and a local configuration UI.",
+  "port": 8600,
+  "api_version": 2,
+  "network": "required",
+  "entry": "main",
+  "files": [
+    {
+      "path": "__init__.py"
+    },
+    {
+      "path": "main.py"
+    },
+    {
+      "path": "ai.py"
+    },
+    {
+      "path": "memory.py"
+    },
+    {
+      "path": "index.html",
+      "compress": true
+    },
+    {
+      "path": "style.css",
+      "compress": true
+    },
+    {
+      "path": "app.js",
+      "compress": true
+    },
+    {
+      "path": "favicon.svg"
+    }
+  ]
+}

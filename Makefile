@@ -59,12 +59,14 @@ test-mpy: mpy
 	$(BUILD_DIR)/micropython tests/mpy_repl_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_simple_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_http_smoke.py
+	$(BUILD_DIR)/micropython tests/mpy_net_http_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_examples_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_repeater_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_companions_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_bot_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_bbs_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_observer_smoke.py
+	$(BUILD_DIR)/micropython tests/mpy_aichat_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_stats_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_manager_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_launcher_smoke.py
