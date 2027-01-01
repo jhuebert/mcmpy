@@ -24,8 +24,10 @@ use port `0`.
 
 - **Companions**: companion cards with live/pending/unavailable badges, TCP
   port or headless mode, BLE slot, role, read-only and secrets flags, public
-  key copy, edit, remove, zero-hop and flood adverts, BLE PIN, add companion
-  and the single BLE companion picker.
+  key copy, edit, remove, zero-hop and flood adverts, BLE PIN for the active
+  BLE companion, add companion and the single BLE companion picker. Node names
+  and `MeshCore-<node name>` BLE names are read live, so a rename from a
+  MeshCore client updates the app and persists across reboots.
 The app has no messaging, contacts, channels, regions, neighbours, routes,
 traces, path discovery, console, clock sync, access or power screens. Those
 stay in the SDK, companion protocol, Repeater app and client apps. The shared

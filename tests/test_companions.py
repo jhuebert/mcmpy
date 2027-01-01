@@ -3,6 +3,7 @@ import gzip
 import json
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,13 @@ from mcmpy import _config as config_mod  # noqa: E402
 from mcmpy import auth  # noqa: E402
 from mcmpy import http  # noqa: E402
 from mcmpy._app import AppContext  # noqa: E402
+from mcmpy.meshcore_companion import (  # noqa: E402
+    CMD_DEVICE_QUERY,
+    CMD_SET_ADVERT_NAME,
+    CMD_SET_DEVICE_PIN,
+    RESP_CODE_ERR,
+    MeshCoreCompanionSession,
+)
 from _helpers import load_module  # noqa: E402
 
 COMPANIONS_DIR = os.path.join(ROOT, "apps", "companions")
@@ -147,6 +155,8 @@ class CompanionsAppTests(unittest.TestCase):
             b"McmpyUI.topbar",
             b"port_block",
             b"Remove and erase",
+            b'class="ble-form"',
+            b'<p class="mc-field-help">',
         ):
             self.assertIn(marker, js)
         for removed in (
@@ -311,6 +321,95 @@ class CompanionsAppTests(unittest.TestCase):
         self.assertEqual(dead["capacity_error"], "too many mcmpy kernels")
         self.assertIn("unavailable", dead["status"])
         self.assertIsInstance(dead["errors"], list)
+
+    def test_client_rename_updates_app_state_and_survives_reboot(self):
+        self.boot_state(
+            [
+                self.companion_state("c1", "Companion 1", 8101),
+                self.companion_state("c2", "Companion 2", 8102),
+            ],
+            ble_id="c1",
+        )
+        by_id = {n["id"]: n for n in self.companions(self.state())}
+        self.assertEqual(by_id["c1"]["name"], "Companion 1")
+        self.assertEqual(by_id["c1"]["ble_name"], "MeshCore-Companion 1")
+        node = self.mgr.nodes["c1"]
+        session = MeshCoreCompanionSession(node.runtime, None, admin=True)
+        self.assertEqual(
+            session.handle_payload(bytes((CMD_SET_ADVERT_NAME,)) + b"Field Node\x00")[0],
+            b"\x00",
+        )
+        self.assertEqual(node.name(), "Field Node")
+        self.assertEqual(node.ble_name(), "MeshCore-Field Node")
+        by_id = {n["id"]: n for n in self.companions(self.state())}
+        self.assertEqual(by_id["c1"]["name"], "Field Node")
+        self.assertEqual(by_id["c1"]["ble_name"], "MeshCore-Field Node")
+        with open(self.state_path(), "rb") as fh:
+            saved = json.loads(fh.read().decode())
+        c1_entry = [c for c in saved["companions"] if c["id"] == "c1"][0]
+        self.assertEqual(c1_entry["name"], "Field Node")
+        # Later boots trust the persisted node config even if app state is stale.
+        c1_entry["name"] = "Old App Name"
+        self.mod._save_state(self.state_path(), saved)
+        mesh.reset()
+        self.mgr = self.new_manager()
+        self.assertEqual(self.mgr.nodes["c1"].name(), "Field Node")
+        self.assertEqual(self.mgr.nodes["c1"].ble_name(), "MeshCore-Field Node")
+        by_id = {n["id"]: n for n in self.companions(self.state())}
+        self.assertEqual(by_id["c1"]["name"], "Field Node")
+        self.assertEqual(by_id["c1"]["ble_name"], "MeshCore-Field Node")
+        with open(self.state_path(), "rb") as fh:
+            saved2 = json.loads(fh.read().decode())
+        self.assertEqual(
+            [c for c in saved2["companions"] if c["id"] == "c1"][0]["name"],
+            "Field Node",
+        )
+
+    def test_ble_pin_only_active_on_ble_companion(self):
+        self.boot_state(
+            [
+                self.companion_state("c1", "Ble One", 8101),
+                self.companion_state("c2", "No Ble", 8102),
+            ],
+            ble_id="c1",
+        )
+        c1 = self.mgr.nodes["c1"]
+        c2 = self.mgr.nodes["c2"]
+        self.json_call("POST", "/api/nodes/c1/ble-pin", {"pin": 654321})
+        self.assertEqual(c1.ble_pin(), 654321)
+        self.assertEqual(c2.ble_pin(), 0)
+        self.json_call("POST", "/api/nodes/c2/ble-pin", {"pin": 111111}, expect=400)
+        self.assertEqual(c2.ble_pin(), 0)
+        self.assertEqual(c2.config().ble_pin.get(), 0)
+        by_id = {n["id"]: n for n in self.companions(self.state())}
+        self.assertEqual(by_id["c1"]["ble_name"], "MeshCore-Ble One")
+        self.assertEqual(by_id["c1"]["ble_pin"], 654321)
+        self.assertEqual(by_id["c2"]["ble_name"], "")
+        self.assertEqual(by_id["c2"]["ble_pin"], 0)
+        s1 = MeshCoreCompanionSession(c1.runtime, None, admin=True)
+        f1 = s1.handle_payload(bytes((CMD_DEVICE_QUERY, 3)))[0]
+        self.assertEqual(struct.unpack_from("<I", f1, 4)[0], 654321)
+        s2 = MeshCoreCompanionSession(c2.runtime, None, admin=True)
+        f2 = s2.handle_payload(bytes((CMD_DEVICE_QUERY, 3)))[0]
+        self.assertEqual(struct.unpack_from("<I", f2, 4)[0], 0)
+        self.assertEqual(
+            s2.handle_payload(
+                bytes((CMD_SET_DEVICE_PIN,)) + struct.pack("<I", 222222)
+            )[0][0],
+            RESP_CODE_ERR,
+        )
+        self.assertEqual(c2.run_command("get pin", role="admin"), "> 0")
+        self.assertTrue(c2.run_command("set pin 222222", role="admin").startswith("Error"))
+        self.assertEqual(c2.ble_pin(), 0)
+        self.assertEqual(c1.run_command("get pin", role="admin"), "> 654321")
+        # The BLE companion retains its configured PIN across reboot.
+        mesh.reset()
+        self.mgr = self.new_manager()
+        self.assertEqual(self.mgr.nodes["c1"].ble_pin(), 654321)
+        self.assertEqual(self.mgr.nodes["c2"].ble_pin(), 0)
+        self.assertEqual(
+            self.companions(self.state())[0]["ble_pin"], 654321
+        )
 
     def test_delete_guard_rejects_unsafe_config_name(self):
         self.boot_state([

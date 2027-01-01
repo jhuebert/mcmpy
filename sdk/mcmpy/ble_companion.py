@@ -88,6 +88,7 @@ def uuid_le_bytes(uuid_str):
     return bytes(reversed(data))
 
 DEFAULT_MTU = 23
+DEFAULT_BLE_PIN = 123456
 MAX_RX_BUFFER = 1024
 # Stream framing prefixes used between transports and the session layer
 # (see meshcore_companion.py). BLE itself carries raw payloads, one frame
@@ -157,7 +158,7 @@ class BleByteTransport:
         self._irq_set_secret = getattr(self._bt, "_IRQ_SET_SECRET", 30) if self._bt else 30
         self._irq_encryption_update = getattr(self._bt, "_IRQ_ENCRYPTION_UPDATE", 28) if self._bt else 28
         self._irq_connection_update = getattr(self._bt, "_IRQ_CONNECTION_UPDATE", 27) if self._bt else 27
-        self.passkey = int(passkey or 0)
+        self.passkey = int(passkey or DEFAULT_BLE_PIN)
         self._security_configured = False
         self._secrets_path = secrets_path
         self._secrets = []
@@ -397,24 +398,16 @@ class BleByteTransport:
             except Exception:
                 pass
 
-    def _short_name(self):
-        # MeshCore advertises only the first 8 chars in adv data and puts the
-        # complete GAP name in the scan response (128-bit service UUID leaves
-        # 10 bytes for the name AD).
-        name = self.name.encode("utf-8", "replace")[:8]
-        return name.decode("utf-8", "ignore").encode("utf-8")
-
     def _adv_payload(self):
-        short_name = self._short_name()
+        # MeshCore keeps the name out of the advertising packet and puts the
+        # complete GAP name in the scan response.
         adv_fn = getattr(self._bt, "advertising_payload", None) if self._bt else None
         if adv_fn is not None:
             try:
-                return adv_fn(name=short_name, services=[self.service_uuid])
+                return adv_fn(services=[self.service_uuid])
             except Exception:
                 pass
         service_ad = bytes((0x11, 0x07)) + uuid_le_bytes(self.service_uuid_str)
-        if short_name:
-            return bytes((0x02, 0x01, 0x06, len(short_name) + 1, 0x09)) + short_name + service_ad
         return bytes((0x02, 0x01, 0x06)) + service_ad
 
     def _scan_rsp_payload(self):
@@ -427,7 +420,7 @@ class BleByteTransport:
         # Security settings are applied before the stack becomes active so
         # NimBLE uses them for the first pairing and bonding exchange.
         # The characteristics require an encrypted, authenticated link,
-        # so security must be configured even when the passkey is 0.
+        # so security must be configured even without a configured PIN.
         if self._security_configured:
             return
         self._security_configured = True
@@ -435,7 +428,7 @@ class BleByteTransport:
             return
         try:
             self.ble.config(
-                io=1,  # _IO_CAPABILITY_DISPLAY_YESNO (numeric comparison)
+                io=0,  # _IO_CAPABILITY_DISPLAY_ONLY (fixed passkey entry)
                 mitm=True,
                 le_secure=True,
                 bond=True,
@@ -443,17 +436,32 @@ class BleByteTransport:
         except Exception:
             pass
 
-    def _configure_name(self):
+    def _apply_gap_name(self):
         try:
             self.ble.config(gap_name=self.name.encode("utf-8"))
         except Exception:
             pass
+
+    def _configure_name(self):
+        self._apply_gap_name()
         try:
             # MeshCore sends one protocol frame per notification, so negotiate
             # room for a full MAX_BLE_PAYLOAD frame (payload + 3 byte ATT).
             self.ble.config(mtu=MAX_BLE_PAYLOAD + 3)
         except Exception:
             pass
+
+    def set_name(self, name):
+        """Update the GAP and advertised name, refreshing idle advertising."""
+        name = str(name or "")
+        if name == self.name:
+            return False
+        self.name = name
+        self._apply_gap_name()
+        if self._adv_running and self._conn_handle is None:
+            self.stop_advertising()
+            self._advertise()
+        return True
 
     def _load_secrets(self):
         if not self._secrets_path:
@@ -700,15 +708,15 @@ class BleByteTransport:
             try:
                 conn_handle, action = data[0], data[1]
                 self.last_passkey_action = action
-                if action == 3:  # display
+                if action == 3:  # display fixed passkey for client entry
                     self.last_passkey = self.passkey
                     self.ble.gap_passkey(conn_handle, action, self.passkey)
-                elif action == 4:  # numeric comparison
-                    self.last_passkey = 1
-                    self.ble.gap_passkey(conn_handle, action, 1)
-                elif action == 2:  # input
+                elif action == 2:  # input fixed passkey
                     self.last_passkey = self.passkey
                     self.ble.gap_passkey(conn_handle, action, self.passkey)
+                elif action == 4:  # numeric comparison: never auto-accept
+                    self.last_passkey = 0
+                    self.ble.gap_passkey(conn_handle, action, 0)
             except Exception as exc:
                 self.last_passkey_error = repr(exc)
             return

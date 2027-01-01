@@ -680,13 +680,25 @@ class NodeApiTests(unittest.TestCase):
     def test_companion_public_channel_and_ble_pin_api(self):
         bare = mesh.Companion("bare", port=None, ble=False, public_channel=False, lib_path=LIB)
         self.assertEqual(bare.channels(), [])
-        bare.ble_pin(654321)
-        self.assertEqual(bare.ble_pin(), 654321)
-        self.assertEqual(bare.config().ble_pin.get(), 654321)
-        self.assertIs(bare.ble_pin(0), bare)
         self.assertEqual(bare.ble_pin(), 0)
         with self.assertRaises(ValueError):
-            bare.ble_pin(1000000)
+            bare.ble_pin(654321)
+        with self.assertRaises(ValueError):
+            bare.ble_pin(0)
+        self.assertEqual(bare.config().ble_pin.get(), 0)
+        ble_comp = mesh.Companion(
+            "ble-pin", port=None, ble=True, public_channel=False, lib_path=LIB
+        )
+        self.assertEqual(ble_comp.ble_name(), "MeshCore-ble-pin")
+        ble_comp.ble_pin(654321)
+        self.assertEqual(ble_comp.ble_pin(), 654321)
+        self.assertEqual(ble_comp.config().ble_pin.get(), 654321)
+        self.assertIs(ble_comp.ble_pin(0), ble_comp)
+        self.assertEqual(ble_comp.ble_pin(), 0)
+        with self.assertRaises(ValueError):
+            ble_comp.ble_pin(1000000)
+        ble_comp.name("renamed-ble")
+        self.assertEqual(ble_comp.ble_name(), "MeshCore-renamed-ble")
         public = mesh.Companion("public-default", port=None, ble=False, lib_path=LIB)
         self.assertEqual([c.name for c in public.channels()], ["Public"])
 

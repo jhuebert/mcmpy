@@ -184,6 +184,7 @@ class Runtime(_events._HandlerDispatch):
         self._regions = {}  # region name -> 16-byte key (used for Packet.region)
         self._channel_psk_cache = None
         self._on_dirty = None
+        self._name_changed = None
         self._forwarding_enabled = True
         self._timer_specs = []  # (fn, seconds, periodic)
         self._timers = {}  # backend timer id -> (fn, periodic)
@@ -1818,8 +1819,14 @@ class Runtime(_events._HandlerDispatch):
         return used, total
 
     def set_name(self, name):
+        changed = name != self.name
         self.name = name
         self.backend.set_name(name)
+        if changed and self._name_changed is not None:
+            try:
+                self._name_changed(name)
+            except Exception:
+                pass
         self.mark_dirty()
 
     def set_position_microdegrees(self, latitude, longitude):
@@ -2011,6 +2018,8 @@ class Runtime(_events._HandlerDispatch):
                 return "??: prv.key"
             return "> " + bytes(prv).hex()
         if key in ("pin", "ble_pin"):
+            if node is not None and hasattr(node, "ble_pin"):
+                return "> %d" % int(node.ble_pin())
             return "> %d" % int(getattr(rt, "ble_pin", 0) or 0)
         if key == "gps":
             val = rt.kv_get("custom.gps")
@@ -2402,7 +2411,10 @@ class Runtime(_events._HandlerDispatch):
             if pin != 0 and not (100000 <= pin <= 999999):
                 return "Error, pin must be 0 or 6 digits"
             if node is not None and hasattr(node, "ble_pin"):
-                node.ble_pin(pin)
+                try:
+                    node.ble_pin(pin)
+                except ValueError as exc:
+                    return "Error, %s" % (exc,)
             else:
                 rt.ble_pin = pin
             rt.persist_settings()

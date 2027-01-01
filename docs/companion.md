@@ -52,7 +52,7 @@ without splitting a codepoint.
 | 4 | GET_CONTACTS | CONTACTS_START + CONTACT frames + END_OF_CONTACTS (optional `since` filter) |
 | 5 / 6 | GET/SET_DEVICE_TIME | CURR_TIME / OK (monotonic; backwards rejected) |
 | 7 | SEND_SELF_ADVERT | signed self advert (flood if arg 1, else zero-hop), OK |
-| 8 | SET_ADVERT_NAME | updates node name, OK |
+| 8 | SET_ADVERT_NAME | updates and persists the node name, refreshes the live BLE name and advertising, OK |
 | 9 | ADD_UPDATE_CONTACT | adds/updates core contact including path/lat-lon/timestamps, OK |
 | 10 | SYNC_NEXT_MESSAGE | returns next queued CONTACT_MSG_RECV[_V3], CHANNEL_MSG_RECV[_V3] or CHANNEL_DATA_RECV, else NO_MORE_MESSAGES |
 | 11 | SET_RADIO_PARAMS | validates frequency/bandwidth/SF/CR, optional repeat flag + allowed repeat frequency, updates the global device `RadioConfig` for every node immediately and persists it, OK |
@@ -66,7 +66,7 @@ without splitting a codepoint.
 | 19 | REBOOT | persists and reboots (requires `reboot` argument) |
 | 20 | GET_BATT_AND_STORAGE | BATT_AND_STORAGE frame (battery/storage) |
 | 21 / 43 | SET/GET_TUNING_PARAMS | stores the node's rx delay tuning and updates the global TX duty/airtime setting (affects all nodes), returns current values |
-| 22 | DEVICE_QUERY | DEVICE_INFO (fw code 14, max contacts/channels, BLE PIN, model/version, repeat, path hash mode; model is `mcmpy` plus the embedded board name when available; advertises 100 contacts and the MeshCore 40 channel slots); records app protocol version for V3 message frames |
+| 22 | DEVICE_QUERY | DEVICE_INFO (fw code 14, max contacts/channels, active BLE PIN or 0 for a non-BLE companion, model/version, repeat, path hash mode; model is `mcmpy` plus the embedded board name when available; advertises 100 contacts and the MeshCore 40 channel slots); records app protocol version for V3 message frames |
 | 23 / 24 | EXPORT/IMPORT_PRIVATE_KEY | 64-byte Ed25519 private key export/import with MeshCore key validation |
 | 25 | SEND_RAW_DATA | sends raw custom payload with an encoded direct path, OK |
 | 26 | SEND_LOGIN | anonymous login (room contacts use stored sync_since); pushes LOGIN_SUCCESS/LOGIN_FAIL |
@@ -76,7 +76,7 @@ without splitting a codepoint.
 | 31 / 32 | GET/SET_CHANNEL | CHANNEL_INFO frames with 32-byte name + 16-byte secret for channel indices 0..39 (no-arg GET_CHANNEL returns all 40 slots); empty name clears slot |
 | 33 / 34 / 35 | SIGN_START / SIGN_DATA / SIGN_FINISH | incremental Ed25519 signing (up to 8192 bytes) |
 | 36 | SEND_TRACE_PATH | sends a TRACE packet, returns SENT with tag/timeout |
-| 37 | SET_DEVICE_PIN | stores 32-bit BLE PIN (0 or 6 digits, reflected in DEVICE_INFO), OK; a running BLE service adopts the new PIN for the next pairing without a reboot |
+| 37 | SET_DEVICE_PIN | stores the 32-bit BLE PIN (0 or 6 digits, reflected in DEVICE_INFO) on the BLE-enabled companion, OK; a running BLE service adopts the new PIN for the next pairing without a reboot; non-BLE companions reject the update |
 | 38 | SET_OTHER_PARAMS | stores manual_add/telemetry modes/advert loc policy/multi-acks (reflected in SELF_INFO and persisted), OK |
 | 39 | SEND_TELEMETRY_REQ | self telemetry (3 reserved bytes) or encrypted remote telemetry request; pushes TELEMETRY_RESPONSE |
 | 40 / 41 | GET/SET_CUSTOM_VAR | core KV entries under `custom.*`, plus built-in `gps`/`gps_interval` phone-GPS variables (defaults 0); `wifi.*` variables are not exposed here because WiFi is device-wide configuration |
@@ -275,32 +275,35 @@ service over MicroPython `bluetooth`/`ubluetooth`:
   iOS-safe interval window and 4..6 second supervision timeout; the fast sync
   profile returns to the idle profile after the quiet timeout.
 - BLE advertising mirrors MeshCore firmware: the 31-byte advertising packet
-  carries the 128-bit service UUID and the first 8 characters of the name
-  (`MeshCore-...` by default for companions); the complete GAP name is sent in
-  the scan response. Pairing uses LE Secure Connections with MITM and bonding
-  (`DISPLAY_YESNO`, numeric comparison) configured before the stack activates;
-  the BLE PIN defaults to 123456 when `ble_pin` is 0 and is used for passkey
-  display/input actions. Starting the transport installs the IRQ handler,
-  activates the BLE radio automatically, and advertises. RX/TX characteristics
-  require an encrypted, authenticated link. Bond secrets (including our IRK)
-  persist to `ble_secrets.json` in the node config directory through
-  `storage.atomic_write`, and are loaded before the radio activates so pairing
-  survives reboot without re-entering the PIN; factory reset erases the file.
-  Advertising does not claim the single companion connection slot; the service
-  takes it only once a BLE client connects, so TCP stays usable while BLE is
-  idle.
+  carries the 128-bit service UUID only; the complete GAP name is sent in the
+  scan response. The GAP name is always `MeshCore-<node name>` derived live
+  from the companion node name, and node renames through the SDK or
+  SET_ADVERT_NAME update the name and refresh idle advertising. Pairing uses
+  LE Secure Connections with MITM and bonding in display-only mode with a
+  fixed passkey configured before the stack activates; the client is prompted
+  for the configured BLE PIN (default 123456 when `ble_pin` is 0) instead of
+  numeric comparison. Only the BLE-enabled companion exposes or updates its
+  PIN; non-BLE companions report 0 and reject updates. Starting the transport
+  installs the IRQ handler, activates the BLE radio automatically, and
+  advertises. RX/TX characteristics require an encrypted, authenticated link.
+  Bond secrets (including our IRK) persist to `ble_secrets.json` in the node
+  config directory through `storage.atomic_write`, and are loaded before the
+  radio activates so pairing survives reboot without re-entering the PIN;
+  factory reset erases the file. Advertising does not claim the single
+  companion connection slot; the service takes it only once a BLE client
+  connects, so TCP stays usable while BLE is idle.
 - Tested on CPython and the MicroPython unix port with fake `bluetooth`
   objects (service registration, scan response, chunking, re-advertising,
-  disconnect, event-driven idle waits and CCCD filtering). Numeric-comparison
-  pairing, MTU 179, connected idle BLE profiles and repeater plus BLE companion
-  power were validated on XIAO S3 WIO; other boards still need hardware
-  validation. BLE RAM is significant.
+  disconnect, event-driven idle waits and CCCD filtering). Fixed-passkey
+  display-only pairing is covered by host tests and still needs hardware
+  validation; MTU 179, connected idle BLE profiles and repeater plus BLE
+  companion power were validated on XIAO S3 WIO, and other boards still need
+  hardware validation. BLE RAM is significant.
 
 ## Next steps
 
 - Hardware validation of TLS on MCU ports (MicroPython `ssl`/mbedtls server
-  support varies); BLE numeric-comparison pairing is validated on XIAO S3 WIO
-  and remains pending on other boards.
+  support varies) and BLE fixed-passkey display-only pairing.
 - Optional USB serial companion transport.
 - Token-based auth if needed beyond TLS.
 

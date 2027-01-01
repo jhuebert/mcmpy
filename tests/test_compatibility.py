@@ -533,10 +533,14 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertEqual(comp.run_command("get prv.key"), "> " + key.hex())
 
     def test_companion_ble_pin_live_update(self):
-        comp = mesh.Companion("pinlive", port=None, ble=False, lib_path=LIB)
+        comp = mesh.Companion("pinlive", port=None, ble=True, lib_path=LIB)
 
         class _Transport:
             passkey = 123456
+            name = "MeshCore-pinlive"
+
+            def set_name(self, name):
+                self.name = name
 
         class _Service:
             transport = _Transport()
@@ -548,6 +552,10 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertEqual(comp._ble_service.transport.passkey, 234567)
         comp.ble_pin(0)
         self.assertEqual(comp._ble_service.transport.passkey, 123456)
+        comp.name("renamed-pin")
+        self.assertEqual(comp.name(), "renamed-pin")
+        self.assertEqual(comp.ble_name(), "MeshCore-renamed-pin")
+        self.assertEqual(comp._ble_service.transport.name, "MeshCore-renamed-pin")
 
     def test_app_config_persists_across_reload(self):
         comp = mesh.Companion("persist", port=None, ble=False, lib_path=LIB)

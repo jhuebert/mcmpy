@@ -154,7 +154,7 @@
       '<div class="companion-actions">' +
       '<button type="button" class="mc-btn mc-btn-sm" data-action="send-advert" data-mode="zero" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("radio") + "Zero-hop advert</button>" +
       '<button type="button" class="mc-btn mc-btn-sm" data-action="send-advert" data-mode="flood" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("radio") + "Flood advert</button>" +
-      '<button type="button" class="mc-btn mc-btn-sm" data-action="ble-pin" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("key") + "BLE PIN</button>" +
+      (n.live && n.ble ? '<button type="button" class="mc-btn mc-btn-sm" data-action="ble-pin" data-id="' + esc(n.id) + '">' + icon("key") + "BLE PIN</button>" : "") +
       (n.pubkey ? '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon" data-copy="' + esc(n.pubkey) + '" data-copy-label="Public key" title="Copy public key" aria-label="Copy public key for ' + esc(n.name || "Companion") + '">' + icon("copy") + "</button>" : "") +
       '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-danger" data-action="remove-companion" data-id="' + esc(n.id) + '" title="Remove ' + esc(n.name || "Companion") + '" aria-label="Remove ' + esc(n.name || "Companion") + '">' + icon("trash") + "</button>" +
       "</div></article>";
@@ -178,7 +178,8 @@
       '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Configured companions</h2><p class="mc-panel-sub">' + nodes.length + " configured / TCP companions serve the MeshCore protocol on ports " + esc(block.min) + "-" + esc(block.max) + "</p></div></div>" +
       '<div class="companion-list">' + listHtml + "</div></section>" +
       '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">BLE companion</h2><p class="mc-panel-sub">Exactly one companion can be exposed over BLE, or none. Current selection: ' + esc(bleName || "none") + ".</p></div></div>" +
-      '<form data-form="save-ble"><div class="ble-row"><div class="mc-field"><label for="bleSel">Companion exposed via BLE</label><select id="bleSel">' + bleOptions + '</select><span class="mc-hint">BLE name is MeshCore-&lt;node name&gt;. Restart to apply a changed selection.</span></div><button type="submit" class="mc-btn mc-btn-primary">' + icon("save") + "Save BLE selection</button></div></form></section>" +
+      '<form class="ble-form" data-form="save-ble"><div class="ble-row"><div class="mc-field"><label for="bleSel">Companion exposed via BLE</label><select id="bleSel">' + bleOptions + '</select></div><button type="submit" class="mc-btn mc-btn-primary">' + icon("save") + "Save BLE selection</button></div>" +
+      '<p class="mc-field-help">BLE name is MeshCore-&lt;node name&gt;. Restart to apply a changed selection.</p></form></section>' +
       "</div>";
     hydrateIcons($("view"));
   }

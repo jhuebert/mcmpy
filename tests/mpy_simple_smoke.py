@@ -163,9 +163,13 @@ mesh.reset()
 comp = mesh.Companion("comp")  # defaults: port=None, ble=False (headless)
 assert comp.port is None and comp.ble is False
 assert "headless" in comp.status()
-comp.ble_pin(654321)
-assert comp.ble_pin() == 654321
-assert comp.config().ble_pin.get() == 654321
+assert comp.ble_pin() == 0
+try:
+    comp.ble_pin(654321)
+    raise AssertionError("non-BLE companion accepted a BLE PIN")
+except ValueError:
+    pass
+assert comp.config().ble_pin.get() == 0
 comp.name("my-node")
 comp.private_key(SEED)
 comp.add_channel("home", psk=b"public shared secret")
