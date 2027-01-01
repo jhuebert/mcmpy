@@ -67,6 +67,7 @@ test-mpy: mpy
 	$(BUILD_DIR)/micropython tests/mpy_observer_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_stats_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_manager_smoke.py
+	$(BUILD_DIR)/micropython tests/mpy_launcher_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_ota_smoke.py
 	$(BUILD_DIR)/micropython tests/mpy_multi_app_smoke.py
 	$(PYTHON) tests/mpy_app_bundle_smoke.py

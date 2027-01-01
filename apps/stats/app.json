@@ -3,6 +3,7 @@
   "name": "Stats",
   "version": "1.0.0",
   "description": "Read-only device and kernel diagnostics dashboard for system, memory, flash, radio, network, traffic and resource usage.",
+  "port": 8500,
   "api_version": 1,
   "entry": "main",
   "files": [

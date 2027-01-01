@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en" data-mc-theme="light" data-mcmpy-page="launcher">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3f1eb">
+  <title>mcmpy Launcher</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script src="/mcmpy-ui.js"></script>
+  <script>McmpyUI.themeControl.init();</script>
+  <link rel="stylesheet" href="/mcmpy-ui.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="mc-app">
+  <div id="appShell" class="mc-shell hidden">
+    <aside id="mcNav"></aside>
+
+    <div class="mc-workspace">
+      <header id="mcTopbar"></header>
+
+      <main id="view" class="mc-view" tabindex="-1">
+        <div class="mc-page-head">
+          <div>
+            <span class="mc-eyebrow" id="viewEyebrow">Station home</span>
+            <h1 id="viewTitle">Applications</h1>
+            <p id="viewSubtitle">Running applications on this station. Open one to continue.</p>
+          </div>
+          <div class="mc-page-actions">
+            <button type="button" class="mc-btn mc-btn-sm" id="refreshBtn">
+              <svg class="mc-icon" aria-hidden="true"><use href="/mcmpy-icons.svg#mc-refresh"></use></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div id="notice" class="mc-banner mc-banner-danger" role="alert" hidden></div>
+
+        <section id="viewApps" class="launcher-view" aria-label="Running applications">
+          <div id="appsGrid" class="launcher-grid"></div>
+        </section>
+
+        <section id="viewStation" class="launcher-view" aria-label="Station details" hidden>
+          <section class="mc-panel station-panel" aria-labelledby="stationTitle">
+            <div class="mc-panel-head">
+              <div>
+                <h2 id="stationTitle">Station</h2>
+                <p class="mc-panel-sub">Read-only board, firmware and network summary.</p>
+              </div>
+              <span class="mc-badge mc-badge-mono" id="stationVersion">-</span>
+            </div>
+            <div class="station-grid" id="stationSummary"></div>
+          </section>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

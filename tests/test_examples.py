@@ -111,11 +111,28 @@ class ExampleCompileTests(unittest.TestCase):
             "function topbar(", "function nav(", "function authFlow(",
             "function dialog(", "function restartNotice(", "function saveBar(",
             "function unsavedGuard(", "data-mc-theme-cycle", "data-mc-profile-action",
+            "function launcherUrl(", 'data-mc-profile-action="launcher"',
         ):
             self.assertIn(marker, shared_js)
         self.assertIn("Return to manager", shared_js)
         self.assertIn("Restart station", shared_js)
         self.assertIn("Sign out", shared_js)
+        self.assertIn("Open launcher", shared_js)
+        expected_ports = {
+            "companions": 8100, "repeater": 8000, "bot": 8200,
+            "bbs": 8300, "observer": 8400, "stats": 8500,
+        }
+        seen_ports = set()
+        for app_id, port in expected_ports.items():
+            with open(os.path.join(ROOT, "apps", app_id, "app.json")) as f:
+                manifest = json.load(f)
+            self.assertEqual(manifest.get("port"), port, app_id)
+            self.assertNotIn(port, seen_ports)
+            seen_ports.add(port)
+        for app_id in ("repeater", "companion_ble", "companion_tcp", "python_cli"):
+            with open(os.path.join(ROOT, "examples", app_id, "app.json")) as f:
+                manifest = json.load(f)
+            self.assertNotIn("port", manifest, app_id)
 
 class ExampleBehaviourTests(unittest.TestCase):
     def setUp(self):

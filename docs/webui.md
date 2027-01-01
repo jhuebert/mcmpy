@@ -1,13 +1,14 @@
 # Shared web UI foundation
 
-Installed apps and manager mode build their browser UI on a common set of CSS
-tokens, components, icons and JavaScript helpers. Manager mode is treated as a
-special app and uses the same shared CSS, navigation, topbar, auth flow,
-dialog handling and JS flows as installed apps. The foundation remains optional
-for third-party apps: apps that link its assets keep their own routes, data and
-layouts, and may use only the pieces that help them. The built-in apps and
-manager are the reference consumers of the shared navigation, topbar, profile
-menu and auth flow.
+Installed apps, manager mode and the built-in launcher build their browser UI
+on a common set of CSS tokens, components, icons and JavaScript helpers.
+Manager mode and the launcher are treated as special core surfaces and use the
+same shared CSS, navigation, topbar, auth flow, dialog handling and JS flows as
+installed apps. The foundation remains optional for third-party apps: apps
+that link its assets keep their own routes, data and layouts, and may use only
+the pieces that help them. The built-in apps, manager and launcher are the
+reference consumers of the shared navigation, topbar, profile menu and auth
+flow.
 
 Firmware builds freeze `webui/` into `_webui_assets`. `web.WebApp` and manager
 mode serve the same files:
@@ -133,10 +134,10 @@ handling or document listeners until the matching method is called.
 
 | Member | Purpose |
 |---|---|
-| `configure(options)` | Override `sessionPath`, `managerPath`, `rebootPath`, `iconsPath`, `managerPort` and `managerRedirectMs` |
+| `configure(options)` | Override `sessionPath`, `managerPath`, `rebootPath`, `iconsPath`, `managerPort`, `launcherPort` and `managerRedirectMs` |
 | `request(path, options)` / `api` | Fetch wrapper for JSON, text or blob responses; supports `method`, `body`, `headers`, `signal`, `timeout`, `allowUnauthorized`, `onUnauthorized`, `raw` and `responseType` |
 | `session()`, `login(password)`, `logout()` | Shared session endpoints with configurable path and 401 handling |
-| `managerMode()`, `reboot()` | Standard lifecycle requests |
+| `managerMode()`, `reboot()`, `launcherUrl(options)` | Standard lifecycle requests and launcher URL helper |
 | `setUnauthorizedHandler(fn)` | Optional callback for authenticated requests that return 401 |
 | `auth.*` | Namespace for the same session and configuration helpers |
 | `themeControl.init()`, `.apply(pref)`, `.get()`, `.onChange(fn)` | Theme management and cycle button updates |
@@ -197,9 +198,11 @@ mount element and calling it once:
 
 The topbar has only the app mark and name on the left and two controls on the
 right: a single theme cycle button (`system -> light -> dark -> system`) and a
-profile menu. The profile menu contains `Restart station`, `Return to manager`
-and `Sign out`. Manager mode calls the same helper with `showManager: false`,
-so its profile menu has Restart station and Sign out only.
+profile menu. The profile menu contains `Open launcher`, `Restart station`,
+`Return to manager` and `Sign out`. Manager mode passes `showLauncher: false`
+and `showManager: false`, so its profile menu has Restart station and Sign out
+only. The launcher passes `showLauncher: false`, so its profile menu has
+Restart station, Return to manager and Sign out.
 
 Options:
 
@@ -207,11 +210,12 @@ Options:
 |---|---|
 | `mount`, `appName` | Target element or selector, and the app name shown on the left |
 | `showTheme`, `showProfile` | Hide the theme cycle button or profile menu if an app needs a custom layout |
-| `showRestart`, `showManager`, `showSignOut` | Select which profile menu items are available |
-| `restartLabel`, `managerLabel`, `signOutLabel` | Override profile item labels |
-| `onRestart`, `onSignOut`, `onManager` | Optional app handlers replacing the shared action flow |
+| `showLauncher`, `showRestart`, `showManager`, `showSignOut` | Select which profile menu items are available (`showLauncher` defaults on for apps) |
+| `launcherLabel`, `restartLabel`, `managerLabel`, `signOutLabel` | Override profile item labels |
+| `onLauncher`, `onRestart`, `onSignOut`, `onManager` | Optional app handlers replacing the shared action flow |
 | `restartMessage`, `restartPoints` | Confirmation text or a function returning bullet points for restart |
 | `managerRedirectMs`, `managerPort` | Delay and manager port used after `Return to manager`; defaults are 7000 ms and port 80 |
+| `launcherPort` | Launcher port used by `Open launcher`; default 80 |
 
 Without callback overrides, the helper confirms and performs station restart
 with the shared overlay and reconnect polling, confirms and calls manager mode
@@ -219,10 +223,11 @@ then redirects to the manager once the reboot window passes, and signs out or
 reloads for sign-out.
 
 The returned controller exposes `setSignOutVisible(bool)`,
-`setRestartNeeded(bool)`, `restart()`, `manager()` and `close()`. Built-in apps
-use `setSignOutVisible` to match auth state and `setRestartNeeded` to mark the
-profile button and Restart item when saved changes need a reboot. Manager mode
-uses the same helper and shared CSS as apps.
+`setRestartNeeded(bool)`, `launcher()`, `restart()`, `manager()` and `close()`.
+Built-in apps use `setSignOutVisible` to match auth state and
+`setRestartNeeded` to mark the profile button and Restart item when saved
+changes need a reboot. Manager mode and the launcher use the same helper and
+shared CSS as apps.
 
 ### Shared navigation
 
@@ -403,28 +408,45 @@ app that owns them.
 - Restart-required changes use the shared restart notice and restart flow;
   unsaved app drafts use the shared save bar, dirty-state guard and leave
   confirmation.
-- The profile menu is the single home for Restart station, Return to manager
-  (apps only) and Sign out when auth is enabled. Returning to manager redirects
-  to the manager UI automatically after the reboot window.
+- The profile menu is the single home for Open launcher (apps only), Restart
+  station, Return to manager (apps and launcher) and Sign out when auth is
+  enabled. Returning to manager redirects to the manager UI automatically
+  after the reboot window.
 - Use icon plus text for top-level, primary, form submit, infrequent or
   ambiguous actions. Use icon-only buttons with `aria-label` and `title` for
   repeated card and row actions and for common toolbar utilities. Bordered card
   actions use `.mc-btn.mc-btn-sm.mc-btn-icon` with semantic variants; dense row
   utilities use `.mc-icon-btn`.
-- Manager mode is a special app: keep its layout, files, editor, firmware and
-  hardware screens in `manager/`, but use the same shared CSS, navigation,
-  topbar, auth flow, dialog handling, restart notice, unsaved guard and action
-  flows as installed apps.
+- Manager mode and the launcher are special core surfaces: keep their
+  page-specific layouts in `manager/` and `launcher/`, but use the same shared
+  CSS, navigation, topbar, auth flow, dialog handling, restart notice, unsaved
+  guard and action flows as installed apps.
 
 ## Manager mode
 
 Manager links the same assets and icons, uses the same tokens, navigation,
 topbar, auth flow, dialog handling, restart notice and session client as
-installed apps, including the same profile menu with `Return to manager`
-omitted. Its storage, heap and version footer is a custom nav footer slot.
-Manager-specific layout, files, editor, firmware and hardware screens stay in
-`manager/` and build on the shared foundation. Manager mode serves the shared
-asset routes itself, using the frozen copies from `_webui_assets`.
+installed apps, including the same profile menu with `Open launcher` and
+`Return to manager` omitted. Its storage, heap and version footer is a custom
+nav footer slot. Manager-specific layout, files, editor, firmware and hardware
+screens stay in `manager/` and build on the shared foundation. Manager mode
+serves the shared asset routes itself, using the frozen copies from
+`_webui_assets`, and redirects the browser to the launcher after rebooting
+into enabled apps.
+
+## Launcher
+
+The built-in launcher lives in `launcher/` and is frozen into firmware
+alongside manager assets. It serves a read-only springboard on port `80` while
+enabled apps run, using the shared nav, topbar, auth flow, dialogs, formatters
+and tokens. Its two nav items are **Applications** (the default home, showing
+only cards for successfully started apps) and **Station** (a separate
+read-only board, firmware, uptime and network summary). Apps with a manifest
+`port` get an Open link, headless apps show a No web UI badge, and the page
+refreshes manually or when the tab becomes visible without polling or SSE.
+Manager mode and the launcher never run together. The launcher shares
+`_webui_assets` and the same session cookie as manager and apps, with a
+version footer in its nav slot.
 
 ## Extending the foundation
 

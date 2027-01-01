@@ -44,10 +44,11 @@ The selected board profile is embedded as `_mcmpy_board`, so no
 `/boards/*.json` file on the device still overrides the embedded profile.
 
 Images freeze the full SDK plus micropython-lib `ssl`, `requests` and `mip`.
-Builds generate the frozen manager assets from `manager/` as gzip-compressed
-byte constants for the HTML, CSS and JS, with the favicon plain, and generate
-the shared app browser assets from `webui/` (`mcmpy-ui.css`, `mcmpy-ui.js`) as
-gzip-compressed frozen constants.
+Builds generate the frozen manager and launcher assets from `manager/` and
+`launcher/` as gzip-compressed byte constants for the HTML, CSS and JS, with
+the favicon plain, and generate the shared app browser assets from `webui/`
+(`mcmpy-ui.css`, `mcmpy-ui.js`, `mcmpy-icons.svg`) as gzip-compressed frozen
+constants.
 `tools/build_app_bundles.py` builds the compiled installable app zips into
 `dist/`.
 

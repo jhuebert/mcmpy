@@ -334,9 +334,10 @@ class ObserverAppTests(unittest.TestCase):
     def test_setup_captures_duplicate_device_frames(self):
         from mcmpy import _app
 
-        context = _app.AppContext("observer", OBSERVER_DIR, "Observer", "1.0.0")
+        context = _app.AppContext("observer", OBSERVER_DIR, "Observer", "1.0.0", port=8499)
         manager = self.mod.setup(context)
         try:
+            self.assertEqual(manager.port, 8499)
             raw = build_packet(mesh.Route.FLOOD, mesh.PacketType.RAW_CUSTOM, b"duplicate")
             device = mesh.get_device()
             device.inject_rx(raw, -5, -62)
@@ -344,7 +345,7 @@ class ObserverAppTests(unittest.TestCase):
             self.assertEqual(len(manager.records), 2)
             self.assertEqual([r["direction"] for r in manager.records], ["rx", "rx"])
             self.assertEqual(manager.snapshot()["identity"]["role"], "companion")
-            self.assertEqual(manager.port, 8400)
+            self.assertEqual(manager.port, 8499)
         finally:
             context._shutdown_hooks = []
             context.dispose()

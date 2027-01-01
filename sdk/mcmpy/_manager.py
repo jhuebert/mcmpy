@@ -12,6 +12,7 @@ import hashlib
 import os
 
 from . import _apps
+from . import _core_assets
 from . import _ota
 from . import auth as _auth
 from . import http
@@ -19,26 +20,18 @@ from . import storage as _storage
 from . import system as _system
 from . import web
 from ._config import ManagerConfig
-from ._constants import API_VERSION, VERSION
+from ._constants import API_VERSION, CORE_WEB_PORT, VERSION
 from .util import _b64e, _elapsed, _mono_ms, _run_until_complete, _sleep_ms
 
-MANAGER_PORT = 80
+MANAGER_PORT = CORE_WEB_PORT
 MAX_CHUNK = 16384
 MAX_BODY = http.MAX_BODY
 UPLOAD_SUFFIX = ".uploading"
-_STATIC_ASSETS = {
-    "/": ("index", "text/html; charset=utf-8"),
-    "/index.html": ("index", "text/html; charset=utf-8"),
-    "/style.css": ("css", "text/css"),
-    "/app.js": ("js", "application/javascript"),
-    "/favicon.svg": ("favicon", "image/svg+xml"),
-    "/favicon.ico": ("favicon", "image/svg+xml"),
-}
 _MISSING_MANAGER_HTML = (
     b"<!doctype html><title>mcmpy manager</title>"
     b"<h1>mcmpy manager UI missing</h1>"
 )
-_MANAGER_ASSETS = None
+_MANAGER_PAGE = None
 
 
 # -- small helpers -------------------------------------------------------------
@@ -69,50 +62,17 @@ def _sha256_file(path):
         return ""
 
 
-def _load_assets():
-    global _MANAGER_ASSETS
-    if _MANAGER_ASSETS is not None:
-        return _MANAGER_ASSETS
-    raw = None
-    try:
-        from . import _manager_assets
-
-        raw = {
-            "index": (_manager_assets.INDEX, "gzip"),
-            "css": (_manager_assets.CSS, "gzip"),
-            "js": (_manager_assets.JS, "gzip"),
-            "favicon": (_manager_assets.FAVICON, None),
-        }
-    except Exception:
-        pass
-    if raw is None:
-        try:
-            # CPython/tests and non-frozen runs read the canonical files in
-            # manager/.  Avoid os.path so this also works on MicroPython unix tests.
-            here = globals().get("__file__", "")
-            base = here.rsplit("/", 1)[0] if "/" in here else ""
-            for _ in range(2):
-                if not base:
-                    break
-                base = base.rsplit("/", 1)[0] if "/" in base else ""
-            manager_dir = base.rstrip("/") + "/manager" if base else "manager"
-            raw = {
-                "index": (_storage.read_file(_join(manager_dir, "index.html")), None),
-                "css": (_storage.read_file(_join(manager_dir, "style.css")), None),
-                "js": (_storage.read_file(_join(manager_dir, "app.js")), None),
-                "favicon": (_storage.read_file(_join(manager_dir, "favicon.svg")), None),
-            }
-        except Exception:
-            return None
-    assets = {}
-    for key, item in raw.items():
-        payload, encoding = item
-        if not isinstance(payload, (bytes, bytearray)):
-            payload = str(payload).encode()
-        payload = bytes(payload)
-        assets[key] = (payload, encoding, http.etag_bytes(payload))
-    _MANAGER_ASSETS = assets
-    return assets
+def _page_assets():
+    global _MANAGER_PAGE
+    if _MANAGER_PAGE is None:
+        _MANAGER_PAGE = _core_assets.page_assets(
+            "_manager_assets",
+            "manager",
+            globals().get("__file__"),
+            _MISSING_MANAGER_HTML,
+            b"manager UI missing",
+        )
+    return _MANAGER_PAGE
 
 
 def _radio_view(status=None):
@@ -463,7 +423,7 @@ class ManagerService:
                 else:
                     for key in (
                         "manifest", "name", "version", "description", "entry",
-                        "api_version",
+                        "api_version", "port",
                     ):
                         meta[key] = item.get(key)
                 catalog[item["id"]] = meta
@@ -497,6 +457,7 @@ class ManagerService:
                     "name": meta.get("name", ""),
                     "version": meta.get("version", ""),
                     "description": meta.get("description", ""),
+                    "port": meta.get("port"),
                     "entry": meta.get("entry", ""),
                     "api_version": meta.get("api_version", 0),
                 })
@@ -935,18 +896,9 @@ class ManagerService:
             if method == "HEAD":
                 return shared[0], shared[1], b"", shared[3] if len(shared) == 4 else None
             return shared
-        if method in ("GET", "HEAD") and path_only in _STATIC_ASSETS:
-            key, ctype = _STATIC_ASSETS[path_only]
-            assets = _load_assets()
-            if assets:
-                payload, encoding, etag = assets[key]
-                if http.etag_matches(headers, etag):
-                    return 304, ctype, b"", http.static_headers(etag)
-                headers_out = http.static_headers(etag, encoding)
-                return 200, ctype, b"" if method == "HEAD" else payload, headers_out
-            if key == "index":
-                return 200, ctype, b"" if method == "HEAD" else _MISSING_MANAGER_HTML
-            return 404, "text/plain", b"manager UI missing"
+        static = _page_assets().response(method, path_only, headers)
+        if static is not None:
+            return static
         if method in ("GET", "HEAD") and path_only == "/api/info":
             authenticated = self.initialized() and self._authorized(headers)
             return http.json_response(200, self.info(authenticated=authenticated))

@@ -74,10 +74,13 @@ Done:
   `/config/manager/apps.json` and run together on one shared device loop,
   radio, VM and heap; configs and nodes scope under `/config/apps/<id>/`.
   Failed app startup rolls back only that app and repeated failures quarantine
-  it; manager mode starts when no runnable app remains. Manager mode serves
-  the UI over HTTP with selectable AP-only, STA-only with fallback AP, or
-  AP+STA modes, app enable/disable/install/backup and shared WiFi and LoRa
-  settings.
+  it; manager mode starts when no runnable app remains. App manifests carry an
+  optional HTTP UI port (port 80 reserved); the built-in read-only launcher
+  runs on port 80 alongside started apps and links to their web UIs, while
+  manager mode remains exclusive and opens the launcher after rebooting into
+  apps. Manager mode serves the UI over HTTP with selectable AP-only, STA-only
+  with fallback AP, or AP+STA modes, app enable/disable/install/backup and
+  shared WiFi and LoRa settings.
   There is no legacy `/main.py` boot path. The manager is not a BLE transport
   and apps carry no feature requirements. Legacy public
   `Node`/`Bot`/`Runtime`, `mcmpy.sim` and JSON-lines companion sessions remain
@@ -134,11 +137,14 @@ Done:
   explicit manifest `files` lists with optional gzip static assets,
   `tools/package_app.py` (compiles app zips to `.mpy` by default with a source
   option) and `tools/build_app_bundles.py`. Manager mode owns the shared web
-  password; manager and all web apps use one `mcmpy_session` SSO cookie (or a
-  Bearer token for non-browser clients) across ports. Every app under `apps/` ships an offline web UI with system fonts, the shared nav, topbar, auth flow, dialogs and profile menu, and
-  **Return to manager**. The old monolithic WebUI, room server and starter app
-  directories in `apps/` were removed; BBS room protocol work remains a
-  follow-up.
+  password; manager, the built-in launcher and all web apps use one
+  `mcmpy_session` SSO cookie (or a Bearer token for non-browser clients) across
+  ports. Every app under `apps/` ships an offline web UI with system fonts, the
+  shared nav, topbar, auth flow, dialogs and profile menu, **Open launcher**
+  and **Return to manager**; the launcher uses the same shared components and
+  serves a read-only running-app springboard on port 80. The old monolithic
+  WebUI, room server and starter app directories in `apps/` were removed; BBS
+  room protocol work remains a follow-up.
 - Hardware CAD/LBT before TX (default on, OpenHop style): global
   `RadioConfig.cad_enabled` propagated to the radio loop, with SX1262 scans,
   passive reception guard, 200 ms busy retry and 4 s force-TX (upstream

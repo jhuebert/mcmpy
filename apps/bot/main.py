@@ -1220,7 +1220,7 @@ async def start_web(manager):
 
 
 def setup(app):
-    manager = make_bots(app=app, asset_dir=app.app_dir, version=getattr(app, "version", APP_VERSION))
+    manager = make_bots(app=app, asset_dir=app.app_dir, version=getattr(app, "version", APP_VERSION), port=app.port or BOT_PORT)
 
     @app.boot
     async def start_bots():

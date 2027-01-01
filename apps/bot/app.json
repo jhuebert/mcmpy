@@ -3,6 +3,7 @@
   "name": "Bots",
   "version": "1.0.0",
   "description": "Named local channel bots with ordered regex rules, reply substitutions, pacing and a first-party web UI.",
+  "port": 8200,
   "api_version": 1,
   "entry": "main",
   "files": [

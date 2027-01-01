@@ -1,0 +1,92 @@
+{
+  "name": "mcmpy launcher fixture",
+  "state": {
+    "ok": true,
+    "app": {
+      "id": "launcher",
+      "name": "Launcher",
+      "version": "0.4.0",
+      "port": 80
+    },
+    "device": {
+      "board": "xiao_s3_wio",
+      "board_name": "Seeed XIAO S3 WIO",
+      "mcu": "ESP32-S3",
+      "machine": "ESP32S3",
+      "flash_mb": 8,
+      "ram_kb": 512,
+      "psram": true,
+      "psram_mb": 8,
+      "cpu_freq_hz": 240000000,
+      "reset_cause": "Power on",
+      "version": "0.4.0",
+      "api_version": 2,
+      "uptime_s": 172800,
+      "epoch": 1797964200,
+      "now_iso": "2026-12-22T12:30:00+00:00",
+      "boot_id": "7a3f9c21"
+    },
+    "wifi": {
+      "mode": "sta",
+      "configured_mode": "sta_ap",
+      "fallback": false,
+      "sta": {
+        "present": true,
+        "active": true,
+        "connected": true,
+        "ip": "192.168.1.50"
+      },
+      "ap": {
+        "present": true,
+        "active": true,
+        "ip": "192.168.4.1"
+      }
+    },
+    "apps": [
+      {
+        "id": "repeater",
+        "name": "Repeater",
+        "version": "1.0.0",
+        "description": "Repeater station console for identity, forwarding, policies, filters and live traffic diagnostics.",
+        "port": 8000
+      },
+      {
+        "id": "companions",
+        "name": "Companions",
+        "version": "1.0.0",
+        "description": "Companion manager for multiple MeshCore companion endpoints, ports, BLE selection and adverts.",
+        "port": 8100
+      },
+      {
+        "id": "bbs",
+        "name": "BBS",
+        "version": "2.1.0",
+        "description": "Direct-message bulletin board with accounts, rooms, Mail, moderation and a first-party operator web console.",
+        "port": 8300
+      },
+      {
+        "id": "observer",
+        "name": "Observer",
+        "version": "1.0.0",
+        "description": "Receive-only MeshCore packet observer with MQTT uplinks and local configuration UI.",
+        "port": 8400
+      },
+      {
+        "id": "stats",
+        "name": "Stats",
+        "version": "1.0.0",
+        "description": "Read-only device and kernel diagnostics dashboard for system, memory, flash, radio, network, traffic and resource usage.",
+        "port": 8500
+      },
+      {
+        "id": "python_cli",
+        "name": "Python CLI",
+        "version": "1.0.0",
+        "description": "Example companion with an admin-only persistent MicroPython eval and exec CLI command.",
+        "port": null
+      }
+    ],
+    "webui_auth": true,
+    "manager_managed_auth": true
+  }
+}

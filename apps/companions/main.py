@@ -506,7 +506,7 @@ async def start_web(manager):
 
 
 def setup(app):
-    manager = make_companions(asset_dir=app.app_dir, app=app)
+    manager = make_companions(asset_dir=app.app_dir, app=app, port=app.port or COMPANIONS_PORT)
 
     @app.boot
     async def start_companions():

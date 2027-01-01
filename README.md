@@ -45,8 +45,10 @@ MeshCore clients and other nodes can join the same mesh.
   and install it from the manager.
 - **Share one radio across nodes.** Run a repeater next to a companion, keep a
   private channel local, or add a sensor or bot with no network endpoint.
-- **Works offline.** Manager assets are served by the device, with no CDN or
-  internet connection required.
+- **Works offline.** Manager, launcher and app assets are served by the device,
+  with no CDN or internet connection required. The built-in launcher on port
+  `80` is the station home while apps run, linking to every running app web UI
+  and sharing the same password, profile menu and chrome.
 
 ## Quick start
 
@@ -63,16 +65,22 @@ version:
    WiFi network and choose the WiFi mode. Reboot and reach the manager at its
    new IP address.
 5. **Open Apps**, choose **Install app**, pick a zip, enable it, and reboot.
-   Apps use 100-port blocks: Repeater at `http://<device-ip>:8000/`,
+   The device opens the launcher at `http://<device-ip>/` with links to running
+   apps. Apps use 100-port blocks: Repeater at `http://<device-ip>:8000/`,
    Companions at `:8100/`, Bots at `:8200/`, BBS at `:8300/`, Observer at
-   `:8400/` and Stats at `:8500/`.
-   One shared manager-owned password and SSO cookie cover manager and all apps.
+   `:8400/` and Stats at `:8500/`. An app manifest declares its optional web UI
+   `port`; headless apps appear without a link.
+   One shared manager-owned password and SSO cookie cover manager, launcher and
+   all apps.
 
 ## Manager mode
 
 Firmware includes manager mode as a built-in fallback when no app is enabled or
 an app needs recovery. It owns files, apps, shared WiFi and shared LoRa radio
-settings while it is running, and never runs at the same time as enabled apps. Apps are standalone
+settings while it is running, and never runs at the same time as enabled apps.
+The built-in read-only **launcher** runs on the same port (`80`) while enabled
+apps run, lists the running apps and links to their web UIs, and is the page
+manager opens after rebooting into apps. Apps are standalone
 packages: enabling any number of them starts them together on the next boot,
 each with its own configs, module namespace and nodes. An app that fails to
 start is cleaned up and skipped, and repeated failures quarantine only that

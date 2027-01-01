@@ -250,6 +250,7 @@ class ManagerAuthAndFileTests(ManagerBase):
                        b"mcmpy_manager_wrap", b"Invalid JSON: ",
                        b'value=state.files.path||"/"',
                        b"McmpyUI.topbar(", b"showManager:false",
+                       b"showLauncher:false", b"data-mcmpy-page=\"launcher\"",
                        b"McmpyUI.nav(", b"McmpyUI.authFlow(",
                        b"McmpyUI.dialog(", b"McmpyUI.restartNotice(",
                        b"McmpyUI.unsaved("):
@@ -568,6 +569,21 @@ class ManagerPowerTests(ManagerBase):
             radio_mod.init = old_init
             radio_mod._initialized = old_initialized
             radio_mod._profile = old_profile
+
+    def test_manifest_port_metadata_and_validation(self):
+        self.setup_password()
+        self.install_app("web", manifest=make_manifest("web", port=8123))
+        doc = self.json_call("GET", "/api/apps")
+        app = doc["apps"][0]
+        self.assertEqual(app["port"], 8123)
+        self.assertEqual(app["manifest"]["port"], 8123)
+        self.json_call("POST", "/api/apps/stage", {"id": "bad"})
+        self.write_chunk("/apps/.staging/bad/app.json", make_manifest("bad", port=80))
+        self.write_chunk("/apps/.staging/bad/__init__.py", b"")
+        self.write_chunk("/apps/.staging/bad/main.py", b"def setup(app):\n    pass\n")
+        self.json_call("POST", "/api/apps/install", {"id": "bad"}, expect=400)
+        self.write_chunk("/apps/.staging/bad/app.json", make_manifest("bad", port="8100"))
+        self.json_call("POST", "/api/apps/install", {"id": "bad"}, expect=400)
 
     def test_manifest_network_validation(self):
         from mcmpy import _apps as apps_mod
@@ -1001,11 +1017,11 @@ class ManagerHttpTests(ManagerBase):
             spec.loader.exec_module(mod)
             old_module = sys.modules.get("mcmpy._manager_assets")
             old_attr = getattr(mesh, "_manager_assets", None)
-            old_cache = manager_mod._MANAGER_ASSETS
+            old_cache = manager_mod._MANAGER_PAGE
             try:
                 sys.modules["mcmpy._manager_assets"] = mod
                 mesh._manager_assets = mod
-                manager_mod._MANAGER_ASSETS = None
+                manager_mod._MANAGER_PAGE = None
                 status, ctype, payload, headers = self.call(
                     "GET", "/style.css", auth=False
                 )
@@ -1039,7 +1055,7 @@ class ManagerHttpTests(ManagerBase):
                         pass
                 else:
                     mesh._manager_assets = old_attr
-                manager_mod._MANAGER_ASSETS = old_cache
+                manager_mod._MANAGER_PAGE = old_cache
 
     def test_upload_preflight_validates_manifest_shape(self):
         with open(os.path.join(ROOT, "manager", "app.js"), "r") as f:
@@ -1048,6 +1064,8 @@ class ManagerHttpTests(ManagerBase):
         self.assertIn("app.json files must be a non-empty list", js)
         self.assertIn("app.json files must include entry source", js)
         self.assertIn("Unknown app manifest field", js)
+        self.assertIn("app.json port must be an integer 1..65535", js)
+        self.assertIn("app.json port 80 is reserved for manager mode and the launcher", js)
 
     def test_http_server_serves_ui_and_api(self):
         async def exchange():

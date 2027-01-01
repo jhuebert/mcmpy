@@ -113,7 +113,7 @@ async def start_web(manager):
 
 
 def setup(app):
-    manager = make_stats(asset_dir=app.app_dir, app=app)
+    manager = make_stats(asset_dir=app.app_dir, app=app, port=app.port or STATS_PORT)
     app.listen(flt.Events.DEVICE_RX)(lambda ctx: manager.record(ctx.source, "rx"))
     app.listen(flt.Events.DEVICE_TX)(lambda ctx: manager.record(ctx.source, "tx"))
 

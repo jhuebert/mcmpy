@@ -15,6 +15,7 @@ import mcmpy as mesh  # noqa: E402
 from mcmpy import _apps  # noqa: E402
 from mcmpy import _config  # noqa: E402
 from mcmpy import filtering as flt  # noqa: E402
+from mcmpy import _launcher  # noqa: E402
 from mcmpy import net  # noqa: E402
 
 
@@ -243,6 +244,85 @@ class SharedBootTests(MultiAppBase):
         _apps.set_app_enabled("flaky", True, self.apps_dir)
         decision = _apps.boot_decision(apps_dir=self.apps_dir, check_button=False)
         self.assertEqual(decision["mode"], "apps")
+
+    def test_app_context_exposes_manifest_port_and_description(self):
+        doc = manifest("webui")
+        doc.update({"port": 8123, "description": "Test web UI"})
+        self.write_app("webui", "def setup(app):\n    pass\n", doc=doc)
+        self.enable("webui")
+        decision = _apps.boot_decision(apps_dir=self.apps_dir, check_button=False)
+        loaded = _apps.load_boot_apps(decision)
+        self.assertEqual(loaded[0][0].port, 8123)
+        self.assertEqual(loaded[0][0].description, "Test web UI")
+        loaded[0][0].dispose()
+        self.write_app("headless", "def setup(app):\n    pass\n")
+        self.enable("headless")
+        decision = _apps.boot_decision(apps_dir=self.apps_dir, check_button=False)
+        loaded = _apps.load_boot_apps(decision)
+        by_id = {ctx.id: ctx for ctx, _manifest in loaded}
+        self.assertIsNone(by_id["headless"].port)
+        for ctx, _manifest in loaded:
+            ctx.dispose()
+
+    def test_run_apps_starts_launcher_with_started_apps_only(self):
+        web_doc = manifest("web")
+        web_doc.update({"port": 8123, "description": "Web app"})
+        self.write_app("web", "def setup(app):\n    pass\n", doc=web_doc)
+        self.write_app("headless", "def setup(app):\n    pass\n")
+        self.write_app(
+            "bad",
+            "def setup(app):\n"
+            "    @app.boot\n"
+            "    async def start():\n"
+            "        raise RuntimeError('bad start')\n",
+        )
+        self.enable("web", "headless", "bad")
+        decision = _apps.boot_decision(apps_dir=self.apps_dir, check_button=False)
+        services = []
+
+        async def fake_start(service):
+            services.append(service)
+            return None
+
+        device = mesh.get_device()
+
+        async def noop(step_ms):
+            return None
+
+        with mock.patch.object(_launcher, "start_launcher", fake_start), \
+                mock.patch.object(device, "_loop_after_started", noop):
+            with self.assertRaises(SystemExit):
+                _apps.run_apps(decision)
+        self.assertEqual(len(services), 1)
+        self.assertEqual(services[0].port, _launcher.LAUNCHER_PORT)
+        self.assertEqual(
+            [(a["id"], a["port"], a["description"]) for a in services[0].apps],
+            [("web", 8123, "Web app"), ("headless", None, "")],
+        )
+        self.assertNotIn("bad", [a["id"] for a in services[0].apps])
+        self.assertTrue(device._running)
+
+    def test_launcher_failure_does_not_stop_apps(self):
+        self.write_app("web", "def setup(app):\n    pass\n")
+        self.enable("web")
+        decision = _apps.boot_decision(apps_dir=self.apps_dir, check_button=False)
+        ran = []
+
+        async def fail_start(service):
+            raise RuntimeError("port 80 busy")
+
+        device = mesh.get_device()
+
+        async def noop(step_ms):
+            ran.append(True)
+            return None
+
+        with mock.patch.object(_launcher, "start_launcher", fail_start), \
+                mock.patch.object(device, "_loop_after_started", noop):
+            with self.assertRaises(SystemExit):
+                _apps.run_apps(decision)
+        self.assertEqual(ran, [True])
+        self.assertTrue(device._running)
 
     def test_no_enabled_app_falls_back_to_manager(self):
         self.write_app("idle", "def setup(app):\n    pass\n")

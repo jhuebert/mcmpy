@@ -951,7 +951,7 @@ async def start_web(manager):
 
 
 def setup(app):
-    manager = make_repeater(asset_dir=app.app_dir, app=app)
+    manager = make_repeater(asset_dir=app.app_dir, app=app, port=app.port or REPEATER_PORT)
 
     @app.boot
     async def start_repeater():

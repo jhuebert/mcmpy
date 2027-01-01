@@ -19,10 +19,12 @@ from .util import _is_coroutine_like
 class AppContext:
     """App-scoped view of the shared device and platform services."""
 
-    def __init__(self, app_id, app_dir, name="", version=""):
+    def __init__(self, app_id, app_dir, name="", version="", description="", port=None):
         self.id = app_id
         self.name = name or app_id
         self.version = version
+        self.description = description
+        self.port = port
         self.app_dir = app_dir
         self._closers = []
         self._nodes = []

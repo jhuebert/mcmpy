@@ -142,16 +142,17 @@ Measured from the current build:
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
   hook:
-- `xiao_s3_wio`: app 2,195,536 B of a 2.5 MiB OTA slot (425,904 B free);
+- `xiao_s3_wio`: app 2,204,496 B of a 2.5 MiB OTA slot (416,944 B free);
     DIRAM 148,695 B used / 193,065 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 2,237,536 B of a 4 MiB OTA slot (1,956,768 B free);
+  - `heltec_v42`: app 2,246,512 B of a 4 MiB OTA slot (1,947,792 B free);
     DIRAM 146,787 B used / 194,973 B free of 341,760 B; IRAM 16,383 / 1 B.
   See [docs/radio.md](radio.md#measured-image-footprints) for the full board
   table.
 - Frozen modules execute from flash and use little heap; images store the
-  manager UI HTML, CSS and JS plus the shared app stylesheet, navigation, topbar,
-  auth and dialog helpers and icon sprite as gzip bytes in generated frozen asset
-  modules. User apps live as
+  manager and launcher UI HTML, CSS and JS plus the shared app stylesheet,
+  navigation, topbar, auth and dialog helpers and icon sprite as gzip bytes in
+  generated frozen asset modules. The launcher is a lightweight read-only HTTP
+  service with no nodes, timers, SSE or polling. User apps live as
   Python/`.mpy` packages on LittleFS so they can be updated without reflashing.
 
 ## Apps runtime model
@@ -167,7 +168,12 @@ Measured from the current build:
   disposal clears node listeners, commands, stage policies, responders,
   telemetry providers and timers. A setup or startup failure rolls back only
   that app and continues with the remaining apps; repeated failures quarantine
-  the app until re-enabled, reinstalled or rolled back.
+  the app until re-enabled, reinstalled or rolled back. Manifest `port` is an
+  optional HTTP UI port (port `80` is reserved); the started app list feeds the
+  built-in read-only launcher, which runs on port `80` alongside successful
+  apps and never with manager mode. Manager mode remains the fallback when no
+  runnable app remains and redirects the browser to the launcher after
+  rebooting into apps.
 - Shared platform services stay device-global: `radio`, `clock`, `battery`,
   `auth`, `power` and a single on-demand network startup
   (`net.ensure_started`) shared by concurrent callers. `power` owns
@@ -183,8 +189,10 @@ Measured from the current build:
   watchdog and feed it each pass. Manager mode
   keeps WiFi up, applies tuning live, and sleeps its loop at a 200 ms idle
   cadence with a 10 ms burst for two seconds after HTTP requests.
-  Apps with manifest `network: "required"` hold a WiFi session while they run,
-  including when `wifi_auto_stop` is enabled. Manager mode owns the global radio
+  The built-in launcher uses the same on-demand network startup in app mode,
+  and apps with manifest `network: "required"` hold a WiFi session while they
+  run, including when `wifi_auto_stop` is enabled. Manager mode owns the
+  global radio
   configuration (`/config/radio/config.json`: radio tuning, TX duty cycle,
   CAD/LBT, safe RX power saving presets and RX boosted gain) and initializes
   the SX1262 at startup so

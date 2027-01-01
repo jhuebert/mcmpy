@@ -9,6 +9,7 @@
     rebootPath: "/api/reboot",
     iconsPath: "/mcmpy-icons.svg",
     managerPort: 80,
+    launcherPort: 80,
     managerRedirectMs: 7000
   };
   var THEME_ORDER = ["system", "light", "dark"];
@@ -660,14 +661,33 @@
     if (rebootOverlay) rebootOverlay.hidden = true;
   }
 
-  function managerUrl(options) {
-    options = options || {};
-    var port = options.managerPort != null ? options.managerPort : config.managerPort;
+  function stationUrl(port) {
     var portNum = Number(port);
     var proto = window.location.protocol || "http:";
     var defaultPort = proto === "https:" ? 443 : 80;
     var suffix = portNum && portNum !== defaultPort ? ":" + portNum : "";
     return proto + "//" + (window.location.hostname || "localhost") + suffix + "/";
+  }
+
+  function managerUrl(options) {
+    options = options || {};
+    var port = options.managerPort != null ? options.managerPort : config.managerPort;
+    return stationUrl(port);
+  }
+
+  function launcherUrl(options) {
+    options = options || {};
+    var port = options.launcherPort != null ? options.launcherPort : config.launcherPort;
+    return stationUrl(port);
+  }
+
+  function openLauncher(options) {
+    options = options || {};
+    if (typeof options.onLauncher === "function") {
+      options.onLauncher();
+      return;
+    }
+    window.location.href = launcherUrl(options);
   }
 
   function restartStation(options) {
@@ -785,6 +805,10 @@
     var showTheme = options.showTheme !== false;
     var showProfile = options.showProfile !== false;
     var menu = "";
+    if (options.showLauncher !== false) {
+      menu += '<button type="button" class="mc-menu-item" data-mc-profile-action="launcher" role="menuitem">' +
+        icon("home") + '<span>' + esc(options.launcherLabel || "Open launcher") + '</span></button>';
+    }
     if (options.showRestart !== false) {
       menu += '<button type="button" class="mc-menu-item" data-mc-profile-action="restart" role="menuitem">' +
         icon("power") + '<span>' + esc(options.restartLabel || "Restart station") + '</span></button>';
@@ -819,7 +843,8 @@
       event.preventDefault();
       if (details) details.removeAttribute("open");
       var action = actionButton.getAttribute("data-mc-profile-action");
-      if (action === "restart") restartStation(options);
+      if (action === "launcher") openLauncher(options);
+      else if (action === "restart") restartStation(options);
       else if (action === "manager") openManagerMode(options);
       else if (action === "signout") {
         if (typeof options.onSignOut === "function") options.onSignOut();
@@ -848,6 +873,7 @@
       setRestartNeeded: setRestartNeeded,
       restart: function () { restartStation(options); },
       manager: function () { openManagerMode(options); },
+      launcher: function () { openLauncher(options); },
       close: function () { if (details) details.removeAttribute("open"); }
     };
   }
@@ -1741,6 +1767,7 @@
     logout: logout,
     managerMode: managerMode,
     reboot: reboot,
+    launcherUrl: launcherUrl,
     setUnauthorizedHandler: setUnauthorizedHandler,
     icon: icon,
     toast: toast,

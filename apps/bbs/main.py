@@ -4159,6 +4159,7 @@ def setup(app):
         app=app,
         asset_dir=app.app_dir,
         version=getattr(app, "version", APP_VERSION),
+        port=app.port or BBS_PORT,
     )
 
     @app.boot

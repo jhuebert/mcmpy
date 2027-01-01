@@ -44,8 +44,13 @@ _build_root = os.getenv("MCMPY_BUILD_ROOT") or os.path.join(_repo, "build", "gen
 _frozen_root = os.path.join(_build_root, "manager-ui")
 _frozen_pkg = os.path.join(_frozen_root, "mcmpy")
 build_manager_page.write_assets_module(_frozen_pkg, os.path.join(_repo, "manager"))
+build_manager_page.write_launcher_assets_module(_frozen_pkg, os.path.join(_repo, "launcher"))
 build_webui_assets.write_assets_module(_frozen_pkg, os.path.join(_repo, "webui"))
-freeze(_frozen_root, ("mcmpy/_manager_assets.py", "mcmpy/_webui_assets.py"))
+freeze(_frozen_root, (
+    "mcmpy/_manager_assets.py",
+    "mcmpy/_launcher_assets.py",
+    "mcmpy/_webui_assets.py",
+))
 
 # Frozen boot.py provides first-boot manager mode, app switching and the
 # failure fallback before MicroPython tries /main.py.

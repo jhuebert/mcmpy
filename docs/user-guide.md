@@ -12,10 +12,22 @@ shared WiFi and shared LoRa radio settings while it is running. Several
 standalone apps can be enabled and run together on one device; the manager
 never runs at the same time as enabled apps.
 
+Firmware also includes a built-in **launcher** that runs with enabled apps on
+the same port as manager (`80`). It is the station home page: its
+**Applications** view lists the running applications and links to the ones
+with a web UI, and its **Station** view shows a read-only board, firmware,
+uptime and network summary. The launcher offers the shared profile menu for
+**Restart station**, **Return to manager** and **Sign out**.
+When manager reboots into enabled apps, the browser opens the launcher at
+`http://<device-ip>/`. Manager mode remains the fallback when no runnable app
+remains.
+
 The manager has six sections in the left navigation:
 
 - **Apps**: install app zips, enable or disable any number of apps, back up and
-  restore apps, or uninstall an app.
+  restore apps, or uninstall an app. An app manifest can declare its optional
+  web UI `port`; the launcher uses it to link to the running app. Apps without
+  a port are headless and appear without an Open link.
 - **Files**: browse the device filesystem starting at `/`. Installed apps live
   under `/apps/<id>/`, app configs under `/config/apps/<id>/`, and shared
   device settings under `/config/`.
@@ -31,6 +43,10 @@ The manager has six sections in the left navigation:
 
 <p align="center">
   <img src="images/manager/apps.png" alt="mcmpy manager Apps page with installed apps" width="760">
+</p>
+
+<p align="center">
+  <img src="images/launcher/home.png" alt="mcmpy launcher showing running applications" width="760">
 </p>
 
 ## Before you start
@@ -265,7 +281,8 @@ When **Allow WiFi to stop after the idle session window** is on:
 
 - WiFi comes up for 120 seconds after an app boot from the saved mode and
   credentials, and stays up while web pages, SSE streams or companion TCP
-  sessions are active. After 120 seconds with no activity it stops.
+  sessions are active. After 120 seconds with no activity it stops. The
+  launcher uses the same on-demand startup in app mode.
 - Apps whose manifest declares `network: "required"` (Observer) hold WiFi up
   for as long as they run, including under power saving.
 - Light sleep, CPU frequency, BLE timing and RX gain/power-saving settings keep
@@ -317,11 +334,14 @@ back or uninstall apps.
 3. Click **Enable** on every app you want to run, then click **Reboot device
    now** in the banner that appears. Enabling or disabling takes effect on the
    next boot.
-4. The device boots all enabled apps together. To switch apps or manage files,
-   use an app's **Return to manager** action in the profile menu. The browser
-   redirects to manager mode after the reboot. From the manager, click
-   **Reboot into apps** on the Apps page or **Reboot device** on the Device
-   page to boot back into enabled apps.
+4. The device boots all enabled apps together and opens the **launcher** at
+   `http://<device-ip>/`. The launcher lists the running applications and opens
+   each app web UI in one click. Every app also has **Open launcher** in its
+   profile menu. To switch apps or manage files, use an app's **Return to
+   manager** action in the profile menu; the browser redirects to manager mode
+   after the reboot. From the manager, click **Reboot into apps** on the Apps
+   page or **Reboot device** on the Device page to boot back into the enabled
+   apps; the browser then opens the launcher automatically.
 
 Apps are standalone packages: one app never depends on another, each has its
 own config directory under `/config/apps/<id>/`, and each owns only the nodes
@@ -331,17 +351,21 @@ running. A failed enabled app is also skipped and shown as faulted after
 repeated failed starts; enable, reinstall or roll back it to clear the fault.
 Manager mode starts only when no runnable app remains.
 
-The Repeater, Companions, Bots, BBS, Observer and Stats apps include **Return
-to manager** in their profile menu. If another app has no in-app manager action,
-restart the board and hold the boot button during startup to select manager
-mode, or run `mcmpy manager boot` from the admin repeater or companion CLI and
-then reboot. Manager mode also takes over automatically when no enabled app can
-start.
+The launcher and every built-in app include **Return to manager** in their
+profile menu. The launcher and apps can also be left with **Restart station**;
+the profile menu remembers the restart-needed state. If another app has no
+in-app manager action, restart the board and hold the boot button during
+startup to select manager mode, or run `mcmpy manager boot` from the admin
+repeater or companion CLI and then reboot. Manager mode also takes over
+automatically when no enabled app can start.
 
-Each web app gets its own 100-port block:
+The launcher and manager share port `80` and never run together: manager in
+manager mode, launcher while enabled apps run. Each web app gets its own
+100-port block:
 
 | App | URL |
 |---|---|
+| Launcher | `http://<device-ip>/` (with enabled apps) |
 | Repeater | `http://<device-ip>:8000/` |
 | Companions | `http://<device-ip>:8100/` |
 | Bots | `http://<device-ip>:8200/` |
@@ -350,8 +374,8 @@ Each web app gets its own 100-port block:
 | Stats | `http://<device-ip>:8500/` |
 
 Apps use the shared manager-owned password and single sign-on cookie. Sign in
-once on the same hostname or IP and manager plus all enabled apps accept the
-session; signing out clears the cookie for every app in that browser. With no
+once on the same hostname or IP and manager, the launcher and all enabled apps
+accept the session; signing out clears the cookie for every app in that browser. With no
 password set, apps open directly. Sessions last 12 hours
 of inactivity, slide on use and end when the password changes. Fresh state
 starts with the single Repeater node in the Repeater app, an empty companion
@@ -492,11 +516,12 @@ last failed version and current slot. If the device is stuck, flash the USB
 only if you also want to wipe `/config` and apps.
 
 **I need to leave a working app without a manager button.**
-Restart the board and hold the boot button during startup to enter manager
-mode, or send `mcmpy manager boot` from the admin repeater or companion CLI and
-then `reboot`. The recovery gesture window is short on some boards because
-buttons share boot strapping pins. Booting into manager mode clears the boot
-failure record.
+Open the launcher at `http://<device-ip>/` and choose **Return to manager** in
+the profile menu, restart the board and hold the boot button during startup to
+enter manager mode, or send `mcmpy manager boot` from the admin repeater or
+companion CLI and then `reboot`. The recovery gesture window is short on some
+boards because buttons share boot strapping pins. Booting into manager mode
+clears the boot failure record.
 
 **I forgot the manager password.**
 There is no password reset in the manager UI. Reflash the firmware with flash
@@ -507,10 +532,10 @@ erasing.
 **The device changed IP address.**
 Check your router's client list, or connect to the setup AP when it is active
 and open the WiFi page. Use the new `http://<device-ip>/` address for the
-manager, `http://<device-ip>:8000/` for the Repeater app, `:8100/` for the
-Companions app, `:8200/` for the Bots app, `:8300/` for the BBS app, `:8400/`
-for the Observer app and `:8500/` for the Stats app. Sign in again because
-cookies are scoped to the host.
+manager or launcher, `http://<device-ip>:8000/` for the Repeater app, `:8100/`
+for the Companions app, `:8200/` for the Bots app, `:8300/` for the BBS app,
+`:8400/` for the Observer app and `:8500/` for the Stats app. Sign in again
+because cookies are scoped to the host.
 
 ## Security notes
 

@@ -990,7 +990,7 @@ async def start_web(manager):
 
 def setup(app):
     node = app.Companion("observer", port=None, ble=False)
-    manager = make_observer(asset_dir=app.app_dir, app=app, node=node)
+    manager = make_observer(asset_dir=app.app_dir, app=app, node=node, port=app.port or OBSERVER_PORT)
 
     app.listen(flt.Events.DEVICE_RX)(lambda ctx: manager.capture(ctx.source, "rx"))
     app.listen(flt.Events.DEVICE_TX)(lambda ctx: manager.capture(ctx.source, "tx"))

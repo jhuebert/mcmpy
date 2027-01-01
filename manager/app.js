@@ -378,6 +378,7 @@ async function showAppDetails(id){
       '<dt>SDK API</dt><dd>'+esc(app.api_version)+'</dd>'+
       '<dt>Entry</dt><dd class="mc-mono">'+esc(app.entry)+'</dd>'+
       '<dt>Network</dt><dd>'+((app.manifest&&app.manifest.network==="required")?"Required":"Optional")+'</dd>'+
+      '<dt>Web UI</dt><dd>'+(app.port?("Port "+esc(app.port)):"Headless")+'</dd>'+
       '<dt>Size</dt><dd>'+fmtBytes(app.size)+'</dd>'+
       '<dt>Status</dt><dd>'+(app.enabled?"Enabled":"Disabled")+(app.faulted?" &middot; faulted ("+esc(app.failures||0)+" failures)":"")+'</dd>'+
       (app.last_error?'<dt>Last error</dt><dd class="mc-mono">'+esc(app.last_error)+'</dd>':"")+
@@ -412,7 +413,7 @@ function validateManifestPath(path,label){
 }
 
 function validateAppManifest(manifest){
-  const allowed={id:1,name:1,version:1,description:1,api_version:1,entry:1,files:1,network:1};
+  const allowed={id:1,name:1,version:1,description:1,api_version:1,entry:1,files:1,network:1,port:1};
   if(!manifest||typeof manifest!=="object"||Array.isArray(manifest))throw new Error("app.json must be a JSON object");
   Object.keys(manifest).forEach(function(key){
     if(!allowed[key])throw new Error("Unknown app manifest field: "+key);
@@ -422,6 +423,10 @@ function validateAppManifest(manifest){
   if(typeof manifest.version!=="string"||!manifest.version.trim()||manifest.version.length>32)throw new Error("app.json needs a version up to 32 characters");
   if(manifest.description!==undefined&&(typeof manifest.description!=="string"||manifest.description.length>256))throw new Error("app.json description must be a string up to 256 characters");
   if(manifest.network!==undefined&&manifest.network!=="optional"&&manifest.network!=="required")throw new Error("app.json network must be optional or required");
+  if(manifest.port!==undefined){
+    if(typeof manifest.port!=="number"||!isFinite(manifest.port)||Math.floor(manifest.port)!==manifest.port||manifest.port<1||manifest.port>65535)throw new Error("app.json port must be an integer 1..65535 or omitted for a headless app");
+    if(manifest.port===80)throw new Error("app.json port 80 is reserved for manager mode and the launcher");
+  }
   if(typeof manifest.api_version!=="number"||!isFinite(manifest.api_version)||Math.floor(manifest.api_version)!==manifest.api_version||manifest.api_version<1)throw new Error("app.json api_version must be a positive integer");
   if(manifest.api_version>(state.apps.api_version||1))throw new Error("App API version "+manifest.api_version+" is newer than this device supports");
   if(typeof manifest.entry!=="string"||!manifest.entry)throw new Error("app.json needs entry");
@@ -1705,15 +1710,43 @@ async function rebootDevice(){
   const enabledApps=((state.info&&state.info.enabled_apps)||state.apps.enabled||[]);
   const active=enabledApps.join(", ");
   const title=active?"Reboot into "+active:"Reboot device";
-  const body=active?("<p>Reboot now? The device will leave manager mode and start <b>"+esc(active)+"</b>.</p>"):"<p>Reboot now? The device will restart into manager mode when no app is enabled.</p>";
+  const body=active?("<p>Reboot now? The device will leave manager mode, start <b>"+esc(active)+"</b> and open the station launcher when it is back.</p>"):"<p>Reboot now? The device will restart into manager mode when no app is enabled.</p>";
   const ok=await McmpyUI.confirm({title:title,body:body,confirmLabel:"Reboot"});
   if(!ok)return;
   state.rebooting=true;
   try{await api("POST","/api/reboot",{});}catch(err){state.rebooting=false;fail(err);return;}
   hideRebootBar();
   if(active){
-    McmpyUI.showOverlay("Station restart","Rebooting into "+active,"The device is restarting into the enabled apps. This manager page will stop responding unless an app serves its own UI; to manage files again, use an app's Return to manager action, hold the boot button during startup, or call mesh.reboot_to_manager().");
-    setTimeout(function(){location.reload();},12000);
+    McmpyUI.showOverlay("Station restart","Rebooting into "+active,"The device is restarting into the enabled apps. The station launcher will open when it is back.");
+    const start=Date.now();
+    let sawDown=false;
+    function showOffline(){
+      McmpyUI.hideOverlay();
+      McmpyUI.dialog({
+        eyebrow:"Station restart",
+        title:"The station did not come back",
+        message:"The device may be on a different address or WiFi network after the restart. Reconnect to the device and open it again.",
+        buttons:[{label:"Reload",value:true,variant:"primary"}],
+        showClose:false,
+        dismissible:false
+      }).then(function(){location.reload();});
+    }
+    function poll(){
+      fetch("/",{cache:"no-store"}).then(function(res){
+        if(!res.ok)throw new Error("HTTP "+res.status);
+        return res.text();
+      }).then(function(html){
+        if(html.indexOf('data-mcmpy-page="launcher"')>=0){location.href="/";return;}
+        if(sawDown){location.reload();return;}
+        if(Date.now()-start>=30000){showOffline();return;}
+        setTimeout(poll,800);
+      },function(){
+        sawDown=true;
+        if(Date.now()-start>=30000){showOffline();return;}
+        setTimeout(poll,800);
+      });
+    }
+    setTimeout(poll,1200);
     return;
   }
   McmpyUI.showOverlay("Station restart","Rebooting","The device is restarting. This can take a few seconds.");
@@ -1810,6 +1843,7 @@ nav=McmpyUI.nav({
 topbar=McmpyUI.topbar({
   mount:"#mcTopbar",
   appName:"Manager",
+  showLauncher:false,
   showManager:false,
   onSignOut:function(){if(auth)auth.signOut();},
   onRestart:rebootDevice

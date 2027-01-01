@@ -802,7 +802,9 @@ share one radio and one manager-owned web password:
   view or filter editor.
 
 Both apps use the shared responsive navigation, auth flow, dialogs and topbar,
-and the same manager-owned password and `mcmpy_session` SSO cookie.
+including **Open launcher**, and the same manager-owned password and
+`mcmpy_session` SSO cookie. Their manifests declare ports `8000` and `8100`,
+so the built-in launcher links to them while apps run on port `80`.
 Manager mode sets the salted hash in `/config/manager/config.json`; apps call
 `mesh.auth` read-only and accept the cookie (or an `Authorization: Bearer
 <token>` header from a non-browser client). One sign-in covers manager and all
@@ -835,9 +837,10 @@ backup/restore is handled in manager mode. Covered by `tests/test_repeater.py`,
 `tests/mpy_companions_smoke.py`.
 
 Install from manager mode with `tools/package_app.py apps/repeater` or
-`apps/companions`, upload the zip, enable it, restart and open
-`http://<device-ip>:8000/` or `:8100/`. Both include **Return to manager** in
-the profile menu.
+`apps/companions`, upload the zip, enable it, restart and open the launcher at
+`http://<device-ip>/`, or go directly to `http://<device-ip>:8000/` or
+`:8100/`. Both include **Open launcher** and **Return to manager** in the
+profile menu.
 
 ## 17. Channel Bots app
 

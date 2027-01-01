@@ -3,6 +3,7 @@
   "name": "Observer",
   "version": "1.0.0",
   "description": "Receive-only MeshCore packet observer with up to six MQTT/WebSocket uplinks and a local configuration UI.",
+  "port": 8400,
   "api_version": 2,
   "entry": "main",
   "files": [

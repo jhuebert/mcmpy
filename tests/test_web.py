@@ -42,6 +42,8 @@ class SharedWebTests(unittest.TestCase):
             b"function topbar(", b"function nav(", b"function authFlow(",
             b"function authScreen(", b"function dialog(", b"function restartNotice(",
             b"function saveBar(", b"function unsavedGuard(",
+            b"function launcherUrl(", b'data-mc-profile-action="launcher"',
+            b"Open launcher", b"launcherPort: 80",
         ):
             self.assertIn(marker, js_text)
         self.assertIn(b"data-mc-theme-cycle", js_text)
@@ -50,11 +52,15 @@ class SharedWebTests(unittest.TestCase):
                        b".mc-save-bar", b".mc-restart-notice", b".mc-toolbar",
                        b".mc-status-row", b".mc-empty-state.inline"):
             self.assertIn(marker, css_text)
+        # Nav-free apps such as Stats use the full-width single-column shell.
+        self.assertIn(b".mc-shell {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);", css_text)
+        self.assertIn(b".mc-shell[data-mc-nav] {\n  grid-template-columns: var(--mc-sidebar-w) minmax(0, 1fr);", css_text)
+        self.assertIn(b".mc-shell[data-mc-nav] { grid-template-columns: 72px minmax(0, 1fr); }", css_text)
         self.assertNotIn(b".mc-mobile-nav", css_text)
         icons = web.shared_asset_response("GET", "/mcmpy-icons.svg", {})
         self.assertEqual(icons[1], "image/svg+xml")
         self.assertIn(b"mc-close", icons[2])
-        for icon_id in (b"mc-user", b"mc-system", b"mc-exit"):
+        for icon_id in (b"mc-user", b"mc-system", b"mc-exit", b"mc-home", b"mc-apps"):
             self.assertIn(icon_id, icons[2])
         etag = headers["ETag"]
         hit = web.shared_asset_response("GET", "/mcmpy-ui.css", {"if-none-match": etag})

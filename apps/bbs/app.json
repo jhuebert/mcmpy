@@ -3,6 +3,7 @@
   "name": "BBS",
   "version": "2.1.0",
   "description": "Direct-message bulletin board with accounts, rooms, Mail, moderation and a first-party operator web console.",
+  "port": 8300,
   "api_version": 1,
   "entry": "main",
   "files": [

@@ -1,0 +1,73 @@
+/* Launcher page styles built on the shared mcmpy foundation. */
+.mc-sidebar-foot .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.launcher-view[hidden] { display: none; }
+.station-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.station-fact {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--mc-line);
+  border-radius: var(--mc-radius);
+  background: var(--mc-surface-2);
+}
+.station-fact span {
+  color: var(--mc-ink-3);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.station-fact strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.station-fact small { color: var(--mc-ink-2); font-size: 11.5px; overflow-wrap: anywhere; }
+
+.launcher-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.launcher-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--mc-line);
+  border-radius: var(--mc-radius);
+  background: var(--mc-surface);
+  color: inherit;
+  text-decoration: none;
+  box-shadow: 0 8px 24px var(--mc-shadow);
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+a.launcher-card:hover {
+  border-color: var(--mc-signal);
+  transform: translateY(-1px);
+  box-shadow: 0 0 0 1px var(--mc-signal-soft), 0 12px 30px var(--mc-shadow);
+}
+a.launcher-card:focus-visible { outline: 2px solid var(--mc-info); outline-offset: 2px; }
+.launcher-card-head { display: flex; align-items: flex-start; gap: 12px; }
+.launcher-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--mc-line-strong);
+  border-radius: 11px;
+  background: var(--mc-signal-soft);
+  color: var(--mc-signal-text);
+  font-size: 17px;
+  font-weight: 750;
+  flex: none;
+}
+.launcher-card.headless .launcher-icon { background: var(--mc-surface-2); color: var(--mc-ink-2); }
+.launcher-title { flex: 1; min-width: 0; }
+.launcher-title h3 { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.launcher-meta { margin-top: 2px; color: var(--mc-ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.launcher-desc { min-height: 38px; color: var(--mc-ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.launcher-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; }
+.launcher-open-label { color: var(--mc-signal-text); font-size: 12px; font-weight: 600; }
+a.launcher-card:hover .launcher-open-label { text-decoration: underline; text-underline-offset: 2px; }
+
+@media (max-width: 900px) {
+  .station-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .station-grid, .launcher-grid { grid-template-columns: 1fr; }
+}

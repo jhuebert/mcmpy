@@ -36,6 +36,14 @@ class ScreenshotFixtureTests(unittest.TestCase):
         root_paths = [e["path"] for e in manager["files"]["/"]["entries"]]
         self.assertEqual(root_paths, ["/apps", "/config"])
 
+        launcher = shots.load_fixture("launcher")
+        self.assertEqual(launcher["state"]["app"]["port"], 80)
+        self.assertEqual(
+            [a["id"] for a in launcher["state"]["apps"]][:2],
+            ["repeater", "companions"],
+        )
+        self.assertIsNone(launcher["state"]["apps"][-1]["port"])
+
         companions = shots.load_fixture("companions")
         self.assertEqual(companions["state"]["app"]["port"], 8100)
         self.assertEqual(
@@ -59,6 +67,17 @@ class ScreenshotFixtureTests(unittest.TestCase):
         )
         self.assertGreater(len(repeater["packets"]), 0)
         self.assertGreater(len(repeater["filters"]["nodes"]), 0)
+
+        with shots.FixtureServer("launcher", launcher) as server:
+            html = self._get_text(server.url)
+            self.assertIn("mcmpy Launcher", html)
+            self.assertIn('data-mcmpy-page="launcher"', html)
+            state = self._get_json(server.url + "api/state")
+            self.assertEqual(state["apps"][0]["port"], 8000)
+            session = self._get_json(server.url + "api/session")
+            self.assertTrue(session["authenticated"])
+            style = self._get_text(server.url + "style.css")
+            self.assertIn(".launcher-grid", style)
 
         with shots.FixtureServer("manager", manager) as server:
             html = self._get_text(server.url)
