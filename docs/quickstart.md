@@ -146,8 +146,9 @@ accept the shared cookie or `Authorization: Bearer <token>` without coupling to
 each other. App UI port blocks are 100 apart: Repeater `8000`, Companions `8100`
 (TCP endpoints `8101-8199`), Bots `8200`, BBS `8300`, Observer `8400` and
 Stats `8500`.
-Every app under `apps/` ships an offline web UI with local fonts, shared SDK
-browser helpers/styles and **Return to manager**. There is no legacy
+Every app under `apps/` ships an offline web UI with system fonts, shared SDK
+tokens, components, browser helpers and icons, and **Return to manager**. See
+[docs/webui.md](webui.md) for the optional UI foundation. There is no legacy
 `/main.py` boot path; install an app package or use the REPL for development.
 
 ## Develop on the host

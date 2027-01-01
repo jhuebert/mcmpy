@@ -22,6 +22,8 @@ DEFAULT_MANAGER_DIR = os.path.join(ROOT, "manager")
 STYLE_TAG = '<link rel="stylesheet" href="style.css">'
 SCRIPT_TAG = '<script src="app.js"></script>'
 FAVICON_TAG = '<link rel="icon" type="image/svg+xml" href="/favicon.svg">'
+SHARED_CSS_TAG = '<link rel="stylesheet" href="/mcmpy-ui.css">'
+SHARED_JS_TAG = '<script src="/mcmpy-ui.js"></script>'
 FORBIDDEN_MARKERS = ("https://", "cdn.", "googleapis", "unpkg", "jsdelivr")
 
 
@@ -39,6 +41,10 @@ def load_assets(manager_dir=None):
         raise SystemExit("manager/index.html must reference app.js")
     if FAVICON_TAG not in assets["index.html"]:
         raise SystemExit("manager/index.html must reference favicon.svg")
+    if SHARED_CSS_TAG not in assets["index.html"]:
+        raise SystemExit("manager/index.html must reference /mcmpy-ui.css")
+    if SHARED_JS_TAG not in assets["index.html"]:
+        raise SystemExit("manager/index.html must reference /mcmpy-ui.js")
     lowered = (
         assets["index.html"] + assets["style.css"] + assets["app.js"] + assets["favicon.svg"]
     ).lower()

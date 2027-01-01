@@ -268,7 +268,10 @@ class RepeaterAppTests(unittest.TestCase):
         self.assertEqual((status, ctype), (200, "text/css"))
         self.assertEqual(headers["Content-Encoding"], "gzip")
         self.assertEqual(headers["Cache-Control"], "public, no-cache")
-        self.assertIn(b".login-screen", payload)
+        self.assertIn(b".packet-row", payload)
+        shared = self.mgr.dispatch("GET", "/mcmpy-ui.css")[2]
+        shared = gzip.decompress(shared) if shared[:2] == b"\x1f\x8b" else shared
+        self.assertIn(b".mc-login-screen", shared)
         self.assertEqual(self.static("/")[0], 200)
 
         self.json_call("POST", "/api/reboot")

@@ -28,7 +28,19 @@ class SharedWebTests(unittest.TestCase):
         )
         self.assertEqual((status, ctype), (200, "text/css"))
         self.assertEqual(headers.get("Content-Encoding"), "gzip")
-        self.assertIn(b"@font-face", gzip.decompress(css))
+        css_text = gzip.decompress(css)
+        js_text = gzip.decompress(payload)
+        self.assertNotIn(b"@font-face", css_text)
+        self.assertIn(b"--mc-bg", css_text)
+        self.assertIn(b".mc-btn-primary", css_text)
+        self.assertIn(b"dialog.mc-dialog", css_text)
+        self.assertIn(b".mc-panel", css_text)
+        self.assertIn(b"function poll(", js_text)
+        self.assertIn(b"function toast(", js_text)
+        self.assertIn(b"themeControl", js_text)
+        icons = web.shared_asset_response("GET", "/mcmpy-icons.svg", {})
+        self.assertEqual(icons[1], "image/svg+xml")
+        self.assertIn(b"mc-close", icons[2])
         etag = headers["ETag"]
         hit = web.shared_asset_response("GET", "/mcmpy-ui.css", {"if-none-match": etag})
         self.assertEqual(hit[0], 304)
@@ -108,6 +120,8 @@ class SharedWebTests(unittest.TestCase):
                 source_css = f.read()
             self.assertEqual(gzip.decompress(mod.JS), source_js)
             self.assertEqual(gzip.decompress(mod.CSS), source_css)
+            with open(os.path.join(ROOT, "webui", "icon-sprite.svg"), "rb") as f:
+                self.assertEqual(mod.ICONS, f.read())
 
 
 if __name__ == "__main__":

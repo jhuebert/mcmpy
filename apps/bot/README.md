@@ -81,7 +81,7 @@ configuration and are skipped.
 ## Web UI
 
 The web UI is fully offline and follows the shared field console style, with
-bundled Instrument Sans and IBM Plex Mono fonts and light and night palettes.
+system typography and light and night palettes.
 
 - **Bots**: cards with status, channels, pacing and last reply, plus a bot
   editor with channel selection, ordered rule cards, reply token chips and a

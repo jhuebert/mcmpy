@@ -171,7 +171,8 @@ def setup(app):
 Set the manifest `entry` to the extensionless module path `main` and list
 `__init__.py` and `main.py` in the manifest `files` array. Web apps can
 subclass `mesh.web.WebApp` for shared auth, lifecycle routes, snapshots and
-`/mcmpy-ui.css`/`/mcmpy-ui.js` assets. Pack it with
+shared `/mcmpy-ui.css`/`/mcmpy-ui.js` assets, then build on the optional
+[web UI foundation](docs/webui.md). Pack it with
 `tools/package_app.py my-app` (compiled to `.mpy` by default; add `--no-mpy`
 for source), then install the zip from manager mode. Static assets served
 through `http.StaticFiles` can be listed with `"compress": true` to store and
@@ -240,6 +241,7 @@ deployments and client connection steps.
 | Author an app or package a starter | [apps/README.md](apps/README.md) |
 | Use the SDK API and decorators | [docs/api.md](docs/api.md) |
 | Copy focused recipes for bots, filters, MQTT, telemetry and more | [docs/examples.md](docs/examples.md) |
+| Use the shared app CSS tokens, components, icons and browser helpers | [docs/webui.md](docs/webui.md) |
 | Understand companion commands, pushes, TCP/BLE, TLS and ACLs | [docs/companion.md](docs/companion.md) |
 | Work on radio drivers and board profiles | [docs/radio.md](docs/radio.md), [boards/README.md](boards/README.md) |
 | Understand layers, ownership rules, memory model and footprints | [docs/architecture.md](docs/architecture.md) |

@@ -147,16 +147,7 @@
     return '<span' + (cls ? ' class="' + cls + '"' : "") + ' data-icon="' + esc(name) + '"></span>';
   }
   function toast(message, isError) {
-    var box = $("toasts");
-    var el = document.createElement("div");
-    el.className = "toast" + (isError ? " error" : "");
-    el.innerHTML = icon(isError ? "alert-circle" : "check-circle") + "<span>" + esc(message) + "</span>";
-    box.appendChild(el);
-    hydrateIcons(el);
-    setTimeout(function () {
-      el.classList.add("out");
-      setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
-    }, isError ? 4800 : 3200);
+    McmpyUI.toast(message, isError ? "error" : "ok", { timeout: isError ? 4800 : 3200 });
   }
   function byteLen(text) { return encoder ? encoder.encode(String(text || "")).length : String(text || "").length; }
   var dateFormatterCache = {};
@@ -244,26 +235,13 @@
     var text = String(name || "?").replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "?";
     var tone = 0;
     for (var i = 0; i < String(name || "").length; i++) tone = (tone + String(name || "").charCodeAt(i)) % 4;
-    return '<span class="avatar' + (cls ? " " + cls : "") + (tone ? " c" + (tone + 1) : "") + '">' + esc(text) + "</span>";
+    return '<span class="mc-avatar' + (cls ? " " + cls : "") + (tone ? " av-" + (tone + 1) : "") + '">' + esc(text) + "</span>";
   }
   function badge(text, cls) {
-    return '<span class="badge' + (cls ? " " + cls : "") + '">' + esc(text) + "</span>";
+    return '<span class="mc-badge' + (cls ? " mc-badge-" + cls : "") + '">' + esc(text) + "</span>";
   }
   function copyText(text, label) {
-    function done() { toast((label || "Copied") + " to clipboard"); }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(String(text || "")).then(done, function () { toast(String(text || ""), true); });
-    } else {
-      try {
-        var ta = document.createElement("textarea");
-        ta.value = String(text || "");
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
-        done();
-      } catch (e) { toast(String(text || "")); }
-    }
+    McmpyUI.copy(text, { message: (label || "Copied") + " to clipboard" }).catch(function () {});
   }
   // -- local browser mirror ---------------------------------------------------
 
@@ -382,7 +360,7 @@
     hidePanels();
     var boot = $("boot");
     if (!boot.querySelector(".boot-mark")) {
-      boot.innerHTML = '<div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>Connecting to station</p>';
+      boot.innerHTML = '<div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>Connecting to station</p>';
     }
     boot.hidden = false;
     boot.classList.remove("is-done");
@@ -391,7 +369,7 @@
     hidePanels();
     var boot = $("boot");
     boot.hidden = false;
-    boot.innerHTML = '<div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>' + esc(message) + '</p><button type="button" class="btn" id="bootRetry">Try again</button>';
+    boot.innerHTML = '<div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>' + esc(message) + '</p><button type="button" class="mc-btn" id="bootRetry">Try again</button>';
     var retry = $("bootRetry");
     if (retry) retry.addEventListener("click", startSession);
   }
@@ -488,7 +466,7 @@
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.setAttribute("open", "");
     hydrateIcons(dialog);
-    var first = dialog.querySelector("input, select, textarea, .btn.primary");
+    var first = dialog.querySelector("input, select, textarea, .mc-btn-primary");
     if (first) setTimeout(function () { try { first.focus(); } catch (e) {} }, 30);
   }
   function closeDialog() {
@@ -508,13 +486,13 @@
   }
   function confirmDialog(options) {
     var points = options.points && options.points.length ? '<ul class="confirm-points">' + options.points.map(function (p) { return "<li>" + esc(p) + "</li>"; }).join("") + "</ul>" : "";
-    var html = '<form class="dialog-form" method="dialog">' +
-      '<div class="dialog-head"><div><span class="eyebrow">' + esc(options.eyebrow || "Confirm") + "</span><h2>" + esc(options.title || "Are you sure?") + "</h2>" +
+    var html = '<form class="mc-dialog-form" method="dialog">' +
+      '<div class="mc-dialog-head"><div><span class="mc-eyebrow">' + esc(options.eyebrow || "Confirm") + "</span><h2>" + esc(options.title || "Are you sure?") + "</h2>" +
       (options.message ? '<p class="dialog-copy">' + esc(options.message) + "</p>" : "") + "</div>" +
-      '<button type="button" class="icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
-      (points ? '<div class="dialog-body">' + points + "</div>" : "") +
-      '<div class="dialog-foot"><button type="button" class="btn" data-dialog-close>' + esc(options.cancelLabel || "Cancel") + "</button>" +
-      '<button type="submit" class="btn ' + (options.danger ? "danger solid" : "primary") + '">' + esc(options.confirmLabel || "Continue") + "</button></div></form>";
+      '<button type="button" class="mc-icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
+      (points ? '<div class="mc-dialog-body">' + points + "</div>" : "") +
+      '<div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>' + esc(options.cancelLabel || "Cancel") + "</button>" +
+      '<button type="submit" class="mc-btn ' + (options.danger ?"danger solid" : "primary") + '">' + esc(options.confirmLabel || "Continue") + "</button></div></form>";
     openDialog(html, function (event, form) {
       event.preventDefault();
       closeDialog();
@@ -608,10 +586,10 @@
     return escaped.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noreferrer noopener">$1</a>');
   }
   function emptyState(iconName, title, text, compact) {
-    return '<div class="empty-state' + (compact ? " compact" : "") + '"><div class="empty-icon">' + icon(iconName) + "</div><strong>" + esc(title) + "</strong>" + (text ? "<p>" + esc(text) + "</p>" : "") + "</div>";
+    return '<div class="empty-state' + (compact ?" compact" : "") + '"><div class="mc-empty-icon">' + icon(iconName) + "</div><strong>" + esc(title) + "</strong>" + (text ? "<p>" + esc(text) + "</p>" : "") + "</div>";
   }
   function pageHead(eyebrow, title, description, actions) {
-    return '<div class="page-head"><div><span class="eyebrow">' + esc(eyebrow) + "</span><h1>" + esc(title) + "</h1>" + (description ? "<p>" + esc(description) + "</p>" : "") + "</div>" + (actions ? '<div class="page-actions">' + actions + "</div>" : "") + "</div>";
+    return '<div class="mc-page-head"><div><span class="mc-eyebrow">' + esc(eyebrow) + "</span><h1>" + esc(title) + "</h1>" + (description ? "<p>" + esc(description) + "</p>" : "") + "</div>" + (actions ? '<div class="mc-page-actions">' + actions + "</div>" : "") + "</div>";
   }
   function pageUsesScope() {
     if (ui.page === "network" || ui.page === "messages") return true;
@@ -737,7 +715,7 @@
     var dev = S.device || {};
     var items = [];
     if (dev.reboot_required) {
-      items.push({ tone: "warn", icon: "power", title: "Restart needed", text: rebootSummaryText(), action: '<button type="button" class="btn sm" data-action="reboot">Review restart</button>' });
+      items.push({ tone: "warn", icon: "power", title: "Restart needed", text: rebootSummaryText(), action: '<button type="button" class="mc-btn mc-btn-sm" data-action="reboot">Review restart</button>' });
     }
     if (dev.needs_setup && !local.wizardDismissed) {
       var liveNow = allNodes().some(function (n) { return n.live; });
@@ -746,22 +724,22 @@
         icon: "compass",
         title: liveNow ? "Finish station setup" : "Station setup",
         text: liveNow ? "Set the repeater name, position and optional passwords." : "Enable the repeater or add a companion to start.",
-        action: '<button type="button" class="btn sm" data-action="setup">Open setup</button>'
+        action: '<button type="button" class="mc-btn mc-btn-sm" data-action="setup">Open setup</button>'
       });
     }
     if (clockUnsynced(dev)) {
-      items.push({ tone: "warn", icon: "clock", title: "Device clock not synced", text: "Time looks unset. Connect WiFi and sync the clock.", action: '<button type="button" class="btn sm" data-action="sync-clock">Sync clock</button>' });
+      items.push({ tone: "warn", icon: "clock", title: "Device clock not synced", text: "Time looks unset. Connect WiFi and sync the clock.", action: '<button type="button" class="mc-btn mc-btn-sm" data-action="sync-clock">Sync clock</button>' });
     }
     if (!dev.webui_auth) {
-      items.push({ tone: "warn", icon: "lock", title: "Open access", text: "Anyone on this network can open the console and change settings. Set the shared password in manager mode.", action: '<button type="button" class="btn sm" data-action="manager">Open manager</button>' });
+      items.push({ tone: "warn", icon: "lock", title: "Open access", text: "Anyone on this network can open the console and change settings. Set the shared password in manager mode.", action: '<button type="button" class="mc-btn mc-btn-sm" data-action="manager">Open manager</button>' });
     }
     var errors = errorsList();
     if (errors.length) {
-      items.push({ tone: "danger", icon: "alert-triangle", title: errors.length + " recorded error" + (errors.length === 1 ? "" : "s"), text: errors[errors.length - 1].where + ": " + errors[errors.length - 1].error, action: '<a class="btn sm" href="#/traffic">Inspect traffic</a>' });
+      items.push({ tone: "danger", icon: "alert-triangle", title: errors.length + " recorded error" + (errors.length === 1 ? "" : "s"), text: errors[errors.length - 1].where + ": " + errors[errors.length - 1].error, action: '<a class="mc-btn mc-btn-sm" href="#/traffic">Inspect traffic</a>' });
     }
     var pending = allNodes().filter(function (n) { return n.pending; });
     if (pending.length && !dev.reboot_required) {
-      items.push({ tone: "warn", icon: "cpu", title: "Node slots changed", text: pending.map(function (n) { return n.name || n.id; }).join(", ") + " waiting for restart.", action: '<button type="button" class="btn sm" data-action="reboot">Review restart</button>' });
+      items.push({ tone: "warn", icon: "cpu", title: "Node slots changed", text: pending.map(function (n) { return n.name || n.id; }).join(", ") + " waiting for restart.", action: '<button type="button" class="mc-btn mc-btn-sm" data-action="reboot">Review restart</button>' });
     }
     return items;
   }
@@ -793,29 +771,29 @@
         '<div class="node-main"><div class="node-title"><strong>' + esc(n.name || n.id) + "</strong>" + badges.join("") + '</div><div class="node-meta">' + esc(meta) + "</div></div></div>";
     }).join("") : emptyState("cpu", "No repeater node", "The app did not create the repeater node.");
     var quick = [
-      '<button type="button" class="btn sm" data-action="send-advert" data-mode="flood">' + icon("radio") + "Send advert</button>",
-      '<button type="button" class="btn sm" data-action="discover">' + icon("compass") + "Discover neighbours</button>",
-      '<a class="btn sm" href="#/configure/filters">' + icon("shield") + "Filters and policies</a>",
-      '<a class="btn sm" href="#/configure/console">' + icon("terminal") + "Advanced console</a>",
-      '<button type="button" class="btn sm" data-action="sync-clock">' + icon("clock") + "Sync clock</button>"
+      '<button type="button" class="mc-btn mc-btn-sm" data-action="send-advert" data-mode="flood">' + icon("radio") + "Send advert</button>",
+      '<button type="button" class="mc-btn mc-btn-sm" data-action="discover">' + icon("compass") + "Discover neighbours</button>",
+      '<a class="mc-btn mc-btn-sm" href="#/configure/filters">' + icon("shield") + "Filters and policies</a>",
+      '<a class="mc-btn mc-btn-sm" href="#/configure/console">' + icon("terminal") + "Advanced console</a>",
+      '<button type="button" class="mc-btn mc-btn-sm" data-action="sync-clock">' + icon("clock") + "Sync clock</button>"
     ].join("");
     var view = pageHead("Repeater overview", rep.name && rep.name !== "repeater" ? rep.name : "Repeater",
       "Live radio, forwarding and policy activity from this station.",
-      '<button type="button" class="btn" data-action="send-advert" data-mode="flood">' + icon("radio") + "Send advert</button>" +
-      '<a class="btn primary" href="#/configure/filters">' + icon("shield") + "Filters</a>") +
+      '<button type="button" class="mc-btn" data-action="send-advert" data-mode="flood">' + icon("radio") + "Send advert</button>" +
+      '<a class="mc-btn mc-btn-primary" href="#/configure/filters">' + icon("shield") + "Filters</a>") +
       attentionHtml +
-      '<div class="home-grid"><div class="stack">' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Radio activity</h2><p class="panel-sub">RX and TX counters sampled on the device</p></div><a class="panel-link" href="#/traffic">Traffic ' + icon("arrow-up-right") + "</a></div>" +
+      '<div class="home-grid"><div class="mc-stack">' +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Radio activity</h2><p class="mc-panel-sub">RX and TX counters sampled on the device</p></div><a class="panel-link" href="#/traffic">Traffic ' + icon("arrow-up-right") + "</a></div>" +
       '<div class="activity-stats"><div class="stat-inline"><span class="label">RX total</span><span class="value">' + rx + '</span></div><div class="stat-inline"><span class="label">TX total</span><span class="value">' + tx + '</span></div><div class="stat-inline"><span class="label">Forwarded</span><span class="value signal">' + fwd + "</span></div></div>" +
       '<div class="activity-chart">' + (hist.length ? historyChartSvg(hist) : emptyState("activity", "Waiting for samples", "Activity appears after the first history sample.", true)) + "</div>" +
       '<div class="chart-legend"><span><i class="legend-dot rx"></i>RX packets</span><span><i class="legend-dot tx"></i>TX packets</span></div>' +
       '<div class="activity-foot"><span>' + hist.length + " samples / " + (Number(last.rx_total || 0) - Number(prev.rx_total || 0) >= 0 ? "+" : "") + (Number(last.rx_total || 0) - Number(prev.rx_total || 0)) + ' RX since last sample</span><span>' + esc(last.time ? formatIsoDateTime(last.time) : "") + "</span></div></section>" +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Repeater node</h2><p class="panel-sub">' + nodes.length + ' configured</p></div><a class="panel-link" href="#/configure/repeater">Repeater settings ' + icon("chevron-right") + "</a></div>" +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Repeater node</h2><p class="mc-panel-sub">' + nodes.length + ' configured</p></div><a class="panel-link" href="#/configure/repeater">Repeater settings ' + icon("chevron-right") + "</a></div>" +
       '<div class="node-list">' + nodeRows + "</div></section></div>" +
-      '<div class="home-side stack">' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Forwarding stats</h2><p class="panel-sub">Repeater core counters</p></div></div>' +
+      '<div class="home-side mc-stack">' +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Forwarding stats</h2><p class="mc-panel-sub">Repeater core counters</p></div></div>' +
       '<div class="storage-panel"><div class="storage-copy"><span>RX valid</span><b>' + Number(ns.rx_valid || 0) + '</b></div><div class="storage-copy"><span>Forwarded</span><b>' + Number(ns.rx_forwarded || 0) + '</b></div><div class="storage-copy"><span>Deduplicated</span><b>' + Number(ns.rx_dup || 0) + '</b></div><div class="storage-copy"><span>TX packets</span><b>' + Number(ns.tx_total || 0) + '</b></div></div></section>' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Quick actions</h2><p class="panel-sub">Repeater tools</p></div></div><div class="quick-actions">' + quick + "</div></section>" +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Quick actions</h2><p class="mc-panel-sub">Repeater tools</p></div></div><div class="quick-actions">' + quick + "</div></section>" +
       "</div></div>";
     $("view").innerHTML = view;
     hydrateIcons($("view"));
@@ -851,7 +829,7 @@
     if (node.kind === "repeater") tabs.push(["acl", "ACL", (node.acl_clients || []).length]);
     tabs.push(["routes", "Routes and traces", null]);
     return '<nav class="page-tabs" aria-label="Network sections">' + tabs.map(function (tab) {
-      return '<a class="page-tab' + (ui.networkTab === tab[0] ? " active" : "") + '" href="#/network/' + tab[0] + '">' + esc(tab[1]) +
+      return '<a class="page-tab' + (ui.networkTab === tab[0] ?" active" : "") + '" href="#/network/' + tab[0] + '">' + esc(tab[1]) +
         (tab[2] != null ? '<span class="tab-count">' + tab[2] + "</span>" : "") + "</a>";
     }).join("") + "</nav>";
   }
@@ -870,10 +848,10 @@
       ui.networkTab = tab;
     }
     var action = "";
-    if (node && ui.networkTab === "contacts") action = '<button type="button" class="btn primary" data-action="open-add-contact">' + icon("plus") + "Add contact</button>";
-    if (node && ui.networkTab === "neighbors" && node.kind === "repeater") action = '<button type="button" class="btn" data-action="discover">' + icon("compass") + "Discover neighbours</button>";
-    if (node && ui.networkTab === "channels") action = '<button type="button" class="btn" data-scroll="channelAddForm">' + icon("plus") + "Add channel</button>";
-    if (node && ui.networkTab === "regions") action = '<button type="button" class="btn" data-scroll="regionAddForm">' + icon("plus") + "Add region</button>";
+    if (node && ui.networkTab === "contacts") action = '<button type="button" class="mc-btn mc-btn-primary" data-action="open-add-contact">' + icon("plus") + "Add contact</button>";
+    if (node && ui.networkTab === "neighbors" && node.kind === "repeater") action = '<button type="button" class="mc-btn" data-action="discover">' + icon("compass") + "Discover neighbours</button>";
+    if (node && ui.networkTab === "channels") action = '<button type="button" class="mc-btn" data-scroll="channelAddForm">' + icon("plus") + "Add channel</button>";
+    if (node && ui.networkTab === "regions") action = '<button type="button" class="mc-btn" data-scroll="regionAddForm">' + icon("plus") + "Add region</button>";
     var description = node && node.kind === "repeater"
       ? "Neighbours, regions, ACL clients and traces for the repeater."
       : "Contacts, neighbours, channels, regions and routes for the selected companion.";
@@ -927,11 +905,11 @@
     var tokens = String(contact.out_path || "").trim().split(/\s+/).filter(Boolean);
     var parts = ['<span class="route-node">' + esc(node.name || node.id) + "</span>"];
     if (Number(contact.out_path_len) === 255 || !tokens.length) {
-      parts.push('<span class="route-link">' + icon("chevron-right") + '</span><span class="route-node muted">Flood / path not learned</span><span class="route-link">' + icon("chevron-right") + '</span><span class="route-node end">' + esc(contact.name || shortPub(contact.pubkey)) + "</span>");
+      parts.push('<span class="route-link">' + icon("chevron-right") + '</span><span class="route-node mc-muted">Flood / path not learned</span><span class="route-link">' + icon("chevron-right") + '</span><span class="route-node end">' + esc(contact.name || shortPub(contact.pubkey)) + "</span>");
       return '<div class="route-chain">' + parts.join("") + '</div><p class="route-note">No direct route is stored yet. The node floods until a path is discovered or learned from an advert reply.</p>';
     }
     tokens.forEach(function (token) {
-      parts.push('<span class="route-link">' + icon("chevron-right") + '</span><span class="route-node muted">' + esc(token) + "</span>");
+      parts.push('<span class="route-link">' + icon("chevron-right") + '</span><span class="route-node mc-muted">' + esc(token) + "</span>");
     });
     parts.push('<span class="route-link">' + icon("chevron-right") + '</span><span class="route-node end">' + esc(contact.name || shortPub(contact.pubkey)) + "</span>");
     return '<div class="route-chain">' + parts.join("") + '</div><p class="route-note">' + esc((Number(contact.out_hops) || 0) + " hop" + (Number(contact.out_hops) === 1 ? "" : "s") + " using " + (Number(contact.path_hash_size) || 1) + "-byte" + (Number(contact.path_hash_size) === 1 ? "" : "s") + " per hop.") + "</p>";
@@ -942,7 +920,7 @@
     if (!selected && contacts.length) selected = contacts[0];
     var rows = contacts.map(function (c) {
       var active = selected && c.pubkey === selected.pubkey;
-      return '<button type="button" class="entity-row' + (active ? " active" : "") + '" data-contact="' + esc(c.pubkey) + '">' +
+      return '<button type="button" class="entity-row' + (active ?" active" : "") + '" data-contact="' + esc(c.pubkey) + '">' +
         avatarFor(c.name || c.pubkey) +
         '<span class="entity-copy"><span class="entity-name">' + esc(c.name || shortPub(c.pubkey)) + '</span><span class="entity-sub">' + esc(shortPub(c.pubkey, 16)) + '</span></span>' +
         '<span class="entity-side"><span>' + esc(contactTypeLabel(c.type)) + "</span><span>" + esc(fmtAgo(c.last_seen || c.last_advert)) + "</span></span></button>";
@@ -950,39 +928,39 @@
     var detail = selected ? renderContactDetail(node, selected) : emptyState("network", "No contact selected", "Add a contact or select one from the list to inspect its route.", true);
     return '<div class="toolbar"><div class="search-box">' + icon("search") + '<input type="search" id="contactSearch" data-filter="contacts" placeholder="Search contacts" value="' + esc(ui.contactSearch) + '"></div>' +
       '<span class="toolbar-spacer"></span><span class="context-meta">' + (node.contacts || []).length + " contacts</span></div>" +
-      '<div class="split-view' + (ui.contactPub ? " show-detail" : "") + '" id="contactSplit">' +
+      '<div class="split-view' + (ui.contactPub ?" show-detail" : "") + '" id="contactSplit">' +
       '<div class="list-pane"><div class="list-pane-head"><span>' + nodeName(node.id) + ' / contacts</span><span>' + (node.contacts || []).length + '</span></div><div class="entity-list" id="contactList">' +
       (rows || emptyState("network", ui.contactSearch ? "No matches" : "No contacts yet", ui.contactSearch ? "Try another search." : "Add a contact or let adverts auto-add one when policy allows.", true)) +
       '</div></div><div class="detail-pane" id="contactDetail">' + detail + "</div></div>";
   }
   function renderContactDetail(node, c) {
     var chatButton = contactMessageable(c)
-      ? '<button type="button" class="btn sm primary" data-action="chat-contact" data-pub="' + esc(c.pubkey) + '">' + icon("message") + "Chat</button>"
+      ? '<button type="button" class="mc-btn mc-btn-sm mc-btn-primary" data-action="chat-contact" data-pub="' + esc(c.pubkey) + '">' + icon("message") + "Chat</button>"
       : "";
     return '<button type="button" class="back-link" data-action="contact-back">' + icon("arrow-left") + "All contacts</button>" +
       '<div class="detail-head"><div class="detail-identity">' + avatarFor(c.name || c.pubkey, "lg") +
       '<div><h2>' + esc(c.name || shortPub(c.pubkey)) + '</h2><p>' + esc(contactTypeLabel(c.type)) + " / last seen " + esc(fmtAgo(c.last_seen || c.last_advert)) + "</p></div></div>" +
-      '<div class="page-actions">' + chatButton +
-      '<button type="button" class="btn sm" data-action="discover-contact" data-pub="' + esc(c.pubkey) + '">' + icon("route") + "Path discovery</button></div></div>" +
+      '<div class="mc-page-actions">' + chatButton +
+      '<button type="button" class="mc-btn mc-btn-sm" data-action="discover-contact" data-pub="' + esc(c.pubkey) + '">' + icon("route") + "Path discovery</button></div></div>" +
       '<div class="detail-grid"><div><div class="detail-section"><div class="detail-section-title"><span>Public key</span></div>' +
-      '<div class="pubkey-box"><code>' + esc(c.pubkey) + '</code><button type="button" class="icon-btn" data-copy="' + esc(c.pubkey) + '" aria-label="Copy public key">' + icon("copy") + "</button></div></div>" +
-      '<div class="detail-section"><div class="detail-section-title"><span>Details</span></div><dl class="data-list compact">' +
+      '<div class="pubkey-box"><code>' + esc(c.pubkey) + '</code><button type="button" class="mc-icon-btn" data-copy="' + esc(c.pubkey) + '" aria-label="Copy public key">' + icon("copy") + "</button></div></div>" +
+      '<div class="detail-section"><div class="detail-section-title"><span>Details</span></div><dl class="mc-data-list compact">' +
       '<div><dt>Last advert</dt><dd>' + esc(c.last_advert ? formatDateTime(c.last_advert) : "none") + "</dd></div>" +
       '<div><dt>Last seen</dt><dd>' + esc(c.last_seen ? formatDateTime(c.last_seen) : "never") + "</dd></div>" +
       '<div><dt>Hash width</dt><dd>' + esc((c.path_hash_size || 1) + " byte" + (Number(c.path_hash_size) === 1 ? "" : "s")) + "</dd></div>" +
       '<div><dt>Route mode</dt><dd>' + esc(Number(c.out_path_len) === 255 ? "Flood" : "Direct") + "</dd></div></dl></div></div>" +
       '<div><div class="detail-section"><div class="detail-section-title"><span>Route</span><span>' + esc((Number(c.out_hops) || 0) + (Number(c.out_hops) === 1 ? " hop" : " hops")) + "</span></div>" + routeChainHtml(node, c) + "</div>" +
       '<div class="detail-section"><div class="detail-section-title"><span>Actions</span></div><div class="action-list">' +
-      (contactMessageable(c) ? '<div class="action-row"><div class="action-copy"><strong>Send message</strong><span>Open a direct conversation with this contact.</span></div><button type="button" class="btn sm" data-action="chat-contact" data-pub="' + esc(c.pubkey) + '">Chat</button></div>' : "") +
-      '<div class="action-row"><div class="action-copy"><strong>Path discovery</strong><span>Ask the contact for its return path.</span></div><button type="button" class="btn sm" data-action="discover-contact" data-pub="' + esc(c.pubkey) + '">Discover</button></div>' +
-      '<div class="action-row"><div class="action-copy"><strong>Remove contact</strong><span>Deletes the saved contact from this node.</span></div><button type="button" class="btn sm danger" data-action="remove-contact" data-pub="' + esc(c.pubkey) + '">Remove</button></div>' +
+      (contactMessageable(c) ? '<div class="action-row"><div class="action-copy"><strong>Send message</strong><span>Open a direct conversation with this contact.</span></div><button type="button" class="mc-btn mc-btn-sm" data-action="chat-contact" data-pub="' + esc(c.pubkey) + '">Chat</button></div>' : "") +
+      '<div class="action-row"><div class="action-copy"><strong>Path discovery</strong><span>Ask the contact for its return path.</span></div><button type="button" class="mc-btn mc-btn-sm" data-action="discover-contact" data-pub="' + esc(c.pubkey) + '">Discover</button></div>' +
+      '<div class="action-row"><div class="action-copy"><strong>Remove contact</strong><span>Deletes the saved contact from this node.</span></div><button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-contact" data-pub="' + esc(c.pubkey) + '">Remove</button></div>' +
       "</div></div></div></div>";
   }
   function renderNeighborsPane(node) {
     var rows = (node.neighbors || []).map(function (n) {
-      return "<tr><td><div class=\"cell-main\">" + avatarFor(n.name || n.pubkey, "sm") + '<div class="cell-copy"><strong>' + esc(n.name || shortPub(n.pubkey)) + '</strong><span class="mono">' + esc(shortPub(n.pubkey, 18)) + "</span></div></div></td>" +
+      return "<tr><td><div class=\"cell-main\">" + avatarFor(n.name || n.pubkey, "sm") + '<div class="cell-copy"><strong>' + esc(n.name || shortPub(n.pubkey)) + '</strong><span class="mc-mono">' + esc(shortPub(n.pubkey, 18)) + "</span></div></div></td>" +
         "<td>" + snrHtml(n.snr) + "</td><td>" + esc(fmtAgo(n.heard_timestamp)) + "</td><td class=\"hide-sm\">" + esc(n.advert_timestamp ? fmtAgo(n.advert_timestamp) : "none") + "</td>" +
-        '<td class="actions"><button type="button" class="btn sm" data-action="discover-contact" data-pub="' + esc(n.pubkey) + '">Path</button><button type="button" class="btn sm danger" data-action="remove-neighbor" data-pub="' + esc(n.pubkey) + '">Forget</button></td></tr>';
+        '<td class="actions"><button type="button" class="mc-btn mc-btn-sm" data-action="discover-contact" data-pub="' + esc(n.pubkey) + '">Path</button><button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-neighbor" data-pub="' + esc(n.pubkey) + '">Forget</button></td></tr>';
     }).join("");
     var body = rows || '<tr><td colspan="5">' + emptyState("compass", "No neighbours heard", "Run neighbour discovery from the repeater or wait for adverts.") + "</td></tr>";
     var note = node.kind === "repeater" ? "" : '<div class="inline-note" style="margin-bottom:14px">' + icon("info") + "<span>Neighbour discovery runs on the repeater. This table shows what the selected companion has heard.</span></div>";
@@ -993,36 +971,36 @@
     var list = (node.channels || []).map(function (ch) {
       var hash = ch.hash != null ? "0x" + ("0" + Number(ch.hash).toString(16)).slice(-2).toUpperCase() : "hash pending";
       return '<div class="data-row"><div class="data-row-main">' + avatarFor(ch.name || "#", "sm") + '<strong>' + esc(ch.name) + '</strong><span class="hash">' + esc(hash) + "</span></div>" +
-        '<div class="page-actions"><button type="button" class="btn sm" data-action="chat-channel" data-channel="' + esc(ch.name) + '">Chat</button><button type="button" class="btn sm danger" data-action="remove-channel" data-name="' + esc(ch.name) + '">Remove</button></div></div>';
+        '<div class="mc-page-actions"><button type="button" class="mc-btn mc-btn-sm" data-action="chat-channel" data-channel="' + esc(ch.name) + '">Chat</button><button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-channel" data-name="' + esc(ch.name) + '">Remove</button></div></div>';
     }).join("");
     var body = list || emptyState("message", "No channels yet", "Add a hashtag channel or a shared key channel for this companion.", true);
-    return '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Channels</h3><p class="panel-sub">' + esc((node.name || node.id) + " / " + (node.channels || []).length + " configured") + '</p></div><span class="badge">Companion</span></div>' +
+    return '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Channels</h3><p class="mc-panel-sub">' + esc((node.name || node.id) + " / " + (node.channels || []).length + " configured") + '</p></div><span class="mc-badge">Companion</span></div>' +
       '<div class="data-row-list">' + body + "</div>" +
       '<form class="add-inline-form" id="channelAddForm" data-form="add-channel" data-node="' + esc(node.id) + '">' +
-      '<div class="field"><label for="chan_name">Channel name</label><input id="chan_name" name="name" maxlength="63" placeholder="#weather or home" required></div>' +
-      '<div class="field"><label for="chan_psk">PSK hex (private only)</label><input id="chan_psk" name="psk_hex" maxlength="128" placeholder="optional"></div>' +
-      '<button type="submit" class="btn primary">' + icon("plus") + "Add channel</button></form></section>";
+      '<div class="mc-field"><label for="chan_name">Channel name</label><input id="chan_name" name="name" maxlength="63" placeholder="#weather or home" required></div>' +
+      '<div class="mc-field"><label for="chan_psk">PSK hex (private only)</label><input id="chan_psk" name="psk_hex" maxlength="128" placeholder="optional"></div>' +
+      '<button type="submit" class="mc-btn mc-btn-primary">' + icon("plus") + "Add channel</button></form></section>";
   }
   function renderRegionsPane(node) {
     var list = (node.regions || []).map(function (r) {
-      return '<div class="data-row"><div class="data-row-main"><strong>' + esc(r.name) + '</strong><span class="hash">region</span></div><div class="page-actions"><button type="button" class="btn sm danger" data-action="remove-region" data-name="' + esc(r.name) + '">Remove</button></div></div>';
+      return '<div class="data-row"><div class="data-row-main"><strong>' + esc(r.name) + '</strong><span class="hash">region</span></div><div class="mc-page-actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-region" data-name="' + esc(r.name) + '">Remove</button></div></div>';
     }).join("");
     var body = list || emptyState("layers", "No regions yet", "Regions scope flood traffic beyond the default region.", true);
-    return '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Regions and flood scopes</h3><p class="panel-sub">' + esc(node.name || node.id) + '</p></div></div>' +
+    return '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Regions and flood scopes</h3><p class="mc-panel-sub">' + esc(node.name || node.id) + '</p></div></div>' +
       '<div class="data-row-list">' + body + "</div>" +
       '<form class="add-inline-form" id="regionAddForm" data-form="add-region" data-node="' + esc(node.id) + '">' +
-      '<div class="field"><label for="region_name">Region name</label><input id="region_name" name="name" maxlength="31" placeholder="#oma" required></div>' +
-      '<div class="field"><label for="region_psk">Key hex (16 bytes, optional)</label><input id="region_psk" name="psk_hex" maxlength="32"></div>' +
-      '<button type="submit" class="btn primary">' + icon("plus") + "Add region</button></form></section>";
+      '<div class="mc-field"><label for="region_name">Region name</label><input id="region_name" name="name" maxlength="31" placeholder="#oma" required></div>' +
+      '<div class="mc-field"><label for="region_psk">Key hex (16 bytes, optional)</label><input id="region_psk" name="psk_hex" maxlength="32"></div>' +
+      '<button type="submit" class="mc-btn mc-btn-primary">' + icon("plus") + "Add region</button></form></section>";
   }
   function renderAclPane(node) {
     if (node.kind !== "repeater") {
       return emptyState("shield", "Repeater ACL only", "Select the repeater in node scope to inspect its ACL clients.");
     }
     var rows = (node.acl_clients || []).map(function (c) {
-      return "<tr><td><div class=\"cell-main\">" + avatarFor(c.name || c.pubkey, "sm") + '<div class="cell-copy"><strong>' + esc(c.name || shortPub(c.pubkey)) + '</strong><span class="mono">' + esc(shortPub(c.pubkey, 18)) + "</span></div></div></td>" +
+      return "<tr><td><div class=\"cell-main\">" + avatarFor(c.name || c.pubkey, "sm") + '<div class="cell-copy"><strong>' + esc(c.name || shortPub(c.pubkey)) + '</strong><span class="mc-mono">' + esc(shortPub(c.pubkey, 18)) + "</span></div></div></td>" +
         "<td>" + esc(c.permissions) + (c.shared_login ? " shared" : "") + "</td><td>" + esc(fmtAgo(c.last_activity || c.last_timestamp)) + "</td>" +
-        '<td class="actions"><button type="button" class="btn sm danger" data-action="remove-acl" data-pub="' + esc(c.pubkey) + '">Remove</button></td></tr>';
+        '<td class="actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-acl" data-pub="' + esc(c.pubkey) + '">Remove</button></td></tr>';
     }).join("");
     return '<div class="toolbar"><span class="context-meta">' + (node.acl_clients || []).length + " persisted ACL client" + ((node.acl_clients || []).length === 1 ? "" : "s") + '</span></div>' +
       '<div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Client</th><th>Permissions</th><th>Last activity</th><th class="actions">Actions</th></tr></thead><tbody>' +
@@ -1078,25 +1056,25 @@
     var traces = TRACES.filter(function (t) { return !t.node_id || t.node_id === node.id; }).slice().reverse();
     var discHtml = disc.length ? disc.slice(0, 8).map(function (r) {
       return '<div class="result-item"><div class="result-item-head"><strong>' + esc(nodeName(node.id)) + " to " + esc(shortPub(r.peer, 12)) + '</strong><span>tag ' + esc(r.tag) + "</span></div>" +
-        '<div class="result-kv"><span>return path: <b class="mono">' + esc(r.in_path || "-") + '</b></span><span>learned forward: <b class="mono">' + esc(r.out_path || "pending") + "</b></span></div></div>";
-    }).join("") : '<p class="panel-sub">No path discovery results yet.</p>';
-    var tracesHtml = traces.length ? traces.slice(0, 8).map(function (t) { return traceResultHtml(t, node); }).join("") : '<p class="panel-sub">No traces captured yet.</p>';
+        '<div class="result-kv"><span>return path: <b class="mc-mono">' + esc(r.in_path || "-") + '</b></span><span>learned forward: <b class="mc-mono">' + esc(r.out_path || "pending") + "</b></span></div></div>";
+    }).join("") : '<p class="mc-panel-sub">No path discovery results yet.</p>';
+    var tracesHtml = traces.length ? traces.slice(0, 8).map(function (t) { return traceResultHtml(t, node); }).join("") : '<p class="mc-panel-sub">No traces captured yet.</p>';
     var traceHash = String(ui.traceHash || "1");
     var hashOptions = [[1, "1 byte"], [2, "2 bytes"], [4, "4 bytes"]].map(function (opt) {
       return '<option value="' + opt[0] + '"' + (traceHash === String(opt[0]) ? " selected" : "") + ">" + opt[1] + "</option>";
     }).join("");
-    var sentNote = ui.traceSentPath ? '<div class="inline-note" style="margin-top:12px">' + icon("route") + '<span>Last sent hop path: <b class="mono">' + esc(ui.traceSentPath) + "</b></span></div>" : "";
+    var sentNote = ui.traceSentPath ? '<div class="inline-note" style="margin-top:12px">' + icon("route") + '<span>Last sent hop path: <b class="mc-mono">' + esc(ui.traceSentPath) + "</b></span></div>" : "";
     var discoveryCard = node.kind === "companion"
-      ? '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Path discovery</h3><p class="panel-sub">Ask a contact for its return route.</p></div></div>' +
-        '<div class="field"><label for="pdContactSel">Contact</label><select id="pdContactSel" name="pubkey">' + (contactOptions || '<option value="">No contacts on this node</option>') + "</select></div>" +
-        '<div class="form-actions" style="margin-top:14px"><button type="button" class="btn primary" data-action="run-path-discovery"' + (contacts.length ? "" : " disabled") + ">" + icon("route") + "Run path discovery</button></div>" +
+      ? '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Path discovery</h3><p class="mc-panel-sub">Ask a contact for its return route.</p></div></div>' +
+        '<div class="mc-field"><label for="pdContactSel">Contact</label><select id="pdContactSel" name="pubkey">' + (contactOptions || '<option value="">No contacts on this node</option>') + "</select></div>" +
+        '<div class="mc-form-actions" style="margin-top:14px"><button type="button" class="mc-btn mc-btn-primary" data-action="run-path-discovery"' + (contacts.length ? "" : " disabled") + ">" + icon("route") + "Run path discovery</button></div>" +
         '<div class="result-list" id="pdResults">' + discHtml + "</div></section>"
       : "";
     return '<div class="route-forms">' + discoveryCard +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Trace</h3><p class="panel-sub">Send a direct trace and read per-hop SNR.</p></div></div>' +
-      '<div class="form-grid"><div class="field span-2"><label for="traceHops">Hops</label><input id="traceHops" name="hops" value="' + esc(ui.traceHops || "") + '" placeholder="' + (node.kind === "companion" ? "pubkey prefixes or contact names, comma separated" : "pubkey prefixes, comma separated") + '"><span class="hint">' + (node.kind === "companion" ? "Each hop is a hex prefix of the selected hash width, or a contact name." : "Each hop is a hex prefix of the selected hash width.") + "</span></div>" +
-      '<div class="field"><label for="traceHashSel">Hop width</label><select id="traceHashSel" name="hash_size">' + hashOptions + "</select></div></div>" +
-      '<div class="form-actions" style="margin-top:14px"><button type="button" class="btn" data-action="send-trace">' + icon("route") + "Send trace</button></div>" + sentNote +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Trace</h3><p class="mc-panel-sub">Send a direct trace and read per-hop SNR.</p></div></div>' +
+      '<div class="mc-form-grid"><div class="mc-field mc-span-2"><label for="traceHops">Hops</label><input id="traceHops" name="hops" value="' + esc(ui.traceHops || "") + '" placeholder="' + (node.kind === "companion" ? "pubkey prefixes or contact names, comma separated" : "pubkey prefixes, comma separated") + '"><span class="mc-hint">' + (node.kind === "companion" ? "Each hop is a hex prefix of the selected hash width, or a contact name." : "Each hop is a hex prefix of the selected hash width.") + "</span></div>" +
+      '<div class="mc-field"><label for="traceHashSel">Hop width</label><select id="traceHashSel" name="hash_size">' + hashOptions + "</select></div></div>" +
+      '<div class="mc-form-actions" style="margin-top:14px"><button type="button" class="mc-btn" data-action="send-trace">' + icon("route") + "Send trace</button></div>" + sentNote +
       '<div class="result-list" id="traceResults">' + tracesHtml + "</div></section></div>";
   }
 
@@ -1163,9 +1141,9 @@
   }
   function notifButton() {
     if (!("Notification" in window)) return "";
-    if (Notification.permission === "granted") return '<button type="button" class="btn" data-action="notify">' + icon("bell") + "Notifications on</button>";
-    if (Notification.permission === "denied") return '<button type="button" class="btn" disabled>' + icon("bell") + "Notifications blocked</button>";
-    return '<button type="button" class="btn" data-action="notify">' + icon("bell") + "Enable notifications</button>";
+    if (Notification.permission === "granted") return '<button type="button" class="mc-btn" data-action="notify">' + icon("bell") + "Notifications on</button>";
+    if (Notification.permission === "denied") return '<button type="button" class="mc-btn" disabled>' + icon("bell") + "Notifications blocked</button>";
+    return '<button type="button" class="mc-btn" data-action="notify">' + icon("bell") + "Enable notifications</button>";
   }
   function renderMessages() {
     var node = selectedNode();
@@ -1173,23 +1151,23 @@
       var comps = allCompanionNodes();
       var pick = comps.filter(function (n) { return n.live; })[0] || comps[0] || null;
       var switchAction = pick
-        ? '<button type="button" class="btn primary" data-action="switch-companion">' + icon("message") + "Switch to " + esc(pick.name || pick.id) + "</button>"
-        : '<a class="btn primary" href="#/configure/companions">' + icon("plus") + "Add companion</a>";
+        ? '<button type="button" class="mc-btn mc-btn-primary" data-action="switch-companion">' + icon("message") + "Switch to " + esc(pick.name || pick.id) + "</button>"
+        : '<a class="mc-btn mc-btn-primary" href="#/configure/companions">' + icon("plus") + "Add companion</a>";
       $("view").innerHTML = pageHead("Messages", "Conversations", "Channel and direct messages are available on companion nodes.", "") +
-        '<section class="panel">' + emptyState("message", "Messages are for companions", comps.length ? "Select a companion in node scope to view its channels and contacts." : "Add a companion to use messaging.", false) +
-        '<div class="form-actions" style="justify-content:center;margin-top:16px">' + switchAction + "</div></section>";
+        '<section class="mc-panel">' + emptyState("message", "Messages are for companions", comps.length ? "Select a companion in node scope to view its channels and contacts." : "Add a companion to use messaging.", false) +
+        '<div class="mc-form-actions" style="justify-content:center;margin-top:16px">' + switchAction + "</div></section>";
       hydrateIcons($("view"));
       return;
     }
     ensureActiveConv(node.id);
     $("view").innerHTML = pageHead("Messages", "Conversations", "Channel and direct messages observed by this station. Browser history stays on this device.",
-      notifButton() + '<button type="button" class="btn" data-action="messages-mark-read">' + icon("check") + "Mark read</button>") +
-      '<div class="messenger' + (ui.mobileChat ? " chat-open" : "") + '" id="messenger">' +
+      notifButton() + '<button type="button" class="mc-btn" data-action="messages-mark-read">' + icon("check") + "Mark read</button>") +
+      '<div class="messenger' + (ui.mobileChat ?" chat-open" : "") + '" id="messenger">' +
       '<aside class="msg-sidebar"><div class="msg-side-head"><div class="search-box">' + icon("search") +
       '<input type="search" id="convListSearch" placeholder="Search channels and contacts" value="' + esc(ui.convSearch) + '"></div></div>' +
       '<div class="msg-side-scroll" id="convList"></div>' +
       '<div class="msg-side-foot"><span id="mirrorInfo">' + MESSAGES.length + " messages mirrored</span>" +
-      '<button type="button" class="link-btn" data-action="clear-local">Clear browser history</button></div></aside>' +
+      '<button type="button" class="mc-link-btn" data-action="clear-local">Clear browser history</button></div></aside>' +
       '<section class="chat-pane" id="chatPane">' +
       '<div id="chatHead"></div>' +
       '<div class="filter-bar" id="chatFilterBar"><div class="search-box">' + icon("search") + '<input type="search" id="chatSearch" data-filter="chat" placeholder="Filter loaded messages" value="' + esc(ui.chatFilter) + '"></div></div>' +
@@ -1235,7 +1213,7 @@
       if (!group.items.length) return;
       html += '<div class="conv-group"><div class="conv-group-label">' + esc(group.label) + "</div>" + group.items.map(function (c) {
         var isChannel = parseConvKey(c.key).type === "channel";
-        return '<button type="button" class="conv-row' + (isChannel ? " channel" : "") + (c.key === ui.convKey ? " active" : "") + '" data-conv="' + esc(c.key) + '">' +
+        return '<button type="button" class="conv-row' + (isChannel ?" channel" : "") + (c.key === ui.convKey ? " active" : "") + '" data-conv="' + esc(c.key) + '">' +
           avatarFor(isChannel ? "#" + c.name.replace(/^#/, "") : c.name) +
           '<span class="conv-main"><span class="conv-top"><span class="conv-name">' + esc(c.name) + '</span><span class="conv-time">' + esc(c.last ? clockLabel(c.last.timestamp || (c.last.timestamp_ms || 0) / 1000) : "") + "</span></span>" +
           '<span class="conv-bottom"><span class="conv-preview">' + esc((c.muted ? "Muted: " : "") + (c.preview || "No messages yet")) + "</span>" +
@@ -1268,11 +1246,11 @@
       (info.type === "contact" ? " / " + shortPub(info.id, 12) : "") +
       (conv.last ? " / last " + clockLabel(conv.last.timestamp || (conv.last.timestamp_ms || 0) / 1000) : "");
     var isFav = local.favorites.indexOf(conv.key) >= 0;
-    head.innerHTML = '<div class="chat-head"><button type="button" class="icon-btn chat-back" data-action="chat-back" aria-label="Back to conversations">' + icon("arrow-left") + "</button>" +
+    head.innerHTML = '<div class="chat-head"><button type="button" class="mc-icon-btn chat-back" data-action="chat-back" aria-label="Back to conversations">' + icon("arrow-left") + "</button>" +
       avatarFor(info.type === "channel" ? "#" + conv.name.replace(/^#/, "") : conv.name) +
       '<div class="chat-title-wrap"><div class="chat-title">' + esc(conv.name) + '</div><div class="chat-sub">' + esc(sub) + "</div></div>" +
-      '<button type="button" class="icon-btn' + (isFav ? " active" : "") + '" data-action="toggle-favorite" aria-label="Toggle favorite" title="' + (isFav ? "Remove favorite" : "Add favorite") + '" aria-pressed="' + (isFav ? "true" : "false") + '">' + icon("star") + "</button>" +
-      '<button type="button" class="icon-btn' + (conv.muted ? " active" : "") + '" data-action="toggle-mute" aria-label="Toggle mute" title="' + (conv.muted ? "Unmute conversation" : "Mute conversation") + '" aria-pressed="' + (conv.muted ? "true" : "false") + '">' + icon("bell") + "</button></div>";
+      '<button type="button" class="icon-btn' + (isFav ?" active" : "") + '" data-action="toggle-favorite" aria-label="Toggle favorite" title="' + (isFav ? "Remove favorite" : "Add favorite") + '" aria-pressed="' + (isFav ? "true" : "false") + '">' + icon("star") + "</button>" +
+      '<button type="button" class="icon-btn' + (conv.muted ?" active" : "") + '" data-action="toggle-mute" aria-label="Toggle mute" title="' + (conv.muted ? "Unmute conversation" : "Mute conversation") + '" aria-pressed="' + (conv.muted ? "true" : "false") + '">' + icon("bell") + "</button></div>";
     hydrateIcons(head);
     var fbar = $("chatFilterBar");
     if (fbar) fbar.hidden = false;
@@ -1324,7 +1302,7 @@
       } else if (m.attempt) {
         meta.push('<span class="sep"></span><span>attempt ' + esc(m.attempt) + "</span>");
       }
-      html += '<div class="msg-item' + (isOut ? " out" : "") + '">' +
+      html += '<div class="msg-item' + (isOut ?" out" : "") + '">' +
         (!isOut && (parseConvKey(conv.key).type === "channel" || m.contact_name) ? '<button type="button" class="msg-sender" data-mention="' + esc(sender) + '">' + esc(sender) + "</button>" : "") +
         '<div class="msg-bubble">' + body + "</div>" + '<div class="msg-meta">' + meta.join("") + "</div></div>";
     });
@@ -1457,7 +1435,7 @@
     bars.forEach(function (b) {
       var h = Math.max(4, Math.round((b.total / max) * 100));
       var when = b.time ? formatIsoTime(b.time) : "";
-      out.push('<span class="pulse-bar' + (b.tx > b.rx ? " tx" : "") + '" style="height:' + h + '%" title="' + esc((when ? when + ": " : "") + "+" + b.rx + " RX / +" + b.tx + " TX") + '"></span>');
+      out.push('<span class="pulse-bar' + (b.tx > b.rx ?" tx" : "") + '" style="height:' + h + '%" title="' + esc((when ? when + ": " : "") + "+" + b.rx + " RX / +" + b.tx + " TX") + '"></span>');
     });
     return out.join("");
   }
@@ -1467,24 +1445,24 @@
     var lastTime = history.length ? formatIsoDateTime(history[history.length - 1].time || "") : "";
     var avg = stats.snrs.length ? (stats.snrs.reduce(function (a, b) { return a + b; }, 0) / stats.snrs.length) : 0;
     var view = pageHead("Traffic and packets", "Traffic", "Live packet stream, adverts and recorded errors for this station.",
-      '<button type="button" class="btn" data-action="toggle-packet-pause">' + icon(ui.pktPaused ? "play" : "pause") + (ui.pktPaused ? "Resume stream" : "Pause stream") + "</button>") +
+      '<button type="button" class="mc-btn" data-action="toggle-packet-pause">' + icon(ui.pktPaused ? "play" : "pause") + (ui.pktPaused ? "Resume stream" : "Pause stream") + "</button>") +
       '<div class="metric-band">' +
       '<div class="metric"><div class="metric-label">Packets in mirror</div><div class="metric-value">' + PACKETS.length + '</div><div class="metric-sub">device ring ' + Number((S && S.counts && S.counts.packets) || PACKETS.length) + "</div></div>" +
       '<div class="metric"><div class="metric-label">Payload types</div><div class="metric-value">' + esc(stats.types.slice(0, 2).map(function (x) { return x[0] + " " + x[1]; }).join(" / ") || "-") + '</div><div class="metric-sub">' + stats.types.length + " types observed</div></div>" +
       '<div class="metric"><div class="metric-label">Routes</div><div class="metric-value">' + esc(stats.routes.slice(0, 2).map(function (x) { return x[0] + " " + x[1]; }).join(" / ") || "-") + '</div><div class="metric-sub">' + (stats.routes.length ? "flood and direct mix" : "no packets yet") + "</div></div>" +
       '<div class="metric"><div class="metric-label">Signal</div><div class="metric-value">' + (stats.snrs.length ? esc(avg.toFixed(1)) + " dB" : "-") + '</div><div class="metric-sub">' + (stats.rssis != null ? "best RSSI " + esc(stats.rssis) + " dBm" : "no SNR samples") + "</div></div>" +
       "</div>" +
-      '<section class="panel pulse-panel"><div class="pulse-head"><div><span class="eyebrow">Packet activity</span><h2 class="panel-title">Activity history</h2><p class="panel-sub">RX and TX counter movement between history samples<span id="pulseLastSample">' + (lastTime ? " / last sample " + esc(formatIsoDateTime(lastTime)) : "") + '</span></p></div></div><div class="pulse-chart-wrap"><div class="pulse-chart" id="pulseChart">' + pulseBarsHtml(history) + '</div></div><div class="pulse-axis"><span>RX history</span><span>' + history.length + ' samples</span><span>Now</span></div></section>' +
-      '<div class="traffic-layout"><div class="stream-panel"><div class="stream-head"><div><h2>Packet stream</h2><p class="panel-sub">Device RAM ring mirrored in this browser. Select a packet for payload and raw hex.</p></div><span class="badge" id="streamCount">' + PACKETS.length + ' captured</span></div>' +
+      '<section class="mc-panel pulse-panel"><div class="pulse-head"><div><span class="mc-eyebrow">Packet activity</span><h2 class="mc-panel-title">Activity history</h2><p class="mc-panel-sub">RX and TX counter movement between history samples<span id="pulseLastSample">' + (lastTime ? " / last sample " + esc(formatIsoDateTime(lastTime)) : "") + '</span></p></div></div><div class="pulse-chart-wrap"><div class="pulse-chart" id="pulseChart">' + pulseBarsHtml(history) + '</div></div><div class="pulse-axis"><span>RX history</span><span>' + history.length + ' samples</span><span>Now</span></div></section>' +
+      '<div class="traffic-layout"><div class="stream-panel"><div class="stream-head"><div><h2>Packet stream</h2><p class="mc-panel-sub">Device RAM ring mirrored in this browser. Select a packet for payload and raw hex.</p></div><span class="mc-badge" id="streamCount">' + PACKETS.length + ' captured</span></div>' +
       '<div class="filter-bar"><div class="search-box">' + icon("search") + '<input type="search" id="pktSearch" placeholder="Search hash, type, path" value="' + esc(ui.pktSearch) + '"></div>' +
       '<select id="pktTypeSel" aria-label="Filter packet type"><option value="">All types</option>' + packetTypeOptions() + "</select>" +
       '<select id="pktRouteSel" aria-label="Filter route"><option value="">All routes</option><option value="Flood"' + (ui.pktRoute === "Flood" ? " selected" : "") + '>Flood</option><option value="Direct"' + (ui.pktRoute === "Direct" ? " selected" : "") + '>Direct</option></select>' +
-      '<label class="switch-field" style="margin-left:auto"><input type="checkbox" id="pktPause"' + (ui.pktPaused ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Pause</strong></span></label></div>' +
+      '<label class="mc-switch-field" style="margin-left:auto"><input type="checkbox" id="pktPause"' + (ui.pktPaused ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Pause</strong></span></label></div>' +
       '<div class="packet-list" id="pktRows">' + renderPacketRowsHtml() + '</div></div>' +
       '<aside class="inspector-panel" id="packetInspector">' + renderPacketInspectorHtml() + "</aside></div>" +
-      '<div class="traffic-secondary grid-2">' +
-      '<section class="panel"><div class="panel-head"><div><h3 class="panel-title">Recent adverts</h3><p class="panel-sub">Zero-hop and flood adverts captured by the station</p></div><span class="badge">' + (S && S.adverts ? S.adverts.length : ADVERTS.length) + "</span></div><div class=\"mini-feed\" id=\"advertFeed\">" + renderAdvertFeedHtml() + "</div></section>" +
-      '<section class="panel"><div class="panel-head"><div><h3 class="panel-title">Recorded errors</h3><p class="panel-sub">Device and node errors from the kernel rings</p></div><span class="badge ' + (errorsList().length ? "danger" : "") + '">' + errorsList().length + "</span></div><div class=\"mini-feed\" id=\"errorFeed\">" + renderErrorFeedHtml() + "</div></section>" +
+      '<div class="traffic-secondary mc-grid-2">' +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Recent adverts</h3><p class="mc-panel-sub">Zero-hop and flood adverts captured by the station</p></div><span class="mc-badge">' + (S && S.adverts ? S.adverts.length : ADVERTS.length) + "</span></div><div class=\"mini-feed\" id=\"advertFeed\">" + renderAdvertFeedHtml() + "</div></section>" +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Recorded errors</h3><p class="mc-panel-sub">Device and node errors from the kernel rings</p></div><span class="mc-badge ' + (errorsList().length ?"danger" : "") + '">' + errorsList().length + "</span></div><div class=\"mini-feed\" id=\"errorFeed\">" + renderErrorFeedHtml() + "</div></section>" +
       "</div>";
     $("view").innerHTML = view;
     hydrateIcons($("view"));
@@ -1511,8 +1489,8 @@
     var current = selectedPacket();
     return rows.map(function (p) {
       var selected = current && Number(p.seq) === Number(current.seq);
-      return '<button type="button" class="packet-row' + (selected ? " selected" : "") + '" data-packet-seq="' + esc(p.seq) + '">' +
-        '<span class="dir-chip ' + (p.direction === "tx" ? "tx" : "") + '">' + esc(p.direction || "rx") + "</span>" +
+      return '<button type="button" class="packet-row' + (selected ?" selected" : "") + '" data-packet-seq="' + esc(p.seq) + '">' +
+        '<span class="dir-chip ' + (p.direction ==="tx" ? "tx" : "") + '">' + esc(p.direction || "rx") + "</span>" +
         '<span class="packet-type">' + esc(p.payload_type_name || p.payload_type) + "</span>" +
         '<span class="packet-dim packet-route">' + esc(p.route_name || p.route) + "</span>" +
         '<span class="packet-dim packet-signal" title="' + esc((Number(p.hops) || 0) + " hops, SNR " + Number(p.snr || 0).toFixed(1) + " dB") + '">' + esc(Number(p.hops) || 0) + "h / " + esc(Number(p.snr || 0).toFixed(1)) + "</span>" +
@@ -1526,16 +1504,16 @@
       return '<div class="inspector-head"><div><h2>Packet inspector</h2><p>Select a packet from the stream</p></div></div><div class="inspector-body">' + emptyState("activity", "No packet selected", "Payload, path and raw frame bytes appear here.", true) + "</div>";
     }
     var when = p.timestamp_ms ? formatMsTime(p.timestamp_ms) : "";
-    return '<div class="inspector-head"><div><span class="eyebrow">' + esc(p.direction === "tx" ? "Transmit" : "Receive") + (when ? " / " + esc(when) : "") + '</span><h2>' + esc(p.payload_type_name || ("Type " + p.payload_type)) + '</h2><p>' + esc(p.route_name || p.route) + (p.forwarded ? " / forwarded" : "") + (p.dropped ? " / dropped" : "") + "</p></div>" + badge(p.direction === "tx" ? "TX" : "RX", p.direction === "tx" ? "info" : "") + '</div><div class="inspector-body"><dl class="data-list compact">' +
+    return '<div class="inspector-head"><div><span class="mc-eyebrow">' + esc(p.direction === "tx" ? "Transmit" : "Receive") + (when ? " / " + esc(when) : "") + '</span><h2>' + esc(p.payload_type_name || ("Type " + p.payload_type)) + '</h2><p>' + esc(p.route_name || p.route) + (p.forwarded ? " / forwarded" : "") + (p.dropped ? " / dropped" : "") + "</p></div>" + badge(p.direction === "tx" ? "TX" : "RX", p.direction === "tx" ? "info" : "") + '</div><div class="inspector-body"><dl class="mc-data-list compact">' +
       "<div><dt>Packet hash</dt><dd class=\"mono\">" + esc(p.packet_hash || "-") + "</dd></div>" +
       "<div><dt>Hops</dt><dd>" + esc(p.hops != null ? p.hops : 0) + " / " + esc((p.path_hash_size || 1) + "-byte hashes") + "</dd></div>" +
       "<div><dt>Signal</dt><dd>" + esc(Number(p.snr || 0).toFixed(1)) + " dB SNR / " + esc(p.rssi || 0) + " dBm</dd></div>" +
       "<div><dt>Path</dt><dd class=\"mono\">" + esc(p.path || "-") + "</dd></div>" +
       "<div><dt>Origin node</dt><dd>" + esc(p.origin_id ? nodeName(p.origin_id) : "device / on-air") + "</dd></div>" +
       "<div><dt>Payload size</dt><dd>" + esc(p.payload_len != null ? p.payload_len : (p.payload_hex ? Math.ceil(String(p.payload_hex).length / 2) : "-")) + " bytes</dd></div></dl>" +
-      '<div class="hex-label"><span>Payload hex</span><button type="button" class="link-btn" data-copy="' + esc(p.payload_hex || "") + '">Copy</button></div>' +
+      '<div class="hex-label"><span>Payload hex</span><button type="button" class="mc-link-btn" data-copy="' + esc(p.payload_hex || "") + '">Copy</button></div>' +
       '<pre class="hex-block">' + esc(p.payload_hex || "(empty)") + "</pre>" +
-      '<div class="hex-label"><span>Raw frame</span><button type="button" class="link-btn" data-copy="' + esc(p.raw_hex || "") + '">Copy</button></div>' +
+      '<div class="hex-label"><span>Raw frame</span><button type="button" class="mc-link-btn" data-copy="' + esc(p.raw_hex || "") + '">Copy</button></div>' +
       '<pre class="hex-block">' + esc(p.raw_hex || "(empty)") + "</pre></div>";
   }
   function renderAdvertFeedHtml() {
@@ -1543,7 +1521,7 @@
     if (!list.length) return emptyState("radio", "No adverts captured", "Adverts heard on air appear here.", true);
     return list.slice(-10).reverse().map(function (a) {
       var name = a.name || shortPub(a.pubkey);
-      return '<div class="mini-feed-item"><span class="attention-icon">' + icon("radio") + '</span><div class="mini-feed-copy"><strong>' + esc(name) + "</strong><p>" + esc("type " + (a.adv_type != null ? a.adv_type : "-") + " / " + (a.verified ? "verified" : "unverified")) + " / SNR " + esc(Number(a.snr || 0).toFixed(1)) + ' dB</p><p class="mono">' + esc(shortPub(a.pubkey, 22)) + '</p></div><span class="mini-feed-side">' + esc(a.time ? formatIsoTime(a.time) : (a.timestamp ? fmtAgo(a.timestamp) : "")) + "</span></div>";
+      return '<div class="mini-feed-item"><span class="attention-icon">' + icon("radio") + '</span><div class="mini-feed-copy"><strong>' + esc(name) + "</strong><p>" + esc("type " + (a.adv_type != null ? a.adv_type : "-") + " / " + (a.verified ? "verified" : "unverified")) + " / SNR " + esc(Number(a.snr || 0).toFixed(1)) + ' dB</p><p class="mc-mono">' + esc(shortPub(a.pubkey, 22)) + '</p></div><span class="mini-feed-side">' + esc(a.time ? formatIsoTime(a.time) : (a.timestamp ? fmtAgo(a.timestamp) : "")) + "</span></div>";
     }).join("");
   }
   function renderErrorFeedHtml() {
@@ -1708,42 +1686,42 @@
     }
     var idStrip = '<div class="identity-strip">' + avatarFor(rep.name || "R", "lg") +
       '<div class="grow"><h3>' + esc(rep.name || "Repeater") + "</h3><p>" + (live ? esc(shortPub(pub, 28)) : "Pending restart or disabled") + "</p></div>" +
-      (live ? '<button type="button" class="btn sm" data-action="copy-repeater-key">' + icon("copy") + "Copy public key</button>" : "") + "</div>";
+      (live ? '<button type="button" class="mc-btn mc-btn-sm" data-action="copy-repeater-key">' + icon("copy") + "Copy public key</button>" : "") + "</div>";
     var body = '<div class="settings-title"><h2>Repeater</h2><p>Identity, advert schedule, forwarding policy and admin access for the repeater node. Changes save to its config on the device.</p></div>' + pendingNote +
       '<form id="repeaterForm" data-form="repeater" novalidate><div class="settings-stack">' +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Identity and position</h3><p class="panel-sub">Name and coordinates are shared in adverts when policy allows.</p></div>' + badge(live ? "Active" : "Unavailable", live ? "ok" : "pending") + "</div>" + idStrip +
-      '<div class="form-grid">' +
-      '<div class="field"><label for="r_name">Node name</label><input id="r_name" name="name" maxlength="31" value="' + esc(vals.name) + '"' + dis + '></div>' +
-      '<div class="field"><label for="r_lat">Latitude</label><input id="r_lat" name="latitude" type="number" step="0.000001" min="-90" max="90" value="' + esc(fmtInputNum(vals.latitude)) + '"' + dis + '></div>' +
-      '<div class="field"><label for="r_lon">Longitude</label><input id="r_lon" name="longitude" type="number" step="0.000001" min="-180" max="180" value="' + esc(fmtInputNum(vals.longitude)) + '"' + dis + '></div>' +
-      '<div class="field span-2"><label for="r_owner">Owner info</label><input id="r_owner" name="owner_info" maxlength="120" value="' + esc(vals.owner_info) + '"' + dis + '></div>' +
-      '</div><div class="form-actions" style="margin-top:14px"><button type="button" class="btn sm" data-action="geo"' + dis + ">" + icon("map-pin") + "Use browser location</button></div></section>" +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Adverts, hashing and forwarding</h3><p class="panel-sub">Periodic advert timing is owned by the repeater core. Zero disables a schedule.</p></div></div>' +
-      '<div class="form-grid">' +
-      '<div class="field"><label for="r_locpol">Advert location policy</label><select id="r_locpol" name="advert_loc_policy"' + dis + '><option value="0"' + (vals.advert_loc_policy === 0 ? " selected" : "") + '>Share none</option><option value="1"' + (vals.advert_loc_policy === 1 ? " selected" : "") + '>Share</option><option value="2"' + (vals.advert_loc_policy === 2 ? " selected" : "") + '>Share per preferences</option></select></div>' +
-      '<div class="field"><label for="r_phm">Path hash mode</label><select id="r_phm" name="path_hash_mode"' + dis + '><option value="0"' + (vals.path_hash_mode === 0 ? " selected" : "") + '>1-byte hops</option><option value="1"' + (vals.path_hash_mode === 1 ? " selected" : "") + '>2-byte hops</option><option value="2"' + (vals.path_hash_mode === 2 ? " selected" : "") + '>3-byte hops</option></select></div>' +
-      '<div class="field"><label for="r_advint">Zero-hop advert (hours, 0 = off)</label><input id="r_advint" name="advert_interval_h" type="number" min="0" step="any" value="' + esc(hours(vals.advert_interval_s)) + '"' + dis + '></div>' +
-      '<div class="field"><label for="r_floodint">Flood advert (hours, 0 = off)</label><input id="r_floodint" name="flood_advert_interval_h" type="number" min="0" step="any" value="' + esc(hours(vals.flood_advert_interval_s)) + '"' + dis + '></div>' +
-      '<label class="switch-field field"><input type="checkbox" id="r_repeat"' + (vals.repeat ? " checked" : "") + dis + '><span class="switch"></span><span class="switch-copy"><strong>Repeat and forward packets</strong><small>Allows this node to relay traffic for the mesh.</small></span></label>' +
-      '<label class="switch-field field"><input type="checkbox" id="r_allowro"' + (vals.allow_read_only ? " checked" : "") + dis + '><span class="switch"></span><span class="switch-copy"><strong>Allow read-only logins</strong><small>Accepts clients with the read-only password.</small></span></label>' +
-      '<label class="switch-field field"><input type="checkbox" id="r_multi"' + (vals.multi_acks ? " checked" : "") + dis + '><span class="switch"></span><span class="switch-copy"><strong>Multi-ACK direct messages</strong><small>Accept acknowledgements from multiple repeaters.</small></span></label>' +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Identity and position</h3><p class="mc-panel-sub">Name and coordinates are shared in adverts when policy allows.</p></div>' + badge(live ? "Active" : "Unavailable", live ? "ok" : "pending") + "</div>" + idStrip +
+      '<div class="mc-form-grid">' +
+      '<div class="mc-field"><label for="r_name">Node name</label><input id="r_name" name="name" maxlength="31" value="' + esc(vals.name) + '"' + dis + '></div>' +
+      '<div class="mc-field"><label for="r_lat">Latitude</label><input id="r_lat" name="latitude" type="number" step="0.000001" min="-90" max="90" value="' + esc(fmtInputNum(vals.latitude)) + '"' + dis + '></div>' +
+      '<div class="mc-field"><label for="r_lon">Longitude</label><input id="r_lon" name="longitude" type="number" step="0.000001" min="-180" max="180" value="' + esc(fmtInputNum(vals.longitude)) + '"' + dis + '></div>' +
+      '<div class="mc-field mc-span-2"><label for="r_owner">Owner info</label><input id="r_owner" name="owner_info" maxlength="120" value="' + esc(vals.owner_info) + '"' + dis + '></div>' +
+      '</div><div class="mc-form-actions" style="margin-top:14px"><button type="button" class="mc-btn mc-btn-sm" data-action="geo"' + dis + ">" + icon("map-pin") + "Use browser location</button></div></section>" +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Adverts, hashing and forwarding</h3><p class="mc-panel-sub">Periodic advert timing is owned by the repeater core. Zero disables a schedule.</p></div></div>' +
+      '<div class="mc-form-grid">' +
+      '<div class="mc-field"><label for="r_locpol">Advert location policy</label><select id="r_locpol" name="advert_loc_policy"' + dis + '><option value="0"' + (vals.advert_loc_policy === 0 ? " selected" : "") + '>Share none</option><option value="1"' + (vals.advert_loc_policy === 1 ? " selected" : "") + '>Share</option><option value="2"' + (vals.advert_loc_policy === 2 ? " selected" : "") + '>Share per preferences</option></select></div>' +
+      '<div class="mc-field"><label for="r_phm">Path hash mode</label><select id="r_phm" name="path_hash_mode"' + dis + '><option value="0"' + (vals.path_hash_mode === 0 ? " selected" : "") + '>1-byte hops</option><option value="1"' + (vals.path_hash_mode === 1 ? " selected" : "") + '>2-byte hops</option><option value="2"' + (vals.path_hash_mode === 2 ? " selected" : "") + '>3-byte hops</option></select></div>' +
+      '<div class="mc-field"><label for="r_advint">Zero-hop advert (hours, 0 = off)</label><input id="r_advint" name="advert_interval_h" type="number" min="0" step="any" value="' + esc(hours(vals.advert_interval_s)) + '"' + dis + '></div>' +
+      '<div class="mc-field"><label for="r_floodint">Flood advert (hours, 0 = off)</label><input id="r_floodint" name="flood_advert_interval_h" type="number" min="0" step="any" value="' + esc(hours(vals.flood_advert_interval_s)) + '"' + dis + '></div>' +
+      '<label class="mc-switch-field mc-field"><input type="checkbox" id="r_repeat"' + (vals.repeat ? " checked" : "") + dis + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Repeat and forward packets</strong><small>Allows this node to relay traffic for the mesh.</small></span></label>' +
+      '<label class="mc-switch-field mc-field"><input type="checkbox" id="r_allowro"' + (vals.allow_read_only ? " checked" : "") + dis + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Allow read-only logins</strong><small>Accepts clients with the read-only password.</small></span></label>' +
+      '<label class="mc-switch-field mc-field"><input type="checkbox" id="r_multi"' + (vals.multi_acks ? " checked" : "") + dis + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Multi-ACK direct messages</strong><small>Accept acknowledgements from multiple repeaters.</small></span></label>' +
       '</div></section>' +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Access passwords</h3><p class="panel-sub">Admin password controls owner commands and remote administration. Leave new password blank to keep it.</p></div></div>' +
-      '<div class="form-grid">' +
-      '<div class="field"><label for="r_guest">Guest password</label><input id="r_guest" name="guest_password" maxlength="15" value="' + esc(vals.guest_password) + '"' + dis + '></div>' +
-      '<div class="field"><label for="r_ropw">Read-only password</label><input id="r_ropw" name="read_only_password" maxlength="15" value="' + esc(vals.read_only_password) + '"' + dis + '></div>' +
-      '<div class="field"><label for="r_adminpw">New admin password</label><input id="r_adminpw" name="admin_password" type="password" maxlength="64" placeholder="Blank = keep current" autocomplete="new-password"' + dis + '></div>' +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Access passwords</h3><p class="mc-panel-sub">Admin password controls owner commands and remote administration. Leave new password blank to keep it.</p></div></div>' +
+      '<div class="mc-form-grid">' +
+      '<div class="mc-field"><label for="r_guest">Guest password</label><input id="r_guest" name="guest_password" maxlength="15" value="' + esc(vals.guest_password) + '"' + dis + '></div>' +
+      '<div class="mc-field"><label for="r_ropw">Read-only password</label><input id="r_ropw" name="read_only_password" maxlength="15" value="' + esc(vals.read_only_password) + '"' + dis + '></div>' +
+      '<div class="mc-field"><label for="r_adminpw">New admin password</label><input id="r_adminpw" name="admin_password" type="password" maxlength="64" placeholder="Blank = keep current" autocomplete="new-password"' + dis + '></div>' +
       '</div></section></div>' + changeBarHtml() + "</form>" +
-      '<div style="height:16px"></div><div class="settings-columns"><section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Adverts and discovery</h3><p class="panel-sub">Send an advert now or ask nearby repeaters to answer discovery. Replies appear in Network.</p></div></div>' +
-      '<div class="form-actions">' +
-      '<button type="button" class="btn" data-action="send-advert" data-mode="zero"' + (live ? "" : " disabled") + '>' + icon("radio") + "Zero-hop advert</button>" +
-      '<button type="button" class="btn" data-action="send-advert" data-mode="flood"' + (live ? "" : " disabled") + '>' + icon("radio") + "Flood advert</button>" +
-      '<button type="button" class="btn" data-action="discover"' + (live ? "" : " disabled") + '>' + icon("compass") + "Discover neighbours</button>" +
+      '<div style="height:16px"></div><div class="settings-columns"><section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Adverts and discovery</h3><p class="mc-panel-sub">Send an advert now or ask nearby repeaters to answer discovery. Replies appear in Network.</p></div></div>' +
+      '<div class="mc-form-actions">' +
+      '<button type="button" class="mc-btn" data-action="send-advert" data-mode="zero"' + (live ? "" : " disabled") + '>' + icon("radio") + "Zero-hop advert</button>" +
+      '<button type="button" class="mc-btn" data-action="send-advert" data-mode="flood"' + (live ? "" : " disabled") + '>' + icon("radio") + "Flood advert</button>" +
+      '<button type="button" class="mc-btn" data-action="discover"' + (live ? "" : " disabled") + '>' + icon("compass") + "Discover neighbours</button>" +
       "</div></section><div class=\"info-panel\"><h3>Repeater core schedule</h3><p>Default zero-hop advert: every 120 seconds. Flood advert: every 47 hours. Manual sends and app timers remain available. No advert is sent on boot.</p></div></div>";
     return body;
   }
   function changeBarHtml() {
-    return '<div class="change-bar" id="changeBar" hidden><div class="change-copy"><span class="change-count" id="changeCount">0</span><span id="changeText">unsaved changes</span></div><div class="change-actions"><button type="button" class="btn sm" data-action="discard-config">Discard</button><button type="button" class="btn sm primary" data-action="save-config">Apply changes</button></div></div>';
+    return '<div class="change-bar" id="changeBar" hidden><div class="change-copy"><span class="change-count" id="changeCount">0</span><span id="changeText">unsaved changes</span></div><div class="change-actions"><button type="button" class="mc-btn mc-btn-sm" data-action="discard-config">Discard</button><button type="button" class="mc-btn mc-btn-sm mc-btn-primary" data-action="save-config">Apply changes</button></div></div>';
   }
   function updateChangeBar() {
     var bar = $("changeBar");
@@ -1773,11 +1751,11 @@
         '<div class="node-main"><div class="node-title"><strong>' + esc(n.name || n.id) + "</strong>" + badges.join("") + "</div>" +
         '<div class="node-meta">' + esc(endpoint + " / " + (n.live ? "live" : (n.pending ? "pending restart" : "not loaded")) + " / " + shortPub(n.pubkey, 16)) + "</div>" +
         '<div class="node-settings-actions">' +
-        '<button type="button" class="btn sm" data-action="edit-companion" data-id="' + esc(n.id) + '">' + icon("edit") + "Edit</button>" +
-        (n.live ? '<button type="button" class="btn sm" data-action="send-advert" data-mode="flood" data-node="' + esc(n.id) + '">' + icon("radio") + "Advert</button>" : "") +
-        (n.live ? '<button type="button" class="btn sm" data-action="ble-pin" data-id="' + esc(n.id) + '">' + icon("key") + "BLE PIN</button>" : "") +
-        (n.live ? '<button type="button" class="btn sm" data-copy="' + esc(n.pubkey) + '">' + icon("copy") + "Copy key</button>" : "") +
-        '<button type="button" class="btn sm danger" data-action="remove-companion" data-id="' + esc(n.id) + '">' + icon("trash") + "Remove</button></div></div>" +
+        '<button type="button" class="mc-btn mc-btn-sm" data-action="edit-companion" data-id="' + esc(n.id) + '">' + icon("edit") + "Edit</button>" +
+        (n.live ? '<button type="button" class="mc-btn mc-btn-sm" data-action="send-advert" data-mode="flood" data-node="' + esc(n.id) + '">' + icon("radio") + "Advert</button>" : "") +
+        (n.live ? '<button type="button" class="mc-btn mc-btn-sm" data-action="ble-pin" data-id="' + esc(n.id) + '">' + icon("key") + "BLE PIN</button>" : "") +
+        (n.live ? '<button type="button" class="mc-btn mc-btn-sm" data-copy="' + esc(n.pubkey) + '">' + icon("copy") + "Copy key</button>" : "") +
+        '<button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-companion" data-id="' + esc(n.id) + '">' + icon("trash") + "Remove</button></div></div>" +
         '<div class="node-settings-side">' + badge(n.ble ? "BLE on" : (bre ? "BLE after restart" : "No BLE"), (n.ble || bre) ? "ok" : "") + "</div></div>";
     }).join("");
     var listHtml = cards || emptyState("layers", "No companions configured", "Add a companion to create a TCP endpoint, a BLE companion or a headless bot sharing this radio.", true);
@@ -1788,11 +1766,11 @@
     nodes.forEach(function (n) { if (n.id === (S && S.ble_id)) bleName = n.ble_name || n.name; });
     return '<div class="settings-title"><h2>Companions</h2><p>Logical nodes sharing one radio. TCP companions serve the MeshCore companion protocol on their port; headless companions have no endpoint. Endpoint, role and topology changes apply after a restart.</p></div>' +
       '<div class="settings-stack">' +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">Configured companions</h3><p class="panel-sub">' + nodes.length + " configured / one BLE slot available</p></div>" +
-      '<button type="button" class="btn primary" data-action="add-companion">' + icon("plus") + "Add companion</button></div>" +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Configured companions</h3><p class="mc-panel-sub">' + nodes.length + " configured / one BLE slot available</p></div>" +
+      '<button type="button" class="mc-btn mc-btn-primary" data-action="add-companion">' + icon("plus") + "Add companion</button></div>" +
       '<div class="node-settings-list">' + listHtml + "</div></section>" +
-      '<section class="panel form-panel"><div class="panel-head"><div><h3 class="panel-title">BLE companion</h3><p class="panel-sub">Exactly one companion can be exposed over BLE, or none. Current selection: ' + esc(bleName || "none") + ".</p></div></div>" +
-      '<form data-form="save-ble"><div class="ble-row"><div class="field"><label for="bleSel">Companion exposed via BLE</label><select id="bleSel">' + bleOptions + '</select><span class="hint">BLE name is MeshCore-&lt;node name&gt;. Reboot to apply a changed selection.</span></div><button type="submit" class="btn primary">' + icon("save") + "Save BLE selection</button></div></form></section>" +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">BLE companion</h3><p class="mc-panel-sub">Exactly one companion can be exposed over BLE, or none. Current selection: ' + esc(bleName || "none") + ".</p></div></div>" +
+      '<form data-form="save-ble"><div class="ble-row"><div class="mc-field"><label for="bleSel">Companion exposed via BLE</label><select id="bleSel">' + bleOptions + '</select><span class="mc-hint">BLE name is MeshCore-&lt;node name&gt;. Reboot to apply a changed selection.</span></div><button type="submit" class="mc-btn mc-btn-primary">' + icon("save") + "Save BLE selection</button></div></form></section>" +
       "</div>";
   }
   function renderConsoleSection() {
@@ -1803,12 +1781,12 @@
     if (node.kind === "companion") quick.push(["channels", "channels"], ["contacts", "contacts"]);
     quick.push(["neighbors", "neighbors"], ["advert zero", "advert zero"]);
     var quickHtml = quick.map(function (q) {
-      return '<button type="button" class="btn sm" data-action="run-terminal-cmd" data-cmd="' + esc(q[0]) + '">' + esc(q[0]) + "</button>";
+      return '<button type="button" class="mc-btn mc-btn-sm" data-action="run-terminal-cmd" data-cmd="' + esc(q[0]) + '">' + esc(q[0]) + "</button>";
     }).join("");
     return '<div class="settings-title"><h2>Advanced console</h2><p>Run the selected node CLI as owner. Try help, stats, neighbors, advert zero or get and set commands.</p></div>' +
-      '<details class="panel console-panel" open><summary class="console-summary"><div class="console-summary-copy">' + icon("terminal") + "<div><strong>" + esc(cliNode) + '</strong><span>Raw owner commands run locally on the device</span></div></div><span class="chev">' + icon("chevron-right") + "</span></summary>" +
+      '<details class="mc-panel console-panel" open><summary class="console-summary"><div class="console-summary-copy">' + icon("terminal") + "<div><strong>" + esc(cliNode) + '</strong><span>Raw owner commands run locally on the device</span></div></div><span class="chev">' + icon("chevron-right") + "</span></summary>" +
       '<div class="console-body"><div class="quick-cmd-row">' + quickHtml + "</div>" +
-      '<form data-form="terminal"><div class="field-row"><div class="field"><label for="termInput">Command</label><input id="termInput" maxlength="512" placeholder="help" autocomplete="off" spellcheck="false"></div><button type="submit" class="btn primary">' + icon("send") + "Run command</button></div></form>" +
+      '<form data-form="terminal"><div class="field-row"><div class="mc-field"><label for="termInput">Command</label><input id="termInput" maxlength="512" placeholder="help" autocomplete="off" spellcheck="false"></div><button type="submit" class="mc-btn mc-btn-primary">' + icon("send") + "Run command</button></div></form>" +
       '<pre class="console-output" id="termOut">' + esc(ui.termOutputs[nodeId] || "Output appears here.") + "</pre></div></details>";
   }
   function loadFilters(force) {
@@ -1837,26 +1815,26 @@
       var doc = n.document || {};
       var decisions = (n.decisions || []).slice(-6).reverse();
       var decisionRows = decisions.length ? decisions.map(function (d) {
-        return '<tr><td>' + esc(d.stage || "") + '</td><td>' + esc(d.source || "") + '</td><td class="mono">' + esc(d.rule_id || "-") + '</td><td>' + esc(d.verdict || "") + (d.enforce ? "" : " (shadow)") + '</td><td>' + esc(d.reason || "") + '</td><td>' + esc(d.time_us != null ? d.time_us + "us" : "") + '</td></tr>';
-      }).join("") : '<tr><td colspan="6" class="muted">No filter decisions recorded yet.</td></tr>';
+        return '<tr><td>' + esc(d.stage || "") + '</td><td>' + esc(d.source || "") + '</td><td class="mc-mono">' + esc(d.rule_id || "-") + '</td><td>' + esc(d.verdict || "") + (d.enforce ? "" : " (shadow)") + '</td><td>' + esc(d.reason || "") + '</td><td>' + esc(d.time_us != null ? d.time_us + "us" : "") + '</td></tr>';
+      }).join("") : '<tr><td colspan="6" class="mc-muted">No filter decisions recorded yet.</td></tr>';
       var err = n.error ? '<div class="inline-note warn" style="margin-bottom:12px">' + icon("alert-triangle") + '<span>' + esc(n.error) + '</span></div>' : "";
-      var dead = n.dead_pair ? '<p class="panel-sub">Dead-pair state: ' + esc(JSON.stringify(n.dead_pair)) + '</p>' : "";
-      return '<section class="panel form-panel" style="margin-bottom:16px">' +
-        '<div class="panel-head"><div><h3 class="panel-title">' + esc(n.name || n.id) + ' <span class="muted">(' + esc(n.kind) + ')</span></h3>' +
-        '<p class="panel-sub">Node ' + esc(n.id) + ' / revision ' + esc(n.revision) + ' / ' + esc((n.responders || []).length) + ' responders</p></div>' +
+      var dead = n.dead_pair ? '<p class="mc-panel-sub">Dead-pair state: ' + esc(JSON.stringify(n.dead_pair)) + '</p>' : "";
+      return '<section class="mc-panel form-panel" style="margin-bottom:16px">' +
+        '<div class="mc-panel-head"><div><h3 class="mc-panel-title">' + esc(n.name || n.id) + ' <span class="mc-muted">(' + esc(n.kind) + ')</span></h3>' +
+        '<p class="mc-panel-sub">Node ' + esc(n.id) + ' / revision ' + esc(n.revision) + ' / ' + esc((n.responders || []).length) + ' responders</p></div>' +
         badge(n.revision ? "Policy active" : "Defaults", n.revision ? "ok" : "") + '</div>' + err +
-        '<div class="field"><label for="filterDoc-' + esc(n.id) + '">Policy document (JSON)</label>' +
-        '<textarea id="filterDoc-' + esc(n.id) + '" rows="16" spellcheck="false" class="mono" style="width:100%">' + esc(filterDocumentText(doc)) + '</textarea>' +
-        '<span class="hint">Whole validated revisions replace the active policy atomically. The browser does not evaluate rules; matching uses MicroPython re on the node.</span></div>' +
-        '<div class="form-actions" style="margin-top:12px">' +
-        '<button type="button" class="btn primary" data-action="filter-save" data-node="' + esc(n.id) + '" data-revision="' + esc(n.revision) + '">' + icon("check") + 'Validate and apply</button>' +
-        '<button type="button" class="btn" data-action="filter-clear" data-node="' + esc(n.id) + '">' + icon("refresh") + 'Reset defaults</button></div>' + dead +
+        '<div class="mc-field"><label for="filterDoc-' + esc(n.id) + '">Policy document (JSON)</label>' +
+        '<textarea id="filterDoc-' + esc(n.id) + '" rows="16" spellcheck="false" class="mc-mono" style="width:100%">' + esc(filterDocumentText(doc)) + '</textarea>' +
+        '<span class="mc-hint">Whole validated revisions replace the active policy atomically. The browser does not evaluate rules; matching uses MicroPython re on the node.</span></div>' +
+        '<div class="mc-form-actions" style="margin-top:12px">' +
+        '<button type="button" class="mc-btn mc-btn-primary" data-action="filter-save" data-node="' + esc(n.id) + '" data-revision="' + esc(n.revision) + '">' + icon("check") + 'Validate and apply</button>' +
+        '<button type="button" class="mc-btn" data-action="filter-clear" data-node="' + esc(n.id) + '">' + icon("refresh") + 'Reset defaults</button></div>' + dead +
         '<div class="table-panel" style="margin-top:16px"><div class="table-wrap"><table class="data-table"><thead><tr><th>Stage</th><th>Source</th><th>Rule</th><th>Verdict</th><th>Reason</th><th>Time</th></tr></thead><tbody>' + decisionRows + '</tbody></table></div></div>' +
         '</section>';
     }).join("");
     if (!cards) cards = emptyState("shield", "No live nodes", "The repeater node is not available to configure filtering.", true);
     var catalog = FILTERS.catalog || {};
-    var summary = '<section class="panel info-panel"><h3>Catalog</h3><p>' +
+    var summary = '<section class="mc-panel info-panel"><h3>Catalog</h3><p>' +
       esc((catalog.events || []).length) + " events, " + esc((catalog.stages || []).length) + " stages, " +
       esc((catalog.operators || []).length) + " operators, " + esc((catalog.effects || []).length) + " effects. " +
       "Policies are stored under the Repeater app config directory in the filters/ folder." + '</p></section>';
@@ -1874,7 +1852,7 @@
       return '<a href="#/configure/' + tab[0] + '"' + (ui.configTab === tab[0] ? ' class="active"' : "") + '><span data-icon="' + tab[2] + '"></span>' + esc(tab[1]) + "</a>";
     }).join("");
     $("view").innerHTML = pageHead("Station setup", "Configure", "Repeater identity, policies and station services.",
-      '<button type="button" class="btn" data-action="reboot">' + icon("power") + "Restart</button>") +
+      '<button type="button" class="mc-btn" data-action="reboot">' + icon("power") + "Restart</button>") +
       '<div class="settings-layout"><nav class="settings-nav" aria-label="Configure sections"><div class="settings-nav-label">Settings</div>' + nav + "</nav>" +
       '<div class="settings-main">' + renderConfigureSection(ui.configTab) + "</div></div>";
     hydrateIcons($("view"));
@@ -1903,21 +1881,21 @@
     });
   }
   function dialogHead(eyebrow, title, copy) {
-    return '<div class="dialog-head"><div><span class="eyebrow">' + esc(eyebrow) + "</span><h2>" + esc(title) + "</h2>" +
-      (copy ? '<p class="dialog-copy">' + esc(copy) + "</p>" : "") + '</div><button type="button" class="icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>";
+    return '<div class="mc-dialog-head"><div><span class="mc-eyebrow">' + esc(eyebrow) + "</span><h2>" + esc(title) + "</h2>" +
+      (copy ? '<p class="dialog-copy">' + esc(copy) + "</p>" : "") + '</div><button type="button" class="mc-icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>";
   }
   function dialogFoot(submitLabel, danger) {
-    return '<div class="dialog-foot"><button type="button" class="btn" data-dialog-close>Cancel</button><button type="submit" class="btn ' + (danger ? "danger solid" : "primary") + '">' + esc(submitLabel) + "</button></div>";
+    return '<div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>Cancel</button><button type="submit" class="mc-btn ' + (danger ?"danger solid" : "primary") + '">' + esc(submitLabel) + "</button></div>";
   }
   function openContactDialog() {
     var node = selectedNode();
     if (!node) { toast("Select a node first", true); return; }
-    var html = '<form class="dialog-form" method="dialog">' + dialogHead("Contact", "Add contact", "Saved on " + (node.name || node.id) + ". The public key is 64 hex characters.") +
-      '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="form-grid">' +
-      '<div class="field span-2"><label for="dl_contact_name">Name</label><input id="dl_contact_name" name="name" maxlength="31" required></div>' +
-      '<div class="field span-2"><label for="dl_contact_pub">Public key</label><input id="dl_contact_pub" name="pubkey" maxlength="64" autocomplete="off" spellcheck="false" placeholder="64 hex characters" required></div>' +
-      '<div class="field"><label for="dl_contact_type">Node type</label><select id="dl_contact_type" name="type"><option value="1">Client</option><option value="2">Repeater</option><option value="3">Room</option><option value="4" selected>Sensor</option><option value="0">Unknown</option></select></div>' +
-      '</div></div><div class="dialog-foot"><button type="button" class="btn" data-dialog-close>Cancel</button><button type="submit" class="btn primary">' + icon("plus") + "Add contact</button></div></form>";
+    var html = '<form class="mc-dialog-form" method="dialog">' + dialogHead("Contact", "Add contact", "Saved on " + (node.name || node.id) + ". The public key is 64 hex characters.") +
+      '<div class="mc-dialog-body"><p class="mc-form-error" role="alert" hidden></p><div class="mc-form-grid">' +
+      '<div class="mc-field mc-span-2"><label for="dl_contact_name">Name</label><input id="dl_contact_name" name="name" maxlength="31" required></div>' +
+      '<div class="mc-field mc-span-2"><label for="dl_contact_pub">Public key</label><input id="dl_contact_pub" name="pubkey" maxlength="64" autocomplete="off" spellcheck="false" placeholder="64 hex characters" required></div>' +
+      '<div class="mc-field"><label for="dl_contact_type">Node type</label><select id="dl_contact_type" name="type"><option value="1">Client</option><option value="2">Repeater</option><option value="3">Room</option><option value="4" selected>Sensor</option><option value="0">Unknown</option></select></div>' +
+      '</div></div><div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>Cancel</button><button type="submit" class="mc-btn mc-btn-primary">' + icon("plus") + "Add contact</button></div></form>";
     openDialog(html, function (event) {
       event.preventDefault();
       var name = $("dl_contact_name").value.trim();
@@ -1938,16 +1916,16 @@
     var editing = !!comp;
     var d = comp || { name: "", port: 5000, admin: true, read_only: false, allow_secrets: true };
     var port = d.port != null ? d.port : 0;
-    var html = '<form class="dialog-form" method="dialog">' + dialogHead(editing ? "Companion " + d.id : "New companion",
+    var html = '<form class="mc-dialog-form" method="dialog">' + dialogHead(editing ? "Companion " + d.id : "New companion",
       editing ? "Edit companion" : "Add companion",
       editing ? "Name changes apply live. Endpoint and role changes apply after a restart." : "A new chat identity and config are created on first boot. Use port 0 for a headless bot or sensor.") +
-      '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="form-grid">' +
-      '<div class="field"><label for="dl_comp_name">Name</label><input id="dl_comp_name" maxlength="31" value="' + esc(d.name || "") + '" required></div>' +
-      '<div class="field"><label for="dl_comp_port">TCP port (0 = headless)</label><input id="dl_comp_port" type="number" min="0" max="65535" value="' + esc(port) + '"></div>' +
-      '<div class="field span-2"><label class="switch-field"><input type="checkbox" id="dl_comp_admin"' + (d.admin !== false ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Admin session</strong><small>Companion clients may authenticate as admin.</small></span></label>' +
-      '<label class="switch-field"><input type="checkbox" id="dl_comp_ro"' + (d.read_only ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Read-only session</strong><small>Allowed clients are restricted to read-only commands.</small></span></label>' +
-      '<label class="switch-field"><input type="checkbox" id="dl_comp_secrets"' + (d.allow_secrets !== false ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Allow secrets</strong><small>Permit secret-bearing companion commands.</small></span></label></div>' +
-      '</div></div><div class="dialog-foot"><button type="button" class="btn" data-dialog-close>Cancel</button><button type="submit" class="btn primary">' + esc(editing ? "Save companion" : "Add companion") + "</button></div></form>";
+      '<div class="mc-dialog-body"><p class="mc-form-error" role="alert" hidden></p><div class="mc-form-grid">' +
+      '<div class="mc-field"><label for="dl_comp_name">Name</label><input id="dl_comp_name" maxlength="31" value="' + esc(d.name || "") + '" required></div>' +
+      '<div class="mc-field"><label for="dl_comp_port">TCP port (0 = headless)</label><input id="dl_comp_port" type="number" min="0" max="65535" value="' + esc(port) + '"></div>' +
+      '<div class="mc-field mc-span-2"><label class="mc-switch-field"><input type="checkbox" id="dl_comp_admin"' + (d.admin !== false ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Admin session</strong><small>Companion clients may authenticate as admin.</small></span></label>' +
+      '<label class="mc-switch-field"><input type="checkbox" id="dl_comp_ro"' + (d.read_only ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Read-only session</strong><small>Allowed clients are restricted to read-only commands.</small></span></label>' +
+      '<label class="mc-switch-field"><input type="checkbox" id="dl_comp_secrets"' + (d.allow_secrets !== false ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Allow secrets</strong><small>Permit secret-bearing companion commands.</small></span></label></div>' +
+      '</div></div><div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>Cancel</button><button type="submit" class="mc-btn mc-btn-primary">' + esc(editing ? "Save companion" : "Add companion") + "</button></div></form>";
     openDialog(html, function (event) {
       event.preventDefault();
       var name = $("dl_comp_name").value.trim();
@@ -1970,8 +1948,8 @@
     });
   }
   function openBlePinDialog(node) {
-    var html = '<form class="dialog-form" method="dialog">' + dialogHead("BLE pairing", "Set BLE PIN", "Six-digit pairing PIN for " + (node.name || node.id) + ". Use 0 for the default 123456. Applies live.") +
-      '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="field"><label for="dl_ble_pin">BLE PIN</label><input id="dl_ble_pin" type="number" min="0" max="999999" value="' + esc(node.ble_pin != null ? node.ble_pin : 0) + '"></div></div>' +
+    var html = '<form class="mc-dialog-form" method="dialog">' + dialogHead("BLE pairing", "Set BLE PIN", "Six-digit pairing PIN for " + (node.name || node.id) + ". Use 0 for the default 123456. Applies live.") +
+      '<div class="mc-dialog-body"><p class="mc-form-error" role="alert" hidden></p><div class="mc-field"><label for="dl_ble_pin">BLE PIN</label><input id="dl_ble_pin" type="number" min="0" max="999999" value="' + esc(node.ble_pin != null ? node.ble_pin : 0) + '"></div></div>' +
       dialogFoot("Save PIN") + "</form>";
     openDialog(html, function (event) {
       event.preventDefault();
@@ -1998,15 +1976,15 @@
       });
       return;
     }
-    var html = '<form class="dialog-form" method="dialog">' +
-      '<div class="dialog-head"><div><span class="eyebrow">Getting started</span><h2>Set up this repeater</h2><p class="dialog-copy">Runs entirely on the device and works offline. You can skip and finish later from Home.</p></div><button type="button" class="icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
+    var html = '<form class="mc-dialog-form" method="dialog">' +
+      '<div class="mc-dialog-head"><div><span class="mc-eyebrow">Getting started</span><h2>Set up this repeater</h2><p class="dialog-copy">Runs entirely on the device and works offline. You can skip and finish later from Home.</p></div><button type="button" class="mc-icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
       '<div class="setup-progress" aria-hidden="true"><i class="done"></i><i></i></div>' +
-      '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="form-grid">' +
-      '<div class="field span-2"><label for="wz_name">Repeater name</label><input id="wz_name" maxlength="31" value="' + esc(rep.name && rep.name !== "repeater" ? rep.name : "") + '"></div>' +
-      '<div class="field"><label for="wz_lat">Latitude</label><input id="wz_lat" type="number" step="0.000001" min="-90" max="90" value="' + esc(rep.latitude != null && rep.live ? fmtInputNum(rep.latitude) : "") + '"></div>' +
-      '<div class="field"><label for="wz_lon">Longitude</label><input id="wz_lon" type="number" step="0.000001" min="-180" max="180" value="' + esc(rep.longitude != null && rep.live ? fmtInputNum(rep.longitude) : "") + '"></div>' +
-      '<div class="field"><label for="wz_admin">Repeater admin password</label><input id="wz_admin" type="password" maxlength="64" autocomplete="new-password" placeholder="Blank = keep current"></div>' +
-      '</div></div><div class="dialog-foot"><button type="button" class="btn" data-setup-skip>Skip for now</button><button type="submit" class="btn primary">Complete setup</button></div></form>';
+      '<div class="mc-dialog-body"><p class="mc-form-error" role="alert" hidden></p><div class="mc-form-grid">' +
+      '<div class="mc-field mc-span-2"><label for="wz_name">Repeater name</label><input id="wz_name" maxlength="31" value="' + esc(rep.name && rep.name !== "repeater" ? rep.name : "") + '"></div>' +
+      '<div class="mc-field"><label for="wz_lat">Latitude</label><input id="wz_lat" type="number" step="0.000001" min="-90" max="90" value="' + esc(rep.latitude != null && rep.live ? fmtInputNum(rep.latitude) : "") + '"></div>' +
+      '<div class="mc-field"><label for="wz_lon">Longitude</label><input id="wz_lon" type="number" step="0.000001" min="-180" max="180" value="' + esc(rep.longitude != null && rep.live ? fmtInputNum(rep.longitude) : "") + '"></div>' +
+      '<div class="mc-field"><label for="wz_admin">Repeater admin password</label><input id="wz_admin" type="password" maxlength="64" autocomplete="new-password" placeholder="Blank = keep current"></div>' +
+      '</div></div><div class="mc-dialog-foot"><button type="button" class="mc-btn" data-setup-skip>Skip for now</button><button type="submit" class="mc-btn mc-btn-primary">Complete setup</button></div></form>';
     openDialog(html, function (event) {
       event.preventDefault();
       var body = { repeater: { name: $("wz_name").value.trim(), latitude: numberValue($("wz_lat").value, 0), longitude: numberValue($("wz_lon").value, 0) } };
@@ -2566,9 +2544,9 @@
     add("Actions", "Open setup", "station setup", "compass", function () { openSetupDialog(); });
     add("Actions", "Restart station", "apply pending changes", "power", function () { openRebootDialog(); });
     add("Actions", "Return to manager", "WiFi and apps", "exit", function () { doManagerReboot(); });
-    add("Appearance", "Day theme", "light", "eye", function () { McmpyUI.applyTheme("light"); });
-    add("Appearance", "Night theme", "dark", "eye-off", function () { McmpyUI.applyTheme("dark"); });
-    add("Appearance", "Auto theme", "follow system", "sliders", function () { McmpyUI.applyTheme("system"); });
+    add("Appearance", "Day theme", "light", "eye", function () { McmpyUI.themeControl.apply("light"); });
+    add("Appearance", "Night theme", "dark", "eye-off", function () { McmpyUI.themeControl.apply("dark"); });
+    add("Appearance", "Auto theme", "follow system", "sliders", function () { McmpyUI.themeControl.apply("system"); });
     if (authRequired && authenticated && S && S.device && S.device.webui_auth) {
       add("Actions", "Sign out", "end session", "logout", function () { logout(); });
     }
@@ -2615,7 +2593,7 @@
         html += '<div class="command-group-label">' + esc(item.group) + "</div>";
         lastGroup = item.group;
       }
-      html += '<button type="button" class="command-item' + (idx === commandActive ? " active" : "") + '" data-command-index="' + idx + '">' +
+      html += '<button type="button" class="command-item' + (idx === commandActive ?" active" : "") + '" data-command-index="' + idx + '">' +
         icon(item.icon) + '<span class="ci-title">' + esc(item.title) + "</span>" +
         (item.meta ? '<span class="ci-meta">' + esc(item.meta) + "</span>" : "") + "</button>";
     });
@@ -3277,6 +3255,7 @@
     });
   }
 
+  McmpyUI.enhance();
   bindGlobalEvents();
   startSession();
 })();

@@ -93,9 +93,12 @@ class ScreenshotFixtureTests(unittest.TestCase):
             self.assertNotIn("radio", state)
             self.assertEqual(state["app"]["id"], "companions")
             self.assertNotIn("needs_setup", state["device"])
-            with urllib.request.urlopen(server.url + "fonts/instrument-sans.woff2", timeout=5) as resp:
-                self.assertEqual(resp.headers.get_content_type(), "font/woff2")
-                self.assertTrue(resp.read().startswith(b"wOF2"))
+            with urllib.request.urlopen(server.url + "mcmpy-ui.css", timeout=5) as resp:
+                self.assertEqual(resp.headers.get_content_type(), "text/css")
+                self.assertIn(b"--mc-bg", resp.read())
+            with urllib.request.urlopen(server.url + "mcmpy-icons.svg", timeout=5) as resp:
+                self.assertEqual(resp.headers.get_content_type(), "image/svg+xml")
+                self.assertIn(b"mc-close", resp.read())
 
         with shots.FixtureServer("repeater", repeater) as server:
             html = self._get_text(server.url)

@@ -159,14 +159,14 @@
   }
 
   function statCard(label, value, note) {
-    return '<div class="stat-card"><div class="eyebrow">' + esc(label) + '</div>' +
-      '<div class="stat-value">' + esc(value) + '</div>' +
-      '<div class="stat-note">' + esc(note || "") + '</div></div>';
+    return '<div class="mc-stat-card"><div class="mc-eyebrow">' + esc(label) + '</div>' +
+      '<div class="mc-stat-value">' + esc(value) + '</div>' +
+      '<div class="mc-stat-note">' + esc(note || "") + '</div></div>';
   }
 
   function levelBadge(level, levelName) {
     var cls = Number(level) >= 100 ? "signal" : Number(level) >= 50 ? "info" : Number(level) >= 10 ? "" : "warn";
-    return '<span class="badge ' + cls + '">' + esc(levelName || "user") + '</span>';
+    return '<span class="mc-badge ' + cls + '">' + esc(levelName || "user") + '</span>';
   }
 
   function userStatusInfo(user) {
@@ -441,15 +441,7 @@
   }
 
   function toast(message, kind) {
-    var node = document.createElement("div");
-    node.className = "toast " + (kind || "");
-    node.innerHTML = icon(kind === "error" ? "alert" : kind === "ok" ? "check" : "info") + "<span>" + esc(message) + "</span>";
-    $("toasts").appendChild(node);
-    setTimeout(function () {
-      node.style.opacity = "0";
-      node.style.transition = "opacity 0.2s ease";
-      setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, 220);
-    }, 3600);
+    McmpyUI.toast(message, kind === "error" ? "error" : (kind === "ok" ? "ok" : ""));
   }
 
   // -- routing ----------------------------------------------------------------
@@ -598,7 +590,7 @@
     return '<div class="session-row">' +
       '<span class="avatar' + avatarClass(name) + '">' + esc(initialFor(name)) + '</span>' +
       '<div class="session-main"><div class="session-user"><span>' + esc(name) + '</span>' +
-      (sessionItem.anonymous ? '<span class="badge">Guest</span>' : levelBadge(sessionItem.level, sessionItem.level_name)) +
+      (sessionItem.anonymous ? '<span class="mc-badge">Guest</span>' : levelBadge(sessionItem.level, sessionItem.level_name)) +
       '</div><div class="session-meta"><span>Room: ' + esc(sessionItem.room) + '</span><span>' + esc(sessionItem.state) + '</span>' +
       '<span>Active ' + esc(formatIdle(sessionItem.idle_ms)) + '</span></div>' +
       (sessionItem.queued ? '<div class="session-queue">' + sessionItem.queued + ' reply chunk' + (sessionItem.queued === 1 ? "" : "s") + ' queued</div>' : '') +
@@ -641,65 +633,65 @@
     var stats = state.stats;
     var verify = !!state.policy.require_verify;
     var guest = state.policy.guest_room || "";
-    var html = '<div class="page-head"><div><span class="eyebrow">Operator console</span><h1>Bulletin board</h1>' +
+    var html = '<div class="mc-page-head"><div><span class="mc-eyebrow">Operator console</span><h1>Bulletin board</h1>' +
       '<p class="sub">Manage the MeshCore direct-message BBS from the device. Radio users still read, post and send Mail with the same DM commands.</p></div>' +
-      '<div class="page-actions"><button type="button" class="btn secondary" data-action="send-advert">' + icon("broadcast") + 'Send chat advert</button>' +
-      '<button type="button" class="btn primary" data-action="open-settings">' + icon("sliders") + 'Policy and settings</button></div></div>';
+      '<div class="mc-page-actions"><button type="button" class="mc-btn mc-btn-secondary" data-action="send-advert">' + icon("broadcast") + 'Send chat advert</button>' +
+      '<button type="button" class="mc-btn mc-btn-primary" data-action="open-settings">' + icon("sliders") + 'Policy and settings</button></div></div>';
 
     if (state.open_access) {
-      html += '<div class="banner warn">' + icon("alert") + '<div class="banner-body"><strong>Open access is active.</strong>' +
+      html += '<div class="mc-banner warn">' + icon("alert") + '<div class="mc-banner-body"><strong>Open access is active.</strong>' +
         '<span>Anyone who can reach port ' + state.app.port + ' on this network can manage accounts, rooms and messages. Set the shared password in manager mode.</span></div></div>';
     }
     if (!verify) {
-      html += '<div class="banner info">' + icon("info") + '<div class="banner-body"><strong>BBS verification is off.</strong>' +
+      html += '<div class="mc-banner info">' + icon("info") + '<div class="mc-banner-body"><strong>BBS verification is off.</strong>' +
         '<span>Newly registered accounts are treated as Users until verification is turned back on in Settings.</span></div></div>';
     }
     if (guest) {
-      html += '<div class="banner info">' + icon("info") + '<div class="banner-body"><span>Unvalidated accounts are confined to the guest room <strong>' + esc(guest) + '</strong>.</span></div></div>';
+      html += '<div class="mc-banner info">' + icon("info") + '<div class="mc-banner-body"><span>Unvalidated accounts are confined to the guest room <strong>' + esc(guest) + '</strong>.</span></div></div>';
     }
 
-    html += '<div class="stats-band">' +
+    html += '<div class="mc-stat-band">' +
       statCard("Accounts", stats.users, stats.active + " active / " + stats.pending + " pending") +
       statCard("Rooms", stats.rooms, "Lobby, Mail, Aides, Sysop and custom") +
       statCard("Public posts", stats.public_messages, "Mail count: " + stats.mail_messages + " (contents hidden)") +
       statCard("Online sessions", stats.sessions, stats.online_accounts + " signed in / " + stats.anonymous_sessions + " anonymous") +
       '</div>';
 
-    html += '<div class="overview-grid"><div class="stack">';
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Active radio sessions</h2>' +
-      '<p class="panel-sub">Live DM sessions in RAM. Sessions and drafts clear when the BBS restarts.</p></div>' +
-      '<span class="badge">' + stats.sessions + ' active</span></div>' + sessionsHtml(state.sessions, 5) + '</section>';
+    html += '<div class="overview-grid"><div class="mc-stack">';
+    html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Active radio sessions</h2>' +
+      '<p class="mc-panel-sub">Live DM sessions in RAM. Sessions and drafts clear when the BBS restarts.</p></div>' +
+      '<span class="mc-badge">' + stats.sessions + ' active</span></div>' + sessionsHtml(state.sessions, 5) + '</section>';
 
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Recent activity</h2>' +
-      '<p class="panel-sub">Operator audit feed. It never records passwords, drafts, raw commands or Mail contents.</p></div>' +
-      '<button type="button" class="btn small secondary" data-nav-link data-action="open-activity">View all</button></div>' +
+    html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Recent activity</h2>' +
+      '<p class="mc-panel-sub">Operator audit feed. It never records passwords, drafts, raw commands or Mail contents.</p></div>' +
+      '<button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-nav-link data-action="open-activity">View all</button></div>' +
       activityFeedHtml(state.activity, 6) + '</section>';
-    html += '</div><div class="stack">';
+    html += '</div><div class="mc-stack">';
 
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">BBS policy</h2>' +
-      '<p class="panel-sub">How new accounts and unvalidated guests are handled.</p></div>' +
-      '<span class="badge ' + (verify ? "ok" : "warn") + '">' + (verify ? "Verification on" : "Open BBS") + '</span></div>' +
-      '<div class="panel-body"><dl class="info-list">' +
+    html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">BBS policy</h2>' +
+      '<p class="mc-panel-sub">How new accounts and unvalidated guests are handled.</p></div>' +
+      '<span class="mc-badge ' + (verify ?"ok" : "warn") + '">' + (verify ? "Verification on" : "Open BBS") + '</span></div>' +
+      '<div class="mc-panel-body"><dl class="info-list">' +
       '<div class="info-row"><dt class="info-label">Registration</dt><dd>' + (verify ? "New accounts start Unvalidated until an Aide or Sysop validates them." : "New accounts are treated as Users without validation.") + '</dd></div>' +
       '<div class="info-row"><dt class="info-label">Guest room</dt><dd>' + (guest ? esc(guest) : "Disabled. Unvalidated accounts cannot read rooms until validated.") + '</dd></div>' +
       '<div class="info-row"><dt class="info-label">First account</dt><dd>The first registered account becomes a Sysop automatically.</dd></div>' +
       '<div class="info-row"><dt class="info-label">Mail privacy</dt><dd>Mail is private between BBS accounts. This console shows only the aggregate Mail count.</dd></div>' +
-      '</dl><div class="policy-actions"><a class="btn small secondary" href="#/settings" data-nav-link>' + icon("sliders") + 'Edit policy</a>' +
-      '<a class="btn small secondary" href="#/accounts" data-nav-link>' + icon("users") + 'Manage accounts</a></div></div></section>';
+      '</dl><div class="policy-actions"><a class="mc-btn mc-btn-sm mc-btn-secondary" href="#/settings" data-nav-link>' + icon("sliders") + 'Edit policy</a>' +
+      '<a class="mc-btn mc-btn-sm mc-btn-secondary" href="#/accounts" data-nav-link>' + icon("users") + 'Manage accounts</a></div></div></section>';
 
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">BBS node identity</h2>' +
-      '<p class="panel-sub">Share this public key so MeshCore users can add the BBS as a contact.</p></div>' + icon("broadcast") + '</div>' +
-      '<div class="panel-body"><dl class="info-list">' +
+    html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">BBS node identity</h2>' +
+      '<p class="mc-panel-sub">Share this public key so MeshCore users can add the BBS as a contact.</p></div>' + icon("broadcast") + '</div>' +
+      '<div class="mc-panel-body"><dl class="info-list">' +
       '<div class="info-row"><dt class="info-label">Node name</dt><dd>' + esc(state.node.name) + '</dd></div>' +
       '<div class="info-row"><dt class="info-label">Public key</dt><dd><div class="pubkey-row"><code>' + esc(state.node.pubkey) + '</code>' +
-      '<button type="button" class="btn small secondary" data-action="copy-pubkey" title="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
+      '<button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="copy-pubkey" title="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
       '<div class="info-row"><dt class="info-label">Contacts</dt><dd>' + state.node.contacts + ' of ' + state.node.max_contacts + ' slots</dd></div>' +
       '<div class="info-row"><dt class="info-label">Adverts</dt><dd>No automatic adverts. Chat adverts from senders are auto-added; use the manual button or DM commands only.</dd></div>' +
       '</dl></div></section>';
 
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Storage limits</h2>' +
-      '<p class="panel-sub">Bounded on-device storage. Oldest messages are evicted first when a room is full.</p></div></div>' +
-      '<div class="panel-body"><div class="overview-facts">' +
+    html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Storage limits</h2>' +
+      '<p class="mc-panel-sub">Bounded on-device storage. Oldest messages are evicted first when a room is full.</p></div></div>' +
+      '<div class="mc-panel-body"><div class="overview-facts">' +
       '<div class="fact-box"><span>Accounts</span><strong>' + stats.users + ' / ' + state.limits.max_users + '</strong><small>max 8 blocks per account</small></div>' +
       '<div class="fact-box"><span>Rooms</span><strong>' + stats.rooms + ' / ' + state.limits.max_rooms + '</strong><small>5 built-in rooms included</small></div>' +
       '<div class="fact-box"><span>Public room cap</span><strong>' + state.limits.max_room_messages + '</strong><small>messages per room</small></div>' +
@@ -718,7 +710,7 @@
       var active = Number(room.id) === Number(ui.roomId);
       var glyph = room.is_mail ? icon("lock") : (room.builtin ? String(room.id) : "#");
       var meta = room.level_name + (room.read_only ? " / read-only" : "") + " / " + room.read_order;
-      html += '<a class="room-item' + (active ? " active" : "") + (room.is_mail ? " mail" : "") + '" href="#/rooms/' + room.id + '" data-nav-link>' +
+      html += '<a class="room-item' + (active ?" active" : "") + (room.is_mail ? " mail" : "") + '" href="#/rooms/' + room.id + '" data-nav-link>' +
         '<span class="room-glyph">' + glyph + '</span>' +
         '<span class="room-item-main"><span class="room-item-name">' + esc(room.name) + '</span>' +
         '<span class="room-item-meta">' + esc(meta) + '</span></span>' +
@@ -731,41 +723,41 @@
   function renderRoomsView() {
     var canCreate = state.rooms.length < state.limits.max_rooms;
     var selected = roomById(ui.roomId);
-    var html = '<div class="page-head"><div><span class="eyebrow">Rooms and messages</span><h1>Rooms</h1>' +
+    var html = '<div class="mc-page-head"><div><span class="mc-eyebrow">Rooms and messages</span><h1>Rooms</h1>' +
       '<p class="sub">Edit rooms and moderate public messages. Mail is private between BBS accounts, so only its count and room settings are shown here.</p></div>' +
-      '<div class="page-actions"><button type="button" class="btn primary" data-action="new-room"' + (canCreate ? "" : " disabled") + '>' + icon("plus") + 'New room</button></div></div>';
+      '<div class="mc-page-actions"><button type="button" class="mc-btn mc-btn-primary" data-action="new-room"' + (canCreate ? "" : " disabled") + '>' + icon("plus") + 'New room</button></div></div>';
 
     html += '<div class="room-layout"><div class="room-side">' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Rooms</h2>' +
-      '<p class="panel-sub">' + state.rooms.length + ' of ' + state.limits.max_rooms + ' used</p></div></div>' +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Rooms</h2>' +
+      '<p class="mc-panel-sub">' + state.rooms.length + ' of ' + state.limits.max_rooms + ' used</p></div></div>' +
       roomListHtml() + '</section>' +
       '<div class="mail-note">' + icon("lock") + '<div>Private Mail contents are never sent to this browser or API. Radio users read and manage Mail over DMs; the console sees only the total count.</div></div>' +
-      '</div><div class="stack">';
+      '</div><div class="mc-stack">';
 
     if (!selected) {
-      html += '<div class="empty-state"><div class="empty-icon">' + icon("room") + '</div><h3>No rooms</h3>' +
+      html += '<div class="mc-empty-state"><div class="mc-empty-icon">' + icon("room") + '</div><h3>No rooms</h3>' +
         '<p>The BBS always has built-in rooms. Reload if this view is empty.</p></div>';
     } else if (selected.is_mail) {
-      html += '<section class="panel"><div class="room-head"><div><span class="eyebrow">Built-in room / ID ' + selected.id + '</span>' +
+      html += '<section class="mc-panel"><div class="room-head"><div><span class="mc-eyebrow">Built-in room / ID ' + selected.id + '</span>' +
         '<h2>' + esc(selected.name) + '</h2><div class="room-desc">' + esc(selected.description || "No description") + '</div>' +
-        '<div class="room-badges"><span class="badge info">' + icon("lock") + 'Private Mail</span>' +
-        '<span class="badge">' + esc(selected.level_name) + ' and up</span>' +
-        '<span class="badge">' + selected.message_count + ' of ' + selected.message_limit + ' messages</span></div></div>' +
-        '<div class="room-actions"><button type="button" class="btn secondary small" data-action="edit-room">' + icon("edit") + 'Edit settings</button></div></div>' +
+        '<div class="room-badges"><span class="mc-badge mc-badge-info">' + icon("lock") + 'Private Mail</span>' +
+        '<span class="mc-badge">' + esc(selected.level_name) + ' and up</span>' +
+        '<span class="mc-badge">' + selected.message_count + ' of ' + selected.message_limit + ' messages</span></div></div>' +
+        '<div class="room-actions"><button type="button" class="mc-btn mc-btn-secondary mc-btn-sm" data-action="edit-room">' + icon("edit") + 'Edit settings</button></div></div>' +
         '<div class="mail-notice"><div class="mail-lock">' + icon("lock") + '</div>' +
         '<h3>Mail contents are hidden here</h3>' +
         '<p>Mail is private between its sender and recipient. The web console exposes only the shared Mail count and room settings. Message listing, reading and deletion are disabled for Mail; use MeshCore DMs for Mail participation.</p>' +
-        '<div class="room-badges"><a class="btn small secondary" href="#/settings" data-nav-link>' + icon("sliders") + 'Review BBS policy</a></div></div></section>';
+        '<div class="room-badges"><a class="mc-btn mc-btn-sm mc-btn-secondary" href="#/settings" data-nav-link>' + icon("sliders") + 'Review BBS policy</a></div></div></section>';
     } else {
-      html += '<section class="panel"><div class="room-head"><div><span class="eyebrow">' + (selected.builtin ? "Built-in room" : "Custom room") + ' / ID ' + selected.id + '</span>' +
+      html += '<section class="mc-panel"><div class="room-head"><div><span class="mc-eyebrow">' + (selected.builtin ? "Built-in room" : "Custom room") + ' / ID ' + selected.id + '</span>' +
         '<h2>' + esc(selected.name) + '</h2><div class="room-desc">' + esc(selected.description || "No description") + '</div>' +
-        '<div class="room-badges"><span class="badge ' + (selected.read_only ? "warn" : "") + '">' + (selected.read_only ? "Read-only" : "Writable") + '</span>' +
-        '<span class="badge">' + esc(selected.level_name) + ' and up</span>' +
-        '<span class="badge">' + (selected.read_order === "newest" ? "Newest first" : "Oldest first") + '</span></div></div>' +
-        '<div class="room-actions"><button type="button" class="btn secondary small" data-action="edit-room">' + icon("edit") + 'Edit room</button>' +
-        (selected.builtin ? "" : '<button type="button" class="btn danger small" data-action="delete-room">' + icon("trash") + 'Delete</button>') +
+        '<div class="room-badges"><span class="mc-badge ' + (selected.read_only ?"warn" : "") + '">' + (selected.read_only ? "Read-only" : "Writable") + '</span>' +
+        '<span class="mc-badge">' + esc(selected.level_name) + ' and up</span>' +
+        '<span class="mc-badge">' + (selected.read_order === "newest" ? "Newest first" : "Oldest first") + '</span></div></div>' +
+        '<div class="room-actions"><button type="button" class="mc-btn mc-btn-secondary mc-btn-sm" data-action="edit-room">' + icon("edit") + 'Edit room</button>' +
+        (selected.builtin ? "" : '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm" data-action="delete-room">' + icon("trash") + 'Delete</button>') +
         '</div></div>';
-      html += '<div class="message-toolbar"><input id="roomMessageSearch" class="input" type="search" placeholder="Filter messages in this room" value="' + attr(ui.messageQuery) + '" autocomplete="off">' +
+      html += '<div class="message-toolbar"><input id="roomMessageSearch" class="mc-input" type="search" placeholder="Filter messages in this room" value="' + attr(ui.messageQuery) + '" autocomplete="off">' +
         '<span class="toolbar-note" id="messageCountLabel">' + selected.message_count + ' message' + (selected.message_count === 1 ? "" : "s") + '</span></div>';
       if (ui.roomLoading && ui.loadedRoomId !== selected.id) {
         html += '<div class="loading-row">' + icon("refresh") + 'Loading messages...</div>';
@@ -781,7 +773,7 @@
             '<div class="message-card-head"><span class="avatar' + avatarClass(msg.sender) + '">' + esc(initialFor(msg.sender)) + '</span>' +
             '<div><div class="message-sender">' + esc(msg.sender) + '</div>' +
             '<div class="message-meta">#' + esc(msg.id) + ' / ' + esc(formatWhen(msg.time)) + '</div></div>' +
-            '<button type="button" class="btn small danger message-delete" data-action="delete-message" data-room-id="' + selected.id + '" data-msg-id="' + msg.id + '" title="Delete message #' + msg.id + '">' + icon("trash") + 'Delete</button></div>' +
+            '<button type="button" class="mc-btn mc-btn-sm mc-btn-danger message-delete" data-action="delete-message" data-room-id="' + selected.id + '" data-msg-id="' + msg.id + '" title="Delete message #' + msg.id + '">' + icon("trash") + 'Delete</button></div>' +
             '<div class="message-body">' + esc(msg.body) + '</div></article>';
         });
         html += '</div>';
@@ -831,31 +823,31 @@
     var readOnly = editing ? !!room.read_only : false;
     var minLevel = editing ? Number(room.min_level) : 10;
     var order = editing ? room.read_order : "oldest";
-    var html = '<form class="dialog-form" id="roomForm" novalidate>' +
-      '<div class="dialog-head"><div><h2 class="dialog-title">' + (editing ? "Edit room" : "New room") + '</h2>' +
+    var html = '<form class="mc-dialog-form" id="roomForm" novalidate>' +
+      '<div class="mc-dialog-head"><div><h2 class="dialog-title">' + (editing ? "Edit room" : "New room") + '</h2>' +
       '<p class="dialog-sub">' + (editing ? esc(room.name) : "Custom rooms are available on the BBS and over DMs.") + '</p></div></div>' +
-      '<div class="dialog-body">' +
-      '<div class="field"><label for="roomName">Room name</label><input id="roomName" class="input" maxlength="' + state.limits.max_room_name + '" value="' + attr(nameVal) + '"' + (isBuiltin ? " disabled" : "") + ' required autocomplete="off">' +
-      (isBuiltin ? '<span class="field-help">Built-in room names are fixed.</span>' : '<span class="field-help">Up to ' + state.limits.max_room_name + ' characters. Names are unique.</span>') + '</div>' +
-      '<div class="field"><label for="roomDescription">Description</label><input id="roomDescription" class="input" maxlength="' + state.limits.max_room_desc + '" value="' + attr(descVal) + '" autocomplete="off">' +
-      '<span class="field-help">Optional. Up to ' + state.limits.max_room_desc + ' characters.</span></div>' +
-      '<div class="field"><label for="roomLevel">Minimum access level</label><select id="roomLevel" class="input"' + (isBuiltin ? " disabled" : "") + '>' +
+      '<div class="mc-dialog-body">' +
+      '<div class="mc-field"><label for="roomName">Room name</label><input id="roomName" class="mc-input" maxlength="' + state.limits.max_room_name + '" value="' + attr(nameVal) + '"' + (isBuiltin ? " disabled" : "") + ' required autocomplete="off">' +
+      (isBuiltin ? '<span class="mc-field-help">Built-in room names are fixed.</span>' : '<span class="mc-field-help">Up to ' + state.limits.max_room_name + ' characters. Names are unique.</span>') + '</div>' +
+      '<div class="mc-field"><label for="roomDescription">Description</label><input id="roomDescription" class="mc-input" maxlength="' + state.limits.max_room_desc + '" value="' + attr(descVal) + '" autocomplete="off">' +
+      '<span class="mc-field-help">Optional. Up to ' + state.limits.max_room_desc + ' characters.</span></div>' +
+      '<div class="mc-field"><label for="roomLevel">Minimum access level</label><select id="roomLevel" class="mc-input"' + (isBuiltin ? " disabled" : "") + '>' +
       '<option value="0"' + (minLevel === 0 ? " selected" : "") + '>Unvalidated (guest)</option>' +
       '<option value="10"' + (minLevel === 10 ? " selected" : "") + '>User</option>' +
       '<option value="50"' + (minLevel === 50 ? " selected" : "") + '>Aide</option>' +
       '<option value="100"' + (minLevel === 100 ? " selected" : "") + '>Sysop</option></select>' +
-      (isBuiltin ? '<span class="field-help">Built-in room minimum levels are fixed.</span>' : "") + '</div>' +
-      (isMail ? '<div class="field"><label>Read order</label><span class="field-help">Mail always pages oldest first and has no read order setting.</span></div>' :
-        '<div class="field"><label for="roomOrder">Read order</label><select id="roomOrder" class="input">' +
+      (isBuiltin ? '<span class="mc-field-help">Built-in room minimum levels are fixed.</span>' : "") + '</div>' +
+      (isMail ? '<div class="mc-field"><label>Read order</label><span class="mc-field-help">Mail always pages oldest first and has no read order setting.</span></div>' :
+        '<div class="mc-field"><label for="roomOrder">Read order</label><select id="roomOrder" class="mc-input">' +
         '<option value="oldest"' + (order === "oldest" ? " selected" : "") + '>Oldest first</option>' +
         '<option value="newest"' + (order === "newest" ? " selected" : "") + '>Newest first</option></select>' +
-        '<span class="field-help">Controls how N and reading mode page new messages for DM users.</span></div>') +
+        '<span class="mc-field-help">Controls how N and reading mode page new messages for DM users.</span></div>') +
       '<label class="switch-label" style="padding-bottom:0;border-bottom:0"><div><strong>Read-only room</strong>' +
       '<span>Only Aides and Sysops can post or Mail in read-only rooms.</span></div>' +
-      '<span class="switch"><input type="checkbox" id="roomReadOnly"' + (readOnly ? " checked" : "") + '><span class="track"></span></span></label>' +
-      '<p class="form-error" id="roomError" hidden></p></div>' +
-      '<div class="dialog-foot"><button type="button" class="btn secondary" data-dialog-cancel>Cancel</button>' +
-      '<button type="submit" class="btn primary">' + (editing ? "Save room" : "Create room") + '</button></div></form>';
+      '<span class="bbs-switch"><input type="checkbox" id="roomReadOnly"' + (readOnly ? " checked" : "") + '><span class="track"></span></span></label>' +
+      '<p class="mc-form-error" id="roomError" hidden></p></div>' +
+      '<div class="mc-dialog-foot"><button type="button" class="mc-btn mc-btn-secondary" data-dialog-cancel>Cancel</button>' +
+      '<button type="submit" class="mc-btn mc-btn-primary">' + (editing ? "Save room" : "Create room") + '</button></div></form>';
     dlg.innerHTML = html;
     hydrateIcons(dlg);
     var form = dlg.querySelector("form");
@@ -949,27 +941,27 @@
 
   function renderAccountsView() {
     var stats = state.stats;
-    var html = '<div class="page-head"><div><span class="eyebrow">Members and moderation</span><h1>Accounts</h1>' +
+    var html = '<div class="mc-page-head"><div><span class="mc-eyebrow">Members and moderation</span><h1>Accounts</h1>' +
       '<p class="sub">Validate pending accounts, change permission levels, suspend or ban abusers, reset passwords and delete accounts. The action rules match the in-app moderation commands.</p></div></div>';
 
-    html += '<div class="stats-band">' +
+    html += '<div class="mc-stat-band">' +
       statCard("Total accounts", stats.users, stats.users + " of " + state.limits.max_users + " slots") +
       statCard("Active", stats.active, stats.pending + " pending validation") +
       statCard("Suspended", stats.suspended, "1 to 5 day timeouts") +
       statCard("Banned", stats.banned, "Reactivate from account details") +
       '</div>';
 
-    html += '<div class="banner info">' + icon("info") + '<div class="banner-body"><span><strong>Password resets return a one-time temporary password.</strong> It is shown once in this browser and must be changed at the account\'s next DM login.</span></div></div>';
+    html += '<div class="mc-banner info">' + icon("info") + '<div class="mc-banner-body"><span><strong>Password resets return a one-time temporary password.</strong> It is shown once in this browser and must be changed at the account\'s next DM login.</span></div></div>';
 
     html += '<div class="toolbar">' +
-      '<input id="accountSearch" class="input search-input" type="search" placeholder="Search username or display name" value="' + attr(ui.accountFilter.q) + '" autocomplete="off">' +
-      '<select id="accountStatusFilter" class="input compact-select" aria-label="Filter by status">' +
+      '<input id="accountSearch" class="mc-input search-input" type="search" placeholder="Search username or display name" value="' + attr(ui.accountFilter.q) + '" autocomplete="off">' +
+      '<select id="accountStatusFilter" class="mc-input compact-select" aria-label="Filter by status">' +
       '<option value="all"' + (ui.accountFilter.status === "all" ? " selected" : "") + '>All statuses</option>' +
       '<option value="active"' + (ui.accountFilter.status === "active" ? " selected" : "") + '>Active</option>' +
       '<option value="pending"' + (ui.accountFilter.status === "pending" ? " selected" : "") + '>Pending validation</option>' +
       '<option value="banned"' + (ui.accountFilter.status === "banned" ? " selected" : "") + '>Banned</option>' +
       '<option value="suspended"' + (ui.accountFilter.status === "suspended" ? " selected" : "") + '>Suspended</option></select>' +
-      '<select id="accountLevelFilter" class="input compact-select" aria-label="Filter by level">' +
+      '<select id="accountLevelFilter" class="mc-input compact-select" aria-label="Filter by level">' +
       '<option value="all"' + (ui.accountFilter.level === "all" ? " selected" : "") + '>All levels</option>' +
       '<option value="unvalidated"' + (ui.accountFilter.level === "unvalidated" ? " selected" : "") + '>Unvalidated</option>' +
       '<option value="user"' + (ui.accountFilter.level === "user" ? " selected" : "") + '>User</option>' +
@@ -977,7 +969,7 @@
       '<option value="sysop"' + (ui.accountFilter.level === "sysop" ? " selected" : "") + '>Sysop</option></select>' +
       '<span class="toolbar-note" id="accountShownCount"></span></div>';
 
-    html += '<section class="panel"><div class="table-wrap"><table class="data-table"><thead><tr>' +
+    html += '<section class="mc-panel"><div class="table-wrap"><table class="data-table"><thead><tr>' +
       '<th>Account</th><th>Level</th><th>Status</th><th>Last login</th><th>Sessions</th><th></th></tr></thead><tbody id="accountRows">';
     if (!state.users.length) {
       html += '<tr><td colspan="6"><div class="table-empty">No accounts yet. The first person to send REGISTER over a MeshCore DM becomes the Sysop.</div></td></tr>';
@@ -990,11 +982,11 @@
           '<div><div class="user-name">' + esc(user.name) + '</div>' +
           '<div class="user-sub">' + (user.display ? esc(user.display) : "ID " + user.id) + '</div></div></div></td>' +
           '<td>' + levelBadge(user.level, user.level_name) + '</td>' +
-          '<td><span class="badge ' + status.cls + '">' + esc(status.label) + '</span>' +
+          '<td><span class="mc-badge ' + status.cls + '">' + esc(status.label) + '</span>' +
           (user.must_change ? '<div class="user-sub">Password change required</div>' : "") + '</td>' +
           '<td><span title="' + attr(formatExact(user.last_login)) + '">' + esc(formatWhen(user.last_login)) + '</span></td>' +
-          '<td>' + (user.online ? '<span class="badge info">' + user.online + ' online</span>' : '<span class="subtle">Offline</span>') + '</td>' +
-          '<td><div class="row-actions"><button type="button" class="btn small secondary" data-action="manage-account" data-user-id="' + user.id + '">' + icon("edit") + 'Manage</button></div></td></tr>';
+          '<td>' + (user.online ? '<span class="mc-badge mc-badge-info">' + user.online + ' online</span>' : '<span class="mc-subtle">Offline</span>') + '</td>' +
+          '<td><div class="row-actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="manage-account" data-user-id="' + user.id + '">' + icon("edit") + 'Manage</button></div></td></tr>';
       });
     }
     html += '<tr id="accountFilterEmpty" hidden><td colspan="6"><div class="table-empty">No accounts match these filters.</div></td></tr>';
@@ -1039,20 +1031,20 @@
     var canEditLevel = user.status === "active" && user.level > 0;
     var levelField;
     if (canEditLevel) {
-      levelField = '<select id="accountLevel" class="input">' +
+      levelField = '<select id="accountLevel" class="mc-input">' +
         '<option value="10"' + (user.level === 10 ? " selected" : "") + '>User</option>' +
         '<option value="50"' + (user.level === 50 ? " selected" : "") + '>Aide</option>' +
         '<option value="100"' + (user.level === 100 ? " selected" : "") + '>Sysop</option></select>' +
-        '<span class="field-help">Promoting to Sysop grants full administration. The last active Sysop cannot be demoted, banned, suspended or deleted.</span>';
+        '<span class="mc-field-help">Promoting to Sysop grants full administration. The last active Sysop cannot be demoted, banned, suspended or deleted.</span>';
     } else if (user.status === "active" && user.level === 0) {
-      levelField = '<input id="accountLevel" class="input" value="Unvalidated" disabled><span class="field-help">Validate the account first to assign a permission level.</span>';
+      levelField = '<input id="accountLevel" class="mc-input" value="Unvalidated" disabled><span class="mc-field-help">Validate the account first to assign a permission level.</span>';
     } else {
-      levelField = '<input id="accountLevel" class="input" value="' + attr(user.level_name) + '" disabled><span class="field-help">Reactivate the account before changing its level.</span>';
+      levelField = '<input id="accountLevel" class="mc-input" value="' + attr(user.level_name) + '" disabled><span class="mc-field-help">Reactivate the account before changing its level.</span>';
     }
-    var html = '<div class="dialog-form">' +
-      '<div class="dialog-head"><div><h2 class="dialog-title">' + esc(user.name) + '</h2>' +
+    var html = '<div class="mc-dialog-form">' +
+      '<div class="mc-dialog-head"><div><h2 class="dialog-title">' + esc(user.name) + '</h2>' +
       '<p class="dialog-sub">Account ID ' + user.id + ' / ' + esc(status.label) + '</p></div></div>' +
-      '<div class="dialog-body">' +
+      '<div class="mc-dialog-body">' +
       '<div class="account-summary">' +
       '<div><span>Level</span><strong>' + esc(user.level_name) + '</strong></div>' +
       '<div><span>Status</span><strong>' + esc(status.label) + '</strong></div>' +
@@ -1061,37 +1053,37 @@
       '<div><span>Online sessions</span><strong>' + user.online + '</strong></div>' +
       '<div><span>Blocks</span><strong>' + (user.blocks.length ? esc(user.blocks.join(", ")) : "None") + '</strong></div>' +
       '</div>' +
-      '<form id="accountForm" novalidate><div class="form-grid">' +
-      '<div class="field"><label for="accountDisplay">Display name</label>' +
-      '<input id="accountDisplay" class="input" maxlength="' + state.limits.max_display_name + '" value="' + attr(user.display || "") + '" placeholder="Optional display name" autocomplete="off">' +
-      '<span class="field-help">Leave blank to clear. Used in place of the username in some views.</span></div>' +
-      '<div class="field"><label for="accountLevel">Permission level</label>' + levelField + '</div>' +
-      '</div><p class="form-error" id="accountError" hidden></p>' +
-      '<div class="dialog-actions-row" style="margin-top:12px"><button type="submit" class="btn primary">' + icon("check") + 'Save profile</button>' +
-      '<button type="button" class="btn secondary" id="accountCancel">Close</button></div></form>' +
+      '<form id="accountForm" novalidate><div class="mc-form-grid">' +
+      '<div class="mc-field"><label for="accountDisplay">Display name</label>' +
+      '<input id="accountDisplay" class="mc-input" maxlength="' + state.limits.max_display_name + '" value="' + attr(user.display || "") + '" placeholder="Optional display name" autocomplete="off">' +
+      '<span class="mc-field-help">Leave blank to clear. Used in place of the username in some views.</span></div>' +
+      '<div class="mc-field"><label for="accountLevel">Permission level</label>' + levelField + '</div>' +
+      '</div><p class="mc-form-error" id="accountError" hidden></p>' +
+      '<div class="dialog-actions-row" style="margin-top:12px"><button type="submit" class="mc-btn mc-btn-primary">' + icon("check") + 'Save profile</button>' +
+      '<button type="button" class="mc-btn mc-btn-secondary" id="accountCancel">Close</button></div></form>' +
       '<div class="dialog-section-title">Moderation</div>' +
       '<div class="dialog-actions-row">';
     if (user.status === "active" && user.level === 0) {
-      html += '<button type="button" class="btn primary small" id="accountValidate">' + icon("check") + 'Validate account</button>';
+      html += '<button type="button" class="mc-btn mc-btn-primary mc-btn-sm" id="accountValidate">' + icon("check") + 'Validate account</button>';
     }
     if (user.status === "active") {
-      html += '<button type="button" class="btn danger small" id="accountBan">' + icon("ban") + 'Ban account</button>';
+      html += '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm" id="accountBan">' + icon("ban") + 'Ban account</button>';
     }
     if (user.status === "active") {
-      html += '<select id="accountTimeoutDays" class="input" style="width:auto;min-height:28px;padding:3px 8px;font-size:12px" aria-label="Suspension days">' +
+      html += '<select id="accountTimeoutDays" class="mc-input" style="width:auto;min-height:28px;padding:3px 8px;font-size:12px" aria-label="Suspension days">' +
         '<option value="1">1 day</option><option value="2">2 days</option><option value="3">3 days</option><option value="4">4 days</option><option value="5">5 days</option></select>' +
-        '<button type="button" class="btn danger small" id="accountTimeout">' + icon("pause") + 'Suspend</button>';
+        '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm" id="accountTimeout">' + icon("pause") + 'Suspend</button>';
     }
     if (user.status === "banned" || user.status === "timeout") {
-      html += '<button type="button" class="btn primary small" id="accountUnban">' + icon("undo") + 'Reactivate account</button>';
+      html += '<button type="button" class="mc-btn mc-btn-primary mc-btn-sm" id="accountUnban">' + icon("undo") + 'Reactivate account</button>';
     }
-    html += '<button type="button" class="btn secondary small" id="accountResetPassword">' + icon("key") + 'Reset password</button>' +
-      '<button type="button" class="btn danger small" id="accountDelete">' + icon("trash") + 'Delete account</button>' +
+    html += '<button type="button" class="mc-btn mc-btn-secondary mc-btn-sm" id="accountResetPassword">' + icon("key") + 'Reset password</button>' +
+      '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm" id="accountDelete">' + icon("trash") + 'Delete account</button>' +
       '</div>' +
       '<div class="mail-note">' + icon("info") + '<div>Banning, suspending and deleting end the account\'s live radio sessions and auto-login credentials. Password hashes and credential bindings are never shown in this console.</div></div>' +
       '</div>' +
-      '<div class="dialog-foot"><span class="subtle" style="margin-right:auto;font-size:11.5px">Changes apply immediately to DM users.</span>' +
-      '<button type="button" class="btn secondary" id="accountFootClose">Close</button></div></div>';
+      '<div class="mc-dialog-foot"><span class="mc-subtle" style="margin-right:auto;font-size:11.5px">Changes apply immediately to DM users.</span>' +
+      '<button type="button" class="mc-btn mc-btn-secondary" id="accountFootClose">Close</button></div></div>';
     dlg.innerHTML = html;
     hydrateIcons(dlg);
     function close() { if (dlg.open) dlg.close(); }
@@ -1228,14 +1220,14 @@
   function showTempPassword(name, temp) {
     var dlg = $("appDialog");
     dlg.className = "dialog";
-    dlg.innerHTML = '<div class="dialog-form">' +
-      '<div class="dialog-head"><div><h2 class="dialog-title">Temporary password</h2>' +
+    dlg.innerHTML = '<div class="mc-dialog-form">' +
+      '<div class="mc-dialog-head"><div><h2 class="dialog-title">Temporary password</h2>' +
       '<p class="dialog-sub">For ' + esc(name) + '</p></div></div>' +
-      '<div class="dialog-body"><p class="muted" style="font-size:12.5px">Share this securely over a trusted channel. It is shown once and must be changed at the account\'s next DM login.</p>' +
+      '<div class="mc-dialog-body"><p class="mc-muted" style="font-size:12.5px">Share this securely over a trusted channel. It is shown once and must be changed at the account\'s next DM login.</p>' +
       '<div class="copy-box"><code id="tempPasswordValue">' + esc(temp) + '</code>' +
-      '<button type="button" class="btn small secondary" id="copyTempPassword">' + icon("copy") + 'Copy</button></div>' +
+      '<button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" id="copyTempPassword">' + icon("copy") + 'Copy</button></div>' +
       '<div class="mail-note">' + icon("alert") + '<div>The password is not saved in the browser or included in activity history.</div></div></div>' +
-      '<div class="dialog-foot"><button type="button" class="btn primary" id="tempPasswordClose">Done</button></div></div>';
+      '<div class="mc-dialog-foot"><button type="button" class="mc-btn mc-btn-primary" id="tempPasswordClose">Done</button></div></div>';
     hydrateIcons(dlg);
     function close() { if (dlg.open) dlg.close(); }
     dlg.querySelector("#tempPasswordClose").addEventListener("click", close);
@@ -1267,21 +1259,21 @@
 
   function renderActivityView() {
     var entries = state.activity;
-    var html = '<div class="page-head"><div><span class="eyebrow">Live sessions and audit</span><h1>Activity</h1>' +
+    var html = '<div class="mc-page-head"><div><span class="mc-eyebrow">Live sessions and audit</span><h1>Activity</h1>' +
       '<p class="sub">Current DM sessions and recent operator events on this boot. Audit entries never include passwords, drafts, raw commands, message bodies or Mail contents.</p></div>' +
-      '<div class="page-actions"><button type="button" class="btn secondary" data-action="clear-activity"' + (entries.length ? "" : " disabled") + '>' + icon("trash") + 'Clear activity</button></div></div>';
+      '<div class="mc-page-actions"><button type="button" class="mc-btn mc-btn-secondary" data-action="clear-activity"' + (entries.length ? "" : " disabled") + '>' + icon("trash") + 'Clear activity</button></div></div>';
 
     html += '<div class="activity-layout">';
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Online radio sessions</h2>' +
-      '<p class="panel-sub">Up to ' + state.limits.max_sessions + ' concurrent sessions. Idle sessions expire after ' + state.limits.session_idle_hours + ' hours.</p></div>' +
-      '<span class="badge">' + state.sessions.length + ' active</span></div>' + sessionsHtml(state.sessions) + '</section>';
+    html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Online radio sessions</h2>' +
+      '<p class="mc-panel-sub">Up to ' + state.limits.max_sessions + ' concurrent sessions. Idle sessions expire after ' + state.limits.session_idle_hours + ' hours.</p></div>' +
+      '<span class="mc-badge">' + state.sessions.length + ' active</span></div>' + sessionsHtml(state.sessions) + '</section>';
 
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Operator activity</h2>' +
-      '<p class="panel-sub">Bounded RAM-only feed of ' + state.limits.max_activity + ' entries. It clears when the BBS restarts.</p></div>' +
-      '<span class="mono subtle" style="font-size:11px">boot only</span></div>' +
-      '<div class="panel-body" style="padding-bottom:12px"><div class="toolbar activity-filter">' +
-      '<input id="activitySearch" class="input search-input" type="search" placeholder="Search activity" value="' + attr(ui.activityFilter.q) + '" autocomplete="off">' +
-      '<select id="activityKindFilter" class="input compact-select" aria-label="Filter activity type">' +
+    html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Operator activity</h2>' +
+      '<p class="mc-panel-sub">Bounded RAM-only feed of ' + state.limits.max_activity + ' entries. It clears when the BBS restarts.</p></div>' +
+      '<span class="mc-mono mc-subtle" style="font-size:11px">boot only</span></div>' +
+      '<div class="mc-panel-body" style="padding-bottom:12px"><div class="toolbar activity-filter">' +
+      '<input id="activitySearch" class="mc-input search-input" type="search" placeholder="Search activity" value="' + attr(ui.activityFilter.q) + '" autocomplete="off">' +
+      '<select id="activityKindFilter" class="mc-input compact-select" aria-label="Filter activity type">' +
       '<option value="all"' + (ui.activityFilter.kind === "all" ? " selected" : "") + '>All types</option>' +
       '<option value="auth"' + (ui.activityFilter.kind === "auth" ? " selected" : "") + '>Sign-in</option>' +
       '<option value="account"' + (ui.activityFilter.kind === "account" ? " selected" : "") + '>Accounts</option>' +
@@ -1307,41 +1299,41 @@
     var ap = network.ap || {};
     var guest = state.policy.guest_room || "";
     var verify = !!state.policy.require_verify;
-    var html = '<div class="page-head"><div><span class="eyebrow">Board preferences</span><h1>Settings</h1>' +
+    var html = '<div class="mc-page-head"><div><span class="mc-eyebrow">Board preferences</span><h1>Settings</h1>' +
       '<p class="sub">BBS access policy, node identity and read-only network status. WiFi credentials live in manager mode.</p></div></div>';
     html += '<div class="settings-layout"><div class="settings-main">';
 
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">BBS access policy</h2>' +
-      '<p class="panel-sub">Applies to new DM accounts and unvalidated guests. Changes affect live sessions immediately.</p></div>' +
-      '<span class="badge ' + (verify ? "ok" : "warn") + '">' + (verify ? "Verification on" : "Open BBS") + '</span></div>' +
-      '<div class="panel-body">' +
+    html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">BBS access policy</h2>' +
+      '<p class="mc-panel-sub">Applies to new DM accounts and unvalidated guests. Changes affect live sessions immediately.</p></div>' +
+      '<span class="mc-badge ' + (verify ?"ok" : "warn") + '">' + (verify ? "Verification on" : "Open BBS") + '</span></div>' +
+      '<div class="mc-panel-body">' +
       '<div class="switch-label" style="padding-top:0"><div><strong>Require account verification</strong>' +
       '<span>When enabled, new accounts stay Unvalidated and cannot read rooms until an Aide or Sysop validates them. Disabling treats Unvalidated accounts as Users.</span></div>' +
-      '<label class="switch"><input type="checkbox" id="verifyToggle"' + (verify ? " checked" : "") + '><span class="track"></span></label></div>' +
-      '<div class="field" style="margin-top:14px"><label for="guestRoomInput">Guest room</label>' +
-      '<div class="input-group"><input id="guestRoomInput" class="input" maxlength="' + state.limits.max_room_name + '" value="' + attr(guest) + '" placeholder="Off" autocomplete="off">' +
-      '<button type="button" class="btn secondary" data-action="save-guest-room">Save</button></div>' +
-      '<span class="field-help">Confines Unvalidated accounts to one room. Enter an existing room name, a new name to create it, or leave blank / type off to disable. Built-in rooms: ' +
+      '<label class="bbs-switch"><input type="checkbox" id="verifyToggle"' + (verify ? " checked" : "") + '><span class="track"></span></label></div>' +
+      '<div class="mc-field" style="margin-top:14px"><label for="guestRoomInput">Guest room</label>' +
+      '<div class="mc-input-group"><input id="guestRoomInput" class="mc-input" maxlength="' + state.limits.max_room_name + '" value="' + attr(guest) + '" placeholder="Off" autocomplete="off">' +
+      '<button type="button" class="mc-btn mc-btn-secondary" data-action="save-guest-room">Save</button></div>' +
+      '<span class="mc-field-help">Confines Unvalidated accounts to one room. Enter an existing room name, a new name to create it, or leave blank / type off to disable. Built-in rooms: ' +
       esc(state.rooms.map(function (r) { return r.name; }).join(", ")) + '.</span></div>' +
       '<div class="mail-note" style="margin-top:14px">' + icon("info") + '<div>' + (verify
         ? "Verification is required. Unvalidated users cannot read or post outside an assigned guest room."
         : "Open BBS is active. New registrations can participate without validation even if a guest room is set.") + '</div></div>' +
       '</div></section>';
 
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">BBS node identity</h2>' +
-      '<p class="panel-sub">One Companion node handles MeshCore DMs for this bulletin board.</p></div>' + icon("broadcast") + '</div>' +
-      '<div class="panel-body"><dl class="info-list">' +
+    html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">BBS node identity</h2>' +
+      '<p class="mc-panel-sub">One Companion node handles MeshCore DMs for this bulletin board.</p></div>' + icon("broadcast") + '</div>' +
+      '<div class="mc-panel-body"><dl class="info-list">' +
       '<div class="info-row"><dt class="info-label">Node name</dt><dd>' + esc(state.node.name) + '</dd></div>' +
       '<div class="info-row"><dt class="info-label">Public key</dt><dd><div class="pubkey"><code>' + esc(state.node.pubkey) + '</code>' +
-      '<button type="button" class="btn small secondary" data-action="copy-pubkey" title="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
+      '<button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="copy-pubkey" title="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
       '<div class="info-row"><dt class="info-label">Contacts</dt><dd>' + state.node.contacts + ' of ' + state.node.max_contacts + ' contact slots used. Chat adverts are auto-added; the oldest non-account contact is pruned when full.</dd></div>' +
       '<div class="info-row"><dt class="info-label">Adverts</dt><dd>No automatic adverts. Send a manual chat advert when you want users to discover the BBS node.</dd></div>' +
-      '</dl><div class="settings-actions"><button type="button" class="btn secondary" data-action="send-advert">' + icon("broadcast") + 'Send chat advert now</button></div></div></section>';
+      '</dl><div class="settings-actions"><button type="button" class="mc-btn mc-btn-secondary" data-action="send-advert">' + icon("broadcast") + 'Send chat advert now</button></div></div></section>';
 
     html += '</div><div class="settings-side">';
 
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Network status</h2><p class="panel-sub">Read-only shared WiFi state.</p></div>' + icon("wifi") + '</div>' +
-      '<div class="panel-body"><dl class="info-list">' +
+    html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Network status</h2><p class="mc-panel-sub">Read-only shared WiFi state.</p></div>' + icon("wifi") + '</div>' +
+      '<div class="mc-panel-body"><dl class="info-list">' +
       '<div class="info-row"><dt class="info-label">Mode</dt><dd>' + esc(network.mode || "off") + ' / configured ' + esc(network.configured_mode || "sta_ap") + '</dd></div>' +
       '<div class="info-row"><dt class="info-label">Station</dt><dd>' + (sta.connected ? "Connected at " + esc(sta.ip || "?") : sta.active ? "Active, not connected" : "Inactive") + '</dd></div>' +
       '<div class="info-row"><dt class="info-label">Access point</dt><dd>' + (ap.active ? "Active at " + esc(ap.ip || "?") : "Inactive") + '</dd></div>' +
@@ -1349,10 +1341,10 @@
       '<div class="info-row"><dt class="info-label">WiFi settings</dt><dd>Shared with other apps and configured in manager mode. This app never changes credentials.</dd></div>' +
       '</dl></div></section>';
 
-    html += '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">About BBS</h2><p class="panel-sub">Direct-message bulletin board and operator console.</p></div></div>' +
-      '<div class="panel-body"><dl class="info-list">' +
+    html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">About BBS</h2><p class="mc-panel-sub">Direct-message bulletin board and operator console.</p></div></div>' +
+      '<div class="mc-panel-body"><dl class="info-list">' +
       '<div class="info-row"><dt class="info-label">Version</dt><dd>' + esc(state.app.version) + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Web UI port</dt><dd class="mono">' + esc(state.app.port) + '</dd></div>' +
+      '<div class="info-row"><dt class="info-label">Web UI port</dt><dd class="mc-mono">' + esc(state.app.port) + '</dd></div>' +
       '<div class="info-row"><dt class="info-label">Limits</dt><dd>' + state.limits.max_users + ' accounts / ' + state.limits.max_rooms + ' rooms / ' + state.limits.max_room_messages + ' messages per room / ' + state.limits.max_mail_messages + ' Mail messages</dd></div>' +
       '<div class="info-row"><dt class="info-label">Saved data</dt><dd>Accounts, rooms, policy and read pointers live in /config/apps/bbs/state.json. Messages live in one file per room under msgs/.</dd></div>' +
       '<div class="info-row"><dt class="info-label">Mail privacy</dt><dd>Mail is private between BBS accounts and hidden from this console. Only its count is exposed.</dd></div>' +
@@ -1425,21 +1417,7 @@
 
   function copyText(value, message) {
     if (!value) return;
-    function fallback() {
-      var area = document.createElement("textarea");
-      area.value = value;
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      try { document.execCommand("copy"); toast(message, "ok"); } catch (e) { toast("Could not copy", "error"); }
-      document.body.removeChild(area);
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(value).then(function () { toast(message, "ok"); }, fallback);
-    } else {
-      fallback();
-    }
+    McmpyUI.copy(value, { message: message || "Copied" }).catch(function () {});
   }
 
   function copyPubkey() {
@@ -1466,11 +1444,11 @@
   function confirmDialog(options) {
     var dlg = $("appDialog");
     dlg.className = "dialog";
-    dlg.innerHTML = '<div class="dialog-form">' +
-      '<div class="dialog-head"><div><h2 class="dialog-title">' + esc(options.title) + '</h2></div></div>' +
-      '<div class="dialog-body"><p class="muted" style="font-size:13px">' + esc(options.body || "") + '</p></div>' +
-      '<div class="dialog-foot"><button type="button" class="btn secondary" id="dialogCancel">Cancel</button>' +
-      '<button type="button" class="btn ' + (options.danger ? "danger solid" : "primary") + '" id="dialogConfirm">' + esc(options.confirmLabel || "Confirm") + '</button></div></div>';
+    dlg.innerHTML = '<div class="mc-dialog-form">' +
+      '<div class="mc-dialog-head"><div><h2 class="dialog-title">' + esc(options.title) + '</h2></div></div>' +
+      '<div class="mc-dialog-body"><p class="mc-muted" style="font-size:13px">' + esc(options.body || "") + '</p></div>' +
+      '<div class="mc-dialog-foot"><button type="button" class="mc-btn mc-btn-secondary" id="dialogCancel">Cancel</button>' +
+      '<button type="button" class="mc-btn ' + (options.danger ?"danger solid" : "primary") + '" id="dialogConfirm">' + esc(options.confirmLabel || "Confirm") + '</button></div></div>';
     return new Promise(function (resolve) {
       var settled = false;
       function finish(value) {
@@ -1613,6 +1591,7 @@
   }
 
   function boot() {
+    McmpyUI.enhance();
     bindEvents();
     fetchSession().then(function (status) {
       session = status;

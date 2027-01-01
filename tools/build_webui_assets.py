@@ -4,6 +4,7 @@
 The shared assets live as ordinary source files:
     webui/mcmpy-ui.css
     webui/mcmpy-ui.js
+    webui/icon-sprite.svg
 
 This helper produces a frozen Python asset module for firmware images
 (generated at build time; not committed to the repository).
@@ -22,10 +23,10 @@ FORBIDDEN_MARKERS = ("https://", "cdn.", "googleapis", "unpkg", "jsdelivr")
 def load_assets(webui_dir=None):
     webui_dir = os.path.abspath(webui_dir or DEFAULT_WEBUI_DIR)
     assets = {}
-    for name in ("mcmpy-ui.css", "mcmpy-ui.js"):
+    for name in ("mcmpy-ui.css", "mcmpy-ui.js", "icon-sprite.svg"):
         with open(os.path.join(webui_dir, name), "r") as f:
             assets[name] = f.read()
-    lowered = (assets["mcmpy-ui.css"] + assets["mcmpy-ui.js"]).lower()
+    lowered = "".join(assets.values()).lower()
     for marker in FORBIDDEN_MARKERS:
         if marker in lowered:
             raise SystemExit("shared app UI must be fully offline; found %r" % marker)
@@ -38,10 +39,11 @@ def write_assets_module(target_dir, webui_dir=None):
     os.makedirs(target_dir, exist_ok=True)
     path = os.path.join(target_dir, "_webui_assets.py")
     lines = [
-        "# Generated from webui/mcmpy-ui.css and webui/mcmpy-ui.js.\n",
+        "# Generated from webui/mcmpy-ui.css, webui/mcmpy-ui.js and webui/icon-sprite.svg.\n",
         "# Do not edit; tools/build_webui_assets.py regenerates this for firmware images.\n",
         "CSS = " + repr(gzip_compress(assets["mcmpy-ui.css"].encode())) + "\n",
         "JS = " + repr(gzip_compress(assets["mcmpy-ui.js"].encode())) + "\n",
+        "ICONS = " + repr(assets["icon-sprite.svg"].encode()) + "\n",
     ]
     with open(path, "w") as f:
         f.write("".join(lines))

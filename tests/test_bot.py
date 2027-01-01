@@ -206,10 +206,10 @@ class BotAppTests(unittest.TestCase):
         status, ctype, body, _ = self.static("/favicon.svg")
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "image/svg+xml")
-        status, ctype, body, _ = self.static("/fonts/instrument-sans.woff2")
+        status, ctype, body, _ = self.static("/style.css")
         self.assertEqual(status, 200)
-        self.assertEqual(ctype, "font/woff2")
-        self.assertEqual(body[:4], b"wOF2")
+        self.assertEqual(ctype, "text/css")
+        self.assertNotIn(b"@font-face", body)
         for path in ("/index.html", "/style.css", "/app.js"):
             _s, _ct, payload, _h = self.static(path)
             self.assertNotIn(b"http://", payload.lower())
@@ -226,11 +226,10 @@ class BotAppTests(unittest.TestCase):
         paths = {item["path"] for item in manifest["files"]}
         for required in (
             "__init__.py", "main.py", "index.html", "style.css", "app.js",
-            "favicon.svg", "fonts/instrument-sans.woff2",
-            "fonts/plex-mono-400.woff2", "fonts/plex-mono-500.woff2",
-            "fonts/LICENSE-instrument-sans.txt", "fonts/LICENSE-ibm-plex-mono.txt",
+            "favicon.svg",
         ):
             self.assertIn(required, paths)
+        self.assertFalse(any(path.startswith("fonts/") for path in paths))
 
     # -- station and channels --------------------------------------------------
 

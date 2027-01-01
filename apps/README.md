@@ -65,10 +65,11 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 | [`observer/`](observer/README.md) | `8400` | Receive-only MeshCore observer with six MQTT/WebSocket uplinks, a web UI and passive neighbour publication |
 | [`stats/`](stats/README.md) | `8500` | Read-only device and kernel diagnostics dashboard for system, memory, flash, radio, network, traffic and resource usage |
 
-Every app under `apps/` ships an offline web UI with local fonts, static
+Every app under `apps/` ships an offline web UI with system fonts, static
 assets listed in its manifest and a **Return to manager** action. The SDK
-serves shared `/mcmpy-ui.css` fonts/base styles and `/mcmpy-ui.js` browser
-helpers for sign-in, theme, API requests, reboot and return to manager. Starter
+serves shared `/mcmpy-ui.css` tokens and components, `/mcmpy-ui.js` browser
+helpers and `/mcmpy-icons.svg` generic icons. Apps can use any part of the
+foundation; see [docs/webui.md](../docs/webui.md). Starter
 example app packages under `examples/`: `repeater`, `companion_ble`,
 `companion_tcp` and `python_cli`. They are not published as release bundles.
 

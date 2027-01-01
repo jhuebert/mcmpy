@@ -256,6 +256,7 @@ def _route_static(handler, root, path, query, head_only, page):
     for route, filename, ctype in (
         ("/mcmpy-ui.css", "mcmpy-ui.css", "text/css"),
         ("/mcmpy-ui.js", "mcmpy-ui.js", "application/javascript"),
+        ("/mcmpy-icons.svg", "icon-sprite.svg", "image/svg+xml"),
     ):
         if path == route:
             payload = read_text(os.path.join(WEBUI_DIR, filename)).encode()
@@ -265,15 +266,6 @@ def _route_static(handler, root, path, query, head_only, page):
         payload = read_text(os.path.join(root, "favicon.svg")).encode()
         _http_send(handler, 200, "image/svg+xml", payload, head_only)
         return True
-    if path.startswith("/fonts/"):
-        fonts_dir = os.path.join(root, "fonts")
-        full = os.path.normpath(os.path.join(fonts_dir, path[len("/fonts/"):]))
-        if full.startswith(fonts_dir + os.sep) and os.path.isfile(full):
-            with open(full, "rb") as f:
-                payload = f.read()
-            ctype = "font/woff2" if full.endswith(".woff2") else "text/plain"
-            _http_send(handler, 200, ctype, payload, head_only)
-            return True
     return False
 
 

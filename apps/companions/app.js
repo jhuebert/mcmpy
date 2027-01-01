@@ -61,51 +61,29 @@
     return '<span' + (cls ? ' class="' + cls + '"' : "") + ' data-icon="' + esc(name) + '"></span>';
   }
   function toast(message, isError) {
-    var box = $("toasts");
-    var el = document.createElement("div");
-    el.className = "toast" + (isError ? " error" : "");
-    el.innerHTML = icon(isError ? "alert-circle" : "check-circle") + "<span>" + esc(message) + "</span>";
-    box.appendChild(el);
-    hydrateIcons(el);
-    setTimeout(function () {
-      el.classList.add("out");
-      setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
-    }, isError ? 4800 : 3200);
+    McmpyUI.toast(message, isError ? "error" : "ok", { timeout: isError ? 4800 : 3200 });
   }
   function avatarFor(name, cls) {
     var text = String(name || "?").replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "?";
     var tone = 0;
     for (var i = 0; i < String(name || "").length; i++) tone = (tone + String(name || "").charCodeAt(i)) % 4;
-    return '<span class="avatar' + (cls ? " " + cls : "") + (tone ? " c" + (tone + 1) : "") + '">' + esc(text) + "</span>";
+    return '<span class="mc-avatar' + (cls ? " " + cls : "") + (tone ? " av-" + (tone + 1) : "") + '">' + esc(text) + "</span>";
   }
   function badge(text, cls) {
-    return '<span class="badge' + (cls ? " " + cls : "") + '">' + esc(text) + "</span>";
+    return '<span class="mc-badge' + (cls ? " mc-badge-" + cls : "") + '">' + esc(text) + "</span>";
   }
   function copyText(text, label) {
-    function done() { toast((label || "Copied") + " to clipboard"); }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(String(text || "")).then(done, function () { toast(String(text || ""), true); });
-    } else {
-      try {
-        var ta = document.createElement("textarea");
-        ta.value = String(text || "");
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
-        done();
-      } catch (e) { toast(String(text || "")); }
-    }
+    McmpyUI.copy(text, { message: (label || "Copied") + " to clipboard" }).catch(function () {});
   }
   function intValue(value, fallback) {
     var num = parseInt(value, 10);
     return isNaN(num) ? fallback : num;
   }
   function emptyState(iconName, title, text, compact) {
-    return '<div class="empty-state' + (compact ? " compact" : "") + '"><div class="empty-icon">' + icon(iconName) + "</div><strong>" + esc(title) + "</strong>" + (text ? "<p>" + esc(text) + "</p>" : "") + "</div>";
+    return '<div class="mc-empty-state' + (compact ? " compact" : "") + '"><div class="mc-empty-icon">' + icon(iconName) + "</div><strong>" + esc(title) + "</strong>" + (text ? "<p>" + esc(text) + "</p>" : "") + "</div>";
   }
   function pageHead(eyebrow, title, description, actions) {
-    return '<div class="page-head"><div><span class="eyebrow">' + esc(eyebrow) + "</span><h1>" + esc(title) + "</h1>" + (description ? "<p>" + esc(description) + "</p>" : "") + "</div>" + (actions ? '<div class="page-actions">' + actions + "</div>" : "") + "</div>";
+    return '<div class="mc-page-head"><div><span class="mc-eyebrow">' + esc(eyebrow) + "</span><h1>" + esc(title) + "</h1>" + (description ? "<p>" + esc(description) + "</p>" : "") + "</div>" + (actions ? '<div class="mc-page-actions">' + actions + "</div>" : "") + "</div>";
   }
 
   // -- session and HTTP -------------------------------------------------------
@@ -133,7 +111,7 @@
     hidePanels();
     var boot = $("boot");
     if (!boot.querySelector(".boot-mark")) {
-      boot.innerHTML = '<div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>Connecting to station</p>';
+      boot.innerHTML = '<div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>Connecting to station</p>';
     }
     boot.hidden = false;
     boot.classList.remove("is-done");
@@ -142,7 +120,7 @@
     hidePanels();
     var boot = $("boot");
     boot.hidden = false;
-    boot.innerHTML = '<div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>' + esc(message) + '</p><button type="button" class="btn" id="bootRetry">Try again</button>';
+    boot.innerHTML = '<div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>' + esc(message) + '</p><button type="button" class="mc-btn" id="bootRetry">Try again</button>';
     var retry = $("bootRetry");
     if (retry) retry.addEventListener("click", startSession);
   }
@@ -236,7 +214,7 @@
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.setAttribute("open", "");
     hydrateIcons(dialog);
-    var first = dialog.querySelector("input, select, textarea, .btn.primary");
+    var first = dialog.querySelector("input, select, textarea, .mc-btn-primary");
     if (first) setTimeout(function () { try { first.focus(); } catch (e) {} }, 30);
   }
   function closeDialog() {
@@ -256,13 +234,13 @@
   }
   function confirmDialog(options) {
     var points = options.points && options.points.length ? '<ul class="confirm-points">' + options.points.map(function (p) { return "<li>" + esc(p) + "</li>"; }).join("") + "</ul>" : "";
-    var html = '<form class="dialog-form" method="dialog">' +
-      '<div class="dialog-head"><div><span class="eyebrow">' + esc(options.eyebrow || "Confirm") + "</span><h2>" + esc(options.title || "Are you sure?") + "</h2>" +
-      (options.message ? '<p class="dialog-copy">' + esc(options.message) + "</p>" : "") + "</div>" +
-      '<button type="button" class="icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
-      (points ? '<div class="dialog-body">' + points + "</div>" : "") +
-      '<div class="dialog-foot"><button type="button" class="btn" data-dialog-close>' + esc(options.cancelLabel || "Cancel") + "</button>" +
-      '<button type="submit" class="btn ' + (options.danger ? "danger solid" : "primary") + '">' + esc(options.confirmLabel || "Continue") + "</button></div></form>";
+    var html = '<form class="mc-dialog-form" method="dialog">' +
+      '<div class="mc-dialog-head"><div><span class="mc-eyebrow">' + esc(options.eyebrow || "Confirm") + "</span><h2>" + esc(options.title || "Are you sure?") + "</h2>" +
+      (options.message ? '<p class="mc-dialog-copy">' + esc(options.message) + "</p>" : "") + "</div>" +
+      '<button type="button" class="mc-icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
+      (points ? '<div class="mc-dialog-body">' + points + "</div>" : "") +
+      '<div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>' + esc(options.cancelLabel || "Cancel") + "</button>" +
+      '<button type="submit" class="mc-btn ' + (options.danger ? "mc-btn-danger mc-btn-solid" : "mc-btn-primary") + '">' + esc(options.confirmLabel || "Continue") + "</button></div></form>";
     openDialog(html, function (event) {
       event.preventDefault();
       closeDialog();
@@ -316,7 +294,7 @@
     var dev = (S && S.device) || {};
     var items = [];
     if (dev.reboot_required) {
-      items.push({ tone: "warn", icon: "power", title: "Restart needed", text: ui.rebootNotes.length ? ui.rebootNotes.join(" ") : "Saved companion or BLE changes apply after a restart.", action: '<button type="button" class="btn sm" data-action="reboot">Restart station</button>' });
+      items.push({ tone: "warn", icon: "power", title: "Restart needed", text: ui.rebootNotes.length ? ui.rebootNotes.join(" ") : "Saved companion or BLE changes apply after a restart.", action: '<button type="button" class="mc-btn mc-btn-sm" data-action="reboot">Restart station</button>' });
     }
     if (!dev.webui_auth) {
       items.push({ tone: "warn", icon: "lock", title: "Open access", text: "No shared web password is set. Anyone on this network can change companion settings. Set it in manager mode." });
@@ -352,18 +330,18 @@
     return '<article class="companion-card" data-companion="' + esc(n.id) + '">' +
       '<div class="companion-head">' + avatarFor(n.name || "Companion", "lg") +
       '<div class="companion-title"><div class="companion-name"><strong>' + esc(n.name || "Companion") + "</strong>" + badges.join("") + "</div></div>" +
-      (n.live ? '<div class="companion-head-actions"><button type="button" class="btn sm" data-action="edit-companion" data-id="' + esc(n.id) + '">' + icon("edit") + "Edit</button></div>" : "") +
+      (n.live ? '<div class="companion-head-actions"><button type="button" class="mc-btn mc-btn-sm" data-action="edit-companion" data-id="' + esc(n.id) + '">' + icon("edit") + "Edit</button></div>" : "") +
       "</div>" +
       '<div class="companion-facts">' +
       "<div><span class=\"eyebrow\">Endpoint</span><strong>" + esc(endpoint) + "</strong></div>" +
       "<div><span class=\"eyebrow\">Identity</span><span class=\"mono\">" + esc(n.pubkey || "created on boot") + "</span></div>" +
       "</div>" + errHtml +
       '<div class="companion-actions">' +
-      '<button type="button" class="btn sm" data-action="send-advert" data-mode="zero" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("radio") + "Zero-hop advert</button>" +
-      '<button type="button" class="btn sm" data-action="send-advert" data-mode="flood" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("radio") + "Flood advert</button>" +
-      '<button type="button" class="btn sm" data-action="ble-pin" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("key") + "BLE PIN</button>" +
-      (n.pubkey ? '<button type="button" class="btn sm" data-copy="' + esc(n.pubkey) + '" data-copy-label="Public key">' + icon("copy") + "Copy key</button>" : "") +
-      '<button type="button" class="btn sm danger" data-action="remove-companion" data-id="' + esc(n.id) + '">' + icon("trash") + "Remove</button>" +
+      '<button type="button" class="mc-btn mc-btn-sm" data-action="send-advert" data-mode="zero" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("radio") + "Zero-hop advert</button>" +
+      '<button type="button" class="mc-btn mc-btn-sm" data-action="send-advert" data-mode="flood" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("radio") + "Flood advert</button>" +
+      '<button type="button" class="mc-btn mc-btn-sm" data-action="ble-pin" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("key") + "BLE PIN</button>" +
+      (n.pubkey ? '<button type="button" class="mc-btn mc-btn-sm" data-copy="' + esc(n.pubkey) + '" data-copy-label="Public key">' + icon("copy") + "Copy key</button>" : "") +
+      '<button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-companion" data-id="' + esc(n.id) + '">' + icon("trash") + "Remove</button>" +
       "</div></article>";
   }
   function renderCompanions() {
@@ -376,16 +354,16 @@
     var bleName = "";
     nodes.forEach(function (n) { if (n.id === (S && S.ble_id)) bleName = n.ble_name || n.name || "Companion"; });
     var block = (S && S.port_block) || { min: 8101, max: 8199 };
-    var action = '<button type="button" class="btn primary" data-action="add-companion">' + icon("plus") + "Add companion</button>";
+    var action = '<button type="button" class="mc-btn mc-btn-primary" data-action="add-companion">' + icon("plus") + "Add companion</button>";
     $("view").innerHTML = pageHead("Companion manager", "Companions",
       "Create and configure the Companion nodes sharing this radio. Use a MeshCore client over TCP or BLE for contacts, channels and messages.",
       action) +
       renderAttention() +
-      '<div class="stack">' +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">Configured companions</h2><p class="panel-sub">' + nodes.length + " configured / TCP companions serve the MeshCore protocol on ports " + esc(block.min) + "-" + esc(block.max) + "</p></div></div>" +
+      '<div class="mc-stack">' +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Configured companions</h2><p class="mc-panel-sub">' + nodes.length + " configured / TCP companions serve the MeshCore protocol on ports " + esc(block.min) + "-" + esc(block.max) + "</p></div></div>" +
       '<div class="companion-list">' + listHtml + "</div></section>" +
-      '<section class="panel"><div class="panel-head"><div><h2 class="panel-title">BLE companion</h2><p class="panel-sub">Exactly one companion can be exposed over BLE, or none. Current selection: ' + esc(bleName || "none") + ".</p></div></div>" +
-      '<form data-form="save-ble"><div class="ble-row"><div class="field"><label for="bleSel">Companion exposed via BLE</label><select id="bleSel">' + bleOptions + '</select><span class="hint">BLE name is MeshCore-&lt;node name&gt;. Restart to apply a changed selection.</span></div><button type="submit" class="btn primary">' + icon("save") + "Save BLE selection</button></div></form></section>" +
+      '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">BLE companion</h2><p class="mc-panel-sub">Exactly one companion can be exposed over BLE, or none. Current selection: ' + esc(bleName || "none") + ".</p></div></div>" +
+      '<form data-form="save-ble"><div class="ble-row"><div class="mc-field"><label for="bleSel">Companion exposed via BLE</label><select id="bleSel">' + bleOptions + '</select><span class="mc-hint">BLE name is MeshCore-&lt;node name&gt;. Restart to apply a changed selection.</span></div><button type="submit" class="mc-btn mc-btn-primary">' + icon("save") + "Save BLE selection</button></div></form></section>" +
       "</div>";
     hydrateIcons($("view"));
   }
@@ -459,17 +437,17 @@
     var port = d.port != null ? d.port : 0;
     var block = (S && S.port_block) || { min: 8101, max: 8199 };
     if (!editing && !port) port = nextPort;
-    var html = '<form class="dialog-form" method="dialog">' +
-      '<div class="dialog-head"><div><span class="eyebrow">' + (editing ? "Companion" : "New companion") + "</span><h2>" + (editing ? "Edit companion" : "Add companion") + "</h2>" +
-      '<p class="dialog-copy">' + (editing ? "Name changes apply live. Endpoint and role changes apply after a restart." : "A new chat identity and config are created on first boot. Use port 0 for a headless companion.") + "</p></div>" +
-      '<button type="button" class="icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
-      '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="form-grid">' +
-      '<div class="field"><label for="dl_comp_name">Name</label><input id="dl_comp_name" maxlength="31" value="' + esc(d.name || "") + '" required></div>' +
-      '<div class="field"><label for="dl_comp_port">TCP port (0 = headless, else ' + block.min + "-" + block.max + ')</label><input id="dl_comp_port" type="number" min="0" max="' + block.max + '" value="' + esc(port) + '"></div>' +
-      '<div class="field span-2"><label class="switch-field"><input type="checkbox" id="dl_comp_admin"' + (d.admin !== false ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Admin session</strong><small>Companion clients may authenticate as admin.</small></span></label>' +
-      '<label class="switch-field"><input type="checkbox" id="dl_comp_ro"' + (d.read_only ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Read-only session</strong><small>Allowed clients are restricted to read-only commands.</small></span></label>' +
-      '<label class="switch-field"><input type="checkbox" id="dl_comp_secrets"' + (d.allow_secrets !== false ? " checked" : "") + '><span class="switch"></span><span class="switch-copy"><strong>Allow secrets</strong><small>Permit secret-bearing companion commands.</small></span></label></div>' +
-      '</div></div><div class="dialog-foot"><button type="button" class="btn" data-dialog-close>Cancel</button><button type="submit" class="btn primary">' + (editing ? "Save companion" : "Add companion") + "</button></div></form>";
+    var html = '<form class="mc-dialog-form" method="dialog">' +
+      '<div class="mc-dialog-head"><div><span class="mc-eyebrow">' + (editing ? "Companion" : "New companion") + "</span><h2>" + (editing ? "Edit companion" : "Add companion") + "</h2>" +
+      '<p class="mc-dialog-copy">' + (editing ? "Name changes apply live. Endpoint and role changes apply after a restart." : "A new chat identity and config are created on first boot. Use port 0 for a headless companion.") + "</p></div>" +
+      '<button type="button" class="mc-icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
+      '<div class="mc-dialog-body"><p class="mc-form-error" role="alert" hidden></p><div class="mc-form-grid">' +
+      '<div class="mc-field"><label for="dl_comp_name">Name</label><input id="dl_comp_name" maxlength="31" value="' + esc(d.name || "") + '" required></div>' +
+      '<div class="mc-field"><label for="dl_comp_port">TCP port (0 = headless, else ' + block.min + "-" + block.max + ')</label><input id="dl_comp_port" type="number" min="0" max="' + block.max + '" value="' + esc(port) + '"></div>' +
+      '<div class="mc-field mc-span-2"><label class="mc-switch-field"><input type="checkbox" id="dl_comp_admin"' + (d.admin !== false ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Admin session</strong><small>Companion clients may authenticate as admin.</small></span></label>' +
+      '<label class="mc-switch-field"><input type="checkbox" id="dl_comp_ro"' + (d.read_only ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Read-only session</strong><small>Allowed clients are restricted to read-only commands.</small></span></label>' +
+      '<label class="mc-switch-field"><input type="checkbox" id="dl_comp_secrets"' + (d.allow_secrets !== false ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Allow secrets</strong><small>Permit secret-bearing companion commands.</small></span></label></div>' +
+      '</div></div><div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>Cancel</button><button type="submit" class="mc-btn mc-btn-primary">' + (editing ? "Save companion" : "Add companion") + "</button></div></form>";
     openDialog(html, function (event) {
       event.preventDefault();
       var name = $("dl_comp_name").value.trim();
@@ -492,12 +470,12 @@
     });
   }
   function openBlePinDialog(node) {
-    var html = '<form class="dialog-form" method="dialog">' +
-      '<div class="dialog-head"><div><span class="eyebrow">BLE pairing</span><h2>Set BLE PIN</h2>' +
-      '<p class="dialog-copy">Six-digit pairing PIN for ' + esc(node.name || "Companion") + ". Use 0 for the default 123456. Applies live.</p></div>" +
-      '<button type="button" class="icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
-      '<div class="dialog-body"><p class="form-error" role="alert" hidden></p><div class="field"><label for="dl_ble_pin">BLE PIN</label><input id="dl_ble_pin" type="number" min="0" max="999999" value="' + esc(node.ble_pin != null ? node.ble_pin : 0) + '"></div></div>' +
-      '<div class="dialog-foot"><button type="button" class="btn" data-dialog-close>Cancel</button><button type="submit" class="btn primary">Save PIN</button></div></form>';
+    var html = '<form class="mc-dialog-form" method="dialog">' +
+      '<div class="mc-dialog-head"><div><span class="mc-eyebrow">BLE pairing</span><h2>Set BLE PIN</h2>' +
+      '<p class="mc-dialog-copy">Six-digit pairing PIN for ' + esc(node.name || "Companion") + ". Use 0 for the default 123456. Applies live.</p></div>" +
+      '<button type="button" class="mc-icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
+      '<div class="mc-dialog-body"><p class="mc-form-error" role="alert" hidden></p><div class="mc-field"><label for="dl_ble_pin">BLE PIN</label><input id="dl_ble_pin" type="number" min="0" max="999999" value="' + esc(node.ble_pin != null ? node.ble_pin : 0) + '"></div></div>' +
+      '<div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>Cancel</button><button type="submit" class="mc-btn mc-btn-primary">Save PIN</button></div></form>';
     openDialog(html, function (event) {
       event.preventDefault();
       var pin = intValue($("dl_ble_pin").value, NaN);
@@ -740,6 +718,7 @@
   }
 
   function enterApp() {
+    McmpyUI.enhance();
     loadState(false).then(function () {
       $("login").hidden = true;
       $("app").hidden = false;

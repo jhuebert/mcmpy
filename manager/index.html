@@ -1,13 +1,16 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-mc-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mcmpy Manager</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<script src="/mcmpy-ui.js"></script>
+<script>McmpyUI.themeControl.init();</script>
+<link rel="stylesheet" href="/mcmpy-ui.css">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="mc-app">
 <svg style="display:none" aria-hidden="true">
 <symbol id="i-apps" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
 <symbol id="i-files" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
@@ -47,21 +50,21 @@
   <div class="auth-card" id="authCard"></div>
 </div>
 
-<div id="appShell" class="hidden">
-  <aside class="sidebar">
-    <div class="brand">
+<div id="appShell" class="mc-shell hidden">
+  <aside class="mc-sidebar">
+    <div class="mc-brand">
       <span class="mark">m</span>
       <div><h1>mcmpy</h1><p>Manager</p></div>
     </div>
-    <nav class="nav" aria-label="Manager sections">
-      <button class="nav-btn active" data-nav="apps" type="button"><svg><use href="#i-apps"/></svg><span>Apps</span></button>
-      <button class="nav-btn" data-nav="files" type="button"><svg><use href="#i-files"/></svg><span>Files</span></button>
-      <button class="nav-btn" data-nav="device" type="button"><svg><use href="#i-device"/></svg><span>Device</span></button>
-      <button class="nav-btn" data-nav="wifi" type="button"><svg><use href="#i-wifi"/></svg><span>WiFi</span></button>
-      <button class="nav-btn" data-nav="lora" type="button"><svg><use href="#i-lora"/></svg><span>LoRa</span></button>
-      <button class="nav-btn" data-nav="power" type="button"><svg><use href="#i-power"/></svg><span>Power</span></button>
+    <nav class="mc-nav" aria-label="Manager sections">
+      <button class="mc-nav-item active" data-nav="apps" type="button"><svg><use href="#i-apps"/></svg><span>Apps</span></button>
+      <button class="mc-nav-item" data-nav="files" type="button"><svg><use href="#i-files"/></svg><span>Files</span></button>
+      <button class="mc-nav-item" data-nav="device" type="button"><svg><use href="#i-device"/></svg><span>Device</span></button>
+      <button class="mc-nav-item" data-nav="wifi" type="button"><svg><use href="#i-wifi"/></svg><span>WiFi</span></button>
+      <button class="mc-nav-item" data-nav="lora" type="button"><svg><use href="#i-lora"/></svg><span>LoRa</span></button>
+      <button class="mc-nav-item" data-nav="power" type="button"><svg><use href="#i-power"/></svg><span>Power</span></button>
     </nav>
-    <div class="sidebar-foot">
+    <div class="mc-sidebar-foot">
       <div class="row"><span>Storage</span><b id="sideStorage">-</b></div>
       <div class="bar"><i id="sideStorageBar" style="width:0"></i></div>
       <div class="row"><span>Heap</span><b id="sideMemory">-</b></div>
@@ -70,8 +73,8 @@
     </div>
   </aside>
 
-  <div class="main">
-    <header class="topbar">
+  <div class="mc-workspace">
+    <header class="mc-topbar">
       <div class="topbar-title">
         <h2 id="viewTitle">Apps</h2>
         <p id="viewSubtitle">Install, update and enable device apps.</p>
@@ -80,28 +83,32 @@
         <span class="pill opt" id="pillDevice"><b id="deviceText">-</b></span>
         <span class="pill opt" id="pillStorage"><b id="storageText">-</b></span>
         <span class="pill opt" id="pillMemory"><b id="memoryText">-</b></span>
-        <button class="icon-btn" id="themeBtn" type="button" title="Toggle theme"><svg><use href="#i-sun"/></svg></button>
-        <button class="icon-btn" id="logoutBtn" type="button" title="Lock manager"><svg><use href="#i-lock"/></svg></button>
+        <div class="mc-theme-switch manager-theme" role="group" aria-label="Color theme">
+          <button type="button" data-mc-theme-choice="system">Auto</button>
+          <button type="button" data-mc-theme-choice="light">Day</button>
+          <button type="button" data-mc-theme-choice="dark">Night</button>
+        </div>
+        <button class="mc-icon-btn" id="logoutBtn" type="button" title="Lock manager"><svg><use href="#i-lock"/></svg></button>
       </div>
     </header>
     <div id="rebootBar" class="hidden" role="status">
       <span><b>Saved.</b> Changes apply after a reboot.</span>
       <div class="actions">
-        <button class="btn" id="rebootLaterBtn" type="button">Later</button>
-        <button class="btn primary" id="rebootNowBtn" type="button">Reboot device now</button>
+        <button class="mc-btn" id="rebootLaterBtn" type="button">Later</button>
+        <button class="mc-btn mc-btn-primary" id="rebootNowBtn" type="button">Reboot device now</button>
       </div>
     </div>
     <main class="content" id="content">
       <section class="view active" data-view="apps" id="viewApps">
         <div class="toolbar">
           <div class="toolbar-left">
-            <span class="badge" id="appsActiveBadge">Enabled: none</span>
-            <button class="btn small hidden" id="appsRebootBtn" type="button"><svg><use href="#i-power"/></svg>Reboot into app</button>
+            <span class="mc-badge" id="appsActiveBadge">Enabled: none</span>
+            <button class="mc-btn mc-btn-sm hidden" id="appsRebootBtn" type="button"><svg><use href="#i-power"/></svg>Reboot into app</button>
           </div>
           <div class="toolbar-right">
-            <button class="btn" id="refreshAppsBtn" type="button"><svg><use href="#i-refresh"/></svg>Refresh</button>
-            <button class="btn" id="restoreBackupBtn" type="button"><svg><use href="#i-undo"/></svg>Restore backup</button>
-            <button class="btn primary" id="installAppBtn" type="button"><svg><use href="#i-plus"/></svg>Install app</button>
+            <button class="mc-btn" id="refreshAppsBtn" type="button"><svg><use href="#i-refresh"/></svg>Refresh</button>
+            <button class="mc-btn" id="restoreBackupBtn" type="button"><svg><use href="#i-undo"/></svg>Restore backup</button>
+            <button class="mc-btn mc-btn-primary" id="installAppBtn" type="button"><svg><use href="#i-plus"/></svg>Install app</button>
           </div>
         </div>
         <div id="appsGrid" class="apps-grid"></div>
@@ -110,32 +117,32 @@
       <section class="view" data-view="files" id="viewFiles">
         <div class="file-shell">
           <div class="file-pathbar">
-            <button class="icon-btn" id="fileBackBtn" type="button" title="Back"><svg><use href="#i-back"/></svg></button>
-            <button class="icon-btn" id="fileUpBtn" type="button" title="Up one folder"><svg><use href="#i-arrow-up"/></svg></button>
-            <button class="icon-btn" id="fileRefreshBtn" type="button" title="Refresh"><svg><use href="#i-refresh"/></svg></button>
+            <button class="mc-icon-btn" id="fileBackBtn" type="button" title="Back"><svg><use href="#i-back"/></svg></button>
+            <button class="mc-icon-btn" id="fileUpBtn" type="button" title="Up one folder"><svg><use href="#i-arrow-up"/></svg></button>
+            <button class="mc-icon-btn" id="fileRefreshBtn" type="button" title="Refresh"><svg><use href="#i-refresh"/></svg></button>
             <div class="path-wrap">
-              <svg class="muted"><use href="#i-folder"/></svg>
+              <svg class="mc-muted"><use href="#i-folder"/></svg>
               <input id="pathInput" type="text" spellcheck="false" autocomplete="off" aria-label="Current path">
-              <button class="btn small" id="pathGoBtn" type="button">Go</button>
+              <button class="mc-btn mc-btn-sm" id="pathGoBtn" type="button">Go</button>
             </div>
           </div>
           <div class="file-toolbar">
             <div class="group">
-              <button class="btn small" id="uploadFilesBtn" type="button"><svg><use href="#i-upload"/></svg>Upload files</button>
-              <button class="btn small" id="uploadFolderBtn" type="button"><svg><use href="#i-folder-plus"/></svg>Upload folder</button>
-              <button class="btn small" id="newFileBtn" type="button"><svg><use href="#i-file-plus"/></svg>New file</button>
-              <button class="btn small" id="newFolderBtn" type="button"><svg><use href="#i-plus"/></svg>New folder</button>
-              <button class="btn small" id="extractZipBtn" type="button"><svg><use href="#i-zip"/></svg>Extract zip</button>
+              <button class="mc-btn mc-btn-sm" id="uploadFilesBtn" type="button"><svg><use href="#i-upload"/></svg>Upload files</button>
+              <button class="mc-btn mc-btn-sm" id="uploadFolderBtn" type="button"><svg><use href="#i-folder-plus"/></svg>Upload folder</button>
+              <button class="mc-btn mc-btn-sm" id="newFileBtn" type="button"><svg><use href="#i-file-plus"/></svg>New file</button>
+              <button class="mc-btn mc-btn-sm" id="newFolderBtn" type="button"><svg><use href="#i-plus"/></svg>New folder</button>
+              <button class="mc-btn mc-btn-sm" id="extractZipBtn" type="button"><svg><use href="#i-zip"/></svg>Extract zip</button>
             </div>
-            <div class="group"><span class="small muted" id="fileCount"></span></div>
+            <div class="group"><span class="small mc-muted" id="fileCount"></span></div>
           </div>
           <div class="file-bulk hidden" id="fileBulk">
             <span class="small"><b id="bulkCount">0</b> selected</span>
-            <button class="btn small" id="bulkDownloadBtn" type="button"><svg><use href="#i-download"/></svg>Download zip</button>
-            <button class="btn small" id="bulkCopyBtn" type="button"><svg><use href="#i-copy"/></svg>Copy</button>
-            <button class="btn small" id="bulkMoveBtn" type="button"><svg><use href="#i-move"/></svg>Move</button>
-            <button class="btn small danger" id="bulkDeleteBtn" type="button"><svg><use href="#i-trash"/></svg>Delete</button>
-            <button class="btn small ghost" id="bulkClearBtn" type="button">Clear</button>
+            <button class="mc-btn mc-btn-sm" id="bulkDownloadBtn" type="button"><svg><use href="#i-download"/></svg>Download zip</button>
+            <button class="mc-btn mc-btn-sm" id="bulkCopyBtn" type="button"><svg><use href="#i-copy"/></svg>Copy</button>
+            <button class="mc-btn mc-btn-sm" id="bulkMoveBtn" type="button"><svg><use href="#i-move"/></svg>Move</button>
+            <button class="mc-btn mc-btn-sm mc-btn-danger" id="bulkDeleteBtn" type="button"><svg><use href="#i-trash"/></svg>Delete</button>
+            <button class="mc-btn mc-btn-sm mc-btn-ghost" id="bulkClearBtn" type="button">Clear</button>
           </div>
           <div class="file-list" id="fileList"></div>
           <div class="file-foot"><span id="fileFootPath">/</span><span id="fileFootInfo"></span></div>
@@ -143,130 +150,130 @@
       </section>
 
       <section class="view" data-view="device" id="viewDevice">
-        <div class="card">
-          <div class="section-head"><div><h2>Device</h2><p>Board, flash, RAM and software information.</p></div></div>
+        <div class="mc-panel">
+          <div class="mc-section-head"><div><h2>Device</h2><p>Board, flash, RAM and software information.</p></div></div>
           <dl class="kv" id="deviceKv"></dl>
         </div>
-        <div class="card">
-          <div class="section-head"><div><h2>Storage and memory</h2><p>Filesystem and heap usage on the device.</p></div></div>
+        <div class="mc-panel">
+          <div class="mc-section-head"><div><h2>Storage and memory</h2><p>Filesystem and heap usage on the device.</p></div></div>
           <div class="bar"><i id="deviceStorageBar" style="width:0"></i></div>
           <p class="small" id="deviceStorageText" style="margin-top:9px"></p>
           <div class="bar" style="margin-top:12px"><i id="deviceMemoryBar" style="width:0"></i></div>
           <p class="small" id="deviceMemoryText" style="margin-top:9px"></p>
         </div>
-        <div class="card" id="firmwareCard">
-          <div class="section-head"><div><h2>Firmware</h2><p>Upload a board .ota package to write the inactive OTA slot, verify its checksum, and switch boot on reboot.</p></div></div>
+        <div class="mc-panel" id="firmwareCard">
+          <div class="mc-section-head"><div><h2>Firmware</h2><p>Upload a board .ota package to write the inactive OTA slot, verify its checksum, and switch boot on reboot.</p></div></div>
           <dl class="kv" id="firmwareStatus"></dl>
           <div id="firmwareNotice"></div>
-          <div class="form-actions" style="margin-top:0;padding-top:0;border-top:0;justify-content:flex-start">
-            <button class="btn primary" id="firmwareInstallBtn" type="button" disabled><svg><use href="#i-upload"/></svg>Install firmware</button>
-            <button class="btn hidden" id="firmwareRollbackBtn" type="button"><svg><use href="#i-undo"/></svg>Roll back firmware</button>
+          <div class="mc-form-actions" style="margin-top:0;padding-top:0;border-top:0;justify-content:flex-start">
+            <button class="mc-btn mc-btn-primary" id="firmwareInstallBtn" type="button" disabled><svg><use href="#i-upload"/></svg>Install firmware</button>
+            <button class="mc-btn hidden" id="firmwareRollbackBtn" type="button"><svg><use href="#i-undo"/></svg>Roll back firmware</button>
           </div>
         </div>
-        <div class="card">
-          <div class="section-head"><div><h2>Shared web password</h2><p>Protects manager file and app operations and signs you in to enabled web apps on this host. One sign-in covers manager and apps.</p></div></div>
+        <div class="mc-panel">
+          <div class="mc-section-head"><div><h2>Shared web password</h2><p>Protects manager file and app operations and signs you in to enabled web apps on this host. One sign-in covers manager and apps.</p></div></div>
           <form id="passwordForm" autocomplete="off">
-            <div class="form-grid">
-              <div class="field"><label for="pwCurrent">Current password</label><input id="pwCurrent" type="password" autocomplete="current-password" required></div>
-              <div class="field"></div>
-              <div class="field"><label for="pwNew">New password</label><input id="pwNew" type="password" autocomplete="new-password" minlength="8" required><div class="help">At least 8 characters.</div></div>
-              <div class="field"><label for="pwConfirm">Confirm new password</label><input id="pwConfirm" type="password" autocomplete="new-password" minlength="8" required></div>
+            <div class="mc-form-grid">
+              <div class="mc-field"><label for="pwCurrent">Current password</label><input id="pwCurrent" type="password" autocomplete="current-password" required></div>
+              <div class="mc-field"></div>
+              <div class="mc-field"><label for="pwNew">New password</label><input id="pwNew" type="password" autocomplete="new-password" minlength="8" required><div class="mc-field-help">At least 8 characters.</div></div>
+              <div class="mc-field"><label for="pwConfirm">Confirm new password</label><input id="pwConfirm" type="password" autocomplete="new-password" minlength="8" required></div>
             </div>
-            <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Change password</button></div>
+            <div class="mc-form-actions"><button class="mc-btn mc-btn-primary" type="submit"><svg><use href="#i-save"/></svg>Change password</button></div>
           </form>
         </div>
-        <div class="card">
-          <div class="section-head"><div><h2>Restart</h2><p>Reboot the device into the enabled apps, or back into manager mode when no app is enabled.</p></div></div>
-          <div class="form-actions" style="margin-top:0;padding-top:0;border-top:0;justify-content:flex-start"><button class="btn danger" id="deviceRebootBtn" type="button"><svg><use href="#i-power"/></svg>Reboot device</button></div>
+        <div class="mc-panel">
+          <div class="mc-section-head"><div><h2>Restart</h2><p>Reboot the device into the enabled apps, or back into manager mode when no app is enabled.</p></div></div>
+          <div class="mc-form-actions" style="margin-top:0;padding-top:0;border-top:0;justify-content:flex-start"><button class="mc-btn mc-btn-danger" id="deviceRebootBtn" type="button"><svg><use href="#i-power"/></svg>Reboot device</button></div>
         </div>
       </section>
       <section class="view" data-view="wifi" id="viewWifi">
-        <div class="card" id="wifiCard">
-          <div class="section-head"><div><h2>WiFi</h2><p>Shared device network settings. Choose AP only, STA only, or both. STA only keeps the setup AP available while disconnected and turns it off after joining.</p></div></div>
+        <div class="mc-panel" id="wifiCard">
+          <div class="mc-section-head"><div><h2>WiFi</h2><p>Shared device network settings. Choose AP only, STA only, or both. STA only keeps the setup AP available while disconnected and turns it off after joining.</p></div></div>
           <form id="wifiForm" autocomplete="off">
-              <h3 class="small muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">WiFi mode</h3>
-              <div class="form-grid">
-                <div class="field"><label for="wifiMode">Mode</label><select id="wifiMode"><option value="ap">AP only</option><option value="sta">STA only (fallback AP)</option><option value="sta_ap">AP + STA</option></select><div class="help" id="wifiModeHelp">Runs the setup AP and joins the home network at the same time.</div></div>
-                <div class="field"><label for="wifiPm">STA modem sleep</label><select id="wifiPm"><option value="min_modem">Min modem sleep</option><option value="none">None (full power)</option><option value="max_modem">Max modem sleep</option><option value="default">Board default</option></select><div class="help">Station modem sleep mode, defaulting to Min modem sleep (good power and latency balance). Applied live to the STA interface; Board default leaves the port value unchanged.</div></div>
-                <div class="field"><label for="wifiTxPower">WiFi TX power (dBm)</label><input id="wifiTxPower" type="number" min="0" max="20" step="0.5" value="0"><div class="help">0 keeps the board default; applied live when saved.</div></div>
+              <h3 class="small mc-muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">WiFi mode</h3>
+              <div class="mc-form-grid">
+                <div class="mc-field"><label for="wifiMode">Mode</label><select id="wifiMode"><option value="ap">AP only</option><option value="sta">STA only (fallback AP)</option><option value="sta_ap">AP + STA</option></select><div class="mc-field-help" id="wifiModeHelp">Runs the setup AP and joins the home network at the same time.</div></div>
+                <div class="mc-field"><label for="wifiPm">STA modem sleep</label><select id="wifiPm"><option value="min_modem">Min modem sleep</option><option value="none">None (full power)</option><option value="max_modem">Max modem sleep</option><option value="default">Board default</option></select><div class="mc-field-help">Station modem sleep mode, defaulting to Min modem sleep (good power and latency balance). Applied live to the STA interface; Board default leaves the port value unchanged.</div></div>
+                <div class="mc-field"><label for="wifiTxPower">WiFi TX power (dBm)</label><input id="wifiTxPower" type="number" min="0" max="20" step="0.5" value="0"><div class="mc-field-help">0 keeps the board default; applied live when saved.</div></div>
               </div>
               <div class="divider"></div>
-              <h3 class="small muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">Setup access point</h3>
-              <div class="form-grid">
-                <div class="field"><label for="apSsid">AP name</label><input id="apSsid" type="text" maxlength="31" required></div>
-                <div class="field"><label for="apPassword">AP password</label><input id="apPassword" type="password" maxlength="64" minlength="8" placeholder="Leave blank to keep current"><div class="help">WPA2 passphrase, at least 8 characters. Used for AP mode and STA-only fallback.</div></div>
+              <h3 class="small mc-muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">Setup access point</h3>
+              <div class="mc-form-grid">
+                <div class="mc-field"><label for="apSsid">AP name</label><input id="apSsid" type="text" maxlength="31" required></div>
+                <div class="mc-field"><label for="apPassword">AP password</label><input id="apPassword" type="password" maxlength="64" minlength="8" placeholder="Leave blank to keep current"><div class="mc-field-help">WPA2 passphrase, at least 8 characters. Used for AP mode and STA-only fallback.</div></div>
               </div>
               <div class="divider"></div>
-              <h3 class="small muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">Home network (station)</h3>
-              <div class="form-grid">
-                <div class="field"><label for="staSsid">Network name</label><input id="staSsid" type="text" maxlength="64" placeholder="Optional"></div>
-                <div class="field"><label for="staPassword">Network password</label><input id="staPassword" type="password" maxlength="64" placeholder="Leave blank to keep current"></div>
-                <div class="field"><label for="staHostname">Hostname</label><input id="staHostname" type="text" maxlength="63"></div>
-                <div class="field" style="display:flex;align-items:flex-end"><button class="btn" id="wifiScanBtn" type="button"><svg><use href="#i-wifi"/></svg>Scan networks</button></div>
+              <h3 class="small mc-muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">Home network (station)</h3>
+              <div class="mc-form-grid">
+                <div class="mc-field"><label for="staSsid">Network name</label><input id="staSsid" type="text" maxlength="64" placeholder="Optional"></div>
+                <div class="mc-field"><label for="staPassword">Network password</label><input id="staPassword" type="password" maxlength="64" placeholder="Leave blank to keep current"></div>
+                <div class="mc-field"><label for="staHostname">Hostname</label><input id="staHostname" type="text" maxlength="63"></div>
+                <div class="mc-field" style="display:flex;align-items:flex-end"><button class="mc-btn" id="wifiScanBtn" type="button"><svg><use href="#i-wifi"/></svg>Scan networks</button></div>
               </div>
               <div class="scan-list hidden" id="wifiScanList"></div>
-              <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Save network settings</button></div>
+              <div class="mc-form-actions"><button class="mc-btn mc-btn-primary" type="submit"><svg><use href="#i-save"/></svg>Save network settings</button></div>
           </form>
         </div>
       </section>
 
       <section class="view" data-view="lora" id="viewLora">
-        <div class="card" id="loraCard">
-          <div class="section-head"><div><h2>LoRa</h2><p>Shared device radio settings. Changes apply live to the radio hardware and to every node started later.</p></div><span class="badge" id="loraBadge">Not initialized</span></div>
+        <div class="mc-panel" id="loraCard">
+          <div class="mc-section-head"><div><h2>LoRa</h2><p>Shared device radio settings. Changes apply live to the radio hardware and to every node started later.</p></div><span class="mc-badge" id="loraBadge">Not initialized</span></div>
           <form id="loraForm" autocomplete="off">
-            <div class="form-grid">
-              <div class="field"><label for="loraFreq">Frequency (MHz)</label><input id="loraFreq" type="number" step="0.001" min="150" max="2500" required><div class="help">Common MeshCore band: 869.618 MHz.</div></div>
-              <div class="field"><label for="loraBw">Bandwidth (kHz)</label><input id="loraBw" type="number" step="0.1" min="7" max="500" required><div class="help">62.5 kHz is the MeshCore default; 125 and 250 kHz are common.</div></div>
-              <div class="field"><label for="loraSf">Spreading factor</label><select id="loraSf"><option value="5">SF5</option><option value="6">SF6</option><option value="7">SF7</option><option value="8">SF8</option><option value="9">SF9</option><option value="10">SF10</option><option value="11">SF11</option><option value="12">SF12</option></select></div>
-              <div class="field"><label for="loraCr">Coding rate (4/x)</label><select id="loraCr"><option value="5">4/5</option><option value="6">4/6</option><option value="7">4/7</option><option value="8">4/8</option></select></div>
-              <div class="field"><label for="loraTx">TX power (dBm)</label><input id="loraTx" type="number" min="-9" max="22" step="1" required></div>
-              <div class="field"><label for="loraPreamble">Preamble symbols</label><input id="loraPreamble" type="number" min="0" max="65535" step="1" required><div class="help" id="loraPreambleHint"></div></div>
-              <div class="field"><label for="loraDuty">TX duty cycle (%)</label><input id="loraDuty" type="number" min="1" max="100" step="0.1" required><div class="help">Default 50%. Lower it for regional limits such as EU 868 MHz.</div></div>
-              <div class="field"><label class="check"><input id="loraCad" type="checkbox"><span>CAD/LBT before TX</span></label><div class="help">Hardware channel activity detection before transmitting, applied device-wide.</div></div>
-              <div class="field"><label for="loraRxps">RX power saving</label><select id="loraRxps"><option value="off">Off (continuous RX)</option><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="max">Max safe saving</option></select><div class="help" id="loraRxpsHint"></div></div>
-              <div class="field"><label class="check"><input id="loraRxBoost" type="checkbox"><span>Boosted RX gain</span></label><div class="help">Off saves roughly 0.5 mA with 1 to 2 dB less RX sensitivity.</div></div>
+            <div class="mc-form-grid">
+              <div class="mc-field"><label for="loraFreq">Frequency (MHz)</label><input id="loraFreq" type="number" step="0.001" min="150" max="2500" required><div class="mc-field-help">Common MeshCore band: 869.618 MHz.</div></div>
+              <div class="mc-field"><label for="loraBw">Bandwidth (kHz)</label><input id="loraBw" type="number" step="0.1" min="7" max="500" required><div class="mc-field-help">62.5 kHz is the MeshCore default; 125 and 250 kHz are common.</div></div>
+              <div class="mc-field"><label for="loraSf">Spreading factor</label><select id="loraSf"><option value="5">SF5</option><option value="6">SF6</option><option value="7">SF7</option><option value="8">SF8</option><option value="9">SF9</option><option value="10">SF10</option><option value="11">SF11</option><option value="12">SF12</option></select></div>
+              <div class="mc-field"><label for="loraCr">Coding rate (4/x)</label><select id="loraCr"><option value="5">4/5</option><option value="6">4/6</option><option value="7">4/7</option><option value="8">4/8</option></select></div>
+              <div class="mc-field"><label for="loraTx">TX power (dBm)</label><input id="loraTx" type="number" min="-9" max="22" step="1" required></div>
+              <div class="mc-field"><label for="loraPreamble">Preamble symbols</label><input id="loraPreamble" type="number" min="0" max="65535" step="1" required><div class="mc-field-help" id="loraPreambleHint"></div></div>
+              <div class="mc-field"><label for="loraDuty">TX duty cycle (%)</label><input id="loraDuty" type="number" min="1" max="100" step="0.1" required><div class="mc-field-help">Default 50%. Lower it for regional limits such as EU 868 MHz.</div></div>
+              <div class="mc-field"><label class="check"><input id="loraCad" type="checkbox"><span>CAD/LBT before TX</span></label><div class="mc-field-help">Hardware channel activity detection before transmitting, applied device-wide.</div></div>
+              <div class="mc-field"><label for="loraRxps">RX power saving</label><select id="loraRxps"><option value="off">Off (continuous RX)</option><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="max">Max safe saving</option></select><div class="mc-field-help" id="loraRxpsHint"></div></div>
+              <div class="mc-field"><label class="check"><input id="loraRxBoost" type="checkbox"><span>Boosted RX gain</span></label><div class="mc-field-help">Off saves roughly 0.5 mA with 1 to 2 dB less RX sensitivity.</div></div>
             </div>
             <div class="msg" id="loraNotice" hidden></div>
-            <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Save LoRa settings</button></div>
+            <div class="mc-form-actions"><button class="mc-btn mc-btn-primary" type="submit"><svg><use href="#i-save"/></svg>Save LoRa settings</button></div>
           </form>
         </div>
       </section>
       <section class="view" data-view="power" id="viewPower">
-        <div class="card" id="powerCard">
-          <div class="section-head"><div><h2>Power tuning</h2><p>Device-wide power settings. Manager mode keeps WiFi up but applies CPU, sleep and BLE tuning live.</p></div><span class="badge" id="powerBadge">Off</span></div>
+        <div class="mc-panel" id="powerCard">
+          <div class="mc-section-head"><div><h2>Power tuning</h2><p>Device-wide power settings. Manager mode keeps WiFi up but applies CPU, sleep and BLE tuning live.</p></div><span class="mc-badge" id="powerBadge">Off</span></div>
           <form id="powerForm" autocomplete="off">
-            <div class="field">
+            <div class="mc-field">
               <label for="powerPreset">Preset</label>
               <select id="powerPreset"><option value="custom">Custom</option></select>
-              <div class="help" id="powerPresetHelp">Choose a recommended profile, or tune any field below to create a custom profile.</div>
+              <div class="mc-field-help" id="powerPresetHelp">Choose a recommended profile, or tune any field below to create a custom profile.</div>
             </div>
             <div class="divider"></div>
-            <div class="field">
+            <div class="mc-field">
               <label class="check"><input id="powerWifiAutoStop" type="checkbox"><span>Allow WiFi to stop after the idle session window</span></label>
-              <div class="help" id="powerSummary">In apps: keeps WiFi up for a 2 minute boot window and while web clients are active, then stops WiFi after 2 minutes idle. Network-required apps keep WiFi up. CPU, light sleep and BLE settings apply regardless; WiFi modem sleep/TX power are in the WiFi view and RX power saving/gain are in the LoRa view.</div>
+              <div class="mc-field-help" id="powerSummary">In apps: keeps WiFi up for a 2 minute boot window and while web clients are active, then stops WiFi after 2 minutes idle. Network-required apps keep WiFi up. CPU, light sleep and BLE settings apply regardless; WiFi modem sleep/TX power are in the WiFi view and RX power saving/gain are in the LoRa view.</div>
             </div>
             <div class="divider"></div>
-            <div class="form-grid">
-              <div class="field"><label for="powerCpuMax">CPU max MHz</label><select id="powerCpuMax"><option value="240">240</option><option value="160">160</option><option value="80">80</option></select></div>
-              <div class="field"><label for="powerCpuMin">CPU min MHz</label><select id="powerCpuMin"><option value="240">240</option><option value="160">160</option><option value="80">80</option></select></div>
-              <div class="field"><label for="powerIdleTick">Idle tick (ms)</label><input id="powerIdleTick" type="number" min="1" max="1000" step="1" required></div>
-              <div class="field"><label class="check"><input id="powerLightSleep" type="checkbox"><span>Automatic CPU light sleep (tickless)</span></label></div>
+            <div class="mc-form-grid">
+              <div class="mc-field"><label for="powerCpuMax">CPU max MHz</label><select id="powerCpuMax"><option value="240">240</option><option value="160">160</option><option value="80">80</option></select></div>
+              <div class="mc-field"><label for="powerCpuMin">CPU min MHz</label><select id="powerCpuMin"><option value="240">240</option><option value="160">160</option><option value="80">80</option></select></div>
+              <div class="mc-field"><label for="powerIdleTick">Idle tick (ms)</label><input id="powerIdleTick" type="number" min="1" max="1000" step="1" required></div>
+              <div class="mc-field"><label class="check"><input id="powerLightSleep" type="checkbox"><span>Automatic CPU light sleep (tickless)</span></label></div>
             </div>
             <div class="divider"></div>
-            <div class="form-grid">
-              <div class="field"><label for="powerBleAdv">BLE adv interval (ms)</label><input id="powerBleAdv" type="number" min="20" max="10240" step="10" required></div>
-              <div class="field"><label for="powerBleTx">BLE TX power (dBm)</label><input id="powerBleTx" type="number" min="-12" max="9" step="1" required></div>
-              <div class="field"><label for="powerBleConn">BLE idle interval (ms)</label><input id="powerBleConn" type="number" min="0" max="2000" step="10" required><div class="help">0 leaves connection timing to the phone.</div></div>
-              <div class="field"><label for="powerBleLat">BLE idle latency</label><input id="powerBleLat" type="number" min="0" max="9" step="1" required></div>
-              <div class="field"><label for="powerBleSync">BLE fast sync interval (ms)</label><input id="powerBleSync" type="number" min="0" max="1000" step="5" required><div class="help">0 disables the fast/slow switch.</div></div>
-              <div class="field"><label for="powerBleQuiet">BLE quiet timeout (s)</label><input id="powerBleQuiet" type="number" min="1" max="3600" step="1" required></div>
-              <div class="field"><label class="check"><input id="powerBleSleep" type="checkbox"><span>Bluetooth controller modem sleep</span></label></div>
+            <div class="mc-form-grid">
+              <div class="mc-field"><label for="powerBleAdv">BLE adv interval (ms)</label><input id="powerBleAdv" type="number" min="20" max="10240" step="10" required></div>
+              <div class="mc-field"><label for="powerBleTx">BLE TX power (dBm)</label><input id="powerBleTx" type="number" min="-12" max="9" step="1" required></div>
+              <div class="mc-field"><label for="powerBleConn">BLE idle interval (ms)</label><input id="powerBleConn" type="number" min="0" max="2000" step="10" required><div class="mc-field-help">0 leaves connection timing to the phone.</div></div>
+              <div class="mc-field"><label for="powerBleLat">BLE idle latency</label><input id="powerBleLat" type="number" min="0" max="9" step="1" required></div>
+              <div class="mc-field"><label for="powerBleSync">BLE fast sync interval (ms)</label><input id="powerBleSync" type="number" min="0" max="1000" step="5" required><div class="mc-field-help">0 disables the fast/slow switch.</div></div>
+              <div class="mc-field"><label for="powerBleQuiet">BLE quiet timeout (s)</label><input id="powerBleQuiet" type="number" min="1" max="3600" step="1" required></div>
+              <div class="mc-field"><label class="check"><input id="powerBleSleep" type="checkbox"><span>Bluetooth controller modem sleep</span></label></div>
             </div>
-            <div class="help" id="powerStatus"></div>
+            <div class="mc-field-help" id="powerStatus"></div>
             <div class="msg" id="powerNotice" hidden></div>
-            <div class="form-actions"><button class="btn primary" type="submit"><svg><use href="#i-save"/></svg>Save power settings</button></div>
+            <div class="mc-form-actions"><button class="mc-btn mc-btn-primary" type="submit"><svg><use href="#i-save"/></svg>Save power settings</button></div>
           </form>
-          <p class="small muted" style="margin-top:12px">Presets set every field on this screen. WiFi modem sleep and TX power are configured in the WiFi view; RX power saving and RX gain are configured in the LoRa view. Network-required apps keep WiFi up while reaching the network.</p>
+          <p class="small mc-muted" style="margin-top:12px">Presets set every field on this screen. WiFi modem sleep and TX power are configured in the WiFi view; RX power saving and RX gain are configured in the LoRa view. Network-required apps keep WiFi up while reaching the network.</p>
         </div>
       </section>
     </main>
@@ -276,7 +283,6 @@
 <div id="modalHost"></div>
 <div id="editorHost"></div>
 <div id="progressHost"></div>
-<div id="toasts" aria-live="polite"></div>
 
 <input type="file" id="filesInput" multiple class="hidden">
 <input type="file" id="folderInput" webkitdirectory multiple class="hidden">

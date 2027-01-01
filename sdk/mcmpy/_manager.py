@@ -930,6 +930,11 @@ class ManagerService:
         method = (method or "GET").upper()
         path_only, query = http.split_path(path)
         # Public surface: static UI assets, setup state, first-run password setup.
+        shared = web.shared_asset_response(method, path_only, headers)
+        if shared is not None:
+            if method == "HEAD":
+                return shared[0], shared[1], b"", shared[3] if len(shared) == 4 else None
+            return shared
         if method in ("GET", "HEAD") and path_only in _STATIC_ASSETS:
             key, ctype = _STATIC_ASSETS[path_only]
             assets = _load_assets()

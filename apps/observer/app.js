@@ -39,7 +39,7 @@
 
   function showLogin(message) {
     if (pollTimer) {
-      clearInterval(pollTimer);
+      pollTimer.stop();
       pollTimer = null;
     }
     show("boot", false);
@@ -55,10 +55,8 @@
     show("login", false);
     show("app", true);
     await loadState();
-    if (pollTimer) clearInterval(pollTimer);
-    pollTimer = setInterval(function () {
-      if (!document.hidden) loadState();
-    }, 2500);
+    if (pollTimer) pollTimer.stop();
+    pollTimer = McmpyUI.poll(loadState, 2500, { immediate: false });
   }
 
   function badge(stateName) {
@@ -69,15 +67,15 @@
       connected: "Connected",
       backoff: "Retrying"
     };
-    var cls = "badge";
-    if (stateName === "connected") cls += " ok";
-    else if (stateName === "connecting" || stateName === "waiting_clock") cls += " info";
-    else if (stateName === "backoff") cls += " error";
+    var cls = "mc-badge";
+    if (stateName === "connected") cls += " mc-badge-ok";
+    else if (stateName === "connecting" || stateName === "waiting_clock") cls += " mc-badge-info";
+    else if (stateName === "backoff") cls += " mc-badge-danger";
     return '<span class="' + cls + '">' + esc(labels[stateName] || stateName || "Unknown") + "</span>";
   }
 
   function boolChip(ok, text) {
-    return '<span class="chip ' + (ok ? "ok" : "warn") + '">' + esc(text) + "</span>";
+    return '<span class="chip ' + (ok ?"ok" : "warn") + '">' + esc(text) + "</span>";
   }
 
   function renderOverview(data) {
@@ -142,18 +140,18 @@
     var authLabel = b.auth === "jwt" ? "Observer JWT" : (b.auth === "password" ? "Username/password" : "No authentication");
     var region = b.iata ? b.iata + " (slot)" : "default region";
     var tlsNote = "";
-    if (!b.verify_tls) tlsNote = '<span class="badge warn">Unverified TLS</span>';
-    if (/^(mqtt|ws):/i.test(b.url || "")) tlsNote += ' <span class="badge error">Unencrypted</span>';
+    if (!b.verify_tls) tlsNote = '<span class="mc-badge mc-badge-warn">Unverified TLS</span>';
+    if (/^(mqtt|ws):/i.test(b.url || "")) tlsNote += ' <span class="mc-badge mc-badge-danger">Unencrypted</span>';
     var checkHtml = "";
-    if (check.state === "checking") checkHtml = '<span class="badge info">Check running</span>';
-    else if (check.state === "ok") checkHtml = '<span class="badge ok">Check passed</span>';
+    if (check.state === "checking") checkHtml = '<span class="mc-badge mc-badge-info">Check running</span>';
+    else if (check.state === "ok") checkHtml = '<span class="mc-badge mc-badge-ok">Check passed</span>';
     else if (check.state === "failed") {
-      checkHtml = '<span class="badge error">Check failed</span><div class="broker-error">' + esc(check.error) + "</div>";
+      checkHtml = '<span class="mc-badge mc-badge-danger">Check failed</span><div class="broker-error">' + esc(check.error) + "</div>";
     }
     var error = rt.last_error ? '<div class="broker-error">' + esc(rt.last_error) + "</div>" : "";
     var toggleLabel = b.enabled ? "Disable" : "Enable";
-    var toggle = configured ? '<button type="button" class="btn" data-broker-action="toggle" data-slot="' + b.slot + '" data-enable="' + (b.enabled ? "0" : "1") + '">' + toggleLabel + "</button>" : "";
-    return '<article class="card broker-card' + (configured ? "" : " empty-slot") + '">' +
+    var toggle = configured ? '<button type="button" class="mc-btn" data-broker-action="toggle" data-slot="' + b.slot + '" data-enable="' + (b.enabled ? "0" : "1") + '">' + toggleLabel + "</button>" : "";
+    return '<article class="card broker-card' + (configured ?"" : " empty-slot") + '">' +
       '<div class="broker-top"><div><div class="broker-name">Broker ' + b.slot + "</div>" +
       '<div class="broker-url">' + esc(configured ? b.url : "Not configured") + "</div></div>" +
       "<div>" + badge(b.enabled ? rt.state : "disabled") + " " + tlsNote + "</div></div>" +
@@ -164,7 +162,7 @@
       "<div><span>Skipped</span><strong>" + (rt.skipped || 0) + "</strong></div>" +
       "<div><span>Dropped</span><strong>" + (rt.dropped || 0) + "</strong></div></div>" +
       '<div class="broker-actions">' + toggle +
-      '<span class="spacer"></span><button type="button" class="btn" data-broker-action="edit" data-slot="' + b.slot + '">' +
+      '<span class="spacer"></span><button type="button" class="mc-btn" data-broker-action="edit" data-slot="' + b.slot + '">' +
       (configured ? "Edit" : "Configure") + "</button></div></article>";
   }
 
@@ -372,13 +370,14 @@
     try {
       await McmpyUI.managerMode();
       notice("Returning to manager mode...");
-      if (pollTimer) clearInterval(pollTimer);
+      if (pollTimer) pollTimer.stop();
     } catch (err) {
       notice(err.message || String(err));
     }
   }
 
   function bind() {
+    McmpyUI.enhance();
     $("loginForm").addEventListener("submit", async function (event) {
       event.preventDefault();
       $("loginError").hidden = true;

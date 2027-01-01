@@ -105,7 +105,7 @@ class AppTemplateTests(unittest.TestCase):
                 self.assertNotIn("style.css", names)
                 self.assertNotIn("app.js", names)
                 self.assertIn("favicon.svg", names)
-                self.assertIn("fonts/instrument-sans.woff2", names)
+                self.assertNotIn("fonts/instrument-sans.woff2", names)
                 self.assertNotIn("README.md", names)
                 doc = json.loads(zf.read("app.json").decode())
                 self.assertEqual(doc["entry"], "main")

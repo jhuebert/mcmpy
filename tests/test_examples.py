@@ -52,11 +52,6 @@ class ExampleCompileTests(unittest.TestCase):
             "style.css",
             "app.js",
             "favicon.svg",
-            "fonts/instrument-sans.woff2",
-            "fonts/plex-mono-400.woff2",
-            "fonts/plex-mono-500.woff2",
-            "fonts/LICENSE-instrument-sans.txt",
-            "fonts/LICENSE-ibm-plex-mono.txt",
         )
         for app_dir in app_dirs:
             app_id = os.path.basename(app_dir)
@@ -76,7 +71,7 @@ class ExampleCompileTests(unittest.TestCase):
             self.assertIn('src="/mcmpy-ui.js"', html)
             self.assertIn('href="/style.css"', html)
             self.assertIn('src="/app.js"', html)
-            self.assertIn('/fonts/instrument-sans.woff2', html)
+            self.assertNotIn('/fonts/', html)
             self.assertIn("Return to manager", html)
             lowered = html.lower()
             for marker in ("cdn", "googleapis", "unpkg", "jsdelivr"):
@@ -91,8 +86,9 @@ class ExampleCompileTests(unittest.TestCase):
             self.assertNotIn("@font-face", css)
         with open(os.path.join(ROOT, "webui", "mcmpy-ui.css")) as f:
             shared_css = f.read()
-        self.assertIn('url("/fonts/instrument-sans.woff2")', shared_css)
-        self.assertIn('url("/fonts/plex-mono-400.woff2")', shared_css)
+        self.assertNotIn("@font-face", shared_css)
+        self.assertIn("--mc-font-sans", shared_css)
+        self.assertIn("--mc-bg", shared_css)
 
 class ExampleBehaviourTests(unittest.TestCase):
     def setUp(self):

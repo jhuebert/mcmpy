@@ -120,16 +120,16 @@
     var tone = p >= 88 ? "danger" : (p >= 70 ? "warn" : (options.tone || "ok"));
     var text = options.rawText || (p + "%");
     return '<div class="meter-block"><div class="meter-copy"><span>' + esc(label) + '</span><b>' + esc(text) + '</b></div>' +
-      '<div class="meter"><i class="' + tone + '" style="width:' + p + '%"></i></div></div>';
+      '<div class="mc-meter"><i class="' + tone + '" style="width:' + p + '%"></i></div></div>';
   }
 
   function row(label, value, mono) {
-    return '<div class="row"><dt>' + esc(label) + '</dt><dd' + (mono ? ' class="mono"' : '') + '>' + esc(value == null || value === "" ? "n/a" : value) + '</dd></div>';
+    return '<div class="row"><dt>' + esc(label) + '</dt><dd' + (mono ? ' class="mc-mono"' : '') + '>' + esc(value == null || value === "" ? "n/a" : value) + '</dd></div>';
   }
 
   function panel(title, subtitle, body, wide, badgeHtml) {
-    return '<section class="panel' + (wide ? " wide" : "") + '"><div class="panel-head"><div><h2>' + esc(title) + '</h2>' +
-      (subtitle ? '<p class="panel-sub">' + esc(subtitle) + '</p>' : "") + '</div>' + (badgeHtml || "") + '</div>' + body + '</section>';
+    return '<section class="mc-panel stats-panel' + (wide ? " wide" : "") + '"><div class="mc-panel-head"><div><h2>' + esc(title) + '</h2>' +
+      (subtitle ? '<p class="mc-panel-sub">' + esc(subtitle) + '</p>' : "") + '</div>' + (badgeHtml || "") + '</div>' + body + '</section>';
   }
 
   function renderSystem(s) {
@@ -267,7 +267,7 @@
     if (!nodes) {
       return panel("Kernel resources", "Aggregate across live kernels",
         '<div class="empty">No active MeshCore nodes are running. Kernel tables are not allocated until a node exists.</div>', true,
-        '<span class="badge">0 active nodes</span>');
+        '<span class="mc-badge">0 active nodes</span>');
     }
     var memStrip = '<div class="memory-strip">' +
       '<div class="memory-cell"><span>Total kernel memory</span><b>' + esc(fmtBytes(memory.total_bytes)) + '</b></div>' +
@@ -291,7 +291,7 @@
     }).join("");
     return panel("Kernel resources", "Aggregate usage and capacity across " + nodes + " active kernel" + (nodes === 1 ? "" : "s"),
       memStrip + '<div class="resource-grid">' + cards + '</div>', true,
-      '<span class="badge info">' + esc(nodes) + ' active node' + (nodes === 1 ? "" : "s") + '</span>');
+      '<span class="mc-badge mc-badge-info">' + esc(nodes) + ' active node' + (nodes === 1 ? "" : "s") + '</span>');
   }
 
   var COUNTER_GROUPS = [
@@ -341,7 +341,7 @@
     return panel("Kernel counters", "Summed across " + nodes + " active kernel" + (nodes === 1 ? "" : "s") +
       ". Packet counters fan out to every node, so they can exceed observed device traffic.",
       '<div class="counter-groups">' + groups + '</div>', true,
-      '<span class="badge info">sum of ' + esc(nodes) + ' kernel' + (nodes === 1 ? "" : "s") + '</span>');
+      '<span class="mc-badge mc-badge-info">sum of ' + esc(nodes) + ' kernel' + (nodes === 1 ? "" : "s") + '</span>');
   }
 
   function renderTraffic(s) {
@@ -371,7 +371,7 @@
     var diag = s.diagnostics || {};
     var derr = diag.errors || {};
     var errors = s.errors || [];
-    var badge = '<span class="badge' + (errors.length ? " danger" : "") + '">' + errors.length + ' device error' + (errors.length === 1 ? "" : "s") + '</span>';
+    var badge = '<span class="mc-badge' + (errors.length ? " mc-badge-danger" : "") + '">' + errors.length + ' device error' + (errors.length === 1 ? "" : "s") + '</span>';
     var sub = "Device error ring " + Number(derr.device_used || 0) + "/" + Number(derr.device_limit || 32) +
       "; aggregate node errors " + Number(derr.node_used || 0);
     var body;
@@ -400,7 +400,7 @@
     $("wifiChip").className = "chip" + (sta.connected || (w.ap && w.ap.active) ? " ok" : (w.fallback ? " warn" : ""));
     $("uptimeChip").textContent = "Uptime " + fmtUptime(d.uptime_s);
     $("signOutBtn").hidden = !s.webui_auth;
-    var head = '<div class="page-head"><div><span class="eyebrow">Read-only diagnostics</span><h1>Device diagnostics</h1>' +
+    var head = '<div class="mc-page-head"><div><span class="mc-eyebrow">Read-only diagnostics</span><h1>Device diagnostics</h1>' +
       '<p>' + esc(boardName) + ' / mcmpy ' + esc(d.version || "?") + ' / radio ' + (rad.initialized ? "initialized" : "not initialized") + '</p></div>' +
       '<div class="chips">' + (e.length ? '<span class="chip danger">' + e.length + ' device error' + (e.length === 1 ? "" : "s") + '</span>' : '<span class="chip ok">No device errors</span>') + '</div></div>';
     var html = head +
@@ -432,6 +432,7 @@
   }
 
   async function boot() {
+    McmpyUI.enhance();
     try {
       var session = await McmpyUI.session();
       if (session.authenticated) {

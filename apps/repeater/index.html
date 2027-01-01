@@ -1,93 +1,93 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-mc-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f3f1eb">
   <title>mcmpy Repeater</title>
-  <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/mcmpy-ui.js"></script>
+  <script>McmpyUI.themeControl.init();</script>
   <link rel="stylesheet" href="/mcmpy-ui.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
-<body>
-  <div id="boot" class="boot-screen" role="status" aria-live="polite">
-    <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+<body class="mc-app">
+  <div id="boot" class="mc-boot-screen" role="status" aria-live="polite">
+    <div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
     <p>Connecting to station</p>
   </div>
 
-  <section id="login" class="login-screen" hidden aria-labelledby="loginTitle">
-    <div class="login-frame">
-      <div class="login-brand">
-        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-        <span class="brand-word">mcmpy <b>Repeater</b></span>
+  <section id="login" class="mc-login-screen" hidden aria-labelledby="loginTitle">
+    <div class="mc-login-frame">
+      <div class="mc-login-brand">
+        <span class="mc-brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="mc-brand-word">mcmpy <b>Repeater</b></span>
       </div>
-      <div class="login-copy">
-        <span class="eyebrow">Protected station</span>
+      <div class="mc-login-copy">
+        <span class="mc-eyebrow">Protected station</span>
         <h1 id="loginTitle">Sign in to continue</h1>
         <p>Enter the shared web password configured in manager mode.</p>
       </div>
-      <form id="loginForm" class="login-form" novalidate>
-        <div class="field">
+      <form id="loginForm" class="mc-login-form" novalidate>
+        <div class="mc-field">
           <label for="loginPassword">Device password</label>
-          <div class="input-with-action">
+          <div class="mc-input-with-action">
             <input id="loginPassword" name="password" type="password" autocomplete="current-password" autofocus required>
-            <button type="button" class="input-action" id="loginReveal" aria-label="Show password" aria-pressed="false"></button>
+            <button type="button" class="mc-input-action" id="loginReveal" aria-label="Show password" aria-pressed="false"></button>
           </div>
         </div>
-        <p id="loginError" class="form-error" role="alert" hidden></p>
-        <button type="submit" class="btn primary wide" id="loginSubmit">Sign in</button>
+        <p id="loginError" class="mc-form-error" role="alert" hidden></p>
+        <button type="submit" class="mc-btn mc-btn-primary mc-btn-wide" id="loginSubmit">Sign in</button>
       </form>
-      <p class="login-foot">One sign-in covers manager and every app on this device. Signing out clears the shared cookie in this browser.</p>
+      <p class="mc-login-foot">One sign-in covers manager and every app on this device. Signing out clears the shared cookie in this browser.</p>
     </div>
-    <div class="login-decoration" aria-hidden="true">
-      <div class="horizon-line"></div>
-      <div class="login-note">
-        <span class="mono">REPEATER CONSOLE</span>
+    <div class="mc-login-decoration" aria-hidden="true">
+      <div class="mc-horizon-line"></div>
+      <div class="mc-login-note">
+        <span class="mc-mono">REPEATER CONSOLE</span>
         <span>Repeater, traffic and policies. Served entirely by the device.</span>
       </div>
     </div>
   </section>
 
-  <div id="app" class="app-shell" hidden>
-    <aside class="sidebar" aria-label="Primary navigation">
-      <a class="brand" href="#/home" aria-label="mcmpy Repeater home">
-        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-        <span class="brand-text">
-          <span class="brand-word">mcmpy <b>Repeater</b></span>
-          <span class="brand-sub">Repeater console</span>
+  <div id="app" class="mc-shell" hidden>
+    <aside class="mc-sidebar" aria-label="Primary navigation">
+      <a class="mc-brand" href="#/home" aria-label="mcmpy Repeater home">
+        <span class="mc-brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+        <span class="mc-brand-text">
+          <span class="mc-brand-word">mcmpy <b>Repeater</b></span>
+          <span class="mc-brand-sub">Repeater console</span>
         </span>
       </a>
 
-      <nav class="nav" id="sideNav">
-        <a class="nav-item" data-nav="home" href="#/home"><span class="nav-icon" data-icon="home"></span><span>Home</span></a>
-        <a class="nav-item" data-nav="network" href="#/network/contacts"><span class="nav-icon" data-icon="network"></span><span>Network</span></a>
-        <a class="nav-item" data-nav="traffic" href="#/traffic"><span class="nav-icon" data-icon="activity"></span><span>Traffic</span></a>
-        <div class="nav-rule" aria-hidden="true"></div>
-        <a class="nav-item" data-nav="configure" href="#/configure/repeater"><span class="nav-icon" data-icon="sliders"></span><span>Configure</span></a>
+      <nav class="mc-nav" id="sideNav">
+        <a class="mc-nav-item" data-nav="home" href="#/home"><span class="mc-nav-icon" data-icon="home"></span><span>Home</span></a>
+        <a class="mc-nav-item" data-nav="network" href="#/network/contacts"><span class="mc-nav-icon" data-icon="network"></span><span>Network</span></a>
+        <a class="mc-nav-item" data-nav="traffic" href="#/traffic"><span class="mc-nav-icon" data-icon="activity"></span><span>Traffic</span></a>
+        <div class="mc-nav-rule" aria-hidden="true"></div>
+        <a class="mc-nav-item" data-nav="configure" href="#/configure/repeater"><span class="mc-nav-icon" data-icon="sliders"></span><span>Configure</span></a>
       </nav>
 
-      <div class="sidebar-foot">
-        <div class="side-status">
-          <span class="connection-dot" id="sideConnDot"></span>
+      <div class="mc-sidebar-foot">
+        <div class="mc-side-status">
+          <span class="mc-connection-dot" id="sideConnDot"></span>
           <div>
             <strong id="sideConnLabel">Connecting</strong>
             <span id="sideStationLabel">Repeater console</span>
           </div>
         </div>
-        <button type="button" class="side-link" data-action="manager"><span data-icon="exit"></span><span>Return to manager</span></button>
+        <button type="button" class="mc-side-link" data-action="manager"><span data-icon="exit"></span><span>Return to manager</span></button>
       </div>
     </aside>
 
-    <div class="workspace">
-      <header class="topbar">
-        <div class="topbar-left">
-          <span class="topbar-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-          <span class="topbar-crumb" id="topbarCrumb">Overview</span>
+    <div class="mc-workspace">
+      <header class="mc-topbar">
+        <div class="mc-topbar-left">
+          <span class="mc-topbar-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
+          <span class="mc-topbar-crumb" id="topbarCrumb">Overview</span>
         </div>
-        <div class="topbar-actions">
+        <div class="mc-topbar-actions">
           <button type="button" class="search-trigger" id="commandBtn" aria-label="Search and run commands">
             <span data-icon="search"></span>
             <span class="search-label">Jump to or run</span>
@@ -98,21 +98,21 @@
             <span>Restart needed</span>
           </button>
           <div class="connection-pill" id="connectionPill" data-state="connecting" title="Live connection status">
-            <span class="connection-dot"></span>
+            <span class="mc-connection-dot"></span>
             <span id="connectionLabel">Connecting</span>
           </div>
-          <details class="account" id="accountMenu">
+          <details class="mc-account" id="accountMenu">
             <summary aria-label="Open menu"><span data-icon="user"></span></summary>
-            <div class="menu-panel">
-              <div class="menu-heading">Appearance</div>
-              <div class="theme-switch" role="group" aria-label="Color theme">
-                <button type="button" data-theme-choice="system">Auto</button>
-                <button type="button" data-theme-choice="light">Day</button>
-                <button type="button" data-theme-choice="dark">Night</button>
+            <div class="mc-menu-panel">
+              <div class="mc-menu-heading">Appearance</div>
+              <div class="mc-theme-switch" role="group" aria-label="Color theme">
+                <button type="button" data-mc-theme-choice="system">Auto</button>
+                <button type="button" data-mc-theme-choice="light">Day</button>
+                <button type="button" data-mc-theme-choice="dark">Night</button>
               </div>
-              <div class="menu-rule"></div>
-              <button type="button" class="menu-item" data-action="manager"><span data-icon="exit"></span>Return to manager</button>
-              <button type="button" class="menu-item" data-action="logout" id="logoutMenu" hidden><span data-icon="logout"></span>Sign out</button>
+              <div class="mc-menu-rule"></div>
+              <button type="button" class="mc-menu-item" data-action="manager"><span data-icon="exit"></span>Return to manager</button>
+              <button type="button" class="mc-menu-item" data-action="logout" id="logoutMenu" hidden><span data-icon="logout"></span>Sign out</button>
             </div>
           </details>
         </div>
@@ -122,20 +122,20 @@
         <div class="context-bar" id="scopeBar"></div>
       </div>
 
-      <main id="view" class="view" tabindex="-1"></main>
+      <main id="view" class="mc-view" tabindex="-1"></main>
 
-      <nav class="mobile-nav" id="mobileNav" aria-label="Primary navigation">
-        <a class="mobile-nav-item" data-nav="home" href="#/home"><span data-icon="home"></span><span>Home</span></a>
-        <a class="mobile-nav-item" data-nav="network" href="#/network/contacts"><span data-icon="network"></span><span>Network</span></a>
-        <a class="mobile-nav-item" data-nav="traffic" href="#/traffic"><span data-icon="activity"></span><span>Traffic</span></a>
-        <a class="mobile-nav-item" data-nav="configure" href="#/configure/repeater"><span data-icon="sliders"></span><span>Configure</span></a>
+      <nav class="mc-mobile-nav" id="mobileNav" aria-label="Primary navigation">
+        <a class="mc-mobile-nav-item" data-nav="home" href="#/home"><span data-icon="home"></span><span>Home</span></a>
+        <a class="mc-mobile-nav-item" data-nav="network" href="#/network/contacts"><span data-icon="network"></span><span>Network</span></a>
+        <a class="mc-mobile-nav-item" data-nav="traffic" href="#/traffic"><span data-icon="activity"></span><span>Traffic</span></a>
+        <a class="mc-mobile-nav-item" data-nav="configure" href="#/configure/repeater"><span data-icon="sliders"></span><span>Configure</span></a>
       </nav>
     </div>
   </div>
 
-  <dialog id="appDialog" class="dialog"></dialog>
+  <dialog id="appDialog" class="mc-dialog"></dialog>
 
-  <dialog id="commandDialog" class="dialog command-dialog" aria-label="Command palette">
+  <dialog id="commandDialog" class="mc-dialog command-dialog" aria-label="Command palette">
     <div class="command-box">
       <div class="command-search">
         <span data-icon="search"></span>
@@ -147,12 +147,10 @@
     </div>
   </dialog>
 
-  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
-
   <div id="rebootOverlay" class="reboot-overlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="rebootTitle">
     <div class="reboot-card">
       <div class="reboot-radar" aria-hidden="true"><span></span><i></i></div>
-      <span class="eyebrow" id="rebootEyebrow">Station restart</span>
+      <span class="mc-eyebrow" id="rebootEyebrow">Station restart</span>
       <h2 id="rebootTitle">Restarting the station</h2>
       <p id="rebootMessage">Waiting for the device to come back online. Keep this page open.</p>
       <div class="reboot-progress"><i></i></div>

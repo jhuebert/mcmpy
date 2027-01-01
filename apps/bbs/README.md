@@ -29,9 +29,9 @@ own app or script if you want a periodic advert.
 
 ## Web UI
 
-The offline console shares the field-console layout, bundled Instrument Sans
-and IBM Plex Mono fonts, day and night themes and **Return to manager** action
-used by the other premier apps.
+The offline console shares the field-console layout, system typography, day
+and night themes and **Return to manager** action used by the other premier
+apps.
 
 - **Overview**: account, room, post and session counts; BBS policy summary;
   node public key and contact usage; active radio sessions; recent activity.

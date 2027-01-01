@@ -205,12 +205,23 @@ def _shared_asset(name):
         return cached
     data = None
     encoding = None
-    ctype = "text/css" if name.endswith(".css") else "application/javascript"
+    ctype = (
+        "text/css"
+        if name.endswith(".css")
+        else ("image/svg+xml" if name.endswith(".svg") else "application/javascript")
+    )
     try:
         from . import _webui_assets as assets
 
-        data = assets.CSS if name.endswith(".css") else assets.JS
-        encoding = "gzip"
+        if name.endswith(".css"):
+            data = assets.CSS
+            encoding = "gzip"
+        elif name.endswith(".svg"):
+            data = assets.ICONS
+            encoding = None
+        else:
+            data = assets.JS
+            encoding = "gzip"
     except Exception:
         data = None
     if data is None:
@@ -233,14 +244,18 @@ def _shared_asset(name):
                 continue
         if raw is None:
             return None
-        try:
-            import gzip
-
-            data = gzip.compress(raw)
-            encoding = "gzip"
-        except Exception:
+        if name.endswith(".svg"):
             data = raw
             encoding = None
+        else:
+            try:
+                import gzip
+
+                data = gzip.compress(raw)
+                encoding = "gzip"
+            except Exception:
+                data = raw
+                encoding = None
     etag = http.etag_bytes(data)
     cached = (bytes(data), encoding, ctype, etag)
     _SHARED_CACHE[name] = cached
@@ -248,11 +263,13 @@ def _shared_asset(name):
 
 
 def shared_asset_response(method, path, headers=None):
-    """Serve the SDK shared app stylesheet or script at ``/mcmpy-ui.*``."""
+    """Serve the SDK shared app CSS, JS or icon sprite."""
     if path == "/mcmpy-ui.css":
         name = "mcmpy-ui.css"
     elif path == "/mcmpy-ui.js":
         name = "mcmpy-ui.js"
+    elif path == "/mcmpy-icons.svg":
+        name = "icon-sprite.svg"
     else:
         return None
     if method not in ("GET", "HEAD"):
