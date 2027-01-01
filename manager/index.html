@@ -54,7 +54,7 @@
   <aside class="mc-sidebar">
     <div class="mc-brand">
       <span class="mark">m</span>
-      <div><h1>mcmpy</h1><p>Manager</p></div>
+      <div class="mc-brand-text"><h1>mcmpy</h1><p>Manager</p></div>
     </div>
     <nav class="mc-nav" aria-label="Manager sections">
       <button class="mc-nav-item active" data-nav="apps" type="button"><svg><use href="#i-apps"/></svg><span>Apps</span></button>
@@ -197,13 +197,13 @@
                 <div class="mc-field"><label for="wifiPm">STA modem sleep</label><select id="wifiPm"><option value="min_modem">Min modem sleep</option><option value="none">None (full power)</option><option value="max_modem">Max modem sleep</option><option value="default">Board default</option></select><div class="mc-field-help">Station modem sleep mode, defaulting to Min modem sleep (good power and latency balance). Applied live to the STA interface; Board default leaves the port value unchanged.</div></div>
                 <div class="mc-field"><label for="wifiTxPower">WiFi TX power (dBm)</label><input id="wifiTxPower" type="number" min="0" max="20" step="0.5" value="0"><div class="mc-field-help">0 keeps the board default; applied live when saved.</div></div>
               </div>
-              <div class="divider"></div>
+              <div class="mc-divider"></div>
               <h3 class="small mc-muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">Setup access point</h3>
               <div class="mc-form-grid">
                 <div class="mc-field"><label for="apSsid">AP name</label><input id="apSsid" type="text" maxlength="31" required></div>
                 <div class="mc-field"><label for="apPassword">AP password</label><input id="apPassword" type="password" maxlength="64" minlength="8" placeholder="Leave blank to keep current"><div class="mc-field-help">WPA2 passphrase, at least 8 characters. Used for AP mode and STA-only fallback.</div></div>
               </div>
-              <div class="divider"></div>
+              <div class="mc-divider"></div>
               <h3 class="small mc-muted" style="margin:0 0 10px;text-transform:uppercase;letter-spacing:.08em">Home network (station)</h3>
               <div class="mc-form-grid">
                 <div class="mc-field"><label for="staSsid">Network name</label><input id="staSsid" type="text" maxlength="64" placeholder="Optional"></div>
@@ -229,9 +229,9 @@
               <div class="mc-field"><label for="loraTx">TX power (dBm)</label><input id="loraTx" type="number" min="-9" max="22" step="1" required></div>
               <div class="mc-field"><label for="loraPreamble">Preamble symbols</label><input id="loraPreamble" type="number" min="0" max="65535" step="1" required><div class="mc-field-help" id="loraPreambleHint"></div></div>
               <div class="mc-field"><label for="loraDuty">TX duty cycle (%)</label><input id="loraDuty" type="number" min="1" max="100" step="0.1" required><div class="mc-field-help">Default 50%. Lower it for regional limits such as EU 868 MHz.</div></div>
-              <div class="mc-field"><label class="check"><input id="loraCad" type="checkbox"><span>CAD/LBT before TX</span></label><div class="mc-field-help">Hardware channel activity detection before transmitting, applied device-wide.</div></div>
+              <div class="mc-field"><label class="mc-check"><input id="loraCad" type="checkbox"><span>CAD/LBT before TX</span></label><div class="mc-field-help">Hardware channel activity detection before transmitting, applied device-wide.</div></div>
               <div class="mc-field"><label for="loraRxps">RX power saving</label><select id="loraRxps"><option value="off">Off (continuous RX)</option><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="max">Max safe saving</option></select><div class="mc-field-help" id="loraRxpsHint"></div></div>
-              <div class="mc-field"><label class="check"><input id="loraRxBoost" type="checkbox"><span>Boosted RX gain</span></label><div class="mc-field-help">Off saves roughly 0.5 mA with 1 to 2 dB less RX sensitivity.</div></div>
+              <div class="mc-field"><label class="mc-check"><input id="loraRxBoost" type="checkbox"><span>Boosted RX gain</span></label><div class="mc-field-help">Off saves roughly 0.5 mA with 1 to 2 dB less RX sensitivity.</div></div>
             </div>
             <div class="msg" id="loraNotice" hidden></div>
             <div class="mc-form-actions"><button class="mc-btn mc-btn-primary" type="submit"><svg><use href="#i-save"/></svg>Save LoRa settings</button></div>
@@ -247,19 +247,19 @@
               <select id="powerPreset"><option value="custom">Custom</option></select>
               <div class="mc-field-help" id="powerPresetHelp">Choose a recommended profile, or tune any field below to create a custom profile.</div>
             </div>
-            <div class="divider"></div>
+            <div class="mc-divider"></div>
             <div class="mc-field">
-              <label class="check"><input id="powerWifiAutoStop" type="checkbox"><span>Allow WiFi to stop after the idle session window</span></label>
+              <label class="mc-check"><input id="powerWifiAutoStop" type="checkbox"><span>Allow WiFi to stop after the idle session window</span></label>
               <div class="mc-field-help" id="powerSummary">In apps: keeps WiFi up for a 2 minute boot window and while web clients are active, then stops WiFi after 2 minutes idle. Network-required apps keep WiFi up. CPU, light sleep and BLE settings apply regardless; WiFi modem sleep/TX power are in the WiFi view and RX power saving/gain are in the LoRa view.</div>
             </div>
-            <div class="divider"></div>
+            <div class="mc-divider"></div>
             <div class="mc-form-grid">
               <div class="mc-field"><label for="powerCpuMax">CPU max MHz</label><select id="powerCpuMax"><option value="240">240</option><option value="160">160</option><option value="80">80</option></select></div>
               <div class="mc-field"><label for="powerCpuMin">CPU min MHz</label><select id="powerCpuMin"><option value="240">240</option><option value="160">160</option><option value="80">80</option></select></div>
               <div class="mc-field"><label for="powerIdleTick">Idle tick (ms)</label><input id="powerIdleTick" type="number" min="1" max="1000" step="1" required></div>
-              <div class="mc-field"><label class="check"><input id="powerLightSleep" type="checkbox"><span>Automatic CPU light sleep (tickless)</span></label></div>
+              <div class="mc-field"><label class="mc-check"><input id="powerLightSleep" type="checkbox"><span>Automatic CPU light sleep (tickless)</span></label></div>
             </div>
-            <div class="divider"></div>
+            <div class="mc-divider"></div>
             <div class="mc-form-grid">
               <div class="mc-field"><label for="powerBleAdv">BLE adv interval (ms)</label><input id="powerBleAdv" type="number" min="20" max="10240" step="10" required></div>
               <div class="mc-field"><label for="powerBleTx">BLE TX power (dBm)</label><input id="powerBleTx" type="number" min="-12" max="9" step="1" required></div>
@@ -267,7 +267,7 @@
               <div class="mc-field"><label for="powerBleLat">BLE idle latency</label><input id="powerBleLat" type="number" min="0" max="9" step="1" required></div>
               <div class="mc-field"><label for="powerBleSync">BLE fast sync interval (ms)</label><input id="powerBleSync" type="number" min="0" max="1000" step="5" required><div class="mc-field-help">0 disables the fast/slow switch.</div></div>
               <div class="mc-field"><label for="powerBleQuiet">BLE quiet timeout (s)</label><input id="powerBleQuiet" type="number" min="1" max="3600" step="1" required></div>
-              <div class="mc-field"><label class="check"><input id="powerBleSleep" type="checkbox"><span>Bluetooth controller modem sleep</span></label></div>
+              <div class="mc-field"><label class="mc-check"><input id="powerBleSleep" type="checkbox"><span>Bluetooth controller modem sleep</span></label></div>
             </div>
             <div class="mc-field-help" id="powerStatus"></div>
             <div class="msg" id="powerNotice" hidden></div>
@@ -277,6 +277,14 @@
         </div>
       </section>
     </main>
+    <nav class="mc-mobile-nav" id="mobileNav" aria-label="Manager sections">
+      <button type="button" class="mc-mobile-nav-item active" data-nav="apps"><svg><use href="#i-apps"/></svg><span>Apps</span></button>
+      <button type="button" class="mc-mobile-nav-item" data-nav="files"><svg><use href="#i-files"/></svg><span>Files</span></button>
+      <button type="button" class="mc-mobile-nav-item" data-nav="device"><svg><use href="#i-device"/></svg><span>Device</span></button>
+      <button type="button" class="mc-mobile-nav-item" data-nav="wifi"><svg><use href="#i-wifi"/></svg><span>WiFi</span></button>
+      <button type="button" class="mc-mobile-nav-item" data-nav="lora"><svg><use href="#i-lora"/></svg><span>LoRa</span></button>
+      <button type="button" class="mc-mobile-nav-item" data-nav="power"><svg><use href="#i-power"/></svg><span>Power</span></button>
+    </nav>
   </div>
 </div>
 

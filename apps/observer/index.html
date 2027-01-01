@@ -20,7 +20,7 @@
 
   <section id="login" class="mc-login-screen" hidden aria-labelledby="loginTitle">
     <div class="mc-login-frame">
-      <div class="brand-row">
+      <div class="mc-login-brand">
         <span class="mc-brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
         <span class="mc-brand-word">mcmpy <b>Observer</b></span>
       </div>
@@ -35,7 +35,7 @@
         <p id="loginError" class="mc-form-error" role="alert" hidden></p>
         <button type="submit" class="mc-btn mc-btn-primary mc-btn-wide" id="loginSubmit">Sign in</button>
       </form>
-      <p class="fine-print">One sign-in covers manager and every app on this device.</p>
+      <p class="mc-login-foot">One sign-in covers manager and every app on this device.</p>
     </div>
     <div class="mc-login-note" aria-hidden="true">
       <span class="mc-mono">PACKET OBSERVER</span>
@@ -60,7 +60,7 @@
       </nav>
       <div class="mc-sidebar-foot">
         <div class="mc-side-status">
-          <span class="dot" id="sideDot"></span>
+          <span class="mc-connection-dot" id="sideDot"></span>
           <div>
             <strong id="sideState">Loading</strong>
             <span id="sideSummary">Waiting for state</span>

@@ -60,7 +60,8 @@ globally or inside a container.
 | Data and media | `--mc-shadow`, `--mc-dialog-backdrop`, `--mc-chart-rx`, `--mc-chart-tx`, `--mc-avatar-1` to `--mc-avatar-5` |
 
 `:root[data-mc-theme="dark"]` supplies the dark values. Theme preference is
-stored per browser origin under `mcmpy:webui:theme`.
+stored per browser origin under `mcmpy:webui:theme`. Core text, status, button
+and solid-fill pairs meet WCAG AA contrast in both themes.
 
 Custom brand fonts are still possible. Self-host the font in the app, declare
 its `@font-face` in app CSS and set `--mc-font-sans` or `--mc-font-mono`.
@@ -89,8 +90,8 @@ Inside `mc-app`:
 | Account menu | `.mc-account`, `.mc-menu-panel`, `.mc-menu-heading`, `.mc-theme-switch`, `.mc-menu-rule`, `.mc-menu-item` |
 | Page and panels | `.mc-view`, `.mc-page-head`, `.mc-page-actions`, `.mc-section-head`, `.mc-panel`, `.mc-panel-head`, `.mc-panel-title`, `.mc-panel-sub`, `.mc-panel-body`, `.mc-panel-foot` |
 | Buttons | `.mc-btn` with `.mc-btn-primary`, `.mc-btn-secondary`, `.mc-btn-ghost`, `.mc-btn-soft`, `.mc-btn-ink`, `.mc-btn-danger`, `.mc-btn-solid`, `.mc-btn-sm`, `.mc-btn-lg`, `.mc-btn-icon`, `.mc-btn-wide`; `.mc-icon-btn`, `.mc-link-btn` |
-| Forms | `.mc-field`, `.mc-field-label`, `.mc-hint`, `.mc-field-help`, `.mc-field-error`, `.mc-form-error`, `.mc-form-grid`, `.mc-cols-3`, `.mc-cols-4`, `.mc-span-2`, `.mc-span-3`, `.mc-span-all`, `.mc-input-group`, `.mc-input-with-action`, `.mc-input-action`, `.mc-switch-field`, `.mc-switch`, `.mc-switch-copy`, `.mc-form-actions` |
-| Data | `.mc-badge` with `.mc-badge-ok`, `.mc-badge-warn`, `.mc-badge-pending`, `.mc-badge-danger`, `.mc-badge-info`, `.mc-badge-signal`, `.mc-badge-mono`; `.mc-banner`, `.mc-empty-state`, `.mc-data-list`, `.mc-copy-row`, `.mc-tag-row`, `.mc-meter`, `.mc-progress-line`, `.mc-stat-band`, `.mc-stat-card`, `.mc-stat-value`, `.mc-stat-note`, `.mc-table-wrap`, `.mc-table`, `.mc-avatar` |
+| Forms | `.mc-field`, `.mc-field-label`, `.mc-hint`, `.mc-field-help`, `.mc-field-error`, `.mc-form-error`, `.mc-form-grid`, `.mc-cols-3`, `.mc-cols-4`, `.mc-span-2`, `.mc-span-3`, `.mc-span-all`, `.mc-input-group`, `.mc-input-with-action`, `.mc-input-action`, `.mc-check`, `.mc-switch-field`, `.mc-switch`, `.mc-switch-copy`, `.mc-form-actions` |
+| Data | `.mc-divider`, `.mc-badge` with `.mc-badge-ok`, `.mc-badge-warn`, `.mc-badge-pending`, `.mc-badge-danger`, `.mc-badge-info`, `.mc-badge-signal`, `.mc-badge-mono`; `.mc-banner`, `.mc-empty-state`, `.mc-data-list`, `.mc-copy-row`, `.mc-tag-row`, `.mc-meter`, `.mc-progress-line`, `.mc-stat-band`, `.mc-stat-card`, `.mc-stat-value`, `.mc-stat-note`, `.mc-table-wrap`, `.mc-table`, `.mc-avatar` |
 | Overlays | `dialog.mc-dialog`, `.mc-dialog-form`, `.mc-dialog-head`, `.mc-dialog-body`, `.mc-dialog-foot`, `.mc-dialog-copy`, `.mc-toast-stack`, `.mc-toast` |
 
 Component example:

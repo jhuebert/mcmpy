@@ -91,6 +91,11 @@ kbd {
 .stat-inline .value { font-family: var(--mc-font-mono); font-size: 20px; font-weight: 500; letter-spacing: -0.03em; line-height: 1.15; }
 .stat-inline .value small { font-family: var(--mc-font-sans); font-size: 11px; font-weight: 500; letter-spacing: 0; color: var(--mc-ink-3); }
 .stat-inline .value.signal { color: var(--mc-signal-text); }
+.panel-link { color: var(--mc-ink-2); font-size: 12.5px; font-weight: 550; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.panel-link:hover { color: var(--mc-signal-text); }
+.panel-link [data-icon] { width: 14px; height: 14px; display: inline-flex; }
+.field-row { display: flex; gap: 8px; align-items: flex-end; }
+.field-row > .mc-field { flex: 1; min-width: 0; }
 .activity-chart { position: relative; padding: 10px 0 0; }
 .activity-chart svg { width: 100%; height: 136px; overflow: visible; }
 .chart-legend { display: flex; gap: 16px; margin-top: 8px; color: var(--mc-ink-3); font-size: 11.5px; }
@@ -451,7 +456,7 @@ table.data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .settings-nav a:hover { color: var(--mc-ink); background: var(--mc-surface); }
 .settings-nav a.active { color: var(--mc-ink); background: var(--mc-surface); border-color: var(--mc-line); font-weight: 600; }
 .settings-nav a [data-icon] { width: 16px; height: 16px; display: inline-flex; color: var(--mc-ink-3); }
-.settings-nav a.active [data-icon] { color: var(--mc-signal); }
+.settings-nav a.active [data-icon] { color: var(--mc-signal-text); }
 .settings-main { min-width: 0; max-width: 1040px; }
 .settings-title { margin-bottom: 20px; }
 .settings-title h2 { font-size: 21px; font-weight: 600; }

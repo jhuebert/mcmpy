@@ -586,7 +586,7 @@
     return escaped.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noreferrer noopener">$1</a>');
   }
   function emptyState(iconName, title, text, compact) {
-    return '<div class="empty-state' + (compact ?" compact" : "") + '"><div class="mc-empty-icon">' + icon(iconName) + "</div><strong>" + esc(title) + "</strong>" + (text ? "<p>" + esc(text) + "</p>" : "") + "</div>";
+    return '<div class="mc-empty-state' + (compact ?" compact" : "") + '"><div class="mc-empty-icon">' + icon(iconName) + "</div><strong>" + esc(title) + "</strong>" + (text ? "<p>" + esc(text) + "</p>" : "") + "</div>";
   }
   function pageHead(eyebrow, title, description, actions) {
     return '<div class="mc-page-head"><div><span class="mc-eyebrow">' + esc(eyebrow) + "</span><h1>" + esc(title) + "</h1>" + (description ? "<p>" + esc(description) + "</p>" : "") + "</div>" + (actions ? '<div class="mc-page-actions">' + actions + "</div>" : "") + "</div>";
@@ -1249,8 +1249,8 @@
     head.innerHTML = '<div class="chat-head"><button type="button" class="mc-icon-btn chat-back" data-action="chat-back" aria-label="Back to conversations">' + icon("arrow-left") + "</button>" +
       avatarFor(info.type === "channel" ? "#" + conv.name.replace(/^#/, "") : conv.name) +
       '<div class="chat-title-wrap"><div class="chat-title">' + esc(conv.name) + '</div><div class="chat-sub">' + esc(sub) + "</div></div>" +
-      '<button type="button" class="icon-btn' + (isFav ?" active" : "") + '" data-action="toggle-favorite" aria-label="Toggle favorite" title="' + (isFav ? "Remove favorite" : "Add favorite") + '" aria-pressed="' + (isFav ? "true" : "false") + '">' + icon("star") + "</button>" +
-      '<button type="button" class="icon-btn' + (conv.muted ?" active" : "") + '" data-action="toggle-mute" aria-label="Toggle mute" title="' + (conv.muted ? "Unmute conversation" : "Mute conversation") + '" aria-pressed="' + (conv.muted ? "true" : "false") + '">' + icon("bell") + "</button></div>";
+      '<button type="button" class="mc-icon-btn' + (isFav ?" active" : "") + '" data-action="toggle-favorite" aria-label="Toggle favorite" title="' + (isFav ? "Remove favorite" : "Add favorite") + '" aria-pressed="' + (isFav ? "true" : "false") + '">' + icon("star") + "</button>" +
+      '<button type="button" class="mc-icon-btn' + (conv.muted ?" active" : "") + '" data-action="toggle-mute" aria-label="Toggle mute" title="' + (conv.muted ? "Unmute conversation" : "Mute conversation") + '" aria-pressed="' + (conv.muted ? "true" : "false") + '">' + icon("bell") + "</button></div>";
     hydrateIcons(head);
     var fbar = $("chatFilterBar");
     if (fbar) fbar.hidden = false;
@@ -1505,10 +1505,10 @@
     }
     var when = p.timestamp_ms ? formatMsTime(p.timestamp_ms) : "";
     return '<div class="inspector-head"><div><span class="mc-eyebrow">' + esc(p.direction === "tx" ? "Transmit" : "Receive") + (when ? " / " + esc(when) : "") + '</span><h2>' + esc(p.payload_type_name || ("Type " + p.payload_type)) + '</h2><p>' + esc(p.route_name || p.route) + (p.forwarded ? " / forwarded" : "") + (p.dropped ? " / dropped" : "") + "</p></div>" + badge(p.direction === "tx" ? "TX" : "RX", p.direction === "tx" ? "info" : "") + '</div><div class="inspector-body"><dl class="mc-data-list compact">' +
-      "<div><dt>Packet hash</dt><dd class=\"mono\">" + esc(p.packet_hash || "-") + "</dd></div>" +
+      "<div><dt>Packet hash</dt><dd class=\"mc-mono\">" + esc(p.packet_hash || "-") + "</dd></div>" +
       "<div><dt>Hops</dt><dd>" + esc(p.hops != null ? p.hops : 0) + " / " + esc((p.path_hash_size || 1) + "-byte hashes") + "</dd></div>" +
       "<div><dt>Signal</dt><dd>" + esc(Number(p.snr || 0).toFixed(1)) + " dB SNR / " + esc(p.rssi || 0) + " dBm</dd></div>" +
-      "<div><dt>Path</dt><dd class=\"mono\">" + esc(p.path || "-") + "</dd></div>" +
+      "<div><dt>Path</dt><dd class=\"mc-mono\">" + esc(p.path || "-") + "</dd></div>" +
       "<div><dt>Origin node</dt><dd>" + esc(p.origin_id ? nodeName(p.origin_id) : "device / on-air") + "</dd></div>" +
       "<div><dt>Payload size</dt><dd>" + esc(p.payload_len != null ? p.payload_len : (p.payload_hex ? Math.ceil(String(p.payload_hex).length / 2) : "-")) + " bytes</dd></div></dl>" +
       '<div class="hex-label"><span>Payload hex</span><button type="button" class="mc-link-btn" data-copy="' + esc(p.payload_hex || "") + '">Copy</button></div>' +

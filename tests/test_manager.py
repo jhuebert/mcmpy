@@ -198,7 +198,10 @@ class ManagerAuthAndFileTests(ManagerBase):
                        b'id="viewWifi"', b'id="viewLora"', b'id="viewPower"',
                        b'id="loraForm"', b'id="powerForm"', b'id="powerWifiAutoStop"',
                        b'id="powerPreset"',
-                       b'id="loraRxps"', b'id="loraCad"'):
+                       b'id="loraRxps"', b'id="loraCad"',
+                       b'id="mobileNav"', b'class="mc-mobile-nav"',
+                       b'class="mc-mobile-nav-item active" data-nav="apps"',
+                       b'class="mc-check"', b'class="mc-divider"'):
             self.assertIn(marker, html)
         self.assertNotIn(b'data-nav="configs"', html)
         self.assertNotIn(b"<style>", html)

@@ -14,7 +14,7 @@
   --mc-input: #fffefa;
   --mc-ink: #1b2621;
   --mc-ink-2: #536158;
-  --mc-ink-3: #7a867f;
+  --mc-ink-3: #5c6861;
   --mc-line: #dcd8cd;
   --mc-line-strong: #c5c0b3;
 
@@ -26,9 +26,9 @@
   --mc-signal-text: #9b470c;
   --mc-selection: #f4dfc6;
 
-  --mc-ok: #267a55;
+  --mc-ok: #237550;
   --mc-ok-soft: #e1f0e7;
-  --mc-warn: #946507;
+  --mc-warn: #8c5f06;
   --mc-warn-soft: #f6ecd2;
   --mc-danger: #b13a2c;
   --mc-danger-soft: #f8e3de;
@@ -66,12 +66,12 @@
   --mc-input: #121814;
   --mc-ink: #f0eee6;
   --mc-ink-2: #b3bbb4;
-  --mc-ink-3: #84918a;
+  --mc-ink-3: #8b9891;
   --mc-line: #29342e;
   --mc-line-strong: #3a483f;
 
-  --mc-signal: #f2a33b;
-  --mc-signal-hover: #ffb650;
+  --mc-signal: #e39a3f;
+  --mc-signal-hover: #eba64f;
   --mc-signal-soft: #352616;
   --mc-signal-softer: #261c10;
   --mc-signal-ink: #1d1305;
@@ -463,7 +463,7 @@ body.mc-app {
   border-color: var(--mc-line);
   box-shadow: 0 1px 0 rgba(var(--mc-shadow) / 0.04);
 }
-.mc-nav-item.active .mc-nav-icon { color: var(--mc-signal); }
+.mc-nav-item.active .mc-nav-icon { color: var(--mc-signal-text); }
 .mc-nav-icon { display: inline-flex; width: 19px; height: 19px; color: var(--mc-ink-3); flex: none; }
 .mc-nav-badge {
   display: inline-flex;
@@ -705,7 +705,7 @@ body.mc-app {
 .mc-btn-soft:hover { background: var(--mc-surface-3); }
 .mc-btn-danger { border-color: color-mix(in srgb, var(--mc-danger) 32%, var(--mc-line)); background: transparent; color: var(--mc-danger); }
 .mc-btn-danger:hover { background: var(--mc-danger-soft); border-color: color-mix(in srgb, var(--mc-danger) 50%, var(--mc-line)); }
-.mc-btn-danger.mc-btn-solid { background: var(--mc-danger); border-color: var(--mc-danger); color: #fff; }
+.mc-btn-danger.mc-btn-solid { background: var(--mc-danger); border-color: var(--mc-danger); color: var(--mc-bg); }
 .mc-btn-sm { min-height: 30px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
 .mc-btn-lg { min-height: 42px; padding: 0 17px; font-size: 14px; }
 .mc-btn-icon { width: 36px; padding: 0; }
@@ -738,7 +738,7 @@ body.mc-app {
   flex: none;
 }
 .mc-icon-btn:hover { background: var(--mc-surface-2); color: var(--mc-ink); }
-.mc-icon-btn.active { color: var(--mc-signal); background: var(--mc-signal-soft); }
+.mc-icon-btn.active { color: var(--mc-signal-text); background: var(--mc-signal-soft); }
 .mc-icon-btn .mc-icon { width: 17px; height: 17px; }
 .mc-btn-group { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
@@ -772,6 +772,9 @@ textarea.mc-input { min-height: 84px; line-height: 1.5; resize: vertical; }
 .mc-field .mc-hint,
 .mc-field-help { margin: 0; color: var(--mc-ink-3); font-size: 12px; line-height: 1.45; }
 .mc-field-error { color: var(--mc-danger); font-size: 12px; }
+.mc-check { display: flex; align-items: flex-start; gap: 9px; font-size: 13px; font-weight: 500; cursor: pointer; }
+.mc-check input { width: 17px; height: 17px; min-height: 0; margin-top: 2px; flex: none; accent-color: var(--mc-signal); }
+.mc-divider { height: 1px; margin: 16px 0; background: var(--mc-line); }
 .mc-form-error,
 .mc-app .mc-form-error {
   padding: 9px 11px;
@@ -1097,8 +1100,8 @@ dialog.mc-dialog[open] { animation: mc-dialog-in 160ms cubic-bezier(0.2, 0.8, 0.
   animation: mc-toast-in 180ms ease;
   pointer-events: auto;
 }
-.mc-toast.mc-toast-error { background: var(--mc-danger); border-color: var(--mc-danger); color: #fff; }
-.mc-toast.mc-toast-ok { background: var(--mc-ok); border-color: var(--mc-ok); color: #fff; }
+.mc-toast.mc-toast-error { background: var(--mc-danger); border-color: var(--mc-danger); color: var(--mc-bg); }
+.mc-toast.mc-toast-ok { background: var(--mc-ok); border-color: var(--mc-ok); color: var(--mc-bg); }
 .mc-toast.out { opacity: 0; transform: translateY(6px); transition: opacity 150ms ease, transform 150ms ease; }
 @keyframes mc-toast-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
 
@@ -1148,11 +1151,15 @@ dialog.mc-dialog[open] { animation: mc-dialog-in 160ms cubic-bezier(0.2, 0.8, 0.
   }
   .mc-mobile-nav-item {
     flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 3px;
+    padding: 0;
+    border: 0;
+    background: transparent;
     color: var(--mc-ink-3);
     font-size: 10px;
     font-weight: 550;

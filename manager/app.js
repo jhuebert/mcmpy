@@ -243,7 +243,7 @@ function switchView(name){
   }
 }
 function setNavActive(name){
-  $$(".mc-nav-item").forEach(function(b){
+  $$(".mc-nav-item, .mc-mobile-nav-item").forEach(function(b){
     b.classList.toggle("active",b.getAttribute("data-nav")===name);
   });
 }
@@ -252,6 +252,7 @@ function showSection(name){
     v.classList.toggle("active",v.getAttribute("data-view")===name);
   });
   $("#content").scrollTop=0;
+  if(window.scrollTo)window.scrollTo(0,0);
 }
 function setViewTitle(title,subtitle){
   $("#viewTitle").textContent=title;
@@ -424,7 +425,7 @@ async function uninstallApp(id){
     const host=$("#modalHost");
     host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true">'+
       '<h2>Uninstall app</h2><div class="modal-body"><p>Remove <b>'+esc(app?app.name:id)+'</b> from /apps/'+esc(id)+'?</p>'+
-      '<label class="check" style="margin-top:12px"><input type="checkbox" id="uninstallConfigs"><span>Also delete app configs in /config/apps/'+esc(id)+'</span></label></div>'+
+      '<label class="mc-check" style="margin-top:12px"><input type="checkbox" id="uninstallConfigs"><span>Also delete app configs in /config/apps/'+esc(id)+'</span></label></div>'+
       '<div class="modal-actions"><button class="mc-btn" data-u="cancel" type="button">Cancel</button><button class="mc-btn mc-btn-danger" data-u="ok" type="button">Uninstall</button></div></div></div>';
     function done(v){host.innerHTML="";resolve(v);}
     host.querySelector('[data-u="cancel"]').onclick=function(){done(false);};
@@ -1789,7 +1790,7 @@ $("#logoutBtn").onclick=async function(){
   try{await McmpyUI.logout();}catch(e){}
   renderLogin("Signed out. Enter the password to continue.");
 };
-$$(".mc-nav-item").forEach(function(btn){
+$$(".mc-nav-item, .mc-mobile-nav-item").forEach(function(btn){
   btn.onclick=function(){switchView(btn.getAttribute("data-nav"));};
 });
 McmpyUI.enhance();

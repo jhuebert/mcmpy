@@ -48,6 +48,52 @@ class SharedWebTests(unittest.TestCase):
         self.assertIsNone(web.shared_asset_response("GET", "/nope.js", {}))
         self.assertIsNone(web.shared_asset_response("POST", "/mcmpy-ui.js", {}))
 
+    def test_shared_palette_meets_text_contrast(self):
+        import re
+
+        with open(os.path.join(ROOT, "webui", "mcmpy-ui.css")) as f:
+            css = f.read()
+
+        def tokens(selector):
+            start = css.index(selector + "{")
+            body = css[css.index("{", start) + 1:css.index("}", start)]
+            return dict(re.findall(r"--mc-([a-z0-9-]+):\s*(#[0-9a-fA-F]{6})", body))
+
+        def luminance(value):
+            channels = [int(value[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            linear = [
+                c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+                for c in channels
+            ]
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+        def contrast(a, b):
+            high, low = sorted((luminance(a), luminance(b)), reverse=True)
+            return (high + 0.05) / (low + 0.05)
+
+        pairs = (
+            ("ink", "bg"), ("ink", "surface"), ("ink", "surface-2"), ("ink", "surface-3"),
+            ("ink-2", "bg"), ("ink-2", "surface"), ("ink-2", "surface-2"), ("ink-2", "surface-3"),
+            ("ink-3", "bg"), ("ink-3", "surface"), ("ink-3", "surface-2"), ("ink-3", "surface-3"),
+            ("ink-3", "input"), ("ink-3", "sidebar"), ("ink-3", "surface-raised"),
+            ("signal-ink", "signal"), ("signal-ink", "signal-hover"),
+            ("signal-text", "bg"), ("signal-text", "surface"), ("signal-text", "surface-2"),
+            ("signal-text", "signal-soft"), ("signal-text", "signal-softer"),
+            ("ok", "bg"), ("ok", "surface"), ("ok", "ok-soft"),
+            ("warn", "bg"), ("warn", "surface"), ("warn", "warn-soft"),
+            ("danger", "bg"), ("danger", "surface"), ("danger", "danger-soft"),
+            ("info", "bg"), ("info", "surface"), ("info", "info-soft"),
+            ("bg", "danger"), ("bg", "ok"), ("bg", "info"),
+        )
+        for selector in (":root ", ':root[data-mc-theme="dark"] '):
+            palette = tokens(selector)
+            for foreground, background in pairs:
+                ratio = contrast(palette[foreground], palette[background])
+                self.assertGreaterEqual(
+                    ratio, 4.5,
+                    "%s %s on %s contrast %.2f" % (selector.strip(), foreground, background, ratio),
+                )
+
     def test_web_app_lifecycle_auth_and_reboot(self):
         resets = []
 

@@ -59,6 +59,7 @@
 .companion-facts strong { font-size: 13px; font-weight: 600; }
 .companion-facts .mc-mono { overflow-wrap: anywhere; color: var(--mc-ink-2); font-size: 11px; line-height: 1.45; }
 .companion-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.mc-btn.needed { border-color: color-mix(in srgb, var(--mc-warn) 38%, var(--mc-line)); background: var(--mc-warn-soft); color: var(--mc-warn); }
 .ble-row { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
 .ble-row .mc-field { flex: 1; min-width: 220px; }
 

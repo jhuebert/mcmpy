@@ -142,9 +142,9 @@ Measured from the current build:
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
   hook:
-- `xiao_s3_wio`: app 2,185,088 B of a 2.5 MiB OTA slot (436,352 B free);
+- `xiao_s3_wio`: app 2,185,264 B of a 2.5 MiB OTA slot (436,176 B free);
     DIRAM 148,695 B used / 193,065 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 2,227,088 B of a 4 MiB OTA slot (1,967,216 B free);
+  - `heltec_v42`: app 2,227,264 B of a 4 MiB OTA slot (1,967,040 B free);
     DIRAM 146,787 B used / 194,973 B free of 341,760 B; IRAM 16,383 / 1 B.
   See [docs/radio.md](radio.md#measured-image-footprints) for the full board
   table.

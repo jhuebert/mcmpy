@@ -333,8 +333,8 @@
       (n.live ? '<div class="companion-head-actions"><button type="button" class="mc-btn mc-btn-sm" data-action="edit-companion" data-id="' + esc(n.id) + '">' + icon("edit") + "Edit</button></div>" : "") +
       "</div>" +
       '<div class="companion-facts">' +
-      "<div><span class=\"eyebrow\">Endpoint</span><strong>" + esc(endpoint) + "</strong></div>" +
-      "<div><span class=\"eyebrow\">Identity</span><span class=\"mono\">" + esc(n.pubkey || "created on boot") + "</span></div>" +
+      "<div><span class=\"mc-eyebrow\">Endpoint</span><strong>" + esc(endpoint) + "</strong></div>" +
+      "<div><span class=\"mc-eyebrow\">Identity</span><span class=\"mc-mono\">" + esc(n.pubkey || "created on boot") + "</span></div>" +
       "</div>" + errHtml +
       '<div class="companion-actions">' +
       '<button type="button" class="mc-btn mc-btn-sm" data-action="send-advert" data-mode="zero" data-id="' + esc(n.id) + '"' + disabled + ">" + icon("radio") + "Zero-hop advert</button>" +

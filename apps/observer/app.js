@@ -117,7 +117,7 @@
     $("clockChip").className = "chip " + (clock.synced ? "ok" : "warn");
     $("queueChip").textContent = "Queue " + (counts.queue_len || 0) + "/" + (counts.queue_capacity || 0);
 
-    $("sideDot").className = "dot " + (up.length ? "ok" : (enabled.length ? "warn" : ""));
+    $("sideDot").className = "mc-connection-dot" + (up.length ? " is-live" : (enabled.length ? " is-connecting" : ""));
     if (!clock.synced) {
       $("sideState").textContent = "Waiting for clock";
       $("sideSummary").textContent = "Capturing without uplink";

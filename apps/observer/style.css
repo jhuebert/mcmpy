@@ -14,7 +14,7 @@
 }
 .chip.ok { color: var(--mc-ok); border-color: color-mix(in srgb, var(--mc-ok) 35%, var(--mc-line)); }
 .chip.warn { color: var(--mc-warn); background: var(--mc-warn-soft); }
-.chip.action { color: var(--mc-signal); cursor: pointer; }
+.chip.action { color: var(--mc-signal-text); cursor: pointer; }
 .chip.action:hover { background: var(--mc-signal-soft); }
 
 .notice {

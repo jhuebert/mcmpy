@@ -655,7 +655,7 @@
       bots.forEach(function (bot) {
         var activeRuleCount = bot.rules.filter(function (r) { return r.enabled; }).length;
         html += '<article class="bot-card' + (bot.enabled ?"" : " disabled") + '">' +
-          '<div class="bot-card-top"><span class="avatar' + avatarClass(bot.id) + '">' + esc(initialFor(bot.name)) + '</span>' +
+          '<div class="bot-card-top"><span class="mc-avatar' + avatarClass(bot.id) + '">' + esc(initialFor(bot.name)) + '</span>' +
           '<div><div class="bot-name-row"><span class="bot-name">' + esc(bot.name) + '</span>' +
           (bot.enabled ? '' : '<span class="mc-badge">Disabled</span>') + '</div>' +
           '<div class="bot-meta">' + bot.rules.length + ' rule' + (bot.rules.length === 1 ? '' : 's') + ' / ' + formatInterval(bot.min_interval_s) + '</div></div>' +

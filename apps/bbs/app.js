@@ -588,7 +588,7 @@
     var name = sessionItem.anonymous ? "Anonymous" : sessionItem.user;
     var sub = sessionItem.anonymous ? "Not signed in" : sessionItem.display || sessionItem.level_name;
     return '<div class="session-row">' +
-      '<span class="avatar' + avatarClass(name) + '">' + esc(initialFor(name)) + '</span>' +
+      '<span class="mc-avatar' + avatarClass(name) + '">' + esc(initialFor(name)) + '</span>' +
       '<div class="session-main"><div class="session-user"><span>' + esc(name) + '</span>' +
       (sessionItem.anonymous ? '<span class="mc-badge">Guest</span>' : levelBadge(sessionItem.level, sessionItem.level_name)) +
       '</div><div class="session-meta"><span>Room: ' + esc(sessionItem.room) + '</span><span>' + esc(sessionItem.state) + '</span>' +
@@ -770,7 +770,7 @@
         ui.roomMessages.slice().sort(function (a, b) { return Number(b.id) - Number(a.id); }).forEach(function (msg) {
           var search = (msg.sender + " " + msg.body + " #" + msg.id).toLowerCase();
           html += '<article class="message-card" data-message-card data-search="' + attr(search) + '">' +
-            '<div class="message-card-head"><span class="avatar' + avatarClass(msg.sender) + '">' + esc(initialFor(msg.sender)) + '</span>' +
+            '<div class="message-card-head"><span class="mc-avatar' + avatarClass(msg.sender) + '">' + esc(initialFor(msg.sender)) + '</span>' +
             '<div><div class="message-sender">' + esc(msg.sender) + '</div>' +
             '<div class="message-meta">#' + esc(msg.id) + ' / ' + esc(formatWhen(msg.time)) + '</div></div>' +
             '<button type="button" class="mc-btn mc-btn-sm mc-btn-danger message-delete" data-action="delete-message" data-room-id="' + selected.id + '" data-msg-id="' + msg.id + '" title="Delete message #' + msg.id + '">' + icon("trash") + 'Delete</button></div>' +
@@ -978,7 +978,7 @@
         var status = userStatusInfo(user);
         var search = (user.name + " " + (user.display || "")).toLowerCase();
         html += '<tr data-account-row data-name="' + attr(search) + '" data-status="' + attr(status.key) + '" data-level="' + attr(user.level_name) + '">' +
-          '<td><div class="user-cell"><span class="avatar' + avatarClass(user.name) + '">' + esc(initialFor(user.name)) + '</span>' +
+          '<td><div class="user-cell"><span class="mc-avatar' + avatarClass(user.name) + '">' + esc(initialFor(user.name)) + '</span>' +
           '<div><div class="user-name">' + esc(user.name) + '</div>' +
           '<div class="user-sub">' + (user.display ? esc(user.display) : "ID " + user.id) + '</div></div></div></td>' +
           '<td>' + levelBadge(user.level, user.level_name) + '</td>' +
