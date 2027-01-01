@@ -128,8 +128,9 @@ filters, handles and (for a repeater) forwards independently.
     a 120 second app boot window and while HTTP/SSE or companion TCP sessions
     are active, then stops after 120 seconds idle. The built-in launcher on
     port `80` uses the same on-demand startup in app mode. Apps with manifest
-    `network: "required"` (Observer and AI Chat) hold a WiFi session for as
-    long as the app runs. With `wifi_auto_stop` off, started WiFi stays up.
+    `network: "required"` (Observer, AI Chat and Weather) hold a WiFi session
+    for as long as the app runs. With `wifi_auto_stop` off, started WiFi stays
+    up.
   - Light sleep is independent of the switch: it is used when CPU light sleep
     is enabled and the asyncio scheduler has no ready work. The native
     tickless wait lets FreeRTOS idle enter automatic sleep instead of polling
@@ -1019,9 +1020,10 @@ Unknown fields are rejected. `port` is an optional integer `1..65535` for the
 app's HTTP UI; port `80` is reserved for manager mode and the launcher.
 Omitted `port` means a headless app, which the launcher still lists without a
 link. `network: "required"` marks an internet/WiFi-dependent app such as
-Observer or AI Chat; it holds WiFi up through a network session while the app
-runs instead of conflicting with `wifi_auto_stop`. `id` must be a valid lowercase
-Python package identifier (`a-z`, `0-9`, `_`, starting with a letter). `entry`
+Observer, AI Chat or Weather; it holds WiFi up through a network session while
+the app runs instead of conflicting with `wifi_auto_stop`. `id` must be a valid
+lowercase Python package identifier (`a-z`, `0-9`, `_`, starting with a
+letter). `entry`
 is a required extensionless Python module path such as `main` for `main.py`;
 mcmpy imports the app as
 `<id>.<entry>` and resolves the installed source or compiled file, preferring
@@ -1105,7 +1107,9 @@ gzip`, a content ETag and conditional requests. Both source and compiled
 packages run on supported MicroPython firmware. Installed manifests from
 before the `files` field are invalid and require reinstalling the app. See
 `docs/user-guide.md` for the user flow and `apps/repeater/README.md`,
-`apps/companions/README.md` and `apps/bot/README.md` for the premier apps.
+`apps/companions/README.md`, `apps/bot/README.md`,
+`apps/observer/README.md`, `apps/stats/README.md`,
+`apps/aichat/README.md` and `apps/weather/README.md` for the premier apps.
 
 Apps with a browser UI, terminal/CLI or other user-facing control surface
 should provide a clear **Return to manager** action that confirms and calls

@@ -48,9 +48,10 @@ every successfully started app; apps with a port get an Open link, headless
 apps show a No web UI badge. Built-in web apps pass `app.port` into their
 server so the manifest and link stay aligned. The optional manifest field
 `network` is `"optional"` by default or `"required"` for apps that need
-internet/WiFi for their function (for example Observer's MQTT uplinks and AI
-Chat's model endpoint). Under device power saving such an app holds a WiFi
-session while it runs instead of conflicting with the setting.
+internet/WiFi for their function (for example Observer's MQTT uplinks, AI
+Chat's model endpoint and Weather's forecasts and alerts). Under device power
+saving such an app holds a WiFi session while it runs instead of conflicting
+with the setting.
 
 `tools/package_app.py` compiles listed `.py` files to `.mpy` by default and
 leaves the manifest unchanged. Pass `--no-mpy` to package source `.py` files
@@ -71,6 +72,7 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 | [`observer/`](observer/README.md) | `8400` | Receive-only MeshCore observer with six MQTT/WebSocket uplinks, a web UI and passive neighbour publication |
 | [`stats/`](stats/README.md) | `8500` | Read-only device and kernel diagnostics dashboard for system, memory, flash, radio, network, traffic and resource usage |
 | [`aichat/`](aichat/README.md) | `8600` | Headless channel AI companion backed by an OpenAI-compatible model with tool calling, bounded memory, relative wake-ups and a configuration UI |
+| [`weather/`](weather/README.md) | `8700` | Open-Meteo channel forecasts, `wx` city/zip commands, schedules and optional NWS alerts |
 
 Every app under `apps/` ships an offline web UI with system fonts, static
 assets listed in its manifest and the shared responsive navigation, topbar,
@@ -198,6 +200,7 @@ App web ports are 100 apart, one block per app:
 | Observer app | `8400-8499` (`8400` UI) |
 | Stats app | `8500-8599` (`8500` UI) |
 | AI Chat app | `8600-8699` (`8600` UI) |
+| Weather app | `8700-8799` (`8700` UI) |
 
 Companion TCP endpoints in the Companions app default to the next free port in
 `8101-8199`, and validation keeps endpoints inside that block. Standalone
@@ -245,8 +248,8 @@ launcher and every built-in app also have **Open launcher** in the profile menu
 where applicable, and manager reboots into apps open the launcher. That sets
 `/config/manager/manager.flag` and resets the board; the frozen boot hook
 starts manager mode on the next boot instead of enabled apps. The
-`companions`, `repeater`, `bot`, `bbs`, `observer` and `stats` apps include
-this in their interface.
+`companions`, `repeater`, `bot`, `bbs`, `observer`, `stats`, `aichat` and
+`weather` apps include this in their interface.
 
 Apps without a browser UI have no in-app surface. Document how users get back
 to manager:

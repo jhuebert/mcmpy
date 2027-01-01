@@ -1,0 +1,26 @@
+/* Weather app styles built on the shared mcmpy foundation. */
+
+.section { scroll-margin-top: 76px; margin-bottom: 42px; }
+.mc-section-head { margin-bottom: 16px; max-width: 760px; }
+.mc-section-head p { margin-top: 7px; }
+
+.stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.stat { min-height: 145px; padding: 16px; display: flex; flex-direction: column; gap: 7px; }
+.stat-label { color: var(--mc-ink-3); font: 10px var(--mc-font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.stat strong { font-size: 22px; line-height: 1.15; overflow-wrap: anywhere; }
+.stat code { font-size: 10px; color: var(--mc-ink-2); overflow-wrap: anywhere; }
+.stat .mc-muted { font-size: 12px; }
+
+.setup-card { padding: 18px; margin-bottom: 12px; }
+.setup-card .mc-panel-head { margin-bottom: 12px; }
+.check-list { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.check-list .mc-check { color: var(--mc-ink-2); font-size: 12px; font-weight: 500; }
+.mc-panel.flush .mc-empty-state.inline { padding: 18px 12px; }
+.mc-table td .mc-icon-btn { width: 30px; height: 30px; }
+
+@media (max-width: 1050px) {
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .stat-grid { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en" data-mc-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3f1eb">
+  <title>mcmpy Weather</title>
+  <script src="/mcmpy-ui.js"></script>
+  <script>McmpyUI.themeControl.init();</script>
+  <link rel="stylesheet" href="/mcmpy-ui.css">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body class="mc-app">
+  <div id="app" class="mc-shell" hidden>
+    <aside id="mcNav"></aside>
+
+    <div class="mc-workspace">
+      <header id="mcTopbar"></header>
+
+      <main class="mc-view">
+        <div class="mc-status-row">
+          <div class="mc-row" aria-live="polite">
+            <span class="mc-badge mc-badge-mono" id="stateChip">State -</span>
+            <span class="mc-badge mc-badge-mono" id="clockChip">Clock -</span>
+            <span class="mc-badge mc-badge-mono" id="jobsChip">Jobs 0</span>
+          </div>
+          <div class="mc-row">
+            <button type="button" class="mc-btn mc-btn-sm" id="refreshBtn">Refresh</button>
+          </div>
+        </div>
+
+        <p id="notice" class="mc-banner mc-banner-info" role="alert" hidden></p>
+
+        <section id="overview" class="section">
+          <div class="mc-section-head">
+            <div>
+              <span class="mc-eyebrow">Weather</span>
+              <h1>Channel forecasts at a glance</h1>
+              <p>One headless companion posts forecasts and replies to wx city or zip commands. Internet failures are recorded and never post stale data.</p>
+            </div>
+          </div>
+          <div class="stat-grid">
+            <article class="mc-panel stat">
+              <span class="stat-label">Weather identity</span>
+              <strong id="identityName">-</strong>
+              <code id="identityKey">-</code>
+              <span class="mc-muted" id="identityRole">companion, repeat off</span>
+            </article>
+            <article class="mc-panel stat">
+              <span class="stat-label">Last forecast</span>
+              <strong id="lastWeather">-</strong>
+              <span class="mc-muted" id="lastMessage">No message yet</span>
+              <span class="mc-muted" id="lastError" hidden></span>
+            </article>
+            <article class="mc-panel stat">
+              <span class="stat-label">Schedule</span>
+              <strong id="scheduleSummary">Disabled</strong>
+              <span class="mc-muted" id="scheduleNext">No scheduled post</span>
+              <span class="mc-muted" id="scheduleChannel">Channel not set</span>
+            </article>
+            <article class="mc-panel stat">
+              <span class="stat-label">Alerts</span>
+              <strong id="alertsSummary">Disabled</strong>
+              <span class="mc-muted" id="alertsNext">No checks</span>
+              <span class="mc-muted" id="alertsError" hidden></span>
+            </article>
+          </div>
+          <div class="mc-panel setup-card">
+            <div class="mc-panel-head">
+              <div>
+                <h2 class="mc-panel-title">Manual actions</h2>
+                <p class="mc-panel-sub">Post the configured forecast now or check alerts immediately. Manual posts ignore quiet hours.</p>
+              </div>
+            </div>
+            <div class="mc-form-actions">
+              <button type="button" class="mc-btn mc-btn-primary" id="postNowBtn">Post forecast now</button>
+              <button type="button" class="mc-btn" id="checkAlertsBtn">Check alerts now</button>
+              <span id="workerState" class="mc-muted"></span>
+            </div>
+          </div>
+          <div class="mc-panel setup-card">
+            <div class="mc-panel-head">
+              <div>
+                <h2 class="mc-panel-title">Status</h2>
+                <p class="mc-panel-sub">Runtime fetch, cache and queue state. Counters reset when the app restarts.</p>
+              </div>
+            </div>
+            <dl id="statusDetails" class="mc-data-list"></dl>
+          </div>
+        </section>
+
+        <section id="channels" class="section">
+          <div class="mc-section-head">
+            <div>
+              <span class="mc-eyebrow">Mesh</span>
+              <h1>Channels</h1>
+              <p>Hashtag channels derive their key from the name. Private channels need a 16 or 32 byte hex key, which is never returned.</p>
+            </div>
+          </div>
+          <form id="channelForm" class="mc-panel mc-form-grid">
+            <label class="mc-field"><span>Channel name</span><input id="channelName" maxlength="31" placeholder="#weather" required></label>
+            <label class="mc-field"><span>Private key (hex, private channels only)</span><input id="channelPsk" type="password" autocomplete="new-password" maxlength="64" placeholder="32 or 64 hex characters"></label>
+            <div class="mc-form-actions mc-span-all">
+              <button type="submit" class="mc-btn mc-btn-primary">Add channel</button>
+            </div>
+          </form>
+          <div class="mc-panel flush">
+            <div id="channelList" class="mc-table-wrap"></div>
+          </div>
+        </section>
+
+        <section id="activity" class="section">
+          <div class="mc-section-head">
+            <div>
+              <span class="mc-eyebrow">Diagnostics</span>
+              <h1>Activity</h1>
+              <p>Newest first. Bounded and memory-only; feed clears when the app restarts.</p>
+            </div>
+          </div>
+          <div class="mc-panel flush">
+            <div id="activityList" class="mc-table-wrap"></div>
+          </div>
+        </section>
+
+        <section id="settings" class="section">
+          <div class="mc-section-head">
+            <div>
+              <span class="mc-eyebrow">Weather</span>
+              <h1>Settings</h1>
+              <p>Choose where forecasts are posted, what commands do and which emergency alerts are delivered.</p>
+            </div>
+          </div>
+          <form id="settingsForm" class="mc-panel mc-form-grid">
+            <label class="mc-field"><span>Node name</span><input id="settingName" maxlength="31" required></label>
+            <label class="mc-field"><span>Channel sender name</span><input id="settingSender" maxlength="31" required></label>
+            <label class="mc-field"><span>Location (city, zip or place)</span><input id="settingLocation" maxlength="80" placeholder="Portland, OR or 97035"></label>
+            <label class="mc-field"><span>Units</span>
+              <select id="settingUnits">
+                <option value="metric">Metric (C, km/h)</option>
+                <option value="imperial">Imperial (F, mph)</option>
+              </select>
+            </label>
+            <label class="mc-field"><span>Schedule channel</span><select id="settingChannel"></select></label>
+            <label class="mc-field"><span>Alerts channel (blank = schedule channel)</span><select id="settingAlertsChannel"></select></label>
+            <label class="mc-check"><input type="checkbox" id="settingCommands"><span>Allow wx city or zip commands</span></label>
+            <label class="mc-check"><input type="checkbox" id="settingErrorReplies"><span>Reply when a wx lookup fails</span></label>
+            <div class="mc-span-all"><div class="mc-divider"></div></div>
+            <label class="mc-check"><input type="checkbox" id="settingScheduleEnabled"><span>Scheduled forecast</span></label>
+            <label class="mc-field"><span>Schedule interval (seconds)</span><input id="settingScheduleInterval" type="number" min="300" max="86400" required></label>
+            <label class="mc-field"><span>Quiet start hour (0-23)</span><input id="settingQuietStart" type="number" min="0" max="23" required></label>
+            <label class="mc-field"><span>Quiet end hour (0-23)</span><input id="settingQuietEnd" type="number" min="0" max="23" required></label>
+            <label class="mc-check"><input type="checkbox" id="settingQuietEnabled"><span>Respect quiet hours for scheduled forecasts</span></label>
+            <div class="mc-span-all"><div class="mc-divider"></div></div>
+            <label class="mc-check"><input type="checkbox" id="settingAlertsEnabled"><span>Emergency alerts (NWS, US locations)</span></label>
+            <label class="mc-field"><span>Alert check interval (seconds)</span><input id="settingAlertInterval" type="number" min="120" max="3600" required></label>
+            <div class="mc-field mc-span-all">
+              <span>Alert severities</span>
+              <div class="check-list">
+                <label class="mc-check"><input type="checkbox" class="alert-severity" value="Extreme"><span>Extreme</span></label>
+                <label class="mc-check"><input type="checkbox" class="alert-severity" value="Severe"><span>Severe</span></label>
+                <label class="mc-check"><input type="checkbox" class="alert-severity" value="Moderate"><span>Moderate</span></label>
+                <label class="mc-check"><input type="checkbox" class="alert-severity" value="Minor"><span>Minor</span></label>
+                <label class="mc-check"><input type="checkbox" class="alert-severity" value="Unknown"><span>Unknown</span></label>
+              </div>
+            </div>
+            <div class="mc-form-actions mc-span-all">
+              <button type="submit" class="mc-btn mc-btn-primary">Save settings</button>
+              <span class="mc-muted">NWS alerts cover US locations only. Alerts are posted only on change; the first check establishes a silent baseline.</span>
+            </div>
+          </form>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -908,6 +908,42 @@ directory. Shared async HTTP helpers live in `mcmpy.net` (`net.http_request`,
 `tests/mpy_aichat_smoke.py`, and no C kernel changes. The SDK net helper is
 frozen into firmware images, so images must be rebuilt for firmware updates.
 
+## 19. Weather app and channel forecasts
+
+`apps/weather/` (app id `weather`, port `8700`) is a standalone channel
+weather service around one headless `Companion`, with a `network: "required"`
+manifest entry because forecasts and alerts need WiFi. It uses Open-Meteo for
+geocoding and forecasts and the NWS API for optional US emergency alerts, with
+no API key. See [apps/weather/README.md](../apps/weather/README.md) for the
+full guide.
+
+Add one or more channels, configure a location such as `Portland, OR` or
+`97035`, units and sender name, then enable commands, a scheduled forecast
+post and optional alerts. Channel messages like `wx 97035` or `wx Portland, OR`
+reply with a compact forecast. `wx` without a query uses the configured
+location. Per-sender cooldowns, a bounded job queue and RAM caches (forecast
+TTL 10 minutes) limit airtime and API use.
+
+Scheduled posts run on an interval with optional quiet hours in the location's
+local time. First posts happen one interval after boot, missed intervals are
+skipped and nothing is posted on fetch failure. NWS alerts are baseline
+silent on the first successful check after boot or configuration change, then
+new matching alert IDs are posted once within a 128-entry RAM dedupe list.
+Alerts ignore quiet hours and NWS coverage is US-only.
+
+All network access uses the shared `mcmpy.net.http_request()`/`http_get_json()`
+client with TLS verification, timeouts and response caps. Fetches require a
+valid UTC clock and never block the radio loop. Failures are visible in the
+web UI and activity feed; `wx` failure replies are configurable. Forecasts,
+geocodes, alert dedupe state, activity and timers are RAM-only. Settings and
+node identity/channels persist under `/config/apps/weather/`.
+
+The offline web UI uses the shared mcmpy foundation and profile menu; radio
+configuration stays in manager mode. The app is covered by
+`tests/test_weather.py` and `tests/mpy_weather_smoke.py`. Host and MicroPython
+unix tests use fake JSON responses, while live endpoints, hardware WiFi/TLS
+and on-air validation remain open in `docs/roadmap.md`.
+
 ## MicroPython networking notes
 
 - **WiFi**: port/hardware-specific (`network.WLAN` on ESP32). Use

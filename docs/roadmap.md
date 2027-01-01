@@ -132,7 +132,9 @@ Done:
   `companions` port `8100` with TCP endpoints `8101-8199`, `bot` port `8200`,
   `bbs` port `8300`, `observer` port `8400` with six MQTT/WebSocket uplinks,
   `stats` port `8500` with read-only aggregate device and kernel diagnostics,
-  `aichat` port `8600` with an OpenAI-compatible channel AI companion),
+  `aichat` port `8600` with an OpenAI-compatible channel AI companion,
+  `weather` port `8700` with Open-Meteo `wx` commands, scheduled forecasts
+  and optional NWS alerts),
   focused starter example app packages in
   `examples/` (`repeater`, `companion_ble`, `companion_tcp`, `python_cli`),
   explicit manifest `files` lists with optional gzip static assets,
@@ -190,6 +192,11 @@ Remaining validation and follow-ups:
   the radio loop, heap use during JSON prompt/response handling, on-air pacing
   and multi-app WiFi holds remain empirical. Host and MicroPython unix tests
   use a fake local endpoint and simulated channel sends.
+- Weather app hardware validation: live Open-Meteo and NWS requests with TLS
+  over ESP32 WiFi, clock synchronisation, scheduled posts, NWS alert baseline
+  and dedupe, quiet hours and channel send/receive while sharing the radio.
+  Host and MicroPython unix tests use fake JSON responses and simulated
+  channel sends.
 - Bench current measurements were taken on XIAO S3 WIO with a jittery meter
   in STA mode (`wifi_pm=max_modem`, RXPS `max`, `rx_boosted_gain=false`, TX
   22 dBm, MQTT brokers disabled and no HTTP traffic during readings). Average
