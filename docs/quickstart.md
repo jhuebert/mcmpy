@@ -145,8 +145,8 @@ overriding the saved hostname. Manager mode owns the shared web password and
 SSO cookie through `mesh.auth`; web apps use `mesh.web` session helpers and
 accept the shared cookie or `Authorization: Bearer <token>` without coupling to
 each other. App UI port blocks are 100 apart: Repeater `8000`, Companions `8100`
-(TCP endpoints `8101-8199`), Bots `8200`, BBS `8300`, Observer `8400` and
-Stats `8500`.
+(TCP endpoints `8101-8199`), Bots `8200`, BBS `8300`, Observer `8400`,
+Stats `8500` and AI Chat `8600`.
 Every app under `apps/` ships an offline web UI with system fonts, shared SDK
 tokens, components, browser helpers and icons, and the shared responsive
 navigation, topbar, auth flow and dialogs, with **Return to manager** in the

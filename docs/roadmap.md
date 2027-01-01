@@ -131,7 +131,8 @@ Done:
   primitives, premier installable apps in `apps/` (`repeater` port `8000`,
   `companions` port `8100` with TCP endpoints `8101-8199`, `bot` port `8200`,
   `bbs` port `8300`, `observer` port `8400` with six MQTT/WebSocket uplinks,
-  `stats` port `8500` with read-only aggregate device and kernel diagnostics),
+  `stats` port `8500` with read-only aggregate device and kernel diagnostics,
+  `aichat` port `8600` with an OpenAI-compatible channel AI companion),
   focused starter example app packages in
   `examples/` (`repeater`, `companion_ble`, `companion_tcp`, `python_cli`),
   explicit manifest `files` lists with optional gzip static assets,
@@ -184,6 +185,11 @@ Remaining validation and follow-ups:
 - Stats app hardware validation: live heap, flash, radio loop queue, kernel
   resource and observed traffic readings while sharing the radio with other
   apps, plus manual refresh and Return to manager on ESP32.
+- AI Chat app hardware validation: real OpenRouter and local llama-server
+  requests with TLS over ESP32 WiFi, concurrent model requests while sharing
+  the radio loop, heap use during JSON prompt/response handling, on-air pacing
+  and multi-app WiFi holds remain empirical. Host and MicroPython unix tests
+  use a fake local endpoint and simulated channel sends.
 - Bench current measurements were taken on XIAO S3 WIO with a jittery meter
   in STA mode (`wifi_pm=max_modem`, RXPS `max`, `rx_boosted_gain=false`, TX
   22 dBm, MQTT brokers disabled and no HTTP traffic during readings). Average
