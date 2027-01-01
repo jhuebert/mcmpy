@@ -142,15 +142,16 @@ Measured from the current build:
 - Firmware image measurements with pinned MicroPython `v1.29.0` (ESP-IDF
   `v5.4.2`), all including manager mode, the OTA runtime and the frozen boot
   hook:
-- `xiao_s3_wio`: app 2,188,064 B of a 2.5 MiB OTA slot (433,376 B free);
+- `xiao_s3_wio`: app 2,195,536 B of a 2.5 MiB OTA slot (425,904 B free);
     DIRAM 148,695 B used / 193,065 B free of 341,760 B; IRAM 16,383 / 1 B.
-  - `heltec_v42`: app 2,230,064 B of a 4 MiB OTA slot (1,964,240 B free);
+  - `heltec_v42`: app 2,237,536 B of a 4 MiB OTA slot (1,956,768 B free);
     DIRAM 146,787 B used / 194,973 B free of 341,760 B; IRAM 16,383 / 1 B.
   See [docs/radio.md](radio.md#measured-image-footprints) for the full board
   table.
 - Frozen modules execute from flash and use little heap; images store the
-  manager UI HTML, CSS and JS plus the shared app stylesheet, topbar helper and icon sprite
-  as gzip bytes in generated frozen asset modules. User apps live as
+  manager UI HTML, CSS and JS plus the shared app stylesheet, navigation, topbar,
+  auth and dialog helpers and icon sprite as gzip bytes in generated frozen asset
+  modules. User apps live as
   Python/`.mpy` packages on LittleFS so they can be updated without reflashing.
 
 ## Apps runtime model

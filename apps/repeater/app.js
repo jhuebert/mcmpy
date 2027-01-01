@@ -7,8 +7,6 @@
   var ADVERTS = [];
   var TRACES = [];
   var PATH_DISC = [];
-  var authRequired = false;
-  var authenticated = false;
   var appActive = false;
   var storageId = "";
   var lastEventSeq = 0;
@@ -18,8 +16,10 @@
   var pollTick = 0;
   var pollTimer = null;
   var stateTimer = null;
-  var dialogSubmit = null;
   var topbar = null;
+  var nav = null;
+  var auth = null;
+  var restartNotice = null;
   var decoder = window.TextDecoder ? new TextDecoder() : null;
   var encoder = window.TextEncoder ? new TextEncoder() : null;
 
@@ -66,6 +66,16 @@
     ignoreNextHash: false,
     pendingChatOpen: false
   };
+
+  var guard = McmpyUI.unsaved({
+    title: "Discard unsaved changes?",
+    message: "The repeater form has changes that have not been applied.",
+    confirmLabel: "Discard and leave",
+    cancelLabel: "Keep editing",
+    onChange: function () {
+      updateChangeBar();
+    }
+  });
 
   var ICONS = {
     home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-7h6v7"/>',
@@ -145,7 +155,6 @@
   }
   function byteLen(text) { return encoder ? encoder.encode(String(text || "")).length : String(text || "").length; }
   var dateFormatterCache = {};
-  var relativeFormatter = null;
   function localeFormat(ms, options) {
     var date = new Date(Number(ms));
     if (isNaN(date.getTime())) return "";
@@ -160,11 +169,11 @@
   }
   function formatTime(seconds) {
     if (!seconds) return "";
-    return localeFormat(Number(seconds) * 1000, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+    return McmpyUI.format.time(seconds);
   }
   function formatDateTime(seconds) {
     if (!seconds) return "";
-    return localeFormat(Number(seconds) * 1000, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+    return McmpyUI.format.shortDateTime(seconds, { year: true, seconds: true });
   }
   function parseDateValue(value) {
     if (!value) return null;
@@ -173,36 +182,21 @@
   }
   function formatIsoTime(value) {
     var d = parseDateValue(value);
-    return d ? localeFormat(d.getTime(), { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "";
+    return d ? McmpyUI.format.time(d.getTime() / 1000) : "";
   }
   function formatIsoDateTime(value) {
     var d = parseDateValue(value);
-    return d ? localeFormat(d.getTime(), { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }) : "";
+    return d ? McmpyUI.format.shortDateTime(d.getTime() / 1000, { year: true, seconds: true }) : "";
   }
   function formatMsTime(value) {
     if (!value) return "";
     var d = new Date(Number(value));
-    return isNaN(d.getTime()) ? "" : localeFormat(d.getTime(), { hour: "numeric", minute: "2-digit", second: "2-digit" });
+    return isNaN(d.getTime()) ? "" : McmpyUI.format.time(d.getTime() / 1000);
   }
   function fmtAgo(epoch) {
     if (!epoch) return "never";
     var now = Number(S && S.device && S.device.epoch ? S.device.epoch : Date.now() / 1000);
-    var s = Math.max(0, Math.floor(now - Number(epoch)));
-    var value, unit;
-    if (s < 60) { value = s; unit = "second"; }
-    else if (s < 3600) { value = Math.floor(s / 60); unit = "minute"; }
-    else if (s < 86400) { value = Math.floor(s / 3600); unit = "hour"; }
-    else { value = Math.floor(s / 86400); unit = "day"; }
-    try {
-      if (typeof Intl !== "undefined" && Intl.RelativeTimeFormat) {
-        if (!relativeFormatter) relativeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-        return relativeFormatter.format(-value, unit);
-      }
-    } catch (e) { /* fall through */ }
-    if (unit === "second") return value + "s ago";
-    if (unit === "minute") return value + "m ago";
-    if (unit === "hour") return value + "h ago";
-    return value + "d ago";
+    return McmpyUI.format.relativeTime(epoch, now);
   }
   function clockLabel(epoch) { return formatTime(epoch); }
   function dayLabel(ms) {
@@ -332,164 +326,7 @@
     return McmpyUI.request(path, {
       method: verb,
       body: body,
-      allowUnauthorized: allowUnauthorized,
-      onUnauthorized: function () {
-        handleUnauthorized(path.indexOf("/api/session") === 0 ? "" : "Session ended. Sign in again.");
-      }
-    });
-  }
-
-  function clearAuthTimers() {
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-    clearTimeout(stateTimer);
-    stateTimer = null;
-    stopSSE();
-  }
-  function hidePanels() {
-    $("boot").hidden = true;
-    $("login").hidden = true;
-    $("app").hidden = true;
-  }
-  function showBoot() {
-    hidePanels();
-    var boot = $("boot");
-    if (!boot.querySelector(".boot-mark")) {
-      boot.innerHTML = '<div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>Connecting to station</p>';
-    }
-    boot.hidden = false;
-    boot.classList.remove("is-done");
-  }
-  function showBootError(message) {
-    hidePanels();
-    var boot = $("boot");
-    boot.hidden = false;
-    boot.innerHTML = '<div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>' + esc(message) + '</p><button type="button" class="mc-btn" id="bootRetry">Try again</button>';
-    var retry = $("bootRetry");
-    if (retry) retry.addEventListener("click", startSession);
-  }
-  function showLogin(message) {
-    hidePanels();
-    appActive = false;
-    clearAuthTimers();
-    var login = $("login");
-    login.hidden = false;
-    var err = $("loginError");
-    if (message) {
-      err.textContent = message;
-      err.hidden = false;
-    } else {
-      err.hidden = true;
-      err.textContent = "";
-    }
-    $("loginPassword").value = "";
-    $("loginSubmit").disabled = false;
-    $("loginSubmit").textContent = "Sign in";
-    if (document.activeElement !== $("loginPassword")) {
-      setTimeout(function () { try { $("loginPassword").focus(); } catch (e) {} }, 30);
-    }
-  }
-  function handleUnauthorized(message) {
-    if (!appActive && !$("login").hidden) return;
-    authenticated = false;
-    clearAuthTimers();
-    closeDialog();
-    $("app").hidden = true;
-    $("view").innerHTML = "";
-    showLogin(message || "Sign in required.");
-  }
-
-  function startSession() {
-    showBoot();
-    McmpyUI.session().then(function (doc) {
-      authRequired = !!doc.auth_required;
-      authenticated = !!doc.authenticated;
-      if (!authenticated) {
-        showLogin("");
-        return;
-      }
-      enterApp();
-    }).catch(function () {
-      showBootError("Could not reach the station.");
-    });
-  }
-  function submitLogin(event) {
-    event.preventDefault();
-    var password = $("loginPassword").value;
-    var err = $("loginError");
-    if (!password) {
-      err.textContent = "Enter the shared device password.";
-      err.hidden = false;
-      return;
-    }
-    var submit = $("loginSubmit");
-    submit.disabled = true;
-    submit.textContent = "Signing in...";
-    err.hidden = true;
-    McmpyUI.login(password).then(function () {
-      authRequired = true;
-      authenticated = true;
-      $("loginPassword").value = "";
-      enterApp();
-    }).catch(function (error) {
-      submit.disabled = false;
-      submit.textContent = "Sign in";
-      err.textContent = error.message || "Sign in failed";
-      err.hidden = false;
-      $("loginPassword").select();
-    });
-  }
-  function logout() {
-    McmpyUI.logout().catch(function () {}).then(function () {
-      authRequired = true;
-      authenticated = false;
-      $("app").hidden = true;
-      $("view").innerHTML = "";
-      clearAuthTimers();
-      showLogin("");
-    });
-  }
-
-  // -- dialogs ---------------------------------------------------------------
-
-  function openDialog(html, onSubmit) {
-    var dialog = $("appDialog");
-    dialog.innerHTML = html;
-    dialogSubmit = onSubmit || null;
-    if (dialog.open) dialog.close();
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.setAttribute("open", "");
-    hydrateIcons(dialog);
-    var first = dialog.querySelector("input, select, textarea, .mc-btn-primary");
-    if (first) setTimeout(function () { try { first.focus(); } catch (e) {} }, 30);
-  }
-  function closeDialog() {
-    var dialog = $("appDialog");
-    dialogSubmit = null;
-    if (dialog.open && typeof dialog.close === "function") dialog.close();
-    else dialog.removeAttribute("open");
-  }
-  function dialogError(message) {
-    var box = $("appDialog").querySelector(".form-error");
-    if (box) {
-      box.textContent = message;
-      box.hidden = false;
-    } else {
-      toast(message, true);
-    }
-  }
-  function confirmDialog(options) {
-    var points = options.points && options.points.length ? '<ul class="confirm-points">' + options.points.map(function (p) { return "<li>" + esc(p) + "</li>"; }).join("") + "</ul>" : "";
-    var html = '<form class="mc-dialog-form" method="dialog">' +
-      '<div class="mc-dialog-head"><div><span class="mc-eyebrow">' + esc(options.eyebrow || "Confirm") + "</span><h2>" + esc(options.title || "Are you sure?") + "</h2>" +
-      (options.message ? '<p class="dialog-copy">' + esc(options.message) + "</p>" : "") + "</div>" +
-      '<button type="button" class="mc-icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
-      (points ? '<div class="mc-dialog-body">' + points + "</div>" : "") +
-      '<div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>' + esc(options.cancelLabel || "Cancel") + "</button>" +
-      '<button type="submit" class="mc-btn ' + (options.danger ?"danger solid" : "primary") + '">' + esc(options.confirmLabel || "Continue") + "</button></div></form>";
-    openDialog(html, function (event, form) {
-      event.preventDefault();
-      closeDialog();
-      if (options.onConfirm) options.onConfirm();
+      allowUnauthorized: allowUnauthorized
     });
   }
 
@@ -633,10 +470,7 @@
   function updateChrome() {
     if (!S) return;
     var dev = S.device || {};
-    var check = document.querySelectorAll("[data-nav]");
-    Array.prototype.forEach.call(check, function (el) {
-      el.classList.toggle("active", el.getAttribute("data-nav") === ui.page);
-    });
+    if (nav) nav.setActive(ui.page);
     var unread = totalUnread();
     ["msgBadge", "msgBadgeMobile"].forEach(function (id) {
       var el = $(id);
@@ -644,9 +478,10 @@
       el.textContent = unread > 99 ? "99+" : String(unread);
       el.hidden = !unread;
     });
-    if (topbar) {
-      topbar.setRestartNeeded(!!dev.reboot_required);
-      topbar.setSignOutVisible(authRequired && authenticated && !!dev.webui_auth);
+    if (topbar) topbar.setSignOutVisible(!!dev.webui_auth);
+    if (restartNotice) {
+      var pending = allNodes().some(function (n) { return n.pending; });
+      restartNotice.setNeeded(!!(dev.reboot_required || pending), rebootSummaryText());
     }
     document.title = unread ? "(" + unread + ") mcmpy Repeater" : "mcmpy Repeater";
   }
@@ -689,9 +524,6 @@
   function attentionItems() {
     var dev = S.device || {};
     var items = [];
-    if (dev.reboot_required) {
-      items.push({ tone: "warn", icon: "power", title: "Restart needed", text: rebootSummaryText(), action: '<button type="button" class="mc-btn mc-btn-sm" data-action="reboot">Review restart</button>' });
-    }
     if (dev.needs_setup && !local.wizardDismissed) {
       var liveNow = allNodes().some(function (n) { return n.live; });
       items.push({
@@ -708,10 +540,6 @@
     var errors = errorsList();
     if (errors.length) {
       items.push({ tone: "danger", icon: "alert-triangle", title: errors.length + " recorded error" + (errors.length === 1 ? "" : "s"), text: errors[errors.length - 1].where + ": " + errors[errors.length - 1].error, action: '<a class="mc-btn mc-btn-sm" href="#/traffic">Inspect traffic</a>' });
-    }
-    var pending = allNodes().filter(function (n) { return n.pending; });
-    if (pending.length && !dev.reboot_required) {
-      items.push({ tone: "warn", icon: "cpu", title: "Node slots changed", text: pending.map(function (n) { return n.name || n.id; }).join(", ") + " waiting for restart.", action: '<button type="button" class="mc-btn mc-btn-sm" data-action="reboot">Review restart</button>' });
     }
     return items;
   }
@@ -730,7 +558,8 @@
     var rx = Number(last.rx_total || 0), tx = Number(last.tx_total || 0), fwd = Number(last.rx_forwarded || 0);
     var items = attentionItems();
     var attentionHtml = items.length ? '<div class="attention-list">' + items.map(function (item) {
-      return '<div class="attention-item ' + item.tone + '"><span class="attention-icon">' + icon(item.icon) + '</span><div class="attention-copy"><strong>' + esc(item.title) + "</strong> <span>" + esc(item.text) + "</span></div>" + item.action + "</div>";
+      var bannerTone = item.tone === "danger" ? " mc-banner-danger" : (item.tone === "info" ? " mc-banner-info" : " mc-banner-warn");
+      return '<div class="mc-banner' + bannerTone + '">' + icon(item.icon) + '<div class="mc-banner-body"><strong>' + esc(item.title) + "</strong><span>" + esc(item.text) + "</span></div>" + item.action + "</div>";
     }).join("") + "</div>" : "";
     var ns = rep.stats || {};
     var nodeRows = nodes.length ? nodes.map(function (n) {
@@ -898,8 +727,8 @@
         '<span class="entity-side"><span>' + esc(contactTypeLabel(c.type)) + "</span><span>" + esc(fmtAgo(c.last_seen || c.last_advert)) + "</span></span></button>";
     }).join("");
     var detail = selected ? renderContactDetail(node, selected) : emptyState("network", "No contact selected", "Add a contact or select one from the list to inspect its route.", true);
-    return '<div class="toolbar"><div class="search-box">' + icon("search") + '<input type="search" id="contactSearch" data-filter="contacts" placeholder="Search contacts" value="' + esc(ui.contactSearch) + '"></div>' +
-      '<span class="toolbar-spacer"></span><span class="context-meta">' + (node.contacts || []).length + " contacts</span></div>" +
+    return '<div class="mc-toolbar"><div class="search-box">' + icon("search") + '<input type="search" id="contactSearch" data-filter="contacts" placeholder="Search contacts" value="' + esc(ui.contactSearch) + '"></div>' +
+      '<span class="mc-toolbar-spacer"></span><span class="context-meta">' + (node.contacts || []).length + " contacts</span></div>" +
       '<div class="split-view' + (ui.contactPub ?" show-detail" : "") + '" id="contactSplit">' +
       '<div class="list-pane"><div class="list-pane-head"><span>' + nodeName(node.id) + ' / contacts</span><span>' + (node.contacts || []).length + '</span></div><div class="entity-list" id="contactList">' +
       (rows || emptyState("network", ui.contactSearch ? "No matches" : "No contacts yet", ui.contactSearch ? "Try another search." : "Add a contact or let adverts auto-add one when policy allows.", true)) +
@@ -936,7 +765,7 @@
     }).join("");
     var body = rows || '<tr><td colspan="5">' + emptyState("compass", "No neighbours heard", "Run neighbour discovery from the repeater or wait for adverts.") + "</td></tr>";
     var note = node.kind === "repeater" ? "" : '<div class="inline-note" style="margin-bottom:14px">' + icon("info") + "<span>Neighbour discovery runs on the repeater. This table shows what the selected companion has heard.</span></div>";
-    return note + '<div class="toolbar"><span class="context-meta">' + (node.neighbors || []).length + " heard by " + esc(node.name || node.id) + '</span><span class="toolbar-spacer"></span><span class="context-meta">Last heard</span></div>' +
+    return note + '<div class="mc-toolbar"><span class="context-meta">' + (node.neighbors || []).length + " heard by " + esc(node.name || node.id) + '</span><span class="mc-toolbar-spacer"></span><span class="context-meta">Last heard</span></div>' +
       '<div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Neighbour</th><th>Signal</th><th>Heard</th><th class="hide-sm">Advert</th><th class="actions">Actions</th></tr></thead><tbody>' + body + "</tbody></table></div></div>";
   }
   function renderChannelsPane(node) {
@@ -974,7 +803,7 @@
         "<td>" + esc(c.permissions) + (c.shared_login ? " shared" : "") + "</td><td>" + esc(fmtAgo(c.last_activity || c.last_timestamp)) + "</td>" +
         '<td class="actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-danger" data-action="remove-acl" data-pub="' + esc(c.pubkey) + '">Remove</button></td></tr>';
     }).join("");
-    return '<div class="toolbar"><span class="context-meta">' + (node.acl_clients || []).length + " persisted ACL client" + ((node.acl_clients || []).length === 1 ? "" : "s") + '</span></div>' +
+    return '<div class="mc-toolbar"><span class="context-meta">' + (node.acl_clients || []).length + " persisted ACL client" + ((node.acl_clients || []).length === 1 ? "" : "s") + '</span></div>' +
       '<div class="table-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Client</th><th>Permissions</th><th>Last activity</th><th class="actions">Actions</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="4">' + emptyState("shield", "No persisted ACL clients", "Clients appear here after they authenticate with the repeater.") + "</td></tr>") +
       "</tbody></table></div></div>";
@@ -1693,18 +1522,20 @@
     return body;
   }
   function changeBarHtml() {
-    return '<div class="change-bar" id="changeBar" hidden><div class="change-copy"><span class="change-count" id="changeCount">0</span><span id="changeText">unsaved changes</span></div><div class="change-actions"><button type="button" class="mc-btn mc-btn-sm" data-action="discard-config">Discard</button><button type="button" class="mc-btn mc-btn-sm mc-btn-primary" data-action="save-config">Apply changes</button></div></div>';
+    return '<div class="mc-save-bar" id="changeBar" hidden><div class="mc-save-copy"><span class="mc-save-count" id="changeCount">0</span><span class="mc-save-note" id="changeText">unsaved changes</span></div><div class="mc-save-actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="discard-config">Discard</button><button type="button" class="mc-btn mc-btn-sm mc-btn-primary" data-action="save-config">Apply changes</button></div></div>';
   }
   function updateChangeBar() {
-    var bar = $("changeBar");
-    if (!bar) return;
     var count = 0;
-    if (ui.configTab === "repeater") count = repeaterChangedCount();
-    bar.hidden = count === 0;
-    var c = $("changeCount");
-    if (c) c.textContent = String(count);
-    var t = $("changeText");
-    if (t) t.textContent = count === 1 ? "unsaved change" : "unsaved changes";
+    if (S && ui.page === "configure" && ui.configTab === "repeater") count = repeaterChangedCount();
+    var bar = $("changeBar");
+    if (bar) {
+      bar.hidden = count === 0;
+      var c = $("changeCount");
+      if (c) c.textContent = String(count);
+      var t = $("changeText");
+      if (t) t.textContent = count === 1 ? "unsaved change" : "unsaved changes";
+    }
+    guard.setDirty(count > 0);
   }
   function renderCompanionsSection() {
     var nodes = allNodes().filter(function (n) { return n.kind === "companion"; });
@@ -1852,86 +1683,88 @@
       if (!(e && e.unauthorized)) toast((e && e.message) || "Could not refresh state", true);
     });
   }
-  function dialogHead(eyebrow, title, copy) {
-    return '<div class="mc-dialog-head"><div><span class="mc-eyebrow">' + esc(eyebrow) + "</span><h2>" + esc(title) + "</h2>" +
-      (copy ? '<p class="dialog-copy">' + esc(copy) + "</p>" : "") + '</div><button type="button" class="mc-icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>";
-  }
-  function dialogFoot(submitLabel, danger) {
-    return '<div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>Cancel</button><button type="submit" class="mc-btn ' + (danger ?"danger solid" : "primary") + '">' + esc(submitLabel) + "</button></div>";
-  }
   function openContactDialog() {
     var node = selectedNode();
     if (!node) { toast("Select a node first", true); return; }
-    var html = '<form class="mc-dialog-form" method="dialog">' + dialogHead("Contact", "Add contact", "Saved on " + (node.name || node.id) + ". The public key is 64 hex characters.") +
-      '<div class="mc-dialog-body"><p class="mc-form-error" role="alert" hidden></p><div class="mc-form-grid">' +
+    var body = '<div class="mc-form-grid">' +
       '<div class="mc-field mc-span-2"><label for="dl_contact_name">Name</label><input id="dl_contact_name" name="name" maxlength="31" required></div>' +
       '<div class="mc-field mc-span-2"><label for="dl_contact_pub">Public key</label><input id="dl_contact_pub" name="pubkey" maxlength="64" autocomplete="off" spellcheck="false" placeholder="64 hex characters" required></div>' +
       '<div class="mc-field"><label for="dl_contact_type">Node type</label><select id="dl_contact_type" name="type"><option value="1">Client</option><option value="2">Repeater</option><option value="3">Room</option><option value="4" selected>Sensor</option><option value="0">Unknown</option></select></div>' +
-      '</div></div><div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>Cancel</button><button type="submit" class="mc-btn mc-btn-primary">' + icon("plus") + "Add contact</button></div></form>";
-    openDialog(html, function (event) {
-      event.preventDefault();
-      var name = $("dl_contact_name").value.trim();
-      var pub = $("dl_contact_pub").value.trim();
-      var type = parseInt($("dl_contact_type").value, 10);
-      if (!name) { dialogError("Enter a contact name."); return; }
-      if (!/^[0-9a-fA-F]{64}$/.test(pub)) { dialogError("Public key must be 64 hex characters."); return; }
-      api("/api/nodes/" + encodeURIComponent(node.id) + "/contacts", { action: "add", name: name, pubkey: pub, type: type }).then(function () {
+      '</div>';
+    McmpyUI.dialog({
+      eyebrow: "Contact",
+      title: "Add contact",
+      subtitle: "Saved on " + (node.name || node.id) + ". The public key is 64 hex characters.",
+      body: body,
+      submitLabel: "Add contact",
+      onSubmit: async function (form) {
+        var name = form.querySelector("#dl_contact_name").value.trim();
+        var pub = form.querySelector("#dl_contact_pub").value.trim();
+        var type = parseInt(form.querySelector("#dl_contact_type").value, 10);
+        if (!name) return "Enter a contact name.";
+        if (!/^[0-9a-fA-F]{64}$/.test(pub)) return "Public key must be 64 hex characters.";
+        await api("/api/nodes/" + encodeURIComponent(node.id) + "/contacts", { action: "add", name: name, pubkey: pub, type: type });
         ui.contactPub = pub.toUpperCase();
         ui.contactSearch = "";
-        closeDialog();
         toast("Contact added");
-        return reloadState();
-      }).catch(function (err) { dialogError(err.message); });
+        await reloadState();
+        return true;
+      }
     });
   }
   function openCompanionDialog(comp) {
     var editing = !!comp;
     var d = comp || { name: "", port: 5000, admin: true, read_only: false, allow_secrets: true };
     var port = d.port != null ? d.port : 0;
-    var html = '<form class="mc-dialog-form" method="dialog">' + dialogHead(editing ? "Companion " + d.id : "New companion",
-      editing ? "Edit companion" : "Add companion",
-      editing ? "Name changes apply live. Endpoint and role changes apply after a restart." : "A new chat identity and config are created on first boot. Use port 0 for a headless bot or sensor.") +
-      '<div class="mc-dialog-body"><p class="mc-form-error" role="alert" hidden></p><div class="mc-form-grid">' +
+    var body = '<div class="mc-form-grid">' +
       '<div class="mc-field"><label for="dl_comp_name">Name</label><input id="dl_comp_name" maxlength="31" value="' + esc(d.name || "") + '" required></div>' +
       '<div class="mc-field"><label for="dl_comp_port">TCP port (0 = headless)</label><input id="dl_comp_port" type="number" min="0" max="65535" value="' + esc(port) + '"></div>' +
       '<div class="mc-field mc-span-2"><label class="mc-switch-field"><input type="checkbox" id="dl_comp_admin"' + (d.admin !== false ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Admin session</strong><small>Companion clients may authenticate as admin.</small></span></label>' +
       '<label class="mc-switch-field"><input type="checkbox" id="dl_comp_ro"' + (d.read_only ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Read-only session</strong><small>Allowed clients are restricted to read-only commands.</small></span></label>' +
       '<label class="mc-switch-field"><input type="checkbox" id="dl_comp_secrets"' + (d.allow_secrets !== false ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Allow secrets</strong><small>Permit secret-bearing companion commands.</small></span></label></div>' +
-      '</div></div><div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>Cancel</button><button type="submit" class="mc-btn mc-btn-primary">' + esc(editing ? "Save companion" : "Add companion") + "</button></div></form>";
-    openDialog(html, function (event) {
-      event.preventDefault();
-      var name = $("dl_comp_name").value.trim();
-      if (!name) { dialogError("Enter a companion name."); return; }
-      var body = {
-        name: name,
-        port: intValue($("dl_comp_port").value, 0),
-        admin: $("dl_comp_admin").checked,
-        read_only: $("dl_comp_ro").checked,
-        allow_secrets: $("dl_comp_secrets").checked
-      };
-      var url = editing ? "/api/companions/" + encodeURIComponent(d.id) : "/api/companions";
-      api(url, body).then(function (res) {
-        closeDialog();
+      '</div>';
+    McmpyUI.dialog({
+      eyebrow: editing ? "Companion " + d.id : "New companion",
+      title: editing ? "Edit companion" : "Add companion",
+      subtitle: editing ? "Name changes apply live. Endpoint and role changes apply after a restart." : "A new chat identity and config are created on first boot. Use port 0 for a headless bot or sensor.",
+      body: body,
+      submitLabel: editing ? "Save companion" : "Add companion",
+      onSubmit: async function (form) {
+        var name = form.querySelector("#dl_comp_name").value.trim();
+        if (!name) return "Enter a companion name.";
+        var payload = {
+          name: name,
+          port: intValue(form.querySelector("#dl_comp_port").value, 0),
+          admin: form.querySelector("#dl_comp_admin").checked,
+          read_only: form.querySelector("#dl_comp_ro").checked,
+          allow_secrets: form.querySelector("#dl_comp_secrets").checked
+        };
+        var url = editing ? "/api/companions/" + encodeURIComponent(d.id) : "/api/companions";
+        var res = await api(url, payload);
         var note = editing ? "Companion endpoint or role changed. Restart needed." : "Companion added. Restart needed.";
         if (markReboot(res, note)) toast(editing && !res.reboot_required ? "Companion name saved" : (editing ? "Companion saved. Restart needed." : "Companion added. Restart needed."));
         else toast("Companion saved");
-        return reloadState();
-      }).catch(function (err) { dialogError(err.message); });
+        await reloadState();
+        return true;
+      }
     });
   }
   function openBlePinDialog(node) {
-    var html = '<form class="mc-dialog-form" method="dialog">' + dialogHead("BLE pairing", "Set BLE PIN", "Six-digit pairing PIN for " + (node.name || node.id) + ". Use 0 for the default 123456. Applies live.") +
-      '<div class="mc-dialog-body"><p class="mc-form-error" role="alert" hidden></p><div class="mc-field"><label for="dl_ble_pin">BLE PIN</label><input id="dl_ble_pin" type="number" min="0" max="999999" value="' + esc(node.ble_pin != null ? node.ble_pin : 0) + '"></div></div>' +
-      dialogFoot("Save PIN") + "</form>";
-    openDialog(html, function (event) {
-      event.preventDefault();
-      var pin = intValue($("dl_ble_pin").value, NaN);
-      if (isNaN(pin) || pin < 0 || pin > 999999) { dialogError("Enter a PIN from 0 to 999999."); return; }
-      api("/api/nodes/" + encodeURIComponent(node.id) + "/ble-pin", { pin: pin }).then(function () {
-        closeDialog();
+    var body = '<div class="mc-field"><label for="dl_ble_pin">BLE PIN</label><input id="dl_ble_pin" type="number" min="0" max="999999" value="' + esc(node.ble_pin != null ? node.ble_pin : 0) + '"></div>';
+    McmpyUI.dialog({
+      eyebrow: "BLE pairing",
+      title: "Set BLE PIN",
+      subtitle: "Six-digit pairing PIN for " + (node.name || node.id) + ". Use 0 for the default 123456. Applies live.",
+      body: body,
+      submitLabel: "Save PIN",
+      onSubmit: async function (form) {
+        var pin = intValue(form.querySelector("#dl_ble_pin").value, NaN);
+        if (isNaN(pin) || pin < 0 || pin > 999999) return "Enter a PIN from 0 to 999999.";
+        await api("/api/nodes/" + encodeURIComponent(node.id) + "/ble-pin", { pin: pin });
         toast("BLE PIN updated");
-        return reloadState();
-      }).catch(function (err) { dialogError(err.message); });
+        await reloadState();
+        return true;
+      }
     });
   }
   function openSetupDialog() {
@@ -1939,39 +1772,54 @@
     ui.setupOffered = true;
     var rep = nodeById("repeater") || {};
     if (!rep.live) {
-      confirmDialog({
+      McmpyUI.confirm({
         eyebrow: "Repeater unavailable",
         title: "Restart the station?",
         message: "The repeater node did not load in this boot. Restart the station and check recorded errors.",
-        confirmLabel: "Restart station",
-        onConfirm: function () { topbar.restart(); }
+        confirmLabel: "Restart station"
+      }).then(function (ok) {
+        if (ok) topbar.restart();
       });
       return;
     }
-    var html = '<form class="mc-dialog-form" method="dialog">' +
-      '<div class="mc-dialog-head"><div><span class="mc-eyebrow">Getting started</span><h2>Set up this repeater</h2><p class="dialog-copy">Runs entirely on the device and works offline. You can skip and finish later from Home.</p></div><button type="button" class="mc-icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
-      '<div class="setup-progress" aria-hidden="true"><i class="done"></i><i></i></div>' +
-      '<div class="mc-dialog-body"><p class="mc-form-error" role="alert" hidden></p><div class="mc-form-grid">' +
+    var body = '<div class="setup-progress" aria-hidden="true"><i class="done"></i><i></i></div>' +
+      '<div class="mc-form-grid">' +
       '<div class="mc-field mc-span-2"><label for="wz_name">Repeater name</label><input id="wz_name" maxlength="31" value="' + esc(rep.name && rep.name !== "repeater" ? rep.name : "") + '"></div>' +
       '<div class="mc-field"><label for="wz_lat">Latitude</label><input id="wz_lat" type="number" step="0.000001" min="-90" max="90" value="' + esc(rep.latitude != null && rep.live ? fmtInputNum(rep.latitude) : "") + '"></div>' +
       '<div class="mc-field"><label for="wz_lon">Longitude</label><input id="wz_lon" type="number" step="0.000001" min="-180" max="180" value="' + esc(rep.longitude != null && rep.live ? fmtInputNum(rep.longitude) : "") + '"></div>' +
       '<div class="mc-field"><label for="wz_admin">Repeater admin password</label><input id="wz_admin" type="password" maxlength="64" autocomplete="new-password" placeholder="Blank = keep current"></div>' +
-      '</div></div><div class="mc-dialog-foot"><button type="button" class="mc-btn" data-setup-skip>Skip for now</button><button type="submit" class="mc-btn mc-btn-primary">Complete setup</button></div></form>';
-    openDialog(html, function (event) {
-      event.preventDefault();
-      var body = { repeater: { name: $("wz_name").value.trim(), latitude: numberValue($("wz_lat").value, 0), longitude: numberValue($("wz_lon").value, 0) } };
-      if (!body.repeater.name) { dialogError("Enter a repeater name."); return; }
-      var admin = $("wz_admin").value;
-      if (admin) body.repeater.admin_password = admin;
-      api("/api/setup", body).then(function () {
-        closeDialog();
+      '</div>';
+    McmpyUI.dialog({
+      eyebrow: "Getting started",
+      title: "Set up this repeater",
+      subtitle: "Runs entirely on the device and works offline. You can skip and finish later from Home.",
+      body: body,
+      buttons: [
+        { label: "Skip for now", value: "skip", variant: "ghost" },
+        { label: "Complete setup", variant: "primary", submit: true }
+      ],
+      onSubmit: async function (form) {
+        var payload = { repeater: { name: form.querySelector("#wz_name").value.trim(), latitude: numberValue(form.querySelector("#wz_lat").value, 0), longitude: numberValue(form.querySelector("#wz_lon").value, 0) } };
+        if (!payload.repeater.name) return "Enter a repeater name.";
+        var admin = form.querySelector("#wz_admin").value;
+        if (admin) payload.repeater.admin_password = admin;
+        await api("/api/setup", payload);
         local.wizardDismissed = true;
         saveLocalSoon();
         toast("Setup saved");
-        return reloadState();
-      }).catch(function (err) { dialogError(err.message); });
+        await reloadState();
+        return true;
+      }
+    }).then(function (value) {
+      if (value === "skip") {
+        local.wizardDismissed = true;
+        saveLocalSoon();
+        renderCurrent(true);
+        toast("You can finish setup from Home later");
+      }
     });
   }
+
   function discardConfig() {
     if (ui.configTab === "repeater") ui.repeaterBaseline = repeaterValuesFromState();
     toast("Changes discarded");
@@ -2024,20 +1872,20 @@
     }
   }
   function removeCompanionConfirm(node) {
-    confirmDialog({
+    McmpyUI.confirm({
       eyebrow: "Companion",
       title: "Remove " + (node.name || node.id) + "?",
       message: "The companion entry is removed from WebUI state. Its saved node config directory stays on the device.",
       points: ["Restart the station after removing a companion.", "If this companion owned the BLE slot, choose another or leave it empty."],
       confirmLabel: "Remove companion",
-      danger: true,
-      onConfirm: function () {
-        api("/api/companions/" + encodeURIComponent(node.id), {}, "DELETE").then(function (res) {
-          if (markReboot(res, "Companion removed. Restart needed.")) toast("Companion removed. Restart needed.");
-          else toast("Companion removed");
-          return reloadState();
-        }).catch(function (err) { toast(err.message, true); });
-      }
+      danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      api("/api/companions/" + encodeURIComponent(node.id), {}, "DELETE").then(function (res) {
+        if (markReboot(res, "Companion removed. Restart needed.")) toast("Companion removed. Restart needed.");
+        else toast("Companion removed");
+        return reloadState();
+      }).catch(function (err) { toast(err.message, true); });
     });
   }
   function saveBleSelection(select) {
@@ -2172,16 +2020,11 @@
       var discardTarget = destination;
       ui.ignoreNextHash = true;
       location.hash = ui.activeHash || "#/home";
-      confirmDialog({
-        eyebrow: "Unsaved changes",
-        title: "Discard unsaved changes?",
-        message: "The repeater form has changes that have not been applied.",
-        confirmLabel: "Discard and leave",
-        danger: true,
-        onConfirm: function () {
-          ui.repeaterBaseline = null;
-          navigate(discardTarget);
-        }
+      guard.confirmLeave().then(function (ok) {
+        if (!ok) return;
+        ui.repeaterBaseline = null;
+        guard.reset();
+        navigate(discardTarget);
       });
       return;
     }
@@ -2285,7 +2128,7 @@
       credentials: "same-origin"
     }).then(function (response) {
       if (response.status === 401) {
-        handleUnauthorized("Session ended. Sign in again.");
+        if (auth) auth.expire();
         return null;
       }
       if (!response.ok || !response.body) throw new Error("Live stream HTTP " + response.status);
@@ -2375,36 +2218,21 @@
 
   // -- boot / auth entry -----------------------------------------------------
 
-  function enterApp() {
-    return loadState(false).then(function () {
-      return Promise.all([loadMessages(), loadPackets()]);
-    }).then(function () {
-      $("login").hidden = true;
-      $("app").hidden = false;
-      appActive = true;
-      hydrateIcons(document);
-      if (!location.hash || location.hash === "#/" || location.hash === "#") location.hash = "#/home";
-      var parts = firstPathToken(location.hash);
-      ui.page = parts[0] || "home";
-      ui.sub = parts[1] || "";
-      if (ui.page === "network") ui.networkTab = networkTabLabel(ui.sub) ? ui.sub : "contacts";
-      if (ui.page === "configure") ui.configTab = configTabLabel(ui.sub) ? ui.sub : "repeater";
-      if (["home", "network", "traffic", "configure"].indexOf(ui.page) < 0) { ui.page = "home"; location.hash = "#/home"; }
-      ui.activeHash = routeHashFor(ui.page, ui.page === "network" ? ui.networkTab : (ui.page === "configure" ? ui.configTab : ""));
-      renderCurrent(true);
-      startLive();
-      setTimeout(function () {
-        var boot = $("boot");
-        if (boot) boot.classList.add("is-done");
-        setTimeout(function () { if (boot) boot.hidden = true; }, 220);
-      }, 30);
-      if (S && S.device && S.device.needs_setup && !local.wizardDismissed && !ui.setupOffered) {
-        setTimeout(openSetupDialog, 260);
-      }
-    }).catch(function (err) {
-      if (err && err.unauthorized) return;
-      showBootError("Could not load station state.");
-    });
+  function stopLive() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    clearTimeout(stateTimer);
+    stateTimer = null;
+    stopSSE();
+  }
+
+  function onLeave() {
+    appActive = false;
+    stopLive();
+    guard.reset();
+    ui.repeaterBaseline = null;
+    S = null;
+    $("view").innerHTML = "";
+    if (restartNotice) restartNotice.hide();
   }
 
   // -- actions and forms -----------------------------------------------------
@@ -2497,20 +2325,6 @@
       }
       return;
     }
-    if (action === "setup-enable-repeater") {
-      api("/api/repeater", { enabled: true }).then(function (res) {
-        closeDialog();
-        if (markReboot(res, "Repeater enabled. Restart needed.")) toast("Repeater enabled. Restart needed.");
-        else toast("Repeater already enabled");
-        return reloadState();
-      }).catch(function (err) { dialogError(err.message); });
-      return;
-    }
-    if (action === "setup-add-companion") {
-      closeDialog();
-      openCompanionDialog(null);
-      return;
-    }
     if (action === "open-add-contact") { openContactDialog(); return; }
     if (action === "edit-companion") { openCompanionDialog(nodeById(el.getAttribute("data-id"))); return; }
     if (action === "add-companion") { openCompanionDialog(null); return; }
@@ -2583,25 +2397,25 @@
       return;
     }
     if (action === "clear-local") {
-      confirmDialog({
+      McmpyUI.confirm({
         eyebrow: "Browser history",
         title: "Clear browser history?",
         message: "This clears the message, packet and draft mirror saved by this browser. Device configs and node state are not touched.",
         points: ["Device RAM rings still hold recent activity until the station restarts.", "Favorites and mute choices are kept."],
         confirmLabel: "Clear browser history",
-        danger: true,
-        onConfirm: function () {
-          local.messages = [];
-          local.packets = [];
-          local.seen = {};
-          local.drafts = {};
-          MESSAGES = [];
-          PACKETS = [];
-          saveLocal();
-          if (ui.page === "messages") renderMessages();
-          updateChrome();
-          toast("Browser history cleared");
-        }
+        danger: true
+      }).then(function (ok) {
+        if (!ok) return;
+        local.messages = [];
+        local.packets = [];
+        local.seen = {};
+        local.drafts = {};
+        MESSAGES = [];
+        PACKETS = [];
+        saveLocal();
+        if (ui.page === "messages") renderMessages();
+        updateChrome();
+        toast("Browser history cleared");
       });
       return;
     }
@@ -2651,40 +2465,40 @@
     }
     if (action === "filter-clear") {
       var cnode = el.getAttribute("data-node") || "";
-      confirmDialog({
+      McmpyUI.confirm({
         eyebrow: "Filters",
         title: "Reset " + nodeName(cnode) + " filter policy?",
         message: "This saves the default forwarding document and removes active responder policies for this node.",
         confirmLabel: "Reset defaults",
-        danger: true,
-        onConfirm: function () {
-          api("/api/filters/nodes/" + encodeURIComponent(cnode), {}, "DELETE").then(function () {
-            toast("Filter policy reset");
-            return api("/api/filters", null, "GET");
-          }).then(function (fresh) {
-            FILTERS = fresh;
-            renderCurrent(true);
-          }).catch(function (err) { toast(err.message, true); });
-        }
+        danger: true
+      }).then(function (ok) {
+        if (!ok) return;
+        api("/api/filters/nodes/" + encodeURIComponent(cnode), {}, "DELETE").then(function () {
+          toast("Filter policy reset");
+          return api("/api/filters", null, "GET");
+        }).then(function (fresh) {
+          FILTERS = fresh;
+          renderCurrent(true);
+        }).catch(function (err) { toast(err.message, true); });
       });
       return;
     }
     if (action === "remove-contact") {
       var cpub = el.getAttribute("data-pub") || "";
       var contact = contactByPub(node, cpub);
-      confirmDialog({
+      McmpyUI.confirm({
         eyebrow: "Contact",
         title: "Remove " + ((contact && contact.name) || shortPub(cpub)) + "?",
         message: "The saved contact is removed from this node. Direct conversations with it stay in the browser mirror.",
         confirmLabel: "Remove contact",
-        danger: true,
-        onConfirm: function () {
-          api("/api/nodes/" + encodeURIComponent(nodeId) + "/contacts", { action: "remove", pubkey: cpub }).then(function () {
-            ui.contactPub = "";
-            toast("Contact removed");
-            return reloadState();
-          }).catch(function (err) { toast(err.message, true); });
-        }
+        danger: true
+      }).then(function (ok) {
+        if (!ok) return;
+        api("/api/nodes/" + encodeURIComponent(nodeId) + "/contacts", { action: "remove", pubkey: cpub }).then(function () {
+          ui.contactPub = "";
+          toast("Contact removed");
+          return reloadState();
+        }).catch(function (err) { toast(err.message, true); });
       });
       return;
     }
@@ -2706,35 +2520,35 @@
     }
     if (action === "remove-channel") {
       var cname = el.getAttribute("data-name") || "";
-      confirmDialog({
+      McmpyUI.confirm({
         eyebrow: "Channel",
         title: "Remove " + cname + "?",
         message: "The channel and its PSK are removed from this node. Browser conversation history remains local.",
         confirmLabel: "Remove channel",
-        danger: true,
-        onConfirm: function () {
-          api("/api/nodes/" + encodeURIComponent(nodeId) + "/channels", { action: "remove", name: cname }).then(function () {
-            toast("Channel removed");
-            return reloadState();
-          }).catch(function (err) { toast(err.message, true); });
-        }
+        danger: true
+      }).then(function (ok) {
+        if (!ok) return;
+        api("/api/nodes/" + encodeURIComponent(nodeId) + "/channels", { action: "remove", name: cname }).then(function () {
+          toast("Channel removed");
+          return reloadState();
+        }).catch(function (err) { toast(err.message, true); });
       });
       return;
     }
     if (action === "remove-region") {
       var rname = el.getAttribute("data-name") || "";
-      confirmDialog({
+      McmpyUI.confirm({
         eyebrow: "Region",
         title: "Remove " + rname + "?",
         message: "The flood scope is removed from this node and its config.",
         confirmLabel: "Remove region",
-        danger: true,
-        onConfirm: function () {
-          api("/api/nodes/" + encodeURIComponent(nodeId) + "/regions", { action: "remove", name: rname }).then(function () {
-            toast("Region removed");
-            return reloadState();
-          }).catch(function (err) { toast(err.message, true); });
-        }
+        danger: true
+      }).then(function (ok) {
+        if (!ok) return;
+        api("/api/nodes/" + encodeURIComponent(nodeId) + "/regions", { action: "remove", name: rname }).then(function () {
+          toast("Region removed");
+          return reloadState();
+        }).catch(function (err) { toast(err.message, true); });
       });
       return;
     }
@@ -2765,10 +2579,27 @@
     try { el.focus(); if (el.setSelectionRange) el.setSelectionRange(value.length, value.length); } catch (e) { /* ignore */ }
   }
   function bindGlobalEvents() {
+    nav = McmpyUI.nav({
+      mount: "#mcNav",
+      brand: {
+        app: "Repeater",
+        subtitle: "Repeater console",
+        href: "#/home",
+        ariaLabel: "mcmpy Repeater home"
+      },
+      label: "Primary navigation",
+      items: [
+        { id: "home", label: "Home", href: "#/home", icon: iconSvg("home") },
+        { id: "network", label: "Network", href: "#/network/contacts", icon: iconSvg("network") },
+        { id: "traffic", label: "Traffic", href: "#/traffic", icon: iconSvg("activity") },
+        { rule: true },
+        { id: "configure", label: "Configure", href: "#/configure/repeater", icon: iconSvg("sliders") }
+      ]
+    });
     topbar = McmpyUI.topbar({
       mount: "#mcTopbar",
       appName: "Repeater",
-      onSignOut: logout,
+      onSignOut: function () { if (auth) auth.signOut(); },
       restartMessage: function () { return rebootSummaryText(); },
       restartPoints: function () {
         var points = ui.rebootNotes.length ? ui.rebootNotes.slice() : [];
@@ -2781,36 +2612,9 @@
         return points;
       }
     });
-    $("loginForm").addEventListener("submit", submitLogin);
-    var reveal = $("loginReveal");
-    reveal.innerHTML = iconSvg("eye");
-    reveal.addEventListener("click", function () {
-      var input = $("loginPassword");
-      var show = input.type === "password";
-      input.type = show ? "text" : "password";
-      reveal.innerHTML = iconSvg(show ? "eye-off" : "eye");
-      reveal.setAttribute("aria-pressed", show ? "true" : "false");
-      reveal.setAttribute("aria-label", show ? "Hide password" : "Show password");
-      input.focus();
-    });
-    $("appDialog").addEventListener("submit", function (event) {
-      event.preventDefault();
-      if (dialogSubmit) dialogSubmit(event, event.target);
-    });
-    $("appDialog").addEventListener("click", function (event) {
-      if (event.target && event.target.closest && event.target.closest("[data-dialog-close]")) closeDialog();
-      else if (event.target === $("appDialog")) closeDialog();
-    });
-    $("appDialog").addEventListener("close", function () { dialogSubmit = null; });
-    $("appDialog").addEventListener("cancel", function () { dialogSubmit = null; });
-    $("appDialog").addEventListener("click", function (event) {
-      if (event.target && event.target.closest && event.target.closest("[data-setup-skip]")) {
-        closeDialog();
-        local.wizardDismissed = true;
-        saveLocalSoon();
-        renderCurrent(true);
-        toast("You can finish setup from Home later");
-      }
+    restartNotice = McmpyUI.restartNotice({
+      topbar: topbar,
+      onRestart: function () { topbar.restart(); }
     });
 
     document.addEventListener("click", function (event) {
@@ -2822,8 +2626,6 @@
         copyText(copyBtn.getAttribute("data-copy"), copyBtn.getAttribute("data-copy-label") || "Value");
         return;
       }
-      var closeBtn = target.closest("[data-dialog-close]");
-      if (closeBtn) { event.preventDefault(); closeDialog(); return; }
       var scrollBtn = target.closest("[data-scroll]");
       if (scrollBtn) {
         event.preventDefault();
@@ -2883,7 +2685,6 @@
     document.addEventListener("submit", function (event) {
       var form = event.target;
       if (!form || !form.getAttribute) return;
-      if (form.closest && form.closest("#appDialog")) return;
       var kind = form.getAttribute("data-form");
       if (!kind) return;
       event.preventDefault();
@@ -2972,7 +2773,50 @@
     });
   }
 
-  McmpyUI.enhance();
-  bindGlobalEvents();
-  startSession();
+  function onEnter() {
+    appActive = true;
+    return loadState(false).then(function () {
+      return Promise.all([loadMessages(), loadPackets()]);
+    }).then(function () {
+      hydrateIcons(document);
+      if (!location.hash || location.hash === "#/" || location.hash === "#") location.hash = "#/home";
+      var parts = firstPathToken(location.hash);
+      ui.page = parts[0] || "home";
+      ui.sub = parts[1] || "";
+      if (ui.page === "network") ui.networkTab = networkTabLabel(ui.sub) ? ui.sub : "contacts";
+      if (ui.page === "configure") ui.configTab = configTabLabel(ui.sub) ? ui.sub : "repeater";
+      if (["home", "network", "traffic", "configure"].indexOf(ui.page) < 0) { ui.page = "home"; location.hash = "#/home"; }
+      ui.activeHash = routeHashFor(ui.page, ui.page === "network" ? ui.networkTab : (ui.page === "configure" ? ui.configTab : ""));
+      renderCurrent(true);
+      startLive();
+      if (S && S.device && S.device.needs_setup && !local.wizardDismissed && !ui.setupOffered) {
+        setTimeout(openSetupDialog, 260);
+      }
+    });
+  }
+
+  function boot() {
+    McmpyUI.enhance();
+    bindGlobalEvents();
+    auth = McmpyUI.authFlow({
+      app: "#app",
+      boot: { text: "Connecting to station" },
+      errorText: "Could not reach the station",
+      login: {
+        brand: { app: "Repeater" },
+        eyebrow: "Protected station",
+        title: "Sign in to continue",
+        description: "Enter the shared web password configured in manager mode.",
+        note: { label: "REPEATER CONSOLE", text: "Repeater, traffic and policies. Served entirely by the device." }
+      },
+      onEnter: onEnter,
+      onLeave: onLeave,
+      onSession: function (session) {
+        if (topbar) topbar.setSignOutVisible(!!(session && session.auth_required));
+      }
+    });
+    auth.start();
+  }
+
+  boot();
 })();

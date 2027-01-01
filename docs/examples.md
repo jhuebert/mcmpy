@@ -801,7 +801,8 @@ share one radio and one manager-owned web password:
   node config directory. It has no console, clock sync, access, power, Traffic
   view or filter editor.
 
-Both apps use the same manager-owned password and `mcmpy_session` SSO cookie.
+Both apps use the shared responsive navigation, auth flow, dialogs and topbar,
+and the same manager-owned password and `mcmpy_session` SSO cookie.
 Manager mode sets the salted hash in `/config/manager/config.json`; apps call
 `mesh.auth` read-only and accept the cookie (or an `Authorization: Bearer
 <token>` header from a non-browser client). One sign-in covers manager and all

@@ -434,10 +434,26 @@ Active development: mcmpy's own backwards compatibility is not a contract.
   is optional for third-party apps: they may use all, some or none of its CSS,
   JS and icons. Built-in apps and manager mode are the reference consumers.
 - Manager mode is a special app. It must use the same shared browser code as
-  installed apps, especially `mcmpy-ui.css`, `mcmpy-ui.js` and the
-  `McmpyUI.topbar` helper, rather than keeping a parallel manager-only topbar,
-  theme control or action flow. Manager-specific layout and screens remain in
-  `manager/`.
+  installed apps, especially `mcmpy-ui.css`, `mcmpy-ui.js`, the shared nav,
+  topbar, auth flow, dialog handling and restart flows, rather than keeping
+  parallel manager-only implementations. Manager-specific layout and screens
+  remain in `manager/`.
+- Navigation uses the shared `McmpyUI.nav` helper and its single responsive
+  element for the full sidebar, tablet icon rail and mobile bottom navigation.
+  Apps supply items, optional brand, icons, badges and footer content; custom
+  sidebar footers such as manager storage, heap and version are footer slots
+  and stay hidden on compact and mobile layouts. Do not reintroduce a separate
+  mobile nav item list.
+- Auth uses the shared `McmpyUI.authFlow` lifecycle for startup, optional
+  preflight, session checks, login, sign-out, 401/session expiry, shared boot
+  and error states and dialog cleanup. Built-in apps and manager provide
+  `onEnter` and `onLeave` hooks for app data and timers; they do not keep
+  private login, logout, boot retry or unauthorized handlers. Manager first-run
+  setup and unreachable states use the same auth screen and flow.
+- Dialogs use the shared native `<dialog>` markup, CSS and `McmpyUI.dialog` or
+  `McmpyUI.confirm` helpers. Manager and apps do not keep private
+  modal/backdrop CSS, modal host elements, confirm helpers or dialog plumbing.
+  Dynamic dialogs close when auth leaves the app.
 - The shared topbar contains only the app mark and name on the left and the
   theme cycle button plus profile menu on the right. Keep connection status,
   open-access notices, restart, return-to-manager, sign-out and other
@@ -446,6 +462,12 @@ Active development: mcmpy's own backwards compatibility is not a contract.
 - The profile menu is the single home for Restart station, Return to manager
   (apps only) and Sign out when auth is enabled. Returning to manager confirms,
   calls manager mode and redirects to the manager UI after the reboot window.
+- Restart-required changes use the shared notice below the topbar and the
+  shared restart confirmation and overlay flow, synchronised with the profile
+  restart indicator. Unsaved app drafts use the shared save bar, dirty-state
+  guard, `beforeunload` guard and leave confirmation instead of `window.confirm`.
+  Shared page formatting also covers toolbars, status rows, banners, badges,
+  empty states, panels, data lists, meters and formatters in `McmpyUI.format`.
 - Theme selection is one compact cycle button (`system` -> `light` -> `dark`),
   never a persistent three-button segmented control.
 - Use icon plus text for top-level, primary, form submit, infrequent or
@@ -456,9 +478,9 @@ Active development: mcmpy's own backwards compatibility is not a contract.
 - Keep the shared token palette at WCAG AA contrast for core text, status,
   button and solid-fill pairs in both themes. `tests/test_web.py` enforces the
   core pairs.
-- `docs/webui.md` owns the web UI component, topbar helper and convention
-  reference. Keep manager and app chrome aligned with it and remove dead
-  markup, CSS and JS when a shared component or flow changes.
+- `docs/webui.md` owns the web UI component, helper and convention reference.
+  Keep manager and app chrome aligned with it and remove dead markup, CSS and
+  JS when a shared component or flow changes.
 
 ### Config and persistence
 

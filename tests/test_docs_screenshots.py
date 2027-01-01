@@ -82,7 +82,9 @@ class ScreenshotFixtureTests(unittest.TestCase):
         with shots.FixtureServer("companions", companions) as server:
             html = self._get_text(server.url)
             self.assertIn("mcmpy Companions", html)
-            self.assertIn("Sign in to continue", html)
+            self.assertIn('id="mcNav"', html)
+            app_js = self._get_text(server.url + "app.js")
+            self.assertIn("McmpyUI.authFlow", app_js)
             session = self._get_json(server.url + "api/session")
             self.assertTrue(session["auth_required"])
             self.assertTrue(session["authenticated"])

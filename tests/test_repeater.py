@@ -85,8 +85,8 @@ class RepeaterAppTests(unittest.TestCase):
         status, ctype, html, headers = self.static("/")
         self.assertEqual((status, ctype), (200, "text/html"))
         self.assertIn(b"<title>mcmpy Repeater", html)
-        self.assertIn(b"Sign in to continue", html)
         self.assertIn(b'id="mcTopbar"', html)
+        self.assertIn(b'id="mcNav"', html)
         self.assertIn(b'href="/mcmpy-ui.css"', html)
         self.assertIn(b'src="/mcmpy-ui.js"', html)
         self.assertIn(b'href="/style.css"', html)
@@ -102,7 +102,7 @@ class RepeaterAppTests(unittest.TestCase):
         for marker in (
             b"McmpyUI",
             b"/api/filters",
-            b"/api/session",
+            b"McmpyUI.authFlow",
             b'credentials: "same-origin"',
             b"filters",
         ):
@@ -306,7 +306,7 @@ class RepeaterAppTests(unittest.TestCase):
             try:
                 data = await request(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
                 self.assertIn(b"200 OK", data)
-                self.assertIn(b"Sign in to continue", data)
+                self.assertIn(b'<script src="/app.js"></script>', data)
                 self.assertIn(b"401 Unauthorized", await request(b"GET /api/state HTTP/1.1\r\nHost: x\r\n\r\n"))
                 cookie = headers["cookie"]
                 authed = ("GET /api/state HTTP/1.1\r\nHost: x\r\nCookie: " + cookie + "\r\n\r\n").encode()

@@ -29,8 +29,9 @@ own app or script if you want a periodic advert.
 
 ## Web UI
 
-The offline console shares the field-console layout, system typography, theme
-cycle button and profile menu used by the other premier apps.
+The offline console shares the responsive navigation, system typography,
+auth flow, dialogs, theme cycle button and profile menu used by the other
+apps.
 
 - **Overview**: account, room, post and session counts; BBS policy summary;
   node public key and contact usage; active radio sessions; recent activity.

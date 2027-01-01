@@ -7,17 +7,14 @@
   var editingSlot = null;
   var formsFilled = false;
   var loading = false;
-  var authRequired = false;
   var topbar = null;
+  var nav = null;
+  var auth = null;
 
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
       return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[ch];
     });
-  }
-
-  function show(id, visible) {
-    $(id).hidden = !visible;
   }
 
   function notice(message) {
@@ -34,38 +31,8 @@
   async function api(path, method, doc) {
     return McmpyUI.request(path, {
       method: method || "GET",
-      body: doc,
-      onUnauthorized: function () { showLogin(); }
+      body: doc
     });
-  }
-
-  function logout() {
-    McmpyUI.logout().catch(function () {}).then(function () {
-      showLogin("");
-    });
-  }
-
-  function showLogin(message) {
-    if (pollTimer) {
-      pollTimer.stop();
-      pollTimer = null;
-    }
-    show("boot", false);
-    show("app", false);
-    show("login", true);
-    $("loginError").hidden = !message;
-    $("loginError").textContent = message || "";
-    setTimeout(function () { try { $("loginPassword").focus(); } catch (e) {} }, 20);
-  }
-
-  async function showApp() {
-    show("boot", false);
-    show("login", false);
-    show("app", true);
-    if (topbar) topbar.setSignOutVisible(authRequired);
-    await loadState();
-    if (pollTimer) pollTimer.stop();
-    pollTimer = McmpyUI.poll(loadState, 2500, { immediate: false });
   }
 
   function badge(stateName) {
@@ -81,10 +48,6 @@
     else if (stateName === "connecting" || stateName === "waiting_clock") cls += " mc-badge-info";
     else if (stateName === "backoff") cls += " mc-badge-danger";
     return '<span class="' + cls + '">' + esc(labels[stateName] || stateName || "Unknown") + "</span>";
-  }
-
-  function boolChip(ok, text) {
-    return '<span class="chip ' + (ok ?"ok" : "warn") + '">' + esc(text) + "</span>";
   }
 
   function renderOverview(data) {
@@ -121,9 +84,9 @@
     });
 
     $("wifiChip").textContent = "WiFi " + (wifi.mode || "off");
-    $("wifiChip").className = "chip " + (wifiOk ? "ok" : "warn");
+    $("wifiChip").className = "mc-badge mc-badge-mono " + (wifiOk ? "mc-badge-ok" : "mc-badge-warn");
     $("clockChip").textContent = clock.synced ? "Clock UTC" : "Clock not set";
-    $("clockChip").className = "chip " + (clock.synced ? "ok" : "warn");
+    $("clockChip").className = "mc-badge mc-badge-mono " + (clock.synced ? "mc-badge-ok" : "mc-badge-warn");
     $("queueChip").textContent = "Queue " + (counts.queue_len || 0) + "/" + (counts.queue_capacity || 0);
 
   }
@@ -146,7 +109,7 @@
     var error = rt.last_error ? '<div class="broker-error">' + esc(rt.last_error) + "</div>" : "";
     var toggleLabel = b.enabled ? "Disable" : "Enable";
     var toggle = configured ? '<button type="button" class="mc-btn" data-broker-action="toggle" data-slot="' + b.slot + '" data-enable="' + (b.enabled ? "0" : "1") + '">' + toggleLabel + "</button>" : "";
-    return '<article class="card broker-card' + (configured ?"" : " empty-slot") + '">' +
+    return '<article class="mc-panel broker-card' + (configured ?"" : " empty-slot") + '">' +
       '<div class="broker-top"><div><div class="broker-name">Broker ' + b.slot + "</div>" +
       '<div class="broker-url">' + esc(configured ? b.url : "Not configured") + "</div></div>" +
       "<div>" + badge(b.enabled ? rt.state : "disabled") + " " + tlsNote + "</div></div>" +
@@ -202,6 +165,7 @@
       fillForms(data, Boolean(forceForms));
     } catch (err) {
       if ($("app").hidden === false) notice(err.message || String(err));
+      else throw err;
     } finally {
       loading = false;
     }
@@ -258,13 +222,11 @@
     $("brokerError").textContent = "";
     updateAuthFields();
     updateTlsWarning();
-    var dialog = $("brokerDialog");
-    if (dialog.showModal) dialog.showModal(); else dialog.setAttribute("open", "");
+    McmpyUI.openDialog($("brokerDialog"));
   }
 
   function closeBroker() {
-    var dialog = $("brokerDialog");
-    if (dialog.close) dialog.close(); else dialog.removeAttribute("open");
+    McmpyUI.closeDialog($("brokerDialog"));
     editingSlot = null;
   }
 
@@ -312,7 +274,14 @@
 
   async function resetBroker() {
     if (editingSlot == null) return;
-    if (!window.confirm("Reset broker " + editingSlot + "? Its URL and credentials will be removed.")) return;
+    var ok = await McmpyUI.confirm({
+      eyebrow: "Broker " + editingSlot,
+      title: "Reset broker " + editingSlot + "?",
+      message: "Its URL and credentials will be removed.",
+      confirmLabel: "Reset slot",
+      danger: true
+    });
+    if (!ok) return;
     try {
       await api("/api/brokers/" + editingSlot, "DELETE");
       closeBroker();
@@ -360,29 +329,43 @@
     }
   }
 
+  function onLeave() {
+    if (pollTimer) {
+      pollTimer.stop();
+      pollTimer = null;
+    }
+    state = null;
+    editingSlot = null;
+    formsFilled = false;
+    loading = false;
+    notice("");
+  }
+
   function bind() {
     McmpyUI.enhance();
+    nav = McmpyUI.nav({
+      mount: "#mcNav",
+      brand: {
+        app: "Observer",
+        subtitle: "Companion role, receive only",
+        href: "#overview",
+        ariaLabel: "mcmpy Observer home"
+      },
+      label: "Observer sections",
+      items: [
+        { id: "overview", label: "Overview", href: "#overview" },
+        { id: "brokers", label: "Brokers", href: "#brokers" },
+        { id: "settings", label: "Settings", href: "#settings" },
+        { id: "activity", label: "Activity", href: "#activity" }
+      ],
+      onSelect: function (item) { nav.setActive(item.id); }
+    });
+    nav.setActive((location.hash || "#overview").replace("#", ""));
     topbar = McmpyUI.topbar({
       mount: "#mcTopbar",
       appName: "Observer",
-      onSignOut: logout,
+      onSignOut: function () { if (auth) auth.signOut(); },
       restartMessage: "Restarting applies pending changes and briefly interrupts observer capture and broker uplinks."
-    });
-    $("loginForm").addEventListener("submit", async function (event) {
-      event.preventDefault();
-      $("loginError").hidden = true;
-      $("loginSubmit").disabled = true;
-      try {
-        await McmpyUI.login($("loginPassword").value);
-        authRequired = true;
-        $("loginPassword").value = "";
-        await showApp();
-      } catch (err) {
-        $("loginError").textContent = err.message || String(err);
-        $("loginError").hidden = false;
-      } finally {
-        $("loginSubmit").disabled = false;
-      }
     });
     $("brokerList").addEventListener("click", function (event) {
       var target = event.target.closest("[data-broker-action]");
@@ -400,6 +383,7 @@
     $("brokerReset").addEventListener("click", resetBroker);
     $("brokerClose").addEventListener("click", closeBroker);
     $("brokerCancel").addEventListener("click", closeBroker);
+    $("brokerDialog").addEventListener("close", function () { editingSlot = null; });
     $("bAuth").addEventListener("change", updateAuthFields);
     $("bVerifyTls").addEventListener("change", updateTlsWarning);
     $("bUrl").addEventListener("input", updateTlsWarning);
@@ -408,19 +392,30 @@
     $("refreshBtn").addEventListener("click", function () { loadState(true); });
   }
 
-  async function boot() {
+  function boot() {
     bind();
-    try {
-      var session = await McmpyUI.session();
-      authRequired = !!session.required;
-      if (session.required && !session.authenticated) {
-        showLogin("");
-      } else {
-        await showApp();
+    auth = McmpyUI.authFlow({
+      app: "#app",
+      boot: { text: "Connecting to observer" },
+      errorText: "Could not reach the observer",
+      login: {
+        brand: { app: "Observer" },
+        eyebrow: "Protected observer",
+        title: "Sign in to continue",
+        description: "Enter the shared web password configured in manager mode.",
+        note: { label: "PACKET OBSERVER", text: "Receive-only capture with up to six MQTT uplinks. Configured and served entirely by the device." }
+      },
+      onEnter: async function () {
+        await loadState();
+        if (pollTimer) pollTimer.stop();
+        pollTimer = McmpyUI.poll(loadState, 2500, { immediate: false });
+      },
+      onLeave: onLeave,
+      onSession: function (session) {
+        if (topbar) topbar.setSignOutVisible(!!(session && session.auth_required));
       }
-    } catch (err) {
-      showLogin(err.message || String(err));
-    }
+    });
+    auth.start();
   }
 
   boot();

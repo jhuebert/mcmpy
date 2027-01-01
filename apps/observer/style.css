@@ -1,43 +1,9 @@
 /* Observer app styles built on the shared mcmpy foundation. */
 
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.observer-status { margin-bottom: 16px; }
-.observer-status .chips { justify-content: flex-start; }
-.chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 5px 10px;
-  border: 1px solid var(--mc-line);
-  border-radius: 999px;
-  background: var(--mc-surface);
-  color: var(--mc-ink-2);
-  font: 11px var(--mc-font-mono);
-  white-space: nowrap;
-}
-.chip.ok { color: var(--mc-ok); border-color: color-mix(in srgb, var(--mc-ok) 35%, var(--mc-line)); }
-.chip.warn { color: var(--mc-warn); background: var(--mc-warn-soft); }
-.chip.action { color: var(--mc-signal-text); cursor: pointer; }
-.chip.action:hover { background: var(--mc-signal-soft); }
-
-.notice {
-  margin: 0 0 18px;
-  padding: 10px 13px;
-  border: 1px solid color-mix(in srgb, var(--mc-danger) 30%, transparent);
-  border-radius: 8px;
-  background: var(--mc-danger-soft);
-  color: var(--mc-danger);
-}
 .section { scroll-margin-top: 76px; margin-bottom: 42px; }
 .mc-section-head { margin-bottom: 16px; max-width: 760px; }
-.mc-section-head p { margin-top: 7px; color: var(--mc-ink-2); }
-.card {
-  border: 1px solid var(--mc-line);
-  border-radius: var(--mc-radius-lg);
-  background: var(--mc-surface);
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.02);
-}
-.card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.card-head p { margin-top: 4px; color: var(--mc-ink-2); }
+.mc-section-head p { margin-top: 7px; }
+
 .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
 .stat { min-height: 145px; padding: 16px; display: flex; flex-direction: column; gap: 7px; }
 .stat-label { color: var(--mc-ink-3); font: 10px var(--mc-font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
@@ -65,22 +31,10 @@
 .broker-actions { display: flex; align-items: center; gap: 7px; margin-top: auto; padding-top: 4px; }
 .broker-actions .spacer { flex: 1; }
 .empty-slot { border-style: dashed; color: var(--mc-ink-3); }
+.mc-panel.flush .mc-empty-state.inline { padding: 16px 18px; }
 
-.card > .mc-form-grid { padding: 18px; }
 .broker-form-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; padding: 16px 20px; overflow-y: auto; }
 .wide-field { grid-column: 1 / -1; }
-.check-field { display: flex; align-items: center; gap: 9px; color: var(--mc-ink-2); }
-.warning { padding: 9px 11px; border-radius: 8px; background: var(--mc-warn-soft); color: var(--mc-warn); font-size: 12px; }
-.mc-form-actions { gap: 12px; }
-.mc-form-actions .mc-muted { font-size: 12px; }
-
-.table-wrap { overflow-x: auto; }
-table { width: 100%; min-width: 660px; border-collapse: collapse; }
-th, td { padding: 10px 12px; border-bottom: 1px solid var(--mc-line); font-size: 12px; text-align: left; }
-th { color: var(--mc-ink-3); font: 10px var(--mc-font-mono); letter-spacing: 0.07em; text-transform: uppercase; }
-td { font-family: var(--mc-font-mono); }
-tbody tr:last-child td { border-bottom: 0; }
-.empty { padding: 22px; color: var(--mc-ink-3); text-align: center; }
 
 .observer-dialog { width: min(700px, calc(100vw - 28px)); }
 .observer-dialog .mc-dialog-foot { justify-content: flex-start; }

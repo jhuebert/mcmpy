@@ -66,7 +66,7 @@ class StatsAppTests(unittest.TestCase):
         body = payload.read() if isinstance(payload, http.FileBody) else payload
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/html")
-        self.assertIn(b"mcmpy <b>Stats</b>", body)
+        self.assertIn(b'id="mcTopbar"', body)
         self.assertIn(b"/mcmpy-ui.css", body)
         self.assertIn(b"/mcmpy-ui.js", body)
         for path in ("/app.js", "/style.css", "/favicon.svg", "/mcmpy-ui.js", "/mcmpy-ui.css"):

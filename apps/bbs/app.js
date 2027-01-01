@@ -2,8 +2,10 @@
   "use strict";
 
   var state = null;
-  var session = { auth_required: false, authenticated: true };
   var topbar = null;
+  var nav = null;
+  var auth = null;
+  var restartNotice = null;
 
   var lastEventSeq = 0;
   var streamAbort = null;
@@ -87,42 +89,26 @@
 
   function formatWhen(epoch) {
     if (!epoch || Number(epoch) <= 0) return "Never";
-    var date = new Date(Number(epoch) * 1000);
-    try {
-      return date.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-    } catch (e) {
-      return date.toISOString().slice(0, 16).replace("T", " ");
-    }
+    return McmpyUI.format.shortDateTime(epoch);
   }
 
   function formatExact(epoch) {
     if (!epoch || Number(epoch) <= 0) return "Time unavailable";
-    var date = new Date(Number(epoch) * 1000);
-    try {
-      return date.toLocaleString([], { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    } catch (e) {
-      return date.toISOString().slice(0, 19).replace("T", " ");
-    }
+    return McmpyUI.format.shortDateTime(epoch, { seconds: true, year: true });
   }
 
   function formatAgo(epoch) {
     if (!epoch || Number(epoch) <= 0) return "Never";
-    var diff = Math.floor(Date.now() / 1000) - Number(epoch);
-    if (diff < 0) diff = 0;
-    if (diff < 5) return "Just now";
-    if (diff < 60) return diff + "s ago";
-    if (diff < 3600) return Math.floor(diff / 60) + "m ago";
-    if (diff < 86400) return Math.floor(diff / 3600) + "h ago";
-    return Math.floor(diff / 86400) + "d ago";
+    return McmpyUI.format.relativeTime(epoch);
   }
 
   function formatIdle(ms) {
-    var sec = Math.max(0, Math.floor(Number(ms || 0) / 1000));
-    if (sec < 5) return "Just now";
-    if (sec < 60) return sec + "s ago";
-    if (sec < 3600) return Math.floor(sec / 60) + "m ago";
-    if (sec < 86400) return Math.floor(sec / 3600) + "h ago";
-    return Math.floor(sec / 86400) + "d ago";
+    var now = Math.floor(Date.now() / 1000);
+    return McmpyUI.format.relativeTime(now - (Number(ms || 0) / 1000), now);
+  }
+
+  function dialogOpen() {
+    return !!document.querySelector("dialog.mc-dialog[open]");
   }
 
   function initialFor(name) {
@@ -194,75 +180,7 @@
       method: options.method || "GET",
       body: options.body,
       headers: options.headers,
-      signal: options.signal,
-      onUnauthorized: function () {
-        if (session && session.auth_required) {
-          session.authenticated = false;
-          showLogin("Session expired. Sign in again to continue.");
-        }
-      }
-    });
-  }
-
-  function fetchSession() {
-    return McmpyUI.session();
-  }
-
-  function showLogin(message) {
-    stopStream();
-    $("boot").hidden = true;
-    $("app").hidden = true;
-    $("login").hidden = false;
-    var err = $("loginError");
-    if (message) {
-      err.textContent = message;
-      err.hidden = false;
-    } else {
-      err.hidden = true;
-    }
-    var pwd = $("loginPassword");
-    pwd.value = "";
-    setTimeout(function () { try { pwd.focus(); } catch (e) {} }, 30);
-  }
-
-  function showApp() {
-    $("boot").hidden = true;
-    $("login").hidden = true;
-    $("app").hidden = false;
-    hydrateIcons($("app"));
-  }
-
-  function doLogin(password) {
-    var button = $("loginSubmit");
-    var err = $("loginError");
-    err.hidden = true;
-    button.disabled = true;
-    button.textContent = "Signing in...";
-    McmpyUI.login(password).then(function () {
-      return fetchSession().then(function (status) {
-        session = status;
-        showApp();
-        return loadInitialState();
-      });
-    }).catch(function (error) {
-      err.textContent = error.message || "Could not reach the station";
-      err.hidden = false;
-    }).then(function () {
-      button.disabled = false;
-      button.textContent = "Sign in";
-    });
-  }
-
-  function logout() {
-    McmpyUI.logout().catch(function () {}).then(function () {
-      return fetchSession().then(function (status) {
-        session = status;
-        if (status.auth_required && !status.authenticated) showLogin("Signed out.");
-        else {
-          toast("Signed out", "ok");
-          refreshState({ preserveFocus: true });
-        }
-      });
+      signal: options.signal
     });
   }
 
@@ -288,10 +206,10 @@
       var changed = JSON.stringify(data) !== JSON.stringify(state);
       applyState(data);
       if (!changed && !options.force) return data;
-      if (!$("appDialog").open) {
+      if (!dialogOpen()) {
         renderRoute({ preserveFocus: options.preserveFocus });
         if (ui.view === "rooms" && ui.roomId && Number(ui.roomId) !== 2 &&
-            ui.loadedRoomId === ui.roomId && !$("appDialog").open) {
+            ui.loadedRoomId === ui.roomId && !dialogOpen()) {
           loadRoomMessages(ui.roomId, true);
         }
       }
@@ -323,9 +241,8 @@
   function startPolling() {
     if (pollTimer) return;
     pollTimer = setInterval(function () {
-      if (!state || !session.authenticated) return;
-      refreshState({ preserveFocus: true }).catch(function () {
-      });
+      if (!state || !auth || !auth.isAuthenticated() || document.hidden) return;
+      refreshState({ preserveFocus: true }).catch(function () {});
     }, 3500);
   }
 
@@ -333,22 +250,21 @@
     if (streamRetry) return;
     streamRetry = setTimeout(function () {
       streamRetry = null;
-      if (state && session.authenticated && !$("app").hidden) connectStream();
+      if (state && auth && auth.isAuthenticated()) connectStream();
     }, 3500);
   }
 
   function connectStream() {
     stopStream();
-    if (!state || !session.authenticated || $("app").hidden) return;
+    if (!state || !auth || !auth.isAuthenticated()) return;
     var generation = streamGeneration;
     streamAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
     var headers = { "Accept": "text/event-stream" };
     fetch("/api/events?since=" + encodeURIComponent(lastEventSeq), {
       method: "GET", headers: headers, credentials: "same-origin", signal: streamAbort ? streamAbort.signal : undefined
     }).then(function (response) {
-      if (response.status === 401 && session.auth_required) {
-        session.authenticated = false;
-        showLogin("Session expired. Sign in again to continue.");
+      if (response.status === 401) {
+        if (auth) auth.expire();
         return null;
       }
       if (!response.ok || !response.body) throw new Error("Live stream unavailable");
@@ -375,7 +291,7 @@
     }).catch(function (error) {
       if (generation !== streamGeneration) return;
       if (error && error.name === "AbortError") return;
-      if (session.auth_required && !session.authenticated) return;
+      if (!auth || !auth.isAuthenticated()) return;
       startPolling();
       scheduleStreamRetry();
     });
@@ -405,15 +321,12 @@
 
   function updateChrome() {
     if (!state) return;
-    $("navRoomCount").textContent = String(state.rooms.length);
-    $("navAccountCount").textContent = String(state.users.length);
-    var sessionBadge = $("navSessionCount");
-    sessionBadge.textContent = String(state.sessions.length);
-    sessionBadge.hidden = !state.sessions.length;
-    if (topbar) {
-      topbar.setSignOutVisible(!!session.auth_required);
-      topbar.setRestartNeeded(!!(state.device && state.device.reboot_required));
+    if (nav) {
+      nav.setBadge("rooms", state.rooms.length, { muted: true });
+      nav.setBadge("accounts", state.users.length, { muted: true });
+      nav.setBadge("activity", state.sessions.length, { hidden: !state.sessions.length });
     }
+    if (restartNotice) restartNotice.setNeeded(!!(state.device && state.device.reboot_required));
   }
 
   function toast(message, kind) {
@@ -510,10 +423,7 @@
 
   function setActiveNav(route) {
     var active = route.view;
-    var items = document.querySelectorAll("[data-nav]");
-    for (var i = 0; i < items.length; i++) {
-      items[i].classList.toggle("active", items[i].getAttribute("data-nav") === active);
-    }
+    if (nav) nav.setActive(active);
     var names = { overview: "Overview", rooms: "Rooms", accounts: "Accounts", activity: "Activity", settings: "Settings" };
     var crumb = names[active] || "Overview";
     document.title = crumb === "Overview" ? "mcmpy BBS" : crumb + " | mcmpy BBS";
@@ -528,7 +438,7 @@
     if (!quiet) {
       ui.loadedRoomId = null;
       ui.roomMessages = null;
-      if (ui.view === "rooms" && Number(ui.roomId) === roomId && !$("appDialog").open) {
+      if (ui.view === "rooms" && Number(ui.roomId) === roomId && !dialogOpen()) {
         renderRoomsView();
         hydrateIcons($("view"));
       }
@@ -539,7 +449,7 @@
       ui.loadedRoomId = roomId;
       ui.roomMessages = data.messages || [];
       ui.roomError = "";
-      if (ui.view === "rooms" && !$("appDialog").open) {
+      if (ui.view === "rooms" && !dialogOpen()) {
         renderRoomsView();
         hydrateIcons($("view"));
         applyMessageFilter();
@@ -550,7 +460,7 @@
       ui.loadedRoomId = roomId;
       ui.roomMessages = null;
       ui.roomError = error.message || "Could not load messages";
-      if (ui.view === "rooms" && !$("appDialog").open) {
+      if (ui.view === "rooms" && !dialogOpen()) {
         renderRoomsView();
         hydrateIcons($("view"));
       }
@@ -574,7 +484,7 @@
 
   function sessionsHtml(sessions, limit) {
     if (!sessions.length) {
-      return '<div class="empty-compact">No active radio sessions. A session appears when the BBS node receives a direct message.</div>';
+      return '<div class="mc-empty-state inline">No active radio sessions. A session appears when the BBS node receives a direct message.</div>';
     }
     var list = limit ? sessions.slice(0, limit) : sessions;
     var html = '<div class="session-list">';
@@ -593,7 +503,7 @@
 
   function activityFeedHtml(entries, limit) {
     if (!entries.length) {
-      return '<div class="empty-compact">No operator activity yet. Logins, posts, room changes and moderation appear here and clear on reboot.</div>';
+      return '<div class="mc-empty-state inline">No operator activity yet. Logins, posts, room changes and moderation appear here and clear on reboot.</div>';
     }
     var list = limit ? entries.slice(-limit).reverse() : entries.slice().reverse();
     var html = '<div class="feed-list">';
@@ -614,11 +524,11 @@
       '<button type="button" class="mc-btn mc-btn-primary" data-action="open-settings">' + icon("sliders") + 'Policy and settings</button></div></div>';
 
     if (!verify) {
-      html += '<div class="mc-banner info">' + icon("info") + '<div class="mc-banner-body"><strong>BBS verification is off.</strong>' +
+      html += '<div class="mc-banner mc-banner-info">' + icon("info") + '<div class="mc-banner-body"><strong>BBS verification is off.</strong>' +
         '<span>Newly registered accounts are treated as Users until verification is turned back on in Settings.</span></div></div>';
     }
     if (guest) {
-      html += '<div class="mc-banner info">' + icon("info") + '<div class="mc-banner-body"><span>Unvalidated accounts are confined to the guest room <strong>' + esc(guest) + '</strong>.</span></div></div>';
+      html += '<div class="mc-banner mc-banner-info">' + icon("info") + '<div class="mc-banner-body"><span>Unvalidated accounts are confined to the guest room <strong>' + esc(guest) + '</strong>.</span></div></div>';
     }
 
     html += '<div class="mc-stat-band">' +
@@ -642,22 +552,22 @@
     html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">BBS policy</h2>' +
       '<p class="mc-panel-sub">How new accounts and unvalidated guests are handled.</p></div>' +
       '<span class="mc-badge ' + (verify ?"ok" : "warn") + '">' + (verify ? "Verification on" : "Open BBS") + '</span></div>' +
-      '<div class="mc-panel-body"><dl class="info-list">' +
-      '<div class="info-row"><dt class="info-label">Registration</dt><dd>' + (verify ? "New accounts start Unvalidated until an Aide or Sysop validates them." : "New accounts are treated as Users without validation.") + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Guest room</dt><dd>' + (guest ? esc(guest) : "Disabled. Unvalidated accounts cannot read rooms until validated.") + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">First account</dt><dd>The first registered account becomes a Sysop automatically.</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Mail privacy</dt><dd>Mail is private between BBS accounts. This console shows only the aggregate Mail count.</dd></div>' +
+      '<div class="mc-panel-body"><dl class="mc-data-list">' +
+      '<div><dt>Registration</dt><dd>' + (verify ? "New accounts start Unvalidated until an Aide or Sysop validates them." : "New accounts are treated as Users without validation.") + '</dd></div>' +
+      '<div><dt>Guest room</dt><dd>' + (guest ? esc(guest) : "Disabled. Unvalidated accounts cannot read rooms until validated.") + '</dd></div>' +
+      '<div><dt>First account</dt><dd>The first registered account becomes a Sysop automatically.</dd></div>' +
+      '<div><dt>Mail privacy</dt><dd>Mail is private between BBS accounts. This console shows only the aggregate Mail count.</dd></div>' +
       '</dl><div class="policy-actions"><a class="mc-btn mc-btn-sm mc-btn-secondary" href="#/settings" data-nav-link>' + icon("sliders") + 'Edit policy</a>' +
       '<a class="mc-btn mc-btn-sm mc-btn-secondary" href="#/accounts" data-nav-link>' + icon("users") + 'Manage accounts</a></div></div></section>';
 
     html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">BBS node identity</h2>' +
       '<p class="mc-panel-sub">Share this public key so MeshCore users can add the BBS as a contact.</p></div>' + icon("broadcast") + '</div>' +
-      '<div class="mc-panel-body"><dl class="info-list">' +
-      '<div class="info-row"><dt class="info-label">Node name</dt><dd>' + esc(state.node.name) + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Public key</dt><dd><div class="pubkey-row"><code>' + esc(state.node.pubkey) + '</code>' +
+      '<div class="mc-panel-body"><dl class="mc-data-list">' +
+      '<div><dt>Node name</dt><dd>' + esc(state.node.name) + '</dd></div>' +
+      '<div><dt>Public key</dt><dd><div class="mc-copy-row"><code>' + esc(state.node.pubkey) + '</code>' +
       '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-secondary" data-action="copy-pubkey" title="Copy public key" aria-label="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
-      '<div class="info-row"><dt class="info-label">Contacts</dt><dd>' + state.node.contacts + ' of ' + state.node.max_contacts + ' slots</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Adverts</dt><dd>No automatic adverts. Chat adverts from senders are auto-added; use the manual button or DM commands only.</dd></div>' +
+      '<div><dt>Contacts</dt><dd>' + state.node.contacts + ' of ' + state.node.max_contacts + ' slots</dd></div>' +
+      '<div><dt>Adverts</dt><dd>No automatic adverts. Chat adverts from senders are auto-added; use the manual button or DM commands only.</dd></div>' +
       '</dl></div></section>';
 
     html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Storage limits</h2>' +
@@ -729,13 +639,13 @@
         (selected.builtin ? "" : '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm mc-btn-icon" data-action="delete-room" title="Delete ' + esc(selected.name || "room") + '" aria-label="Delete ' + esc(selected.name || "room") + '">' + icon("trash") + '</button>') +
         '</div></div>';
       html += '<div class="message-toolbar"><input id="roomMessageSearch" class="mc-input" type="search" placeholder="Filter messages in this room" value="' + attr(ui.messageQuery) + '" autocomplete="off">' +
-        '<span class="toolbar-note" id="messageCountLabel">' + selected.message_count + ' message' + (selected.message_count === 1 ? "" : "s") + '</span></div>';
+        '<span class="mc-toolbar-note" id="messageCountLabel">' + selected.message_count + ' message' + (selected.message_count === 1 ? "" : "s") + '</span></div>';
       if (ui.roomLoading && ui.loadedRoomId !== selected.id) {
         html += '<div class="loading-row">' + icon("refresh") + 'Loading messages...</div>';
       } else if (ui.roomError) {
-        html += '<div class="message-empty">' + esc(ui.roomError) + '</div>';
+        html += '<div class="mc-empty-state inline">' + esc(ui.roomError) + '</div>';
       } else if (!ui.roomMessages || !ui.roomMessages.length) {
-        html += '<div class="message-empty">No messages in this room. New posts appear here and the oldest message is evicted when the room reaches ' + selected.message_limit + '.</div>';
+        html += '<div class="mc-empty-state inline">No messages in this room. New posts appear here and the oldest message is evicted when the room reaches ' + selected.message_limit + '.</div>';
       } else {
         html += '<div class="message-list" id="messageList">';
         ui.roomMessages.slice().sort(function (a, b) { return Number(b.id) - Number(a.id); }).forEach(function (msg) {
@@ -777,7 +687,7 @@
     if (cards.length && !shown) {
       var empty = document.createElement("div");
       empty.id = "messageFilterEmpty";
-      empty.className = "message-empty";
+      empty.className = "mc-empty-state inline";
       empty.textContent = "No messages match this filter.";
       list.parentNode.appendChild(empty);
     }
@@ -785,8 +695,6 @@
 
   function openRoomDialog(room) {
     var editing = !!room;
-    var dlg = $("appDialog");
-    dlg.className = "dialog";
     var isBuiltin = editing && room.builtin;
     var isMail = editing && room.is_mail;
     var nameVal = editing ? room.name : "";
@@ -794,11 +702,7 @@
     var readOnly = editing ? !!room.read_only : false;
     var minLevel = editing ? Number(room.min_level) : 10;
     var order = editing ? room.read_order : "oldest";
-    var html = '<form class="mc-dialog-form" id="roomForm" novalidate>' +
-      '<div class="mc-dialog-head"><div><h2 class="dialog-title">' + (editing ? "Edit room" : "New room") + '</h2>' +
-      '<p class="dialog-sub">' + (editing ? esc(room.name) : "Custom rooms are available on the BBS and over DMs.") + '</p></div></div>' +
-      '<div class="mc-dialog-body">' +
-      '<div class="mc-field"><label for="roomName">Room name</label><input id="roomName" class="mc-input" maxlength="' + state.limits.max_room_name + '" value="' + attr(nameVal) + '"' + (isBuiltin ? " disabled" : "") + ' required autocomplete="off">' +
+    var body = '<div class="mc-field"><label for="roomName">Room name</label><input id="roomName" class="mc-input" maxlength="' + state.limits.max_room_name + '" value="' + attr(nameVal) + '"' + (isBuiltin ? " disabled" : "") + ' required autocomplete="off">' +
       (isBuiltin ? '<span class="mc-field-help">Built-in room names are fixed.</span>' : '<span class="mc-field-help">Up to ' + state.limits.max_room_name + ' characters. Names are unique.</span>') + '</div>' +
       '<div class="mc-field"><label for="roomDescription">Description</label><input id="roomDescription" class="mc-input" maxlength="' + state.limits.max_room_desc + '" value="' + attr(descVal) + '" autocomplete="off">' +
       '<span class="mc-field-help">Optional. Up to ' + state.limits.max_room_desc + ' characters.</span></div>' +
@@ -813,35 +717,27 @@
         '<option value="oldest"' + (order === "oldest" ? " selected" : "") + '>Oldest first</option>' +
         '<option value="newest"' + (order === "newest" ? " selected" : "") + '>Newest first</option></select>' +
         '<span class="mc-field-help">Controls how N and reading mode page new messages for DM users.</span></div>') +
-      '<label class="switch-label" style="padding-bottom:0;border-bottom:0"><div><strong>Read-only room</strong>' +
-      '<span>Only Aides and Sysops can post or Mail in read-only rooms.</span></div>' +
-      '<span class="bbs-switch"><input type="checkbox" id="roomReadOnly"' + (readOnly ? " checked" : "") + '><span class="track"></span></span></label>' +
-      '<p class="mc-form-error" id="roomError" hidden></p></div>' +
-      '<div class="mc-dialog-foot"><button type="button" class="mc-btn mc-btn-secondary" data-dialog-cancel>Cancel</button>' +
-      '<button type="submit" class="mc-btn mc-btn-primary">' + (editing ? "Save room" : "Create room") + '</button></div></form>';
-    dlg.innerHTML = html;
-    hydrateIcons(dlg);
-    var form = dlg.querySelector("form");
-    var error = dlg.querySelector("#roomError");
-    dlg.querySelector("[data-dialog-cancel]").addEventListener("click", function () { dlg.close(); });
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      error.hidden = true;
-      var payload = {
-        description: dlg.querySelector("#roomDescription").value.trim(),
-        read_only: !!dlg.querySelector("#roomReadOnly").checked
-      };
-      if (!isBuiltin) {
-        payload.name = dlg.querySelector("#roomName").value.trim();
-        payload.min_level = parseInt(dlg.querySelector("#roomLevel").value, 10);
-      }
-      if (!isMail) payload.read_order = dlg.querySelector("#roomOrder").value;
-      var req = editing
-        ? api("/api/rooms/" + room.id, { method: "PUT", body: payload })
-        : api("/api/rooms", { method: "POST", body: payload });
-      req.then(function (data) {
+      '<label class="mc-switch-field"><input type="checkbox" id="roomReadOnly"' + (readOnly ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Read-only room</strong><small>Only Aides and Sysops can post or Mail in read-only rooms.</small></span></label>';
+    McmpyUI.dialog({
+      eyebrow: editing ? "Room" : "New room",
+      title: editing ? "Edit room" : "New room",
+      subtitle: editing ? room.name : "Custom rooms are available on the BBS and over DMs.",
+      body: body,
+      submitLabel: editing ? "Save room" : "Create room",
+      onSubmit: async function (form) {
+        var payload = {
+          description: form.querySelector("#roomDescription").value.trim(),
+          read_only: !!form.querySelector("#roomReadOnly").checked
+        };
+        if (!isBuiltin) {
+          payload.name = form.querySelector("#roomName").value.trim();
+          payload.min_level = parseInt(form.querySelector("#roomLevel").value, 10);
+        }
+        if (!isMail) payload.read_order = form.querySelector("#roomOrder").value;
+        var data = editing
+          ? await api("/api/rooms/" + room.id, { method: "PUT", body: payload })
+          : await api("/api/rooms", { method: "POST", body: payload });
         applyState(data.state);
-        dlg.close();
         if (editing) {
           renderRoute();
           toast("Room updated", "ok");
@@ -852,26 +748,17 @@
           toast("Room created", "ok");
           navigate("#/rooms/" + data.room.id);
         }
-      }).catch(function (err) {
-        error.textContent = err.message || "Could not save room";
-        error.hidden = false;
-      });
+        return true;
+      }
     });
-    dlg.showModal();
-    setTimeout(function () {
-      try {
-        var focusNode = isBuiltin ? dlg.querySelector("#roomDescription") : dlg.querySelector("#roomName");
-        if (focusNode) focusNode.focus();
-      } catch (e) {}
-    }, 30);
   }
 
   function deleteRoom() {
     var room = roomById(ui.roomId);
     if (!room || room.builtin) return;
-    confirmDialog({
+    McmpyUI.confirm({
       title: "Delete room " + room.name + "?",
-      body: "Its " + room.message_count + " message(s) and every account read pointer for it will be removed. Open DM sessions in this room move back to Lobby.",
+      message: "Its " + room.message_count + " message(s) and every account read pointer for it will be removed. Open DM sessions in this room move back to Lobby.",
       confirmLabel: "Delete room",
       danger: true
     }).then(function (ok) {
@@ -891,9 +778,9 @@
   }
 
   function deleteMessage(roomId, msgId) {
-    confirmDialog({
+    McmpyUI.confirm({
       title: "Delete message #" + msgId + "?",
-      body: "The message is removed from the room immediately. This cannot be undone.",
+      message: "The message is removed from the room immediately. This cannot be undone.",
       confirmLabel: "Delete message",
       danger: true
     }).then(function (ok) {
@@ -922,28 +809,28 @@
       statCard("Banned", stats.banned, "Reactivate from account details") +
       '</div>';
 
-    html += '<div class="mc-banner info">' + icon("info") + '<div class="mc-banner-body"><span><strong>Password resets return a one-time temporary password.</strong> It is shown once in this browser and must be changed at the account\'s next DM login.</span></div></div>';
+    html += '<div class="mc-banner mc-banner-info">' + icon("info") + '<div class="mc-banner-body"><span><strong>Password resets return a one-time temporary password.</strong> It is shown once in this browser and must be changed at the account\'s next DM login.</span></div></div>';
 
-    html += '<div class="toolbar">' +
-      '<input id="accountSearch" class="mc-input search-input" type="search" placeholder="Search username or display name" value="' + attr(ui.accountFilter.q) + '" autocomplete="off">' +
-      '<select id="accountStatusFilter" class="mc-input compact-select" aria-label="Filter by status">' +
+    html += '<div class="mc-toolbar">' +
+      '<input id="accountSearch" class="mc-input mc-toolbar-search" type="search" placeholder="Search username or display name" value="' + attr(ui.accountFilter.q) + '" autocomplete="off">' +
+      '<select id="accountStatusFilter" class="mc-input mc-toolbar-select" aria-label="Filter by status">' +
       '<option value="all"' + (ui.accountFilter.status === "all" ? " selected" : "") + '>All statuses</option>' +
       '<option value="active"' + (ui.accountFilter.status === "active" ? " selected" : "") + '>Active</option>' +
       '<option value="pending"' + (ui.accountFilter.status === "pending" ? " selected" : "") + '>Pending validation</option>' +
       '<option value="banned"' + (ui.accountFilter.status === "banned" ? " selected" : "") + '>Banned</option>' +
       '<option value="suspended"' + (ui.accountFilter.status === "suspended" ? " selected" : "") + '>Suspended</option></select>' +
-      '<select id="accountLevelFilter" class="mc-input compact-select" aria-label="Filter by level">' +
+      '<select id="accountLevelFilter" class="mc-input mc-toolbar-select" aria-label="Filter by level">' +
       '<option value="all"' + (ui.accountFilter.level === "all" ? " selected" : "") + '>All levels</option>' +
       '<option value="unvalidated"' + (ui.accountFilter.level === "unvalidated" ? " selected" : "") + '>Unvalidated</option>' +
       '<option value="user"' + (ui.accountFilter.level === "user" ? " selected" : "") + '>User</option>' +
       '<option value="aide"' + (ui.accountFilter.level === "aide" ? " selected" : "") + '>Aide</option>' +
       '<option value="sysop"' + (ui.accountFilter.level === "sysop" ? " selected" : "") + '>Sysop</option></select>' +
-      '<span class="toolbar-note" id="accountShownCount"></span></div>';
+      '<span class="mc-toolbar-note" id="accountShownCount"></span></div>';
 
-    html += '<section class="mc-panel"><div class="table-wrap"><table class="data-table"><thead><tr>' +
+    html += '<section class="mc-panel flush"><div class="mc-table-wrap"><table class="mc-table"><thead><tr>' +
       '<th>Account</th><th>Level</th><th>Status</th><th>Last login</th><th>Sessions</th><th></th></tr></thead><tbody id="accountRows">';
     if (!state.users.length) {
-      html += '<tr><td colspan="6"><div class="table-empty">No accounts yet. The first person to send REGISTER over a MeshCore DM becomes the Sysop.</div></td></tr>';
+      html += '<tr><td colspan="6"><div class="mc-empty-state inline">No accounts yet. The first person to send REGISTER over a MeshCore DM becomes the Sysop.</div></td></tr>';
     } else {
       state.users.forEach(function (user) {
         var status = userStatusInfo(user);
@@ -960,7 +847,7 @@
           '<td><div class="row-actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-secondary" data-action="manage-account" data-user-id="' + user.id + '" title="Manage ' + esc(user.name) + '" aria-label="Manage ' + esc(user.name) + '">' + icon("edit") + '</button></div></td></tr>';
       });
     }
-    html += '<tr id="accountFilterEmpty" hidden><td colspan="6"><div class="table-empty">No accounts match these filters.</div></td></tr>';
+    html += '<tr id="accountFilterEmpty" hidden><td colspan="6"><div class="mc-empty-state inline">No accounts match these filters.</div></td></tr>';
     html += '</tbody></table></div></section>';
     $("view").innerHTML = html;
     applyAccountFilters();
@@ -996,8 +883,6 @@
       refreshState();
       return;
     }
-    var dlg = $("appDialog");
-    dlg.className = "dialog wide";
     var status = userStatusInfo(user);
     var canEditLevel = user.status === "active" && user.level > 0;
     var levelField;
@@ -1012,11 +897,22 @@
     } else {
       levelField = '<input id="accountLevel" class="mc-input" value="' + attr(user.level_name) + '" disabled><span class="mc-field-help">Reactivate the account before changing its level.</span>';
     }
-    var html = '<div class="mc-dialog-form">' +
-      '<div class="mc-dialog-head"><div><h2 class="dialog-title">' + esc(user.name) + '</h2>' +
-      '<p class="dialog-sub">Account ID ' + user.id + ' / ' + esc(status.label) + '</p></div></div>' +
-      '<div class="mc-dialog-body">' +
-      '<div class="account-summary">' +
+    var moderation = "";
+    if (user.status === "active" && user.level === 0) {
+      moderation += '<button type="button" class="mc-btn mc-btn-primary mc-btn-sm" id="accountValidate">' + icon("check") + 'Validate account</button>';
+    }
+    if (user.status === "active") {
+      moderation += '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm" id="accountBan">' + icon("ban") + 'Ban account</button>';
+      moderation += '<select id="accountTimeoutDays" class="mc-input" style="width:auto;min-height:28px;padding:3px 8px;font-size:12px" aria-label="Suspension days">' +
+        '<option value="1">1 day</option><option value="2">2 days</option><option value="3">3 days</option><option value="4">4 days</option><option value="5">5 days</option></select>' +
+        '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm" id="accountTimeout">' + icon("pause") + 'Suspend</button>';
+    }
+    if (user.status === "banned" || user.status === "timeout") {
+      moderation += '<button type="button" class="mc-btn mc-btn-primary mc-btn-sm" id="accountUnban">' + icon("undo") + 'Reactivate account</button>';
+    }
+    moderation += '<button type="button" class="mc-btn mc-btn-secondary mc-btn-sm" id="accountResetPassword">' + icon("key") + 'Reset password</button>' +
+      '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm" id="accountDelete">' + icon("trash") + 'Delete account</button>';
+    var body = '<div class="account-summary">' +
       '<div><span>Level</span><strong>' + esc(user.level_name) + '</strong></div>' +
       '<div><span>Status</span><strong>' + esc(status.label) + '</strong></div>' +
       '<div><span>Joined</span><strong>' + esc(formatWhen(user.joined)) + '</strong></div>' +
@@ -1029,183 +925,164 @@
       '<input id="accountDisplay" class="mc-input" maxlength="' + state.limits.max_display_name + '" value="' + attr(user.display || "") + '" placeholder="Optional display name" autocomplete="off">' +
       '<span class="mc-field-help">Leave blank to clear. Used in place of the username in some views.</span></div>' +
       '<div class="mc-field"><label for="accountLevel">Permission level</label>' + levelField + '</div>' +
-      '</div><p class="mc-form-error" id="accountError" hidden></p>' +
-      '<div class="dialog-actions-row" style="margin-top:12px"><button type="submit" class="mc-btn mc-btn-primary">' + icon("check") + 'Save profile</button>' +
+      '</div><div class="dialog-actions-row" style="margin-top:12px"><button type="submit" class="mc-btn mc-btn-primary">' + icon("check") + 'Save profile</button>' +
       '<button type="button" class="mc-btn mc-btn-secondary" id="accountCancel">Close</button></div></form>' +
       '<div class="dialog-section-title">Moderation</div>' +
-      '<div class="dialog-actions-row">';
-    if (user.status === "active" && user.level === 0) {
-      html += '<button type="button" class="mc-btn mc-btn-primary mc-btn-sm" id="accountValidate">' + icon("check") + 'Validate account</button>';
-    }
-    if (user.status === "active") {
-      html += '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm" id="accountBan">' + icon("ban") + 'Ban account</button>';
-    }
-    if (user.status === "active") {
-      html += '<select id="accountTimeoutDays" class="mc-input" style="width:auto;min-height:28px;padding:3px 8px;font-size:12px" aria-label="Suspension days">' +
-        '<option value="1">1 day</option><option value="2">2 days</option><option value="3">3 days</option><option value="4">4 days</option><option value="5">5 days</option></select>' +
-        '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm" id="accountTimeout">' + icon("pause") + 'Suspend</button>';
-    }
-    if (user.status === "banned" || user.status === "timeout") {
-      html += '<button type="button" class="mc-btn mc-btn-primary mc-btn-sm" id="accountUnban">' + icon("undo") + 'Reactivate account</button>';
-    }
-    html += '<button type="button" class="mc-btn mc-btn-secondary mc-btn-sm" id="accountResetPassword">' + icon("key") + 'Reset password</button>' +
-      '<button type="button" class="mc-btn mc-btn-danger mc-btn-sm" id="accountDelete">' + icon("trash") + 'Delete account</button>' +
-      '</div>' +
-      '<div class="mail-note">' + icon("info") + '<div>Banning, suspending and deleting end the account\'s live radio sessions and auto-login credentials. Password hashes and credential bindings are never shown in this console.</div></div>' +
-      '</div>' +
-      '<div class="mc-dialog-foot"><span class="mc-subtle" style="margin-right:auto;font-size:11.5px">Changes apply immediately to DM users.</span>' +
-      '<button type="button" class="mc-btn mc-btn-secondary" id="accountFootClose">Close</button></div></div>';
-    dlg.innerHTML = html;
-    hydrateIcons(dlg);
-    function close() { if (dlg.open) dlg.close(); }
-    function showError(error) {
-      var node = dlg.querySelector("#accountError");
-      if (node) { node.textContent = error.message || "Action failed"; node.hidden = false; }
-    }
-    function replaceWithState(data, message) {
-      applyState(data.state);
-      close();
-      renderRoute();
-      if (message) toast(message, "ok");
-    }
-    dlg.querySelector("#accountCancel").addEventListener("click", close);
-    dlg.querySelector("#accountFootClose").addEventListener("click", close);
-    dlg.querySelector("#accountForm").addEventListener("submit", function (event) {
-      event.preventDefault();
-      var errNode = dlg.querySelector("#accountError");
-      errNode.hidden = true;
-      var payload = {};
-      var displayInput = dlg.querySelector("#accountDisplay");
-      if (displayInput.value.trim() !== String(user.display || "")) {
-        payload.display_name = displayInput.value.trim();
+      '<div class="dialog-actions-row">' + moderation + '</div>' +
+      '<div class="mail-note">' + icon("info") + '<div>Banning, suspending and deleting end the account\'s live radio sessions and auto-login credentials. Password hashes and credential bindings are never shown in this console.</div></div>';
+    McmpyUI.dialog({
+      eyebrow: "Account",
+      title: user.name,
+      subtitle: "Account ID " + user.id + " / " + status.label,
+      body: body,
+      buttons: [{ label: "Close", value: null, variant: "secondary", dismiss: true }],
+      onMount: function (dlg, close, ctx) {
+        hydrateIcons(dlg);
+        function fail(error) { ctx.setError(error && error.message ? error.message : "Action failed"); }
+        function replaceWithState(data, message) {
+          applyState(data.state);
+          close();
+          renderRoute();
+          if (message) toast(message, "ok");
+        }
+        dlg.querySelector("#accountCancel").addEventListener("click", function () { close(); });
+        dlg.querySelector("#accountForm").addEventListener("submit", async function (event) {
+          event.preventDefault();
+          ctx.clearError();
+          var payload = {};
+          var displayInput = dlg.querySelector("#accountDisplay");
+          if (displayInput.value.trim() !== String(user.display || "")) {
+            payload.display_name = displayInput.value.trim();
+          }
+          if (canEditLevel && dlg.querySelector("#accountLevel").value) {
+            var newLevel = parseInt(dlg.querySelector("#accountLevel").value, 10);
+            if (newLevel !== Number(user.level)) payload.level = newLevel;
+          }
+          if (!Object.keys(payload).length) {
+            ctx.setError("No changes to save.");
+            return;
+          }
+          try {
+            var data = await api("/api/users/" + user.id, { method: "PUT", body: payload });
+            replaceWithState(data, "Account updated");
+          } catch (err) {
+            fail(err);
+          }
+        });
+        var validateBtn = dlg.querySelector("#accountValidate");
+        if (validateBtn) {
+          validateBtn.addEventListener("click", function () {
+            api("/api/users/" + user.id + "/validate", { method: "POST", body: {} }).then(function (data) {
+              replaceWithState(data, data.message || "Account validated");
+            }).catch(fail);
+          });
+        }
+        var banBtn = dlg.querySelector("#accountBan");
+        if (banBtn) {
+          banBtn.addEventListener("click", function () {
+            close();
+            McmpyUI.confirm({
+              title: "Ban " + user.name + "?",
+              message: "The account keeps its stored data but cannot log in until a Sysop reactivates it. Live sessions end immediately.",
+              confirmLabel: "Ban account",
+              danger: true
+            }).then(function (ok) {
+              if (!ok) return;
+              return api("/api/users/" + user.id + "/ban", { method: "POST", body: {} }).then(function (data) {
+                applyState(data.state);
+                renderRoute();
+                toast(data.message || "Account banned", "ok");
+              }).catch(function (error) { toast(error.message || "Could not ban account", "error"); });
+            });
+          });
+        }
+        var timeoutBtn = dlg.querySelector("#accountTimeout");
+        if (timeoutBtn) {
+          timeoutBtn.addEventListener("click", function () {
+            var days = parseInt(dlg.querySelector("#accountTimeoutDays").value, 10);
+            close();
+            McmpyUI.confirm({
+              title: "Suspend " + user.name + " for " + days + " day" + (days === 1 ? "" : "s") + "?",
+              message: "The account reactivates automatically when the suspension ends. Live sessions end immediately.",
+              confirmLabel: "Suspend account",
+              danger: true
+            }).then(function (ok) {
+              if (!ok) return;
+              return api("/api/users/" + user.id + "/timeout", { method: "POST", body: { days: days } }).then(function (data) {
+                applyState(data.state);
+                renderRoute();
+                toast(data.message || "Account suspended", "ok");
+              }).catch(function (error) { toast(error.message || "Could not suspend account", "error"); });
+            });
+          });
+        }
+        var unbanBtn = dlg.querySelector("#accountUnban");
+        if (unbanBtn) {
+          unbanBtn.addEventListener("click", function () {
+            api("/api/users/" + user.id + "/unban", { method: "POST", body: {} }).then(function (data) {
+              replaceWithState(data, data.message || "Account reactivated");
+            }).catch(fail);
+          });
+        }
+        var resetBtn = dlg.querySelector("#accountResetPassword");
+        if (resetBtn) {
+          resetBtn.addEventListener("click", function () {
+            close();
+            McmpyUI.confirm({
+              title: "Reset password for " + user.name + "?",
+              message: "A one-time temporary password is generated. The account must choose a new password at the next DM login.",
+              confirmLabel: "Reset password"
+            }).then(function (ok) {
+              if (!ok) return;
+              return api("/api/users/" + user.id + "/password-reset", { method: "POST", body: {} }).then(function (data) {
+                applyState(data.state);
+                renderRoute();
+                showTempPassword(user.name, data.temp_password);
+              }).catch(function (error) { toast(error.message || "Could not reset password", "error"); });
+            });
+          });
+        }
+        var deleteBtn = dlg.querySelector("#accountDelete");
+        if (deleteBtn) {
+          deleteBtn.addEventListener("click", function () {
+            close();
+            McmpyUI.confirm({
+              title: "Delete " + user.name + "?",
+              message: "The account and its access are removed and the username and slot can be reused. Messages already posted remain until deleted or evicted.",
+              confirmLabel: "Delete account",
+              danger: true
+            }).then(function (ok) {
+              if (!ok) return;
+              return api("/api/users/" + user.id, { method: "DELETE" }).then(function (data) {
+                applyState(data.state);
+                renderRoute();
+                toast("Account deleted", "ok");
+              }).catch(function (error) { toast(error.message || "Could not delete account", "error"); });
+            });
+          });
+        }
       }
-      if (canEditLevel && dlg.querySelector("#accountLevel").value) {
-        var newLevel = parseInt(dlg.querySelector("#accountLevel").value, 10);
-        if (newLevel !== Number(user.level)) payload.level = newLevel;
-      }
-      if (!Object.keys(payload).length) {
-        errNode.textContent = "No changes to save.";
-        errNode.hidden = false;
-        return;
-      }
-      api("/api/users/" + user.id, { method: "PUT", body: payload }).then(function (data) {
-        replaceWithState(data, "Account updated");
-      }).catch(showError);
     });
-    var validateBtn = dlg.querySelector("#accountValidate");
-    if (validateBtn) {
-      validateBtn.addEventListener("click", function () {
-        api("/api/users/" + user.id + "/validate", { method: "POST", body: {} }).then(function (data) {
-          replaceWithState(data, data.message || "Account validated");
-        }).catch(showError);
-      });
-    }
-    var banBtn = dlg.querySelector("#accountBan");
-    if (banBtn) {
-      banBtn.addEventListener("click", function () {
-        close();
-        confirmDialog({
-          title: "Ban " + user.name + "?",
-          body: "The account keeps its stored data but cannot log in until a Sysop reactivates it. Live sessions end immediately.",
-          confirmLabel: "Ban account",
-          danger: true
-        }).then(function (ok) {
-          if (!ok) return;
-          return api("/api/users/" + user.id + "/ban", { method: "POST", body: {} }).then(function (data) {
-            applyState(data.state);
-            renderRoute();
-            toast(data.message || "Account banned", "ok");
-          }).catch(function (error) { toast(error.message || "Could not ban account", "error"); });
-        });
-      });
-    }
-    var timeoutBtn = dlg.querySelector("#accountTimeout");
-    if (timeoutBtn) {
-      timeoutBtn.addEventListener("click", function () {
-        var days = parseInt(dlg.querySelector("#accountTimeoutDays").value, 10);
-        close();
-        confirmDialog({
-          title: "Suspend " + user.name + " for " + days + " day" + (days === 1 ? "" : "s") + "?",
-          body: "The account reactivates automatically when the suspension ends. Live sessions end immediately.",
-          confirmLabel: "Suspend account",
-          danger: true
-        }).then(function (ok) {
-          if (!ok) return;
-          return api("/api/users/" + user.id + "/timeout", { method: "POST", body: { days: days } }).then(function (data) {
-            applyState(data.state);
-            renderRoute();
-            toast(data.message || "Account suspended", "ok");
-          }).catch(function (error) { toast(error.message || "Could not suspend account", "error"); });
-        });
-      });
-    }
-    var unbanBtn = dlg.querySelector("#accountUnban");
-    if (unbanBtn) {
-      unbanBtn.addEventListener("click", function () {
-        api("/api/users/" + user.id + "/unban", { method: "POST", body: {} }).then(function (data) {
-          replaceWithState(data, data.message || "Account reactivated");
-        }).catch(showError);
-      });
-    }
-    var resetBtn = dlg.querySelector("#accountResetPassword");
-    if (resetBtn) {
-      resetBtn.addEventListener("click", function () {
-        close();
-        confirmDialog({
-          title: "Reset password for " + user.name + "?",
-          body: "A one-time temporary password is generated. The account must choose a new password at the next DM login.",
-          confirmLabel: "Reset password"
-        }).then(function (ok) {
-          if (!ok) return;
-          return api("/api/users/" + user.id + "/password-reset", { method: "POST", body: {} }).then(function (data) {
-            applyState(data.state);
-            renderRoute();
-            showTempPassword(user.name, data.temp_password);
-          }).catch(function (error) { toast(error.message || "Could not reset password", "error"); });
-        });
-      });
-    }
-    var deleteBtn = dlg.querySelector("#accountDelete");
-    if (deleteBtn) {
-      deleteBtn.addEventListener("click", function () {
-        close();
-        confirmDialog({
-          title: "Delete " + user.name + "?",
-          body: "The account and its access are removed and the username and slot can be reused. Messages already posted remain until deleted or evicted.",
-          confirmLabel: "Delete account",
-          danger: true
-        }).then(function (ok) {
-          if (!ok) return;
-          return api("/api/users/" + user.id, { method: "DELETE" }).then(function (data) {
-            applyState(data.state);
-            renderRoute();
-            toast("Account deleted", "ok");
-          }).catch(function (error) { toast(error.message || "Could not delete account", "error"); });
-        });
-      });
-    }
-    dlg.showModal();
-    setTimeout(function () { try { dlg.querySelector("#accountDisplay").focus(); } catch (e) {} }, 30);
   }
 
   function showTempPassword(name, temp) {
-    var dlg = $("appDialog");
-    dlg.className = "dialog";
-    dlg.innerHTML = '<div class="mc-dialog-form">' +
-      '<div class="mc-dialog-head"><div><h2 class="dialog-title">Temporary password</h2>' +
-      '<p class="dialog-sub">For ' + esc(name) + '</p></div></div>' +
-      '<div class="mc-dialog-body"><p class="mc-muted" style="font-size:12.5px">Share this securely over a trusted channel. It is shown once and must be changed at the account\'s next DM login.</p>' +
+    var body = '<p class="mc-dialog-copy">Share this securely over a trusted channel. It is shown once and must be changed at the account\'s next DM login.</p>' +
       '<div class="copy-box"><code id="tempPasswordValue">' + esc(temp) + '</code>' +
       '<button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" id="copyTempPassword">' + icon("copy") + 'Copy</button></div>' +
-      '<div class="mail-note">' + icon("alert") + '<div>The password is not saved in the browser or included in activity history.</div></div></div>' +
-      '<div class="mc-dialog-foot"><button type="button" class="mc-btn mc-btn-primary" id="tempPasswordClose">Done</button></div></div>';
-    hydrateIcons(dlg);
-    function close() { if (dlg.open) dlg.close(); }
-    dlg.querySelector("#tempPasswordClose").addEventListener("click", close);
-    dlg.querySelector("#copyTempPassword").addEventListener("click", function () {
-      copyText(temp, "Temporary password copied");
+      '<div class="mail-note">' + icon("alert") + '<div>The password is not saved in the browser or included in activity history.</div></div>';
+    McmpyUI.dialog({
+      eyebrow: "Account",
+      title: "Temporary password",
+      subtitle: "For " + name,
+      body: body,
+      buttons: [{ label: "Done", value: true, variant: "primary" }],
+      onMount: function (dlg) {
+        hydrateIcons(dlg);
+        dlg.querySelector("#copyTempPassword").addEventListener("click", function () {
+          copyText(temp, "Temporary password copied");
+        });
+      }
     });
-    dlg.showModal();
   }
 
   // -- activity view ----------------------------------------------------------
@@ -1242,9 +1119,9 @@
     html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Operator activity</h2>' +
       '<p class="mc-panel-sub">Bounded RAM-only feed of ' + state.limits.max_activity + ' entries. It clears when the BBS restarts.</p></div>' +
       '<span class="mc-mono mc-subtle" style="font-size:11px">boot only</span></div>' +
-      '<div class="mc-panel-body" style="padding-bottom:12px"><div class="toolbar activity-filter">' +
-      '<input id="activitySearch" class="mc-input search-input" type="search" placeholder="Search activity" value="' + attr(ui.activityFilter.q) + '" autocomplete="off">' +
-      '<select id="activityKindFilter" class="mc-input compact-select" aria-label="Filter activity type">' +
+      '<div class="mc-panel-body" style="padding-bottom:12px"><div class="mc-toolbar activity-filter">' +
+      '<input id="activitySearch" class="mc-input mc-toolbar-search" type="search" placeholder="Search activity" value="' + attr(ui.activityFilter.q) + '" autocomplete="off">' +
+      '<select id="activityKindFilter" class="mc-input mc-toolbar-select" aria-label="Filter activity type">' +
       '<option value="all"' + (ui.activityFilter.kind === "all" ? " selected" : "") + '>All types</option>' +
       '<option value="auth"' + (ui.activityFilter.kind === "auth" ? " selected" : "") + '>Sign-in</option>' +
       '<option value="account"' + (ui.activityFilter.kind === "account" ? " selected" : "") + '>Accounts</option>' +
@@ -1254,9 +1131,9 @@
       '<option value="room"' + (ui.activityFilter.kind === "room" ? " selected" : "") + '>Rooms</option>' +
       '<option value="policy"' + (ui.activityFilter.kind === "policy" ? " selected" : "") + '>Policy</option>' +
       '<option value="advert"' + (ui.activityFilter.kind === "advert" ? " selected" : "") + '>Adverts</option></select>' +
-      '<span class="toolbar-note" id="activityShownCount"></span></div></div>' +
+      '<span class="mc-toolbar-note" id="activityShownCount"></span></div></div>' +
       '<div id="activityFeed">' + activityFeedHtml(entries, 0) +
-      '<div id="activityFilterEmpty" class="empty-compact" hidden>No activity matches these filters.</div></div></section>';
+      '<div id="activityFilterEmpty" class="mc-empty-state inline" hidden>No activity matches these filters.</div></div></section>';
     html += '</div>';
     $("view").innerHTML = html;
     applyActivityFilters();
@@ -1278,9 +1155,8 @@
       '<p class="mc-panel-sub">Applies to new DM accounts and unvalidated guests. Changes affect live sessions immediately.</p></div>' +
       '<span class="mc-badge ' + (verify ?"ok" : "warn") + '">' + (verify ? "Verification on" : "Open BBS") + '</span></div>' +
       '<div class="mc-panel-body">' +
-      '<div class="switch-label" style="padding-top:0"><div><strong>Require account verification</strong>' +
-      '<span>When enabled, new accounts stay Unvalidated and cannot read rooms until an Aide or Sysop validates them. Disabling treats Unvalidated accounts as Users.</span></div>' +
-      '<label class="bbs-switch"><input type="checkbox" id="verifyToggle"' + (verify ? " checked" : "") + '><span class="track"></span></label></div>' +
+      '<label class="mc-switch-field"><input type="checkbox" id="verifyToggle"' + (verify ? " checked" : "") + '><span class="mc-switch"></span>' +
+      '<span class="mc-switch-copy"><strong>Require account verification</strong><span>When enabled, new accounts stay Unvalidated and cannot read rooms until an Aide or Sysop validates them. Disabling treats Unvalidated accounts as Users.</span></span></label>' +
       '<div class="mc-field" style="margin-top:14px"><label for="guestRoomInput">Guest room</label>' +
       '<div class="mc-input-group"><input id="guestRoomInput" class="mc-input" maxlength="' + state.limits.max_room_name + '" value="' + attr(guest) + '" placeholder="Off" autocomplete="off">' +
       '<button type="button" class="mc-btn mc-btn-secondary" data-action="save-guest-room">Save</button></div>' +
@@ -1293,33 +1169,33 @@
 
     html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">BBS node identity</h2>' +
       '<p class="mc-panel-sub">One Companion node handles MeshCore DMs for this bulletin board.</p></div>' + icon("broadcast") + '</div>' +
-      '<div class="mc-panel-body"><dl class="info-list">' +
-      '<div class="info-row"><dt class="info-label">Node name</dt><dd>' + esc(state.node.name) + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Public key</dt><dd><div class="pubkey"><code>' + esc(state.node.pubkey) + '</code>' +
+      '<div class="mc-panel-body"><dl class="mc-data-list">' +
+      '<div><dt>Node name</dt><dd>' + esc(state.node.name) + '</dd></div>' +
+      '<div><dt>Public key</dt><dd><div class="mc-copy-row"><code>' + esc(state.node.pubkey) + '</code>' +
       '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-secondary" data-action="copy-pubkey" title="Copy public key" aria-label="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
-      '<div class="info-row"><dt class="info-label">Contacts</dt><dd>' + state.node.contacts + ' of ' + state.node.max_contacts + ' contact slots used. Chat adverts are auto-added; the oldest non-account contact is pruned when full.</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Adverts</dt><dd>No automatic adverts. Send a manual chat advert when you want users to discover the BBS node.</dd></div>' +
+      '<div><dt>Contacts</dt><dd>' + state.node.contacts + ' of ' + state.node.max_contacts + ' contact slots used. Chat adverts are auto-added; the oldest non-account contact is pruned when full.</dd></div>' +
+      '<div><dt>Adverts</dt><dd>No automatic adverts. Send a manual chat advert when you want users to discover the BBS node.</dd></div>' +
       '</dl><div class="settings-actions"><button type="button" class="mc-btn mc-btn-secondary" data-action="send-advert">' + icon("broadcast") + 'Send chat advert now</button></div></div></section>';
 
     html += '</div><div class="settings-side">';
 
     html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Network status</h2><p class="mc-panel-sub">Read-only shared WiFi state.</p></div>' + icon("wifi") + '</div>' +
-      '<div class="mc-panel-body"><dl class="info-list">' +
-      '<div class="info-row"><dt class="info-label">Mode</dt><dd>' + esc(network.mode || "off") + ' / configured ' + esc(network.configured_mode || "sta_ap") + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Station</dt><dd>' + (sta.connected ? "Connected at " + esc(sta.ip || "?") : sta.active ? "Active, not connected" : "Inactive") + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Access point</dt><dd>' + (ap.active ? "Active at " + esc(ap.ip || "?") : "Inactive") + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Fallback AP</dt><dd>' + (network.fallback ? "Active while station reconnects" : "No") + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">WiFi settings</dt><dd>Shared with other apps and configured in manager mode. This app never changes credentials.</dd></div>' +
+      '<div class="mc-panel-body"><dl class="mc-data-list">' +
+      '<div><dt>Mode</dt><dd>' + esc(network.mode || "off") + ' / configured ' + esc(network.configured_mode || "sta_ap") + '</dd></div>' +
+      '<div><dt>Station</dt><dd>' + (sta.connected ? "Connected at " + esc(sta.ip || "?") : sta.active ? "Active, not connected" : "Inactive") + '</dd></div>' +
+      '<div><dt>Access point</dt><dd>' + (ap.active ? "Active at " + esc(ap.ip || "?") : "Inactive") + '</dd></div>' +
+      '<div><dt>Fallback AP</dt><dd>' + (network.fallback ? "Active while station reconnects" : "No") + '</dd></div>' +
+      '<div><dt>WiFi settings</dt><dd>Shared with other apps and configured in manager mode. This app never changes credentials.</dd></div>' +
       '</dl></div></section>';
 
     html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">About BBS</h2><p class="mc-panel-sub">Direct-message bulletin board and operator console.</p></div></div>' +
-      '<div class="mc-panel-body"><dl class="info-list">' +
-      '<div class="info-row"><dt class="info-label">Version</dt><dd>' + esc(state.app.version) + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Web UI port</dt><dd class="mc-mono">' + esc(state.app.port) + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Limits</dt><dd>' + state.limits.max_users + ' accounts / ' + state.limits.max_rooms + ' rooms / ' + state.limits.max_room_messages + ' messages per room / ' + state.limits.max_mail_messages + ' Mail messages</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Saved data</dt><dd>Accounts, rooms, policy and read pointers live in /config/apps/bbs/state.json. Messages live in one file per room under msgs/.</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Mail privacy</dt><dd>Mail is private between BBS accounts and hidden from this console. Only its count is exposed.</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Memory-only</dt><dd>Sessions, drafts, activity, SSE cursors and rate limits clear on reboot. Shared sign-in uses a browser cookie across apps.</dd></div>' +
+      '<div class="mc-panel-body"><dl class="mc-data-list">' +
+      '<div><dt>Version</dt><dd>' + esc(state.app.version) + '</dd></div>' +
+      '<div><dt>Web UI port</dt><dd class="mc-mono">' + esc(state.app.port) + '</dd></div>' +
+      '<div><dt>Limits</dt><dd>' + state.limits.max_users + ' accounts / ' + state.limits.max_rooms + ' rooms / ' + state.limits.max_room_messages + ' messages per room / ' + state.limits.max_mail_messages + ' Mail messages</dd></div>' +
+      '<div><dt>Saved data</dt><dd>Accounts, rooms, policy and read pointers live in /config/apps/bbs/state.json. Messages live in one file per room under msgs/.</dd></div>' +
+      '<div><dt>Mail privacy</dt><dd>Mail is private between BBS accounts and hidden from this console. Only its count is exposed.</dd></div>' +
+      '<div><dt>Memory-only</dt><dd>Sessions, drafts, activity, SSE cursors and rate limits clear on reboot. Shared sign-in uses a browser cookie across apps.</dd></div>' +
       '</dl></div></section>';
 
     html += '</div></div>';
@@ -1352,9 +1228,9 @@
   }
 
   function sendAdvert() {
-    confirmDialog({
+    McmpyUI.confirm({
       title: "Send a chat advert now?",
-      body: "The BBS node transmits one manual chat advert. The app never advertises automatically, and this does not change any saved setting.",
+      message: "The BBS node transmits one manual chat advert. The app never advertises automatically, and this does not change any saved setting.",
       confirmLabel: "Send advert"
     }).then(function (ok) {
       if (!ok) return;
@@ -1369,9 +1245,9 @@
   }
 
   function clearActivity() {
-    confirmDialog({
+    McmpyUI.confirm({
       title: "Clear operator activity?",
-      body: "The RAM-only audit feed is cleared for every operator. Active sessions and persisted BBS state are not changed.",
+      message: "The RAM-only audit feed is cleared for every operator. Active sessions and persisted BBS state are not changed.",
       confirmLabel: "Clear activity",
       danger: true
     }).then(function (ok) {
@@ -1393,32 +1269,6 @@
 
   function copyPubkey() {
     if (state) copyText(state.node.pubkey, "Public key copied");
-  }
-
-  // -- dialogs ----------------------------------------------------------------
-
-  function confirmDialog(options) {
-    var dlg = $("appDialog");
-    dlg.className = "dialog";
-    dlg.innerHTML = '<div class="mc-dialog-form">' +
-      '<div class="mc-dialog-head"><div><h2 class="dialog-title">' + esc(options.title) + '</h2></div></div>' +
-      '<div class="mc-dialog-body"><p class="mc-muted" style="font-size:13px">' + esc(options.body || "") + '</p></div>' +
-      '<div class="mc-dialog-foot"><button type="button" class="mc-btn mc-btn-secondary" id="dialogCancel">Cancel</button>' +
-      '<button type="button" class="mc-btn ' + (options.danger ?"danger solid" : "primary") + '" id="dialogConfirm">' + esc(options.confirmLabel || "Confirm") + '</button></div></div>';
-    return new Promise(function (resolve) {
-      var settled = false;
-      function finish(value) {
-        if (settled) return;
-        settled = true;
-        dlg.onclose = null;
-        if (dlg.open) dlg.close();
-        resolve(value);
-      }
-      dlg.onclose = function () { finish(false); };
-      dlg.querySelector("#dialogCancel").addEventListener("click", function () { finish(false); });
-      dlg.querySelector("#dialogConfirm").addEventListener("click", function () { finish(true); });
-      dlg.showModal();
-    });
   }
 
   // -- actions ----------------------------------------------------------------
@@ -1464,11 +1314,34 @@
   }
 
   function bindEvents() {
+    nav = McmpyUI.nav({
+      mount: "#mcNav",
+      brand: {
+        app: "BBS",
+        subtitle: "Bulletin board console",
+        href: "#/overview",
+        ariaLabel: "mcmpy BBS home"
+      },
+      label: "Primary navigation",
+      items: [
+        { id: "overview", label: "Overview", href: "#/overview", icon: icon("overview") },
+        { id: "rooms", label: "Rooms", href: "#/rooms", icon: icon("room"), badge: "0", badgeMuted: true },
+        { id: "accounts", label: "Accounts", href: "#/accounts", icon: icon("users"), badge: "0", badgeMuted: true },
+        { id: "activity", label: "Activity", href: "#/activity", icon: icon("activity"), badge: "0", badgeHidden: true },
+        { rule: true },
+        { id: "settings", label: "Settings", href: "#/settings", icon: icon("sliders") }
+      ]
+    });
+    hydrateIcons(nav.element);
     topbar = McmpyUI.topbar({
       mount: "#mcTopbar",
       appName: "BBS",
-      onSignOut: logout,
+      onSignOut: function () { if (auth) auth.signOut(); },
       restartMessage: "Restarting applies pending changes and briefly interrupts the bulletin board."
+    });
+    restartNotice = McmpyUI.restartNotice({
+      topbar: topbar,
+      onRestart: function () { topbar.restart(); }
     });
     document.addEventListener("click", function (event) {
       var link = event.target.closest("a[data-nav-link]");
@@ -1519,42 +1392,49 @@
       }
     });
 
-    $("loginForm").addEventListener("submit", function (event) {
-      event.preventDefault();
-      var password = $("loginPassword").value;
-      if (!password) {
-        $("loginError").textContent = "Enter the shared device password";
-        $("loginError").hidden = false;
-        return;
-      }
-      doLogin(password);
-    });
-
     window.addEventListener("hashchange", function () {
-      if (!$("app").hidden && state) onRoute();
+      if (state && auth && auth.isAuthenticated()) onRoute();
     });
+  }
 
+  function onLeave() {
+    stopStream();
+    state = null;
+    lastEventSeq = 0;
+    ui.roomId = null;
+    ui.loadedRoomId = null;
+    ui.roomMessages = null;
+    ui.roomLoading = false;
+    ui.roomError = "";
+    ui.messageQuery = "";
+    $("view").innerHTML = "";
+    if (restartNotice) restartNotice.hide();
   }
 
   function boot() {
     McmpyUI.enhance();
     bindEvents();
-    fetchSession().then(function (status) {
-      session = status;
-      if (status.auth_required && !status.authenticated) {
-        showLogin("");
-        return;
+    auth = McmpyUI.authFlow({
+      app: "#app",
+      boot: { text: "Connecting to bulletin board" },
+      errorText: "Could not reach the station",
+      login: {
+        brand: { app: "BBS" },
+        eyebrow: "Protected station",
+        title: "Sign in to continue",
+        description: "Enter the shared web password configured in manager mode.",
+        note: { label: "OPERATOR CONSOLE", text: "Accounts, rooms, moderation and policy for the direct-message bulletin board, served entirely by the device." }
+      },
+      onEnter: async function () {
+        await loadInitialState();
+        hydrateIcons($("app"));
+      },
+      onLeave: onLeave,
+      onSession: function (session) {
+        if (topbar) topbar.setSignOutVisible(!!(session && session.auth_required));
       }
-      showApp();
-      return loadInitialState().catch(function (error) {
-        if (!$("login").hidden) return;
-        $("boot").hidden = false;
-        $("app").hidden = true;
-        $("boot").querySelector("p").textContent = error.message || "Could not load the station. Reload to retry.";
-      });
-    }).catch(function () {
-      $("boot").querySelector("p").textContent = "Could not reach the station. Reload to retry.";
     });
+    auth.start();
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);

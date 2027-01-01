@@ -46,42 +46,11 @@
 <symbol id="i-lora" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9.2 9.2 0 0 0 0 13M18.5 5.5a9.2 9.2 0 0 1 0 13"/></symbol>
 </svg>
 
-<div id="authScreen">
-  <div class="auth-card" id="authCard"></div>
-</div>
-
 <div id="appShell" class="mc-shell hidden">
-  <aside class="mc-sidebar">
-    <div class="mc-brand">
-      <span class="mark">m</span>
-      <div class="mc-brand-text"><h1>mcmpy</h1><p>Manager</p></div>
-    </div>
-    <nav class="mc-nav" aria-label="Manager sections">
-      <button class="mc-nav-item active" data-nav="apps" type="button"><svg><use href="#i-apps"/></svg><span>Apps</span></button>
-      <button class="mc-nav-item" data-nav="files" type="button"><svg><use href="#i-files"/></svg><span>Files</span></button>
-      <button class="mc-nav-item" data-nav="device" type="button"><svg><use href="#i-device"/></svg><span>Device</span></button>
-      <button class="mc-nav-item" data-nav="wifi" type="button"><svg><use href="#i-wifi"/></svg><span>WiFi</span></button>
-      <button class="mc-nav-item" data-nav="lora" type="button"><svg><use href="#i-lora"/></svg><span>LoRa</span></button>
-      <button class="mc-nav-item" data-nav="power" type="button"><svg><use href="#i-power"/></svg><span>Power</span></button>
-    </nav>
-    <div class="mc-sidebar-foot">
-      <div class="row"><span>Storage</span><b id="sideStorage">-</b></div>
-      <div class="bar"><i id="sideStorageBar" style="width:0"></i></div>
-      <div class="row"><span>Heap</span><b id="sideMemory">-</b></div>
-      <div class="bar"><i id="sideMemoryBar" style="width:0"></i></div>
-      <div class="row"><span>Version</span><b id="sideVersion">-</b></div>
-    </div>
-  </aside>
+  <aside id="mcNav"></aside>
 
   <div class="mc-workspace">
     <header id="mcTopbar"></header>
-    <div id="rebootBar" class="hidden" role="status">
-      <span><b>Saved.</b> Changes apply after a reboot.</span>
-      <div class="actions">
-        <button class="mc-btn" id="rebootLaterBtn" type="button">Later</button>
-        <button class="mc-btn mc-btn-primary" id="rebootNowBtn" type="button">Reboot device now</button>
-      </div>
-    </div>
     <main class="content" id="content">
       <div class="mc-page-head manager-page-head">
         <div>
@@ -90,11 +59,11 @@
         </div>
       </div>
       <section class="view active" data-view="apps" id="viewApps">
-        <div class="toolbar">
-          <div class="toolbar-left">
+        <div class="mc-toolbar">
+          <div class="mc-toolbar-group">
             <button class="mc-btn mc-btn-sm hidden" id="appsRebootBtn" type="button"><svg><use href="#i-power"/></svg>Reboot into app</button>
           </div>
-          <div class="toolbar-right">
+          <div class="mc-toolbar-group">
             <button class="mc-btn mc-btn-icon" id="refreshAppsBtn" type="button" title="Refresh apps" aria-label="Refresh apps"><svg><use href="#i-refresh"/></svg></button>
             <button class="mc-btn" id="restoreBackupBtn" type="button"><svg><use href="#i-undo"/></svg>Restore backup</button>
             <button class="mc-btn mc-btn-primary" id="installAppBtn" type="button"><svg><use href="#i-plus"/></svg>Install app</button>
@@ -145,9 +114,9 @@
         </div>
         <div class="mc-panel">
           <div class="mc-section-head"><div><h2>Storage and memory</h2><p>Filesystem and heap usage on the device.</p></div></div>
-          <div class="bar"><i id="deviceStorageBar" style="width:0"></i></div>
+          <div class="mc-meter"><i id="deviceStorageBar" style="width:0"></i></div>
           <p class="small" id="deviceStorageText" style="margin-top:9px"></p>
-          <div class="bar" style="margin-top:12px"><i id="deviceMemoryBar" style="width:0"></i></div>
+          <div class="mc-meter" style="margin-top:12px"><i id="deviceMemoryBar" style="width:0"></i></div>
           <p class="small" id="deviceMemoryText" style="margin-top:9px"></p>
         </div>
         <div class="mc-panel" id="firmwareCard">
@@ -222,7 +191,7 @@
               <div class="mc-field"><label for="loraRxps">RX power saving</label><select id="loraRxps"><option value="off">Off (continuous RX)</option><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="max">Max safe saving</option></select><div class="mc-field-help" id="loraRxpsHint"></div></div>
               <div class="mc-field"><label class="mc-check"><input id="loraRxBoost" type="checkbox"><span>Boosted RX gain</span></label><div class="mc-field-help">Off saves roughly 0.5 mA with 1 to 2 dB less RX sensitivity.</div></div>
             </div>
-            <div class="msg" id="loraNotice" hidden></div>
+            <div class="mc-banner mc-banner-warn" id="loraNotice" hidden></div>
             <div class="mc-form-actions"><button class="mc-btn mc-btn-primary" type="submit"><svg><use href="#i-save"/></svg>Save LoRa settings</button></div>
           </form>
         </div>
@@ -259,25 +228,16 @@
               <div class="mc-field"><label class="mc-check"><input id="powerBleSleep" type="checkbox"><span>Bluetooth controller modem sleep</span></label></div>
             </div>
             <div class="mc-field-help" id="powerStatus"></div>
-            <div class="msg" id="powerNotice" hidden></div>
+            <div class="mc-banner mc-banner-warn" id="powerNotice" hidden></div>
             <div class="mc-form-actions"><button class="mc-btn mc-btn-primary" type="submit"><svg><use href="#i-save"/></svg>Save power settings</button></div>
           </form>
           <p class="small mc-muted" style="margin-top:12px">Presets set every field on this screen. WiFi modem sleep and TX power are configured in the WiFi view; RX power saving and RX gain are configured in the LoRa view. Network-required apps keep WiFi up while reaching the network.</p>
         </div>
       </section>
     </main>
-    <nav class="mc-mobile-nav" id="mobileNav" aria-label="Manager sections">
-      <button type="button" class="mc-mobile-nav-item active" data-nav="apps"><svg><use href="#i-apps"/></svg><span>Apps</span></button>
-      <button type="button" class="mc-mobile-nav-item" data-nav="files"><svg><use href="#i-files"/></svg><span>Files</span></button>
-      <button type="button" class="mc-mobile-nav-item" data-nav="device"><svg><use href="#i-device"/></svg><span>Device</span></button>
-      <button type="button" class="mc-mobile-nav-item" data-nav="wifi"><svg><use href="#i-wifi"/></svg><span>WiFi</span></button>
-      <button type="button" class="mc-mobile-nav-item" data-nav="lora"><svg><use href="#i-lora"/></svg><span>LoRa</span></button>
-      <button type="button" class="mc-mobile-nav-item" data-nav="power"><svg><use href="#i-power"/></svg><span>Power</span></button>
-    </nav>
   </div>
 </div>
 
-<div id="modalHost"></div>
 <div id="editorHost"></div>
 <div id="progressHost"></div>
 

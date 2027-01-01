@@ -13,72 +13,15 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
 <body class="mc-app">
-  <div id="boot" class="mc-boot-screen" role="status" aria-live="polite">
-    <div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
-    <p>Connecting to station</p>
-  </div>
-
-  <section id="login" class="mc-login-screen" hidden aria-labelledby="loginTitle">
-    <div class="mc-login-frame">
-      <div class="mc-login-brand">
-        <span class="mc-brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-        <span class="mc-brand-word">mcmpy <b>Companions</b></span>
-      </div>
-      <div class="mc-login-copy">
-        <span class="mc-eyebrow">Protected station</span>
-        <h1 id="loginTitle">Sign in to continue</h1>
-        <p>Enter the shared web password configured in manager mode.</p>
-      </div>
-      <form id="loginForm" class="mc-login-form" novalidate>
-        <div class="mc-field">
-          <label for="loginPassword">Device password</label>
-          <div class="mc-input-with-action">
-            <input id="loginPassword" name="password" type="password" autocomplete="current-password" autofocus required>
-            <button type="button" class="mc-input-action" id="loginReveal" aria-label="Show password" aria-pressed="false"></button>
-          </div>
-        </div>
-        <p id="loginError" class="mc-form-error" role="alert" hidden></p>
-        <button type="submit" class="mc-btn mc-btn-primary mc-btn-wide" id="loginSubmit">Sign in</button>
-      </form>
-      <p class="mc-login-foot">One sign-in covers manager and every app on this device. Signing out clears the shared cookie in this browser.</p>
-    </div>
-    <div class="mc-login-decoration" aria-hidden="true">
-      <div class="mc-horizon-line"></div>
-      <div class="mc-login-note">
-        <span class="mc-mono">COMPANION MANAGER</span>
-        <span>Companion endpoints, BLE and adverts. Day-to-day use belongs in a MeshCore client.</span>
-      </div>
-    </div>
-  </section>
-
   <div id="app" class="mc-shell" hidden>
-    <aside class="mc-sidebar" aria-label="Primary navigation">
-      <a class="mc-brand" href="#/companions" aria-label="mcmpy Companions manager">
-        <span class="mc-brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-        <span class="mc-brand-text">
-          <span class="mc-brand-word">mcmpy <b>Companions</b></span>
-          <span class="mc-brand-sub">Companion manager</span>
-        </span>
-      </a>
-
-      <nav class="mc-nav" id="sideNav">
-        <a class="mc-nav-item" data-nav="companions" href="#/companions"><span class="mc-nav-icon" data-icon="layers"></span><span>Companions</span></a>
-      </nav>
-
-    </aside>
+    <aside id="mcNav"></aside>
 
     <div class="mc-workspace">
       <header id="mcTopbar"></header>
 
       <main id="view" class="mc-view" tabindex="-1"></main>
-
-      <nav class="mc-mobile-nav" id="mobileNav" aria-label="Primary navigation">
-        <a class="mc-mobile-nav-item" data-nav="companions" href="#/companions"><span data-icon="layers"></span><span>Companions</span></a>
-      </nav>
     </div>
   </div>
-
-  <dialog id="appDialog" class="mc-dialog"></dialog>
 
   <script src="/app.js"></script>
 </body>

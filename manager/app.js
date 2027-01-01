@@ -7,6 +7,10 @@ const $=function(sel){return document.querySelector(sel);};
 const $$=function(sel){return Array.prototype.slice.call(document.querySelectorAll(sel));};
 
 let topbar = null;
+let nav = null;
+let auth = null;
+let restartNotice = null;
+let editorGuard = null;
 const state={
   transport:null,
   info:null,
@@ -24,14 +28,14 @@ function esc(value){
 }
 function fmtBytes(n){
   n=Number(n||0);
-  if(n<1024)return n+" B";
-  if(n<1024*1024)return (n/1024).toFixed(n<10240?1:0)+" KB";
-  return (n/(1024*1024)).toFixed(2)+" MB";
+  if(n<1024)return McmpyUI.format.bytes(n,{binary:true,units:["B","KB","MB","GB"],digits:0});
+  if(n<1024*1024)return McmpyUI.format.bytes(n,{binary:true,units:["B","KB","MB","GB"],digits:n<10240?1:0});
+  return McmpyUI.format.bytes(n,{binary:true,units:["B","KB","MB","GB"],digits:2});
 }
 function fmtCapacityKb(kb){
   kb=Number(kb||0);
   if(!kb)return "";
-  return kb>=1024?((kb/1024).toFixed(kb%1024?1:0)+" MB"):(kb+" KB");
+  return McmpyUI.format.bytes(kb*1024,{binary:true,units:["B","KB","MB","GB"],digits:kb>=1024&&kb%1024?1:0});
 }
 function usage(used,total){
   used=Number(used||0);total=Number(total||0);
@@ -87,7 +91,7 @@ function toast(message,kind){
 }
 function fail(err){
   if(err&&err.status===401){
-    renderLogin("Your session is locked. Enter the manager password.");
+    if(auth)auth.expire();
     return;
   }
   toast((err&&err.message)?err.message:"Request failed","err");
@@ -125,64 +129,10 @@ async function api(method,path,body){
     const err=new Error((doc&&doc.error)||("Request failed ("+res.status+")"));
     err.status=res.status;
     err.doc=doc;
+    if(res.status===401&&auth)auth.expire();
     throw err;
   }
   return doc===null?{}:doc;
-}
-
-/* ---------- auth screens ---------- */
-
-function authBrand(){
-  return '<div class="mc-brand"><span class="mark">m</span><div><h1>mcmpy</h1><p>Manager</p></div></div>';
-}
-
-function renderSetup(){
-  $("#appShell").classList.add("hidden");
-  $("#authScreen").classList.remove("hidden");
-  $("#authCard").innerHTML=authBrand()+
-    '<h2>Set your shared web password</h2>'+
-    '<p class="lead">This manager-owned password protects file and app changes and signs you in to every enabled web app on this host. Use at least 8 characters and store it somewhere safe.</p>'+
-    '<form id="setupForm" autocomplete="off">'+
-      '<div class="mc-field"><label for="setupPw">Password</label><input id="setupPw" type="password" minlength="8" required autocomplete="new-password"></div>'+
-      '<div class="mc-field"><label for="setupPw2">Confirm password</label><input id="setupPw2" type="password" minlength="8" required autocomplete="new-password"></div>'+
-      '<div id="setupMsg"></div>'+
-      '<button class="mc-btn mc-btn-primary" type="submit" style="width:100%">'+icon("lock")+'Create password</button>'+
-    '</form>';
-  $("#setupForm").onsubmit=async function(ev){
-    ev.preventDefault();
-    const pw=$("#setupPw").value,pw2=$("#setupPw2").value;
-    const msg=$("#setupMsg");
-    if(pw.length<8){msg.innerHTML='<div class="msg err">Use at least 8 characters.</div>';return;}
-    if(pw!==pw2){msg.innerHTML='<div class="msg err">Passwords do not match.</div>';return;}
-    try{
-      await api("POST","/api/setup",{password:pw});
-      await enterShell();
-    }catch(err){msg.innerHTML='<div class="msg err">'+esc(err.message)+'</div>';}
-  };
-}
-
-function renderLogin(message){
-  $("#appShell").classList.add("hidden");
-  $("#authScreen").classList.remove("hidden");
-  $("#authCard").innerHTML=authBrand()+
-    '<h2>Unlock manager</h2>'+
-    '<p class="lead">Enter the shared web password for this device.</p>'+
-    '<form id="loginForm" autocomplete="off">'+
-      '<div class="mc-field"><label for="loginPw">Password</label><input id="loginPw" type="password" required autocomplete="current-password" autofocus></div>'+
-      '<div id="loginMsg">'+(message?'<div class="msg warn">'+esc(message)+'</div>':'')+'</div>'+
-      '<button class="mc-btn mc-btn-primary" type="submit" style="width:100%">'+icon("lock")+'Unlock</button>'+
-    '</form>';
-  $("#loginForm").onsubmit=async function(ev){
-    ev.preventDefault();
-    const pw=$("#loginPw").value;
-    try{
-      await McmpyUI.login(pw);
-      await enterShell();
-    }catch(err){
-      if(err.status===401)$("#loginMsg").innerHTML='<div class="msg err">'+esc(err.message||"Incorrect password.")+'</div>';
-      else $("#loginMsg").innerHTML='<div class="msg err">'+esc(err.message)+'</div>';
-    }
-  };
 }
 
 /* ---------- shell ---------- */
@@ -191,8 +141,6 @@ async function enterShell(){
   const info=await api("GET","/api/state");
   state.info=info;
   state.apps.api_version=(info.device&&info.device.api_version)||1;
-  $("#authScreen").classList.add("hidden");
-  $("#appShell").classList.remove("hidden");
   updateHeader();
   populateDevice();
   populateWifi();
@@ -218,6 +166,7 @@ function updateHeader(){
   $("#sideMemoryBar").style.width=heap.pct+"%";
   $("#deviceMemoryBar").style.width=heap.pct+"%";
   $("#deviceMemoryText").textContent="Heap: "+heap.text+(heap.total>0?" ("+heap.pct+"% used)":"");
+  if(restartNotice)restartNotice.setNeeded(!!dev.reboot_required);
 }
 
 function switchView(name){
@@ -241,9 +190,7 @@ function switchView(name){
   }
 }
 function setNavActive(name){
-  $$(".mc-nav-item, .mc-mobile-nav-item").forEach(function(b){
-    b.classList.toggle("active",b.getAttribute("data-nav")===name);
-  });
+  if(nav)nav.setActive(name);
 }
 function showSection(name){
   $$(".view").forEach(function(v){
@@ -257,46 +204,23 @@ function setViewTitle(title,subtitle){
   $("#viewSubtitle").textContent=subtitle;
 }
 function showRebootBar(){
-  $("#rebootBar").classList.remove("hidden");
-  if(topbar)topbar.setRestartNeeded(true);
+  if(restartNotice)restartNotice.show("Saved changes apply after a reboot.",true);
+  else if(topbar)topbar.setRestartNeeded(true);
 }
-function hideRebootBar(){$("#rebootBar").classList.add("hidden");if(topbar)topbar.setRestartNeeded(false);}
+function hideRebootBar(){if(restartNotice)restartNotice.hide();else if(topbar)topbar.setRestartNeeded(false);}
 
 /* ---------- modal / progress ---------- */
 
 function openModal(opts){
-  return new Promise(function(resolve){
-    const host=$("#modalHost");
-    const buttons=(opts.buttons||[{label:"Close",value:null}]);
-    let buttonsHtml="";
-    buttons.forEach(function(btn,i){
-      const kind=btn.kind==="primary"?" mc-btn-primary":(btn.kind==="danger"?" mc-btn-danger":(btn.kind==="ghost"?" mc-btn-ghost":""));
-      buttonsHtml+='<button class="mc-btn'+kind+'" data-mbtn="'+i+'" type="button">'+esc(btn.label)+'</button>';
-    });
-    host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true">'+
-      '<h2>'+esc(opts.title||"")+'</h2><div class="modal-body">'+(opts.body||"")+'</div>'+
-      '<div class="modal-msg" id="modalMsg"></div>'+
-      '<div class="modal-actions">'+buttonsHtml+'</div></div></div>';
-    const modal=host.querySelector(".modal");
-    function close(value){host.innerHTML="";resolve(value);}
-    modal.querySelectorAll("[data-mbtn]").forEach(function(btnEl){
-      btnEl.onclick=function(){
-        const btn=buttons[Number(btnEl.getAttribute("data-mbtn"))];
-        if(btn.validate){
-          const result=btn.validate();
-          if(typeof result==="string"){
-            const msg=modal.querySelector("#modalMsg");
-            msg.innerHTML='<div class="msg err">'+esc(result)+'</div>';
-            return;
-          }
-          if(result===false)return;
-        }
-        close(btn.value);
-      };
-    });
-    if(opts.onMount)opts.onMount(modal,close);
-    const focus=modal.querySelector("input,select,textarea");
-    if(focus)setTimeout(function(){focus.focus();},30);
+  opts=opts||{};
+  const buttons=(opts.buttons||[{label:"Close",value:null}]).map(function(btn){
+    return {label:btn.label,value:btn.value,variant:btn.kind,validate:btn.validate};
+  });
+  return McmpyUI.dialog({
+    title:opts.title||"",
+    body:opts.body||"",
+    buttons:buttons,
+    onMount:function(dialog,close,ctx){if(opts.onMount)opts.onMount(dialog,close,ctx);}
   });
 }
 
@@ -311,10 +235,10 @@ function createProgress(title){
     const idx=Object.keys(items).length;
     const row=document.createElement("div");
     row.className="progress-item";
-    row.innerHTML='<div class="line"><b></b><span></span></div><div class="bar"><i style="width:0"></i></div>';
+    row.innerHTML='<div class="line"><b></b><span></span></div><div class="mc-meter"><i style="width:0"></i></div>';
     row.querySelector("b").textContent=name;
     host.querySelector("#progressItems").appendChild(row);
-    const item={name:name,row:row,status:row.querySelector("span"),bar:row.querySelector(".bar i")};
+    const item={name:name,row:row,status:row.querySelector("span"),bar:row.querySelector(".mc-meter i")};
     items[name+":"+idx]=item;
     return item;
   }
@@ -349,7 +273,7 @@ function renderApps(){
   rebootBtn.title=enabled.length?("Reboot into "+enabled.join(", ")):"";
   if(!apps.length){
     grid.className="";
-    grid.innerHTML='<div class="empty">'+icon("apps")+'<h3>No apps installed</h3><p>Install a zip app bundle to get started. The device boots into manager mode until an app is enabled.</p></div>';
+    grid.innerHTML='<div class="mc-empty-state"><div class="mc-empty-icon">'+icon("apps")+'</div><h3>No apps installed</h3><p>Install a zip app bundle to get started. The device boots into manager mode until an app is enabled.</p></div>';
     return;
   }
   grid.className="apps-grid";
@@ -380,7 +304,7 @@ function renderApps(){
     actions.push('<button class="mc-btn mc-btn-sm mc-btn-icon" data-app-action="details" data-id="'+esc(id)+'" type="button" title="Details for '+esc(label)+'" aria-label="Details for '+esc(label)+'">'+icon("info")+'</button>');
     actions.push('<button class="mc-btn mc-btn-sm mc-btn-icon" data-app-action="backup" data-id="'+esc(id)+'" type="button" title="Backup '+esc(label)+'" aria-label="Backup '+esc(label)+'">'+icon("download")+'</button>');
     actions.push('<button class="mc-btn mc-btn-sm mc-btn-icon mc-btn-danger" data-app-action="uninstall" data-id="'+esc(id)+'" type="button" title="Uninstall '+esc(label)+'" aria-label="Uninstall '+esc(label)+'">'+icon("trash")+'</button>');
-    const errHtml=app.faulted&&app.last_error?'<div class="msg err">'+esc(app.last_error)+'</div>':"";
+    const errHtml=app.faulted&&app.last_error?'<div class="mc-banner mc-banner-danger">'+esc(app.last_error)+'</div>':"";
     return '<div class="app-card'+enabledCls+'" data-app="'+esc(id)+'">'+
       '<div class="app-head"><div class="app-icon">'+esc((app.name||id).slice(0,1).toUpperCase())+'</div>'+
       '<div class="app-title"><h3>'+esc(app.name||id)+'</h3><div class="meta">v'+esc(app.version)+' &middot; '+fmtBytes(app.size)+'</div></div></div>'+
@@ -420,15 +344,18 @@ async function setAppEnabled(id,enabled){
 async function uninstallApp(id){
   const app=findApp(id);
   let deleteConfigs=false;
-  const confirmed=await new Promise(function(resolve){
-    const host=$("#modalHost");
-    host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true">'+
-      '<h2>Uninstall app</h2><div class="modal-body"><p>Remove <b>'+esc(app?app.name:id)+'</b> from /apps/'+esc(id)+'?</p>'+
-      '<label class="mc-check" style="margin-top:12px"><input type="checkbox" id="uninstallConfigs"><span>Also delete app configs in /config/apps/'+esc(id)+'</span></label></div>'+
-      '<div class="modal-actions"><button class="mc-btn" data-u="cancel" type="button">Cancel</button><button class="mc-btn mc-btn-danger" data-u="ok" type="button">Uninstall</button></div></div></div>';
-    function done(v){host.innerHTML="";resolve(v);}
-    host.querySelector('[data-u="cancel"]').onclick=function(){done(false);};
-    host.querySelector('[data-u="ok"]').onclick=function(){deleteConfigs=host.querySelector("#uninstallConfigs").checked;done(true);};
+  const confirmed=await McmpyUI.dialog({
+    eyebrow:"Apps",
+    title:"Uninstall app",
+    body:'<p>Remove <b>'+esc(app?app.name:id)+'</b> from /apps/'+esc(id)+'?</p>'+
+      '<label class="mc-check" style="margin-top:12px"><input type="checkbox" id="uninstallConfigs"><span>Also delete app configs in /config/apps/'+esc(id)+'</span></label>',
+    buttons:[
+      {label:"Cancel",value:null,variant:"ghost",dismiss:true},
+      {label:"Uninstall",value:true,variant:"danger"}
+    ],
+    onMount:function(dialog,close){
+      dialog.querySelector("#uninstallConfigs").addEventListener("change",function(ev){deleteConfigs=ev.target.checked;});
+    }
   });
   if(!confirmed)return;
   try{
@@ -556,7 +483,7 @@ async function installAppArchive(file){
       (manifest.description?'<p>'+esc(manifest.description)+'</p>':'')+
       '<dl class="kv" style="margin-top:12px"><dt>App id</dt><dd class="mc-mono">'+esc(manifest.id)+'</dd>'+
       '<dt>Files</dt><dd>'+appFiles.length+'</dd></dl>'+
-      (installed?'<div class="msg warn">This replaces the installed version. Its configs are kept.</div>':''),
+      (installed?'<div class="mc-banner mc-banner-warn">This replaces the installed version. Its configs are kept.</div>':''),
     buttons:[{label:"Cancel",value:null},{label:"Install",kind:"primary",value:true}]
   });
   if(!ok)return;
@@ -590,7 +517,7 @@ async function importAppBackup(entries,backupEntry){
     body:'<p>Restore <b>'+esc((backup.app&&backup.app.name)||id)+'</b>'+
       (backup.app&&backup.app.version?' v'+esc(backup.app.version):'')+' from '+esc(backup.created||"backup")+'.</p>'+
       '<dl class="kv" style="margin-top:12px"><dt>App files</dt><dd>'+appFiles.length+'</dd><dt>Config files</dt><dd>'+configFiles.length+'</dd></dl>'+
-      '<div class="msg warn">This overwrites '+(installed?'the installed app':'the app location')+' and /config/apps/'+esc(id)+' with the backup contents, including stored keys and passwords.</div>',
+      '<div class="mc-banner mc-banner-warn">This overwrites '+(installed?'the installed app':'the app location')+' and /config/apps/'+esc(id)+' with the backup contents, including stored keys and passwords.</div>',
     buttons:[{label:"Cancel",value:null},{label:"Restore backup",kind:"danger",value:true}]
   });
   if(!ok)return;
@@ -643,7 +570,7 @@ async function backupApp(id){
   const ok=await openModal({
     title:"Backup app",
     body:'<p>Download <b>'+esc(app?app.name:id)+'</b> app files and app configs as one zip.</p>'+
-      '<div class="msg warn">This backup contains node private keys, channel PSKs, admin password hashes, BLE bond secrets and other credentials. Store the zip securely.</div>',
+      '<div class="mc-banner mc-banner-warn">This backup contains node private keys, channel PSKs, admin password hashes, BLE bond secrets and other credentials. Store the zip securely.</div>',
     buttons:[{label:"Cancel",value:null},{label:"Download backup",kind:"primary",value:true}]
   });
   if(!ok)return;
@@ -843,7 +770,7 @@ function renderFiles(){
   $("#fileFootInfo").textContent=(state.info&&state.info.storage)?(fmtBytes((state.info.storage.used_kb||0)*1024)+" used"):"";
   const list=$("#fileList");
   if(!f.entries.length){
-    list.innerHTML='<div class="empty" style="border:0;border-radius:0">'+icon("folder")+'<h3>This folder is empty</h3><p>Upload files, create a file or folder, or extract a zip here.</p></div>';
+    list.innerHTML='<div class="mc-empty-state"><div class="mc-empty-icon">'+icon("folder")+'</div><h3>This folder is empty</h3><p>Upload files, create a file or folder, or extract a zip here.</p></div>';
     updateBulk();
     return;
   }
@@ -992,12 +919,16 @@ async function downloadFile(path){
 }
 function promptValue(title,lead,value,placeholder){
   let captured="";
-  return openModal({
+  return McmpyUI.dialog({
     title:title,
     body:'<p>'+esc(lead||"")+'</p><div class="mc-field" style="margin-top:12px"><input id="promptInput" type="text" value="'+esc(value||"")+'" placeholder="'+esc(placeholder||"")+'" spellcheck="false"></div>',
-    buttons:[{label:"Cancel",value:null},{label:"OK",kind:"primary",value:"__ok__",validate:function(){captured=$("#promptInput")?$("#promptInput").value:"";if(!captured.trim())return "Enter a value.";return true;}}],
-    onMount:function(el,close){
-      el.querySelector("#promptInput").addEventListener("keydown",function(ev){if(ev.key==="Enter"){ev.preventDefault();el.querySelector('[data-mbtn="1"]').click();}});
+    submitLabel:"OK",
+    cancelLabel:"Cancel",
+    onSubmit:function(form){
+      var text=form.querySelector("#promptInput").value;
+      if(!text.trim())return "Enter a value.";
+      captured=text;
+      return true;
     }
   }).then(function(v){return v?captured:null;});
 }
@@ -1179,14 +1110,25 @@ async function openEditor(path){
   const host=$("#editorHost");
   const isJson=isJsonPath(path);
   editorState={path:path,original:text,dirty:false};
+  if(editorGuard){editorGuard.dispose();editorGuard=null;}
+  editorGuard=McmpyUI.unsaved({
+    beforeUnload:true,
+    title:"Discard changes?",
+    message:"Unsaved changes to "+baseName(path)+" will be lost.",
+    confirmLabel:"Discard",
+    cancelLabel:"Keep editing",
+    onChange:function(dirty){if(editorState)editorState.dirty=dirty;}
+  });
   host.innerHTML='<div class="editor">'+
     '<div class="editor-head"><button class="mc-icon-btn" id="editorBack" type="button" title="Close editor" aria-label="Close editor">'+icon("close")+'</button>'+
     '<div class="title"><h3>'+esc(baseName(path))+'</h3><p>'+esc(path)+'</p></div>'+
     '<button class="mc-btn mc-btn-ghost mc-btn-sm editor-toggle" id="editorWrap" type="button" title="Enable line wrap" aria-pressed="false">'+icon("wrap")+'<span class="btn-label">Wrap</span></button>'+
     (isJson?'<button class="mc-btn mc-btn-ghost mc-btn-sm editor-toggle" id="editorFormat" type="button" title="Pretty-print JSON">'+icon("format")+'<span class="btn-label">Format JSON</span></button>':'')+
-    '<span class="mc-badge" id="editorDirty">Saved</span>'+
-    '<button class="mc-btn mc-btn-primary" id="editorSave" type="button">'+icon("save")+'Save</button></div>'+
-    '<div class="editor-body"><pre class="editor-lines" id="editorLines">1</pre><textarea id="editorText" spellcheck="false" autocomplete="off" wrap="off"></textarea></div></div>';
+    '<span class="mc-badge" id="editorDirty">Saved</span></div>'+
+    '<div class="editor-body"><pre class="editor-lines" id="editorLines">1</pre><textarea id="editorText" spellcheck="false" autocomplete="off" wrap="off"></textarea></div>'+
+    '<div class="mc-save-bar" id="editorSaveBar" hidden><div class="mc-save-copy"><span class="mc-save-note"><strong>Unsaved changes</strong> in '+esc(baseName(path))+'</span></div>'+
+    '<div class="mc-save-actions"><button class="mc-btn mc-btn-sm mc-btn-secondary" id="editorDiscard" type="button">Discard</button>'+
+    '<button class="mc-btn mc-btn-sm mc-btn-primary" id="editorSave" type="button">'+icon("save")+'Save</button></div></div></div>';
   const ta=$("#editorText");
   ta.value=text;
   updateEditorLines();
@@ -1222,9 +1164,12 @@ async function openEditor(path){
   }
   function dirtyChanged(){
     if(!editorState)return;
-    editorState.dirty=ta.value!==editorState.original;
-    $("#editorDirty").textContent=editorState.dirty?"Modified":"Saved";
-    $("#editorDirty").className="mc-badge"+(editorState.dirty?" mc-badge-warn":" mc-badge-ok");
+    var dirty=ta.value!==editorState.original;
+    editorState.dirty=dirty;
+    if(editorGuard)editorGuard.setDirty(dirty);
+    $("#editorDirty").textContent=dirty?"Modified":"Saved";
+    $("#editorDirty").className="mc-badge"+(dirty?" mc-badge-warn":" mc-badge-ok");
+    $("#editorSaveBar").hidden=!dirty;
   }
   function updateEditorLines(){
     const count=Math.min(ta.value.split("\n").length,9999);
@@ -1246,15 +1191,18 @@ async function openEditor(path){
     }catch(err){fail(err);}
     btn.disabled=false;
   };
-  async function closeEditor(){
+  async function discardEditor(){
     if(editorState&&editorState.dirty){
-      const ok=await openModal({title:"Discard changes?",body:"<p>Unsaved changes to <b>"+esc(baseName(path))+"</b> will be lost.</p>",buttons:[{label:"Keep editing",value:null},{label:"Discard",kind:"danger",value:true}]});
+      const ok=await (editorGuard?editorGuard.confirmLeave():Promise.resolve(true));
       if(!ok)return;
     }
+    if(editorGuard){editorGuard.dispose();editorGuard=null;}
     host.innerHTML="";editorState=null;
     await goFiles(state.files.path,{push:false}).catch(function(){});
   }
+  async function closeEditor(){ return discardEditor(); }
   $("#editorBack").onclick=closeEditor;
+  $("#editorDiscard").onclick=function(){discardEditor();};
   dirtyChanged();
   setTimeout(function(){ta.focus();},30);
 }
@@ -1274,7 +1222,7 @@ function renderFirmware(){
   const rollback=$("#firmwareRollbackBtn");
   if(!fw.supported){
     status.innerHTML='<dt>Status</dt><dd>OTA not supported</dd>';
-    notice.innerHTML='<div class="msg">Firmware OTA is not available on this device.</div>';
+    notice.innerHTML='<div class="mc-banner">Firmware OTA is not available on this device.</div>';
     install.disabled=true;
     rollback.classList.add("hidden");
     return;
@@ -1289,10 +1237,10 @@ function renderFirmware(){
   status.innerHTML=rows;
   let html="";
   if(fw.pending){
-    html+='<div class="msg warn">Firmware '+esc(fw.pending.version)+' is set for the next boot ('+esc(fw.pending.action)+'). Reboot to finish.</div>';
+    html+='<div class="mc-banner mc-banner-warn">Firmware '+esc(fw.pending.version)+' is set for the next boot ('+esc(fw.pending.action)+'). Reboot to finish.</div>';
   }
   if(fw.last_failed){
-    html+='<div class="msg warn">Firmware '+esc(fw.last_failed.version)+' did not confirm and was rolled back.</div>';
+    html+='<div class="mc-banner mc-banner-warn">Firmware '+esc(fw.last_failed.version)+' did not confirm and was rolled back.</div>';
   }
   notice.innerHTML=html;
   install.disabled=!!fw.pending;
@@ -1330,7 +1278,7 @@ async function installFirmwareFile(file){
     body:'<p>Install <b>mcmpy '+esc(hdr.version)+'</b> for <b>'+esc(hdr.board)+'</b>?</p>'+
       '<dl class="kv" style="margin-top:12px"><dt>Current version</dt><dd>'+esc(fw.version||"?")+'</dd>'+
       '<dt>Image size</dt><dd>'+fmtBytes(hdr.size)+'</dd></dl>'+
-      '<div class="msg warn">The update writes to the inactive firmware slot and overwrites the previous rollback copy. The device reboots into the new firmware after verification. Keep power connected during the upload.</div>',
+      '<div class="mc-banner mc-banner-warn">The update writes to the inactive firmware slot and overwrites the previous rollback copy. The device reboots into the new firmware after verification. Keep power connected during the upload.</div>',
     buttons:[{label:"Cancel",value:null},{label:"Install firmware",kind:"primary",value:true}]
   });
   if(!ok)return;
@@ -1478,8 +1426,8 @@ function populateLora(){
   }
   const notice=$("#loraNotice");
   if(notice){
-    if(configErr){notice.hidden=false;notice.className="msg err";notice.textContent=configErr;}
-    else if(applyErr){notice.hidden=false;notice.className="msg warn";notice.textContent="Saved config; hardware apply warning: "+applyErr;}
+    if(configErr){notice.hidden=false;notice.className="mc-banner mc-banner-danger";notice.textContent=configErr;}
+    else if(applyErr){notice.hidden=false;notice.className="mc-banner mc-banner-warn";notice.textContent="Saved config; hardware apply warning: "+applyErr;}
     else {notice.hidden=true;notice.textContent="";}
   }
   loraPreambleHint();
@@ -1512,7 +1460,7 @@ $("#loraForm").addEventListener("submit",async function(ev){
       if(notice){notice.hidden=true;notice.textContent="";}
       toast("LoRa settings saved and applied","ok");
     } else {
-      if(notice){notice.hidden=false;notice.className="msg warn";notice.textContent="Saved; radio hardware apply warning: "+(res.error||"unknown error");}
+      if(notice){notice.hidden=false;notice.className="mc-banner mc-banner-warn";notice.textContent="Saved; radio hardware apply warning: "+(res.error||"unknown error");}
       toast("LoRa settings saved; hardware apply needs attention","err");
     }
     await refreshInfo();
@@ -1640,9 +1588,9 @@ function populatePower(){
   const required=p.network_required||[];
   if(notice){
     if(p.error){
-      notice.hidden=false;notice.className="msg err";notice.textContent=p.error;
+      notice.hidden=false;notice.className="mc-banner mc-banner-danger";notice.textContent=p.error;
     }else if(required.length){
-      notice.hidden=false;notice.className="msg warn";
+      notice.hidden=false;notice.className="mc-banner mc-banner-warn";
       notice.textContent="Network-required apps active: "+required.join(", ")+". They keep WiFi up even when WiFi auto-stop is on.";
     }else{
       notice.hidden=true;notice.textContent="";
@@ -1737,41 +1685,38 @@ $("#wifiForm").addEventListener("submit",async function(ev){
 $("#wifiScanBtn").onclick=async function(){
   const list=$("#wifiScanList");
   list.classList.remove("hidden");
-  list.innerHTML='<div class="msg">Scanning...</div>';
+  list.innerHTML='<div class="mc-banner">Scanning...</div>';
   try{
     const doc=await api("GET","/api/wifi/scan");
     const nets=doc.networks||[];
-    if(!nets.length){list.innerHTML='<div class="msg">No networks found.</div>';return;}
+    if(!nets.length){list.innerHTML='<div class="mc-banner">No networks found.</div>';return;}
     list.innerHTML=nets.map(function(n){
       return '<button class="scan-item" data-ssid="'+esc(n.ssid)+'" type="button"><b>'+esc(n.ssid||"(hidden)")+'</b><span class="mc-muted">'+esc(n.rssi)+' dBm &middot; ch '+esc(n.channel||"?")+'</span></button>';
     }).join("");
     list.querySelectorAll("[data-ssid]").forEach(function(btn){
       btn.onclick=function(){$("#staSsid").value=btn.getAttribute("data-ssid");toast("Network name filled","ok");};
     });
-  }catch(err){list.innerHTML='<div class="msg err">'+esc(err.message)+'</div>';}
+  }catch(err){list.innerHTML='<div class="mc-banner mc-banner-danger">'+esc(err.message)+'</div>';}
 };
 
 /* reboot */
-$("#rebootNowBtn").onclick=function(){rebootDevice();};
-$("#rebootLaterBtn").onclick=function(){hideRebootBar();};
 $("#deviceRebootBtn").onclick=function(){rebootDevice();};
 async function rebootDevice(){
   const enabledApps=((state.info&&state.info.enabled_apps)||state.apps.enabled||[]);
   const active=enabledApps.join(", ");
   const title=active?"Reboot into "+active:"Reboot device";
   const body=active?("<p>Reboot now? The device will leave manager mode and start <b>"+esc(active)+"</b>.</p>"):"<p>Reboot now? The device will restart into manager mode when no app is enabled.</p>";
-  const ok=await openModal({title:title,body:body,buttons:[{label:"Cancel",value:null},{label:"Reboot",kind:"primary",value:true}]});
+  const ok=await McmpyUI.confirm({title:title,body:body,confirmLabel:"Reboot"});
   if(!ok)return;
   state.rebooting=true;
   try{await api("POST","/api/reboot",{});}catch(err){state.rebooting=false;fail(err);return;}
   hideRebootBar();
-  const host=$("#modalHost");
   if(active){
-    host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Rebooting into '+esc(active)+'</h2><div class="modal-body"><p>The device is restarting into the enabled apps. This manager page will stop responding unless an app serves its own UI; to manage files again, use an app\'s Return to manager action, hold the boot button during startup, or call mesh.reboot_to_manager().</p></div></div></div>';
+    McmpyUI.showOverlay("Station restart","Rebooting into "+active,"The device is restarting into the enabled apps. This manager page will stop responding unless an app serves its own UI; to manage files again, use an app's Return to manager action, hold the boot button during startup, or call mesh.reboot_to_manager().");
     setTimeout(function(){location.reload();},12000);
     return;
   }
-  host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Rebooting...</h2><div class="modal-body"><p>The device is restarting. This can take a few seconds.</p></div></div></div>';
+  McmpyUI.showOverlay("Station restart","Rebooting","The device is restarting. This can take a few seconds.");
   const start=Date.now();
   while(Date.now()-start<20000){
     await sleep(1200);
@@ -1780,47 +1725,116 @@ async function rebootDevice(){
       if(res.ok){location.reload();return;}
     }catch(e){}
   }
-  host.innerHTML='<div class="backdrop"><div class="modal" role="dialog" aria-modal="true"><h2>Manager did not come back</h2><div class="modal-body"><p>The device may be on a different address or WiFi network after the restart. Reconnect to the device and open the manager again.</p></div><div class="modal-actions"><button class="mc-btn mc-btn-primary" id="rebootReload">Reload</button></div></div></div>';
-  $("#rebootReload").onclick=function(){location.reload();};
+  McmpyUI.hideOverlay();
+  McmpyUI.dialog({
+    eyebrow:"Station restart",
+    title:"Manager did not come back",
+    message:"The device may be on a different address or WiFi network after the restart. Reconnect to the device and open the manager again.",
+    buttons:[{label:"Reload",value:true,variant:"primary"}],
+    showClose:false,
+    dismissible:false
+  }).then(function(){location.reload();});
+}
+
+function managerLeave(){
+  const editor=$("#editorHost");
+  if(editor)editor.innerHTML="";
+  editorState=null;
+  if(editorGuard){editorGuard.dispose();editorGuard=null;}
+  const progress=$("#progressHost");
+  if(progress)progress.innerHTML="";
+  state.progress=null;
+  state.rebooting=false;
+  state.files.entries=[];
+  state.files.selected=new Set();
+  hideRebootBar();
+}
+
+function managerPreflight(flow){
+  return api("GET","/api/info").then(function(info){
+    if(info.initialized)return true;
+    flow.showCustom({
+      eyebrow:"First-run setup",
+      title:"Set your shared web password",
+      description:"This manager-owned password protects file and app changes and signs you in to every enabled web app on this host. Use at least 8 characters and store it somewhere safe.",
+      body:'<form id="setupForm" class="mc-login-form" autocomplete="off">'+
+        '<div class="mc-field"><label for="setupPw">Password</label><input id="setupPw" type="password" minlength="8" required autocomplete="new-password"></div>'+
+        '<div class="mc-field"><label for="setupPw2">Confirm password</label><input id="setupPw2" type="password" minlength="8" required autocomplete="new-password"></div>'+
+        '<p class="mc-form-error" id="setupMsg" role="alert" hidden></p>'+
+        '<button class="mc-btn mc-btn-primary mc-btn-wide" type="submit">Create password</button>'+
+      '</form>',
+      onMount:function(root){
+        const form=root.querySelector("#setupForm");
+        const msg=root.querySelector("#setupMsg");
+        form.onsubmit=async function(ev){
+          ev.preventDefault();
+          const pw=root.querySelector("#setupPw").value,pw2=root.querySelector("#setupPw2").value;
+          function showError(text){msg.textContent=text;msg.hidden=false;}
+          if(pw.length<8){showError("Use at least 8 characters.");return;}
+          if(pw!==pw2){showError("Passwords do not match.");return;}
+          msg.hidden=true;
+          try{
+            await api("POST","/api/setup",{password:pw});
+            await auth.start();
+          }catch(err){showError(err.message||String(err));}
+        };
+      }
+    });
+    return false;
+  });
 }
 
 /* header controls */
+state.transport=new HttpTransport();
+nav=McmpyUI.nav({
+  mount:"#mcNav",
+  brand:{app:"Manager",subtitle:"Device manager"},
+  label:"Manager sections",
+  items:[
+    {id:"apps",label:"Apps",icon:icon("apps")},
+    {id:"files",label:"Files",icon:icon("files")},
+    {id:"device",label:"Device",icon:icon("device")},
+    {id:"wifi",label:"WiFi",icon:icon("wifi")},
+    {id:"lora",label:"LoRa",icon:icon("lora")},
+    {id:"power",label:"Power",icon:icon("power")}
+  ],
+  onSelect:function(item){switchView(item.id);},
+  footer:function(footer){
+    footer.innerHTML='<div class="row"><span>Storage</span><b id="sideStorage">-</b></div>'+
+      '<div class="mc-meter"><i id="sideStorageBar" style="width:0"></i></div>'+
+      '<div class="row"><span>Heap</span><b id="sideMemory">-</b></div>'+
+      '<div class="mc-meter"><i id="sideMemoryBar" style="width:0"></i></div>'+
+      '<div class="row"><span>Version</span><b id="sideVersion">-</b></div>';
+  }
+});
 topbar=McmpyUI.topbar({
   mount:"#mcTopbar",
   appName:"Manager",
   showManager:false,
-  onSignOut:async function(){
-    try{await McmpyUI.logout();}catch(e){}
-    renderLogin("Signed out. Enter the password to continue.");
-  },
+  onSignOut:function(){if(auth)auth.signOut();},
   onRestart:rebootDevice
 });
-$$(".mc-nav-item, .mc-mobile-nav-item").forEach(function(btn){
-  btn.onclick=function(){switchView(btn.getAttribute("data-nav"));};
-});
+restartNotice=McmpyUI.restartNotice({topbar:topbar,onRestart:rebootDevice});
 McmpyUI.enhance();
 
-/* startup */
-function renderUnreachable(message){
-  $("#authScreen").classList.remove("hidden");
-  $("#authCard").innerHTML=authBrand()+'<h2>Device is not reachable</h2><p class="lead">'+esc(message)+'</p><button class="mc-btn mc-btn-primary" id="retryHttpBtn" type="button" style="width:100%">Retry</button>';
-  $("#retryHttpBtn").onclick=function(){startup();};
-}
-async function startup(){
-  state.transport=new HttpTransport();
-  try{
-    const info=await api("GET","/api/info");
-    if(!info.initialized){renderSetup();return;}
-    const sess=await McmpyUI.session();
-    if(!sess.authenticated){renderLogin();return;}
-    try{await enterShell();}
-    catch(err){
-      if(err.status===401){renderLogin("Enter the manager password.");}
-      else renderUnreachable(err.message);
-    }
-  }catch(err){
-    renderUnreachable(err.message);
-  }
-}
-startup();
+auth=McmpyUI.authFlow({
+  app:"#appShell",
+  boot:{text:"Loading manager"},
+  enterText:"Loading manager",
+  errorText:"Device is not reachable",
+  login:{
+    brand:{app:"Manager"},
+    eyebrow:"Device manager",
+    title:"Unlock manager",
+    description:"Enter the shared web password for this device.",
+    passwordLabel:"Device password",
+    submitLabel:"Unlock",
+    note:{label:"DEVICE MANAGER",text:"Files, apps, WiFi, radio, power and firmware for this station, served entirely by the device."}
+  },
+  preflight:managerPreflight,
+  onEnter:enterShell,
+  onLeave:managerLeave,
+  onSession:function(session){if(topbar)topbar.setSignOutVisible(!!(session&&session.auth_required));}
+});
+auth.start();
 })();

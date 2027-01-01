@@ -960,7 +960,7 @@ class BbsWebTests(BbsTestBase):
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/css")
         self.assertIn(b".room-layout", body)
-        self.assertIn(b".data-table", body)
+        self.assertIn(b".user-cell", body)
         shared = self.dispatch("GET", "/mcmpy-ui.js")
         self.assertEqual(shared[0], 200)
         shared_body = gzip.decompress(shared[2]) if shared[2][:2] == b"\x1f\x8b" else shared[2]

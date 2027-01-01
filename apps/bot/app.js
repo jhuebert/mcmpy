@@ -2,14 +2,23 @@
   "use strict";
 
   var state = null;
-  var session = { auth_required: false, authenticated: true };
   var topbar = null;
-
-  var lastEventSeq = 0;
-  var streamAbort = null;
-  var streamRetry = null;
+  var nav = null;
+  var auth = null;
+  var restartNotice = null;
   var pollTimer = null;
-  var streamGeneration = 0;
+
+  var guard = McmpyUI.unsaved({
+    title: "Discard unsaved bot changes?",
+    message: "Unsaved changes to this bot will be lost.",
+    confirmLabel: "Discard",
+    cancelLabel: "Keep editing",
+    onChange: function (dirty) {
+      ui.dirty = dirty;
+      var bar = $("saveBar");
+      if (bar) bar.hidden = !dirty;
+    }
+  });
 
   var ui = {
     view: "bots",
@@ -92,23 +101,12 @@
 
   function formatAgo(epoch) {
     if (!epoch) return "No reply yet";
-    var diff = Math.floor(Date.now() / 1000) - Number(epoch);
-    if (diff < 0) diff = 0;
-    if (diff < 5) return "Just now";
-    if (diff < 60) return diff + "s ago";
-    if (diff < 3600) return Math.floor(diff / 60) + "m ago";
-    if (diff < 86400) return Math.floor(diff / 3600) + "h ago";
-    return Math.floor(diff / 86400) + "d ago";
+    return McmpyUI.format.relativeTime(epoch);
   }
 
   function formatWhen(epoch) {
     if (!epoch || Number(epoch) <= 0) return "Time unavailable";
-    var date = new Date(Number(epoch) * 1000);
-    try {
-      return date.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    } catch (e) {
-      return date.toISOString().slice(0, 19).replace("T", " ");
-    }
+    return McmpyUI.format.shortDateTime(epoch, { seconds: true });
   }
 
   function formatInterval(seconds) {
@@ -206,93 +204,15 @@
       method: options.method || "GET",
       body: options.body,
       headers: options.headers,
-      signal: options.signal,
-      onUnauthorized: function () {
-        if (session && session.auth_required) {
-          session.authenticated = false;
-          showLogin("Session expired. Sign in again to continue.");
-        }
-      }
-    });
-  }
-
-  function fetchSession() {
-    return McmpyUI.session();
-  }
-
-  function showLogin(message) {
-    stopStream();
-    if (state) {
-      // Keep state for a moment, but hide the app while signed out.
-    }
-    $("boot").hidden = true;
-    $("app").hidden = true;
-    $("login").hidden = false;
-    var err = $("loginError");
-    if (message) {
-      err.textContent = message;
-      err.hidden = false;
-    } else {
-      err.hidden = true;
-    }
-    var pwd = $("loginPassword");
-    pwd.value = "";
-    setTimeout(function () { try { pwd.focus(); } catch (e) {} }, 30);
-  }
-
-  function showApp() {
-    $("boot").hidden = true;
-    $("login").hidden = true;
-    $("app").hidden = false;
-    hydrateIcons($("app"));
-  }
-
-  function doLogin(password) {
-    var button = $("loginSubmit");
-    var err = $("loginError");
-    err.hidden = true;
-    button.disabled = true;
-    button.textContent = "Signing in...";
-    McmpyUI.login(password).then(function () {
-      return fetchSession().then(function (status) {
-        session = status;
-        showApp();
-        return loadInitialState();
-      });
-    }).catch(function (error) {
-      if (error.status === 401) {
-        err.textContent = error.message || "Incorrect password";
-        err.hidden = false;
-      } else {
-        err.textContent = error.message || "Could not reach the station";
-        err.hidden = false;
-      }
-    }).then(function () {
-      button.disabled = false;
-      button.textContent = "Sign in";
-    });
-  }
-
-  function logout() {
-    McmpyUI.logout().catch(function () {}).then(function () {
-      return fetchSession().then(function (status) {
-        session = status;
-        if (status.auth_required && !status.authenticated) showLogin("Signed out.");
-        else {
-          toast("Signed out", "ok");
-          refreshState({ preserveFocus: true });
-        }
-      });
+      signal: options.signal
     });
   }
 
   function loadInitialState() {
     return api("/api/state").then(function (data) {
       state = data;
-      lastEventSeq = data.event_seq || 0;
       updateChrome();
       renderRoute();
-      connectStream();
       return data;
     });
   }
@@ -319,12 +239,11 @@
 
   function updateChrome() {
     if (!state) return;
-    $("navBotCount").textContent = String(state.bots.length);
-    $("navChannelCount").textContent = String(state.channels.length);
-    if (topbar) {
-      topbar.setSignOutVisible(!!session.auth_required);
-      topbar.setRestartNeeded(!!(state.device && state.device.reboot_required));
+    if (nav) {
+      nav.setBadge("bots", state.bots.length);
+      nav.setBadge("channels", state.channels.length, { muted: true });
     }
+    if (restartNotice) restartNotice.setNeeded(!!(state.device && state.device.reboot_required));
   }
 
   function toast(message, kind) {
@@ -346,12 +265,22 @@
     return { hash: "#/bots", view: "bots" };
   }
 
+  function clearDraft() {
+    guard.reset();
+    ui.dirty = false;
+    ui.draft = null;
+    ui.original = "";
+    ui.draftId = null;
+  }
+
   function navigate(hash) {
     if (ui.dirty && hash !== ui.currentHash) {
-      if (!window.confirm("Discard unsaved bot changes?")) return;
-      ui.dirty = false;
-      ui.draft = null;
-      ui.original = "";
+      guard.confirmLeave().then(function (ok) {
+        if (!ok) return;
+        clearDraft();
+        location.hash = hash;
+      });
+      return;
     }
     location.hash = hash;
   }
@@ -373,6 +302,7 @@
       ui.draftId = botId;
     }
     ui.original = JSON.stringify(ui.draft);
+    guard.reset();
     ui.dirty = false;
     ui.testResult = null;
     if (!ui.sample || !ui.draft.channels.length || ui.draft.channels.indexOf(ui.sample.channel) < 0) {
@@ -389,19 +319,19 @@
     var leavingDirty = ui.dirty && route.hash !== ui.currentHash &&
       !(route.view === "bot-editor" && route.id === ui.draftId);
     if (leavingDirty) {
-      if (!window.confirm("Discard unsaved bot changes?")) {
-        var back = ui.currentHash || "#/bots";
-        if (location.hash === back) {
-          renderRoute();
-        } else {
-          location.hash = back;
+      guard.confirmLeave().then(function (ok) {
+        if (!ok) {
+          var back = ui.currentHash || "#/bots";
+          if (location.hash === back) renderRoute();
+          else location.hash = back;
+          return;
         }
-        return;
-      }
-      ui.dirty = false;
-      ui.draft = null;
-      ui.original = "";
-      ui.draftId = null;
+        ui.draft = null;
+        ui.original = "";
+        ui.draftId = null;
+        onRoute(force);
+      });
+      return;
     }
     if (route.view === "bot-editor") {
       if (force || !ui.draft || ui.draftId !== route.id) {
@@ -452,10 +382,7 @@
 
   function setActiveNav(route) {
     var active = route.view === "bot-editor" ? "bots" : route.view;
-    var items = document.querySelectorAll("[data-nav]");
-    for (var i = 0; i < items.length; i++) {
-      items[i].classList.toggle("active", items[i].getAttribute("data-nav") === active);
-    }
+    if (nav) nav.setActive(active);
     var crumb = "Bots";
     if (route.view === "channels") crumb = "Channels";
     else if (route.view === "activity") crumb = "Activity";
@@ -481,10 +408,10 @@
       '<div class="mc-page-actions"><button type="button" class="mc-btn mc-btn-primary" data-action="new-bot"' + (canCreate ? "" : " disabled") + '>' + icon("plus") + 'New bot</button></div></div>';
 
     if (channels.length === 0) {
-      html += '<div class="mc-banner warn">' + icon("alert") + '<div class="mc-banner-body"><strong>No channels yet</strong><span>Add a hashtag or private channel before creating a bot. Channels live on the shared Bots station and are separate from other apps.</span></div><button type="button" class="mc-btn mc-btn-sm" data-action="open-channels">Add a channel</button></div>';
+      html += '<div class="mc-banner mc-banner-warn">' + icon("alert") + '<div class="mc-banner-body"><strong>No channels yet</strong><span>Add a hashtag or private channel before creating a bot. Channels live on the shared Bots station and are separate from other apps.</span></div><button type="button" class="mc-btn mc-btn-sm" data-action="open-channels">Add a channel</button></div>';
     }
     if (state.config_errors && state.config_errors.length) {
-      html += '<div class="mc-banner warn">' + icon("alert") + '<div class="mc-banner-body"><strong>Some saved configuration was skipped</strong>' +
+      html += '<div class="mc-banner mc-banner-warn">' + icon("alert") + '<div class="mc-banner-body"><strong>Some saved configuration was skipped</strong>' +
         state.config_errors.map(function (e) { return "<span>" + esc(e) + "</span>"; }).join("") + '</div></div>';
     }
 
@@ -511,7 +438,7 @@
           '<div><div class="bot-name-row"><span class="bot-name">' + esc(bot.name) + '</span>' +
           (bot.enabled ? '' : '<span class="mc-badge">Disabled</span>') + '</div>' +
           '<div class="bot-meta">' + bot.rules.length + ' rule' + (bot.rules.length === 1 ? '' : 's') + ' / ' + formatInterval(bot.min_interval_s) + '</div></div>' +
-          '<label class="bot-switch" title="Enable or disable bot"><input type="checkbox" data-bot-toggle="' + attr(bot.id) + '"' + (bot.enabled ? " checked" : "") + '><span class="track"></span></label></div>' +
+          '<label class="mc-switch-field" title="Enable or disable bot"><input type="checkbox" data-bot-toggle="' + attr(bot.id) + '"' + (bot.enabled ? " checked" : "") + '><span class="mc-switch"></span></label></div>' +
           '<button type="button" class="bot-card-main" data-action="open-bot" data-bot-id="' + attr(bot.id) + '">' +
           '<div class="chip-row">' + channelChips(bot.channels) + '</div>' +
           '<div class="bot-facts">' +
@@ -573,10 +500,10 @@
             var priv = ch.kind === "private";
             return '<label class="check-chip"><input type="checkbox" data-bot-channel="' + attr(ch.name) + '"' + (checked ? " checked" : "") + '><span>' + esc(ch.name) + (priv ? " / key" : " / hashtag") + '</span></label>';
           }).join("") + '</div>'
-        : '<div class="mc-banner warn">' + icon("alert") + '<div class="mc-banner-body"><span>No channels exist on this station yet.</span></div><button type="button" class="mc-btn mc-btn-sm" data-action="open-channels">Add channel</button></div>') +
+        : '<div class="mc-banner mc-banner-warn">' + icon("alert") + '<div class="mc-banner-body"><span>No channels exist on this station yet.</span></div><button type="button" class="mc-btn mc-btn-sm" data-action="open-channels">Add channel</button></div>') +
       '<span class="mc-field-help">Hashtag and private channels can be mixed. Only messages decrypted on these channels reach this bot.</span></div>' +
-      '<div class="switch-label" style="margin-top:14px"><div><strong>Bot enabled</strong><span>Disabled bots keep their rules and channels but never reply.</span></div>' +
-      '<label class="bot-switch"><input type="checkbox" data-bot-field="enabled"' + (draft.enabled ? " checked" : "") + '><span class="track"></span></label></div>' +
+      '<label class="mc-switch-field" style="margin-top:14px"><input type="checkbox" data-bot-field="enabled"' + (draft.enabled ? " checked" : "") + '><span class="mc-switch"></span>' +
+      '<span class="mc-switch-copy"><strong>Bot enabled</strong><small>Disabled bots keep their rules and channels but never reply.</small></span></label>' +
       '</div></section>';
 
     html += '<section><div class="mc-section-title"><div><h2>Rules</h2><p>Evaluated top to bottom. The first matching enabled rule owns the response; if it cannot reply, lower rules do not run.</p></div>' +
@@ -588,13 +515,13 @@
       });
       html += '</div>';
     } else {
-      html += '<div class="rule-empty">No rules yet. Add a rule to teach this bot what to answer.</div>';
+      html += '<div class="mc-empty-state inline">No rules yet. Add a rule to teach this bot what to answer.</div>';
     }
     html += '</section>';
 
-    html += '<div class="save-bar' + (ui.dirty ?"" : " hidden") + '" id="saveBar"><div class="save-note"><strong>Unsaved changes</strong> on this bot</div>' +
-      '<div class="save-actions"><button type="button" class="mc-btn mc-btn-secondary" data-action="discard-bot">Discard</button>' +
-      '<button type="button" class="mc-btn mc-btn-primary" data-action="save-bot" id="saveBotBtn">' + (isNew ? "Create bot" : "Save bot") + '</button></div></div>';
+    html += '<div class="mc-save-bar" id="saveBar"' + (ui.dirty ? "" : " hidden") + '><div class="mc-save-copy"><span class="mc-save-note"><strong>Unsaved changes</strong> on this bot</span></div>' +
+      '<div class="mc-save-actions"><button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="discard-bot">Discard</button>' +
+      '<button type="button" class="mc-btn mc-btn-sm mc-btn-primary" data-action="save-bot" id="saveBotBtn">' + (isNew ? "Create bot" : "Save bot") + '</button></div></div>';
     html += '</div>';
 
     html += '<aside class="editor-side">' + renderPreviewPanel() + '</aside></div>';
@@ -627,7 +554,7 @@
       '<div class="rule-actions">' +
       '<button type="button" class="mc-btn mc-btn-icon mc-btn-ghost" data-action="move-rule-up" title="Move rule up" aria-label="Move rule up"' + (index === 0 ? " disabled" : "") + '>' + icon("up") + '</button>' +
       '<button type="button" class="mc-btn mc-btn-icon mc-btn-ghost" data-action="move-rule-down" title="Move rule down" aria-label="Move rule down"' + (index === count - 1 ? " disabled" : "") + '>' + icon("down") + '</button>' +
-      '<label class="bot-switch" title="Enable or disable rule"><input type="checkbox" data-rule-field="enabled"' + (rule.enabled ? " checked" : "") + '><span class="track"></span></label>' +
+      '<label class="mc-switch-field" title="Enable or disable rule"><input type="checkbox" data-rule-field="enabled"' + (rule.enabled ? " checked" : "") + '><span class="mc-switch"></span></label>' +
       '<button type="button" class="mc-btn mc-btn-icon mc-btn-ghost" data-action="remove-rule" title="Remove rule" aria-label="Remove rule"' + (count <= 1 ? " disabled" : "") + '>' + icon("trash") + '</button>' +
       '</div></div>' +
       '<div class="rule-body">' +
@@ -697,7 +624,7 @@
 
   function renderTestResultHtml() {
     var result = ui.testResult;
-    if (!result) return '<div class="preview-empty">Send a sample message through the draft rules. The result appears here without touching the radio.</div>';
+    if (!result) return '<div class="mc-empty-state inline">Send a sample message through the draft rules. The result appears here without touching the radio.</div>';
     if (result.status === "no_match") {
       return '<div class="preview-meta"><span class="mc-badge">No match</span><span>No enabled rule matched this sample on the bot\'s channels.</span></div>';
     }
@@ -756,9 +683,7 @@
 
   function markDirty() {
     if (!ui.draft) return;
-    ui.dirty = JSON.stringify(ui.draft) !== ui.original;
-    var bar = $("saveBar");
-    if (bar) bar.classList.toggle("hidden", !ui.dirty);
+    guard.setDirty(JSON.stringify(ui.draft) !== ui.original);
   }
 
   function parseNumberField(value, integer) {
@@ -898,6 +823,7 @@
       applyState(data.state);
       var id = data.id || source.id;
       var target = "#/bots/" + id;
+      guard.reset();
       ui.dirty = false;
       ui.draft = null;
       ui.original = "";
@@ -920,10 +846,7 @@
     if (!ui.draft) return;
     var id = ui.draft.id;
     if (!id) {
-      ui.dirty = false;
-      ui.draft = null;
-      ui.original = "";
-      ui.draftId = null;
+      clearDraft();
       location.hash = "#/bots";
       return;
     }
@@ -935,18 +858,16 @@
   function deleteBot() {
     if (!ui.draft || !ui.draft.id) return;
     var id = ui.draft.id;
-    confirmDialog({
+    McmpyUI.confirm({
       title: "Delete " + (ui.draft.name || "this bot") + "?",
-      body: "Its rules, replies and channel selections are removed. Activity already recorded stays in memory until cleared or reboot.",
+      message: "Its rules, replies and channel selections are removed. Activity already recorded stays in memory until cleared or reboot.",
       confirmLabel: "Delete bot",
       danger: true
     }).then(function (ok) {
       if (!ok) return;
       return api("/api/bots/" + encodeURIComponent(id), { method: "DELETE" }).then(function (data) {
         applyState(data.state);
-        ui.dirty = false;
-        ui.draft = null;
-        ui.original = "";
+        clearDraft();
         location.hash = "#/bots";
         toast("Bot deleted");
       }).catch(function (error) {
@@ -1042,96 +963,75 @@
       toast("All " + state.limits.max_channels + " channel slots are used", "error");
       return;
     }
-    var dlg = $("appDialog");
-    dlg.className = "dialog";
-    dlg.innerHTML = '<form class="mc-dialog-form" id="channelForm" novalidate>' +
-      '<div class="mc-dialog-head"><div><h2 class="dialog-title">Add channel</h2><p class="dialog-sub">Available to every bot rule on this station.</p></div></div>' +
-      '<div class="mc-dialog-body">' +
-      '<div class="segmented"><label><input type="radio" name="kind" value="hashtag" checked><span>Hashtag</span></label>' +
+    var body = '<div class="segmented"><label><input type="radio" name="kind" value="hashtag" checked><span>Hashtag</span></label>' +
       '<label><input type="radio" name="kind" value="private"><span>Private key</span></label></div>' +
       '<div class="mc-field"><label for="channelName">Channel name</label><input id="channelName" class="mc-input mc-mono" name="name" maxlength="31" placeholder="#weather" required autocomplete="off" spellcheck="false">' +
       '<span class="mc-field-help" id="channelKindHelp">Starts with # and up to 31 bytes. The key is derived from the name.</span></div>' +
       '<div class="mc-field" id="channelKeyField" hidden><label for="channelKey">Channel key (hex)</label><input id="channelKey" class="mc-input mc-mono" name="psk_hex" maxlength="64" placeholder="32 or 64 hex characters" autocomplete="off" spellcheck="false">' +
-      '<span class="mc-field-help">16 or 32 bytes. The key is write-only and never returned to the browser.</span></div>' +
-      '<p class="mc-form-error" id="channelError" hidden></p></div>' +
-      '<div class="mc-dialog-foot"><button type="button" class="mc-btn mc-btn-secondary" data-dialog-cancel>Cancel</button><button type="submit" class="mc-btn mc-btn-primary">Add channel</button></div></form>';
-    hydrateIcons(dlg);
-    var form = dlg.querySelector("form");
-    var keyField = dlg.querySelector("#channelKeyField");
-    var nameInput = dlg.querySelector("#channelName");
-    var keyInput = dlg.querySelector("#channelKey");
-    var help = dlg.querySelector("#channelKindHelp");
-    var error = dlg.querySelector("#channelError");
-    function syncKind() {
-      var kind = form.querySelector('input[name="kind"]:checked').value;
-      keyField.hidden = kind !== "private";
-      if (kind === "private") {
-        nameInput.placeholder = "field-ops";
-        help.textContent = "Up to 31 bytes, must not start with #. The shared key encrypts this channel.";
-      } else {
-        nameInput.placeholder = "#weather";
-        help.textContent = "Starts with # and up to 31 bytes. The key is derived from the name.";
-      }
-    }
-    var radios = form.querySelectorAll('input[name="kind"]');
-    for (var i = 0; i < radios.length; i++) radios[i].addEventListener("change", syncKind);
-    dlg.querySelector("[data-dialog-cancel]").addEventListener("click", function () { dlg.close(); });
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      error.hidden = true;
-      var kind = form.querySelector('input[name="kind"]:checked').value;
-      var name = nameInput.value.trim();
-      if (kind === "hashtag" && name && name.charAt(0) !== "#") name = "#" + name;
-      var payload = { kind: kind, name: name };
-      if (kind === "private") payload.psk_hex = keyInput.value.trim();
-      api("/api/channels", { method: "POST", body: payload }).then(function (data) {
+      '<span class="mc-field-help">16 or 32 bytes. The key is write-only and never returned to the browser.</span></div>';
+    McmpyUI.dialog({
+      eyebrow: "Channels",
+      title: "Add channel",
+      subtitle: "Available to every bot rule on this station.",
+      body: body,
+      submitLabel: "Add channel",
+      onMount: function (dlg) {
+        var form = dlg.querySelector("form");
+        var keyField = dlg.querySelector("#channelKeyField");
+        var nameInput = dlg.querySelector("#channelName");
+        var help = dlg.querySelector("#channelKindHelp");
+        function syncKind() {
+          var kind = form.querySelector('input[name="kind"]:checked').value;
+          keyField.hidden = kind !== "private";
+          if (kind === "private") {
+            nameInput.placeholder = "field-ops";
+            help.textContent = "Up to 31 bytes, must not start with #. The shared key encrypts this channel.";
+          } else {
+            nameInput.placeholder = "#weather";
+            help.textContent = "Starts with # and up to 31 bytes. The key is derived from the name.";
+          }
+        }
+        var radios = form.querySelectorAll('input[name="kind"]');
+        for (var i = 0; i < radios.length; i++) radios[i].addEventListener("change", syncKind);
+      },
+      onSubmit: async function (form) {
+        var kind = form.querySelector('input[name="kind"]:checked').value;
+        var name = form.querySelector("#channelName").value.trim();
+        if (kind === "hashtag" && name && name.charAt(0) !== "#") name = "#" + name;
+        var payload = { kind: kind, name: name };
+        if (kind === "private") payload.psk_hex = form.querySelector("#channelKey").value.trim();
+        var data = await api("/api/channels", { method: "POST", body: payload });
         applyState(data.state);
-        dlg.close();
         renderRoute();
         toast("Channel added", "ok");
-      }).catch(function (err) {
-        error.textContent = err.message || "Could not add channel";
-        error.hidden = false;
-      });
+        return true;
+      }
     });
-    dlg.showModal();
-    setTimeout(function () { try { nameInput.focus(); } catch (e) {} }, 30);
   }
 
   function openReplaceKeyDialog(channelName) {
-    var dlg = $("appDialog");
-    dlg.className = "dialog";
-    dlg.innerHTML = '<form class="mc-dialog-form" id="replaceKeyForm" novalidate>' +
-      '<div class="mc-dialog-head"><div><h2 class="dialog-title">Replace key</h2><p class="dialog-sub">' + esc(channelName) + '</p></div></div>' +
-      '<div class="mc-dialog-body"><div class="mc-field"><label for="replaceKey">New channel key (hex)</label><input id="replaceKey" class="mc-input mc-mono" name="psk_hex" maxlength="64" placeholder="32 or 64 hex characters" autocomplete="off" spellcheck="false">' +
-      '<span class="mc-field-help">16 or 32 bytes. Changing the key stops decryption of messages using the old key. The new key is write-only.</span></div>' +
-      '<p class="mc-form-error" id="replaceError" hidden></p></div>' +
-      '<div class="mc-dialog-foot"><button type="button" class="mc-btn mc-btn-secondary" data-dialog-cancel>Cancel</button><button type="submit" class="mc-btn mc-btn-primary">Replace key</button></div></form>';
-    var form = dlg.querySelector("form");
-    var input = dlg.querySelector("#replaceKey");
-    var error = dlg.querySelector("#replaceError");
-    dlg.querySelector("[data-dialog-cancel]").addEventListener("click", function () { dlg.close(); });
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      error.hidden = true;
-      api("/api/channels/replace", { method: "POST", body: { name: channelName, psk_hex: input.value.trim() } }).then(function (data) {
+    var body = '<div class="mc-field"><label for="replaceKey">New channel key (hex)</label><input id="replaceKey" class="mc-input mc-mono" name="psk_hex" maxlength="64" placeholder="32 or 64 hex characters" autocomplete="off" spellcheck="false">' +
+      '<span class="mc-field-help">16 or 32 bytes. Changing the key stops decryption of messages using the old key. The new key is write-only.</span></div>';
+    McmpyUI.dialog({
+      eyebrow: "Channels",
+      title: "Replace key",
+      subtitle: channelName,
+      body: body,
+      submitLabel: "Replace key",
+      onSubmit: async function (form) {
+        var data = await api("/api/channels/replace", { method: "POST", body: { name: channelName, psk_hex: form.querySelector("#replaceKey").value.trim() } });
         applyState(data.state);
-        dlg.close();
         renderRoute();
         toast("Channel key replaced", "ok");
-      }).catch(function (err) {
-        error.textContent = err.message || "Could not replace key";
-        error.hidden = false;
-      });
+        return true;
+      }
     });
-    dlg.showModal();
-    setTimeout(function () { try { input.focus(); } catch (e) {} }, 30);
   }
 
   function removeChannel(channelName) {
-    confirmDialog({
+    McmpyUI.confirm({
       title: "Remove " + channelName + "?",
-      body: "The station will stop decrypting this channel. No bot can reference it when removed.",
+      message: "The station will stop decrypting this channel. No bot can reference it when removed.",
       confirmLabel: "Remove channel",
       danger: true
     }).then(function (ok) {
@@ -1201,10 +1101,10 @@
       '<button type="button" class="mc-btn mc-btn-secondary" data-action="toggle-pause">' + icon(state.paused ? "play" : "pause") + (state.paused ? "Resume all replies" : "Pause all replies") + '</button>' +
       '<button type="button" class="mc-btn mc-btn-secondary" data-action="clear-activity"' + (state.activity.length ? "" : " disabled") + '>' + icon("trashall") + 'Clear feed</button></div></div>';
     if (state.paused) {
-      html += '<div class="mc-banner warn">' + icon("pause") + '<div class="mc-banner-body"><strong>All bot replies are paused.</strong><span>Messages are still observed and matching replies are rendered, but nothing is sent. The pause survives a reboot.</span></div></div>';
+      html += '<div class="mc-banner mc-banner-warn">' + icon("pause") + '<div class="mc-banner-body"><strong>All bot replies are paused.</strong><span>Messages are still observed and matching replies are rendered, but nothing is sent. The pause survives a reboot.</span></div></div>';
     }
-    html += '<div class="activity-toolbar">' +
-      '<input id="activitySearch" class="mc-input search-input" data-activity-filter="q" value="' + attr(filter.q) + '" placeholder="Search sender, text or bot" aria-label="Search activity">' +
+    html += '<div class="mc-toolbar activity-toolbar">' +
+      '<input id="activitySearch" class="mc-input mc-toolbar-search" data-activity-filter="q" value="' + attr(filter.q) + '" placeholder="Search sender, text or bot" aria-label="Search activity">' +
       '<select id="activityChannel" class="mc-input" data-activity-filter="channel">' + option("", "All channels", filter.channel === "") +
       state.channels.map(function (ch) { return option(ch.name, ch.name, filter.channel === ch.name); }).join("") + '</select>' +
       '<select id="activityStatus" class="mc-input" data-activity-filter="status">' +
@@ -1280,9 +1180,9 @@
   }
 
   function clearActivity() {
-    confirmDialog({
+    McmpyUI.confirm({
       title: "Clear activity feed?",
-      body: "Removes the in-memory history and outcome records from this station. Bots and rules are not changed.",
+      message: "Removes the in-memory history and outcome records from this station. Bots and rules are not changed.",
       confirmLabel: "Clear feed",
       danger: true
     }).then(function (ok) {
@@ -1311,40 +1211,40 @@
     // Reply control
     html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Reply control</h2><p class="mc-panel-sub">One switch stops every bot without disabling rules or deleting channels.</p></div>' +
       '<span class="mc-badge ' + (state.paused ?"warn" : "ok") + '">' + (state.paused ? "Paused" : "Active") + '</span></div>' +
-      '<div class="mc-panel-body"><div class="switch-label" style="padding-top:0"><div><strong>Pause all replies</strong><span>Messages still appear in Activity and matching replies are rendered, but nothing transmits. This switch is persisted.</span></div>' +
-      '<label class="bot-switch"><input type="checkbox" data-pause-toggle' + (state.paused ? " checked" : "") + '><span class="track"></span></label></div>' +
+      '<div class="mc-panel-body"><label class="mc-switch-field"><input type="checkbox" data-pause-toggle' + (state.paused ? " checked" : "") + '><span class="mc-switch"></span>' +
+      '<span class="mc-switch-copy"><strong>Pause all replies</strong><small>Messages still appear in Activity and matching replies are rendered, but nothing transmits. This switch is persisted.</small></span></label>' +
       '<p class="mc-field-help" style="margin-top:10px">Each bot also has its own minimum reply interval. Pacing and last reply times are memory-only and reset on reboot.</p></div></section>';
 
     // Station identity
     html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Station identity</h2><p class="mc-panel-sub">One shared headless Companion owns the radio identity and channel keys for every bot.</p></div></div>' +
-      '<div class="mc-panel-body"><dl class="info-list">' +
-      '<div class="info-row"><dt class="info-label">Station name</dt><dd>' + esc(state.station.name) + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Public key</dt><dd><div class="pubkey"><code>' + esc(state.station.pubkey) + '</code><button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="copy-pubkey" title="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
-      '<div class="info-row"><dt class="info-label">Endpoints</dt><dd>No advert schedule, no BLE companion, no TCP companion, no direct messages and no remote commands. Only channel traffic on selected channels is processed.</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Sender names</dt><dd>Each reply sends the matched bot name as the channel sender. The station name above is not used on replies.</dd></div>' +
+      '<div class="mc-panel-body"><dl class="mc-data-list">' +
+      '<div><dt>Station name</dt><dd>' + esc(state.station.name) + '</dd></div>' +
+      '<div><dt>Public key</dt><dd><div class="mc-copy-row"><code>' + esc(state.station.pubkey) + '</code><button type="button" class="mc-btn mc-btn-sm mc-btn-secondary" data-action="copy-pubkey" title="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
+      '<div><dt>Endpoints</dt><dd>No advert schedule, no BLE companion, no TCP companion, no direct messages and no remote commands. Only channel traffic on selected channels is processed.</dd></div>' +
+      '<div><dt>Sender names</dt><dd>Each reply sends the matched bot name as the channel sender. The station name above is not used on replies.</dd></div>' +
       '</dl></div></section>';
 
     html += '</div><div class="settings-side">';
 
     // Network
     html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Network status</h2><p class="mc-panel-sub">Read-only shared WiFi state.</p></div>' + icon("wifi") + '</div>' +
-      '<div class="mc-panel-body"><dl class="info-list">' +
-      '<div class="info-row"><dt class="info-label">Mode</dt><dd>' + esc(network.mode || "off") + ' / configured ' + esc(network.configured_mode || "sta_ap") + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Station</dt><dd>' + (sta.connected ? "Connected at " + esc(sta.ip || "?") : sta.active ? "Active, not connected" : "Inactive") + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Access point</dt><dd>' + (ap.active ? "Active at " + esc(ap.ip || "?") : "Inactive") + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Fallback AP</dt><dd>' + (network.fallback ? "Active while station reconnects" : "No") + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">WiFi settings</dt><dd>Shared with other apps and configured in manager mode. This app never changes credentials.</dd></div>' +
+      '<div class="mc-panel-body"><dl class="mc-data-list">' +
+      '<div><dt>Mode</dt><dd>' + esc(network.mode || "off") + ' / configured ' + esc(network.configured_mode || "sta_ap") + '</dd></div>' +
+      '<div><dt>Station</dt><dd>' + (sta.connected ? "Connected at " + esc(sta.ip || "?") : sta.active ? "Active, not connected" : "Inactive") + '</dd></div>' +
+      '<div><dt>Access point</dt><dd>' + (ap.active ? "Active at " + esc(ap.ip || "?") : "Inactive") + '</dd></div>' +
+      '<div><dt>Fallback AP</dt><dd>' + (network.fallback ? "Active while station reconnects" : "No") + '</dd></div>' +
+      '<div><dt>WiFi settings</dt><dd>Shared with other apps and configured in manager mode. This app never changes credentials.</dd></div>' +
       '</dl></div></section>';
 
     // About
     html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">About Bots</h2><p class="mc-panel-sub">Local channel automation on this station.</p></div></div>' +
-      '<div class="mc-panel-body"><dl class="info-list">' +
-      '<div class="info-row"><dt class="info-label">Version</dt><dd>' + esc(state.app.version) + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Web UI port</dt><dd class="mc-mono">' + esc(state.app.port) + '</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Limits</dt><dd>' + state.limits.max_bots + ' bots / ' + state.limits.max_rules_per_bot + ' rules each / ' + state.limits.max_channels + ' channels</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Saved data</dt><dd>Bots, rules and settings live under /config/apps/bot/. Channel keys live in the station node config.</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Memory-only</dt><dd>Activity, pacing and bot reply timers clear on reboot. Shared sign-in uses a browser cookie across apps.</dd></div>' +
-      '<div class="info-row"><dt class="info-label">Inspect</dt><dd>Messages are evaluated locally on the device. The preview test uses the same regex and renderer.</dd></div>' +
+      '<div class="mc-panel-body"><dl class="mc-data-list">' +
+      '<div><dt>Version</dt><dd>' + esc(state.app.version) + '</dd></div>' +
+      '<div><dt>Web UI port</dt><dd class="mc-mono">' + esc(state.app.port) + '</dd></div>' +
+      '<div><dt>Limits</dt><dd>' + state.limits.max_bots + ' bots / ' + state.limits.max_rules_per_bot + ' rules each / ' + state.limits.max_channels + ' channels</dd></div>' +
+      '<div><dt>Saved data</dt><dd>Bots, rules and settings live under /config/apps/bot/. Channel keys live in the station node config.</dd></div>' +
+      '<div><dt>Memory-only</dt><dd>Activity, pacing and bot reply timers clear on reboot. Shared sign-in uses a browser cookie across apps.</dd></div>' +
+      '<div><dt>Inspect</dt><dd>Messages are evaluated locally on the device. The preview test uses the same regex and renderer.</dd></div>' +
       '</dl></div></section>';
 
     html += '</div></div>';
@@ -1367,32 +1267,6 @@
     var value = state ? state.station.pubkey : "";
     if (!value) return;
     McmpyUI.copy(value, { message: "Public key copied" }).catch(function () {});
-  }
-
-  // -- dialogs ----------------------------------------------------------------
-
-  function confirmDialog(options) {
-    var dlg = $("appDialog");
-    dlg.className = "dialog";
-    dlg.innerHTML = '<div class="mc-dialog-form">' +
-      '<div class="mc-dialog-head"><div><h2 class="dialog-title">' + esc(options.title) + '</h2></div></div>' +
-      '<div class="mc-dialog-body"><p class="mc-muted" style="font-size:13px">' + esc(options.body || "") + '</p></div>' +
-      '<div class="mc-dialog-foot"><button type="button" class="mc-btn mc-btn-secondary" id="dialogCancel">Cancel</button>' +
-      '<button type="button" class="mc-btn ' + (options.danger ?"danger solid" : "primary") + '" id="dialogConfirm">' + esc(options.confirmLabel || "Confirm") + '</button></div></div>';
-    return new Promise(function (resolve) {
-      var settled = false;
-      function finish(value) {
-        if (settled) return;
-        settled = true;
-        dlg.onclose = null;
-        if (dlg.open) dlg.close();
-        resolve(value);
-      }
-      dlg.onclose = function () { finish(false); };
-      dlg.querySelector("#dialogCancel").addEventListener("click", function () { finish(false); });
-      dlg.querySelector("#dialogConfirm").addEventListener("click", function () { finish(true); });
-      dlg.showModal();
-    });
   }
 
   // -- actions ----------------------------------------------------------------
@@ -1515,25 +1389,59 @@
     }
   }
 
+  function startPolling() {
+    if (pollTimer) pollTimer.stop();
+    pollTimer = McmpyUI.poll(function () {
+      if (!state || !auth || !auth.isAuthenticated()) return;
+      return refreshState({ preserveFocus: true });
+    }, 4000, { immediate: false, pauseHidden: true });
+  }
+
+  function stopPolling() {
+    if (pollTimer) { pollTimer.stop(); pollTimer = null; }
+  }
+
   function bindEvents() {
+    nav = McmpyUI.nav({
+      mount: "#mcNav",
+      brand: {
+        app: "Bots",
+        subtitle: "Channel responders",
+        href: "#/bots",
+        ariaLabel: "mcmpy Bots home"
+      },
+      label: "Primary navigation",
+      items: [
+        { id: "bots", label: "Bots", href: "#/bots", icon: icon("bots"), badge: "0" },
+        { id: "channels", label: "Channels", href: "#/channels", icon: icon("hash"), badge: "0", badgeMuted: true },
+        { id: "activity", label: "Activity", href: "#/activity", icon: icon("activity") },
+        { rule: true },
+        { id: "settings", label: "Settings", href: "#/settings", icon: icon("sliders") }
+      ],
+      onSelect: function (item, event) {
+        event.preventDefault();
+        navigate(item.href);
+        return false;
+      }
+    });
+    hydrateIcons(nav.element);
     topbar = McmpyUI.topbar({
       mount: "#mcTopbar",
       appName: "Bots",
-      onSignOut: logout,
+      onSignOut: function () { if (auth) auth.signOut(); },
       restartMessage: "Restarting applies pending changes and briefly interrupts channel bot replies."
+    });
+    restartNotice = McmpyUI.restartNotice({
+      topbar: topbar,
+      onRestart: function () { topbar.restart(); }
     });
     document.addEventListener("click", function (event) {
       var link = event.target.closest("a[data-nav-link]");
       if (link) {
         var href = link.getAttribute("href");
-        if (ui.dirty && href !== ui.currentHash) {
-          if (!window.confirm("Discard unsaved bot changes?")) {
-            event.preventDefault();
-            return;
-          }
-          ui.dirty = false;
-          ui.draft = null;
-          ui.original = "";
+        if (href && href.charAt(0) === "#") {
+          event.preventDefault();
+          navigate(href);
         }
         return;
       }
@@ -1569,49 +1477,44 @@
       onEditorInput(event);
     });
 
-    $("loginForm").addEventListener("submit", function (event) {
-      event.preventDefault();
-      var password = $("loginPassword").value;
-      if (!password) {
-        $("loginError").textContent = "Enter the shared device password";
-        $("loginError").hidden = false;
-        return;
-      }
-      doLogin(password);
-    });
-
     window.addEventListener("hashchange", function () {
-      if (!$("app").hidden && state) onRoute(false);
+      if (state && auth && auth.isAuthenticated()) onRoute(false);
     });
+  }
 
-    window.addEventListener("beforeunload", function (event) {
-      if (ui.dirty) {
-        event.preventDefault();
-        event.returnValue = "";
-      }
-    });
-
+  function onLeave() {
+    stopPolling();
+    clearDraft();
+    state = null;
+    $("view").innerHTML = "";
+    if (restartNotice) restartNotice.hide();
   }
 
   function boot() {
     McmpyUI.enhance();
     bindEvents();
-    fetchSession().then(function (status) {
-      session = status;
-      if (status.auth_required && !status.authenticated) {
-        showLogin("");
-        return;
+    auth = McmpyUI.authFlow({
+      app: "#app",
+      boot: { text: "Connecting to station" },
+      errorText: "Could not reach the station",
+      login: {
+        brand: { app: "Bots" },
+        eyebrow: "Protected station",
+        title: "Sign in to continue",
+        description: "Enter the shared web password configured in manager mode.",
+        note: { label: "CHANNEL AUTOMATION", text: "Named bots, clear rules and a local station. Served entirely by the device." }
+      },
+      onEnter: async function () {
+        await loadInitialState();
+        hydrateIcons(document);
+        startPolling();
+      },
+      onLeave: onLeave,
+      onSession: function (session) {
+        if (topbar) topbar.setSignOutVisible(!!(session && session.auth_required));
       }
-      showApp();
-      return loadInitialState().catch(function (error) {
-        if (!$("login").hidden) return;
-        $("boot").hidden = false;
-        $("app").hidden = true;
-        $("boot").querySelector("p").textContent = error.message || "Could not load the station. Reload to retry.";
-      });
-    }).catch(function () {
-      $("boot").querySelector("p").textContent = "Could not reach the station. Reload to retry.";
     });
+    auth.start();
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);

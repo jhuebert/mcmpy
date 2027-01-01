@@ -13,68 +13,25 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
 <body class="mc-app">
-  <div id="boot" class="mc-boot-screen" role="status" aria-live="polite">
-    <div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
-    <p>Connecting to observer</p>
-  </div>
-
-  <section id="login" class="mc-login-screen" hidden aria-labelledby="loginTitle">
-    <div class="mc-login-frame">
-      <div class="mc-login-brand">
-        <span class="mc-brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-        <span class="mc-brand-word">mcmpy <b>Observer</b></span>
-      </div>
-      <span class="mc-eyebrow">Protected observer</span>
-      <h1 id="loginTitle">Sign in to continue</h1>
-      <p class="mc-muted">Enter the shared web password configured in manager mode.</p>
-      <form id="loginForm" class="mc-stack" novalidate>
-        <label class="mc-field">
-          <span>Device password</span>
-          <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
-        </label>
-        <p id="loginError" class="mc-form-error" role="alert" hidden></p>
-        <button type="submit" class="mc-btn mc-btn-primary mc-btn-wide" id="loginSubmit">Sign in</button>
-      </form>
-      <p class="mc-login-foot">One sign-in covers manager and every app on this device.</p>
-    </div>
-    <div class="mc-login-note" aria-hidden="true">
-      <span class="mc-mono">PACKET OBSERVER</span>
-      <span>Receive-only capture with up to six MQTT uplinks. Configured and served entirely by the device.</span>
-    </div>
-  </section>
-
   <div id="app" class="mc-shell" hidden>
-    <aside class="mc-sidebar" aria-label="Primary navigation">
-      <a class="mc-brand" href="#overview">
-        <span class="mc-brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-        <span class="mc-brand-text">
-          <span class="mc-brand-word">mcmpy <b>Observer</b></span>
-          <span class="mc-brand-sub">Companion role, receive only</span>
-        </span>
-      </a>
-      <nav class="mc-nav" aria-label="Observer sections">
-        <a href="#overview" class="mc-nav-item">Overview</a>
-        <a href="#brokers" class="mc-nav-item">Brokers</a>
-        <a href="#settings" class="mc-nav-item">Observer settings</a>
-        <a href="#activity" class="mc-nav-item">Activity</a>
-      </nav>
-
-    </aside>
+    <aside id="mcNav"></aside>
 
     <div class="mc-workspace">
       <header id="mcTopbar"></header>
 
       <main class="mc-view">
-      <div class="observer-status">
-        <div class="chips" aria-live="polite">
-          <span class="chip" id="wifiChip">WiFi -</span>
-          <span class="chip" id="clockChip">Clock -</span>
-          <span class="chip" id="queueChip">Queue 0/0</span>
-          <button type="button" class="chip action" id="syncTimeBtn" title="Request an SNTP clock update">Sync clock</button>
-          <button type="button" class="chip action" id="refreshBtn">Refresh</button>
+      <div class="mc-status-row">
+        <div class="mc-row" aria-live="polite">
+          <span class="mc-badge mc-badge-mono" id="wifiChip">WiFi -</span>
+          <span class="mc-badge mc-badge-mono" id="clockChip">Clock -</span>
+          <span class="mc-badge mc-badge-mono" id="queueChip">Queue 0/0</span>
+        </div>
+        <div class="mc-row">
+          <button type="button" class="mc-btn mc-btn-sm" id="syncTimeBtn" title="Request an SNTP clock update">Sync clock</button>
+          <button type="button" class="mc-btn mc-btn-sm" id="refreshBtn">Refresh</button>
         </div>
       </div>
-      <p id="notice" class="notice" role="alert" hidden></p>
+      <p id="notice" class="mc-banner mc-banner-info" role="alert" hidden></p>
 
       <section id="overview" class="section">
         <div class="mc-section-head">
@@ -85,34 +42,34 @@
           </div>
         </div>
         <div class="stat-grid">
-          <article class="card stat">
+          <article class="mc-panel stat">
             <span class="stat-label">Identity</span>
             <strong class="mc-mono" id="identityName">-</strong>
             <code id="identityKey">-</code>
             <span class="mc-muted" id="identityRole">companion, repeat off</span>
           </article>
-          <article class="card stat">
+          <article class="mc-panel stat">
             <span class="stat-label">Captured since boot</span>
             <strong id="captureCount">0</strong>
             <span class="mc-muted" id="captureBreakdown">0 received, 0 transmitted</span>
             <span class="mc-muted" id="dropBreakdown">0 queue drops</span>
           </article>
-          <article class="card stat">
+          <article class="mc-panel stat">
             <span class="stat-label">Brokers connected</span>
             <strong id="brokerUpCount">0 / 0</strong>
             <span class="mc-muted" id="brokerUpNote">No brokers enabled</span>
           </article>
-          <article class="card stat">
+          <article class="mc-panel stat">
             <span class="stat-label">Origin and region</span>
             <strong id="originValue">-</strong>
             <span class="mc-muted" id="regionValue">Region not set</span>
           </article>
         </div>
-        <div class="card setup-card">
-          <div class="card-head">
+        <div class="mc-panel setup-card">
+          <div class="mc-panel-head">
             <div>
-              <h2>Setup checklist</h2>
-              <p>Manager mode owns WiFi, LoRa and the shared web password. Everything observer-specific is configured here.</p>
+              <h2 class="mc-panel-title">Setup checklist</h2>
+              <p class="mc-panel-sub">Manager mode owns WiFi, LoRa and the shared web password. Everything observer-specific is configured here.</p>
             </div>
           </div>
           <ul class="checklist" id="setupChecklist">
@@ -143,13 +100,13 @@
             <p>The observer creates a new dedicated identity on first run. Its public key is shown above.</p>
           </div>
         </div>
-        <form id="settingsForm" class="card mc-form-grid">
+        <form id="settingsForm" class="mc-panel mc-form-grid">
           <label class="mc-field"><span>Node name (31 characters max)</span><input id="settingName" maxlength="31" required></label>
           <label class="mc-field"><span>Origin in MQTT documents</span><input id="settingOrigin" maxlength="64" required></label>
           <label class="mc-field"><span>Default region (IATA, three letters)</span><input id="settingIata" maxlength="3" placeholder="e.g. SEA"></label>
           <label class="mc-field"><span>Status interval (seconds)</span><input id="settingStatusInt" type="number" min="10" max="3600" required></label>
           <label class="mc-field"><span>Neighbours interval (seconds)</span><input id="settingNeighInt" type="number" min="60" max="86400" required></label>
-          <label class="check-field"><input id="settingNeighbors" type="checkbox"><span>Publish passively heard zero-hop repeaters</span></label>
+          <label class="mc-check"><input id="settingNeighbors" type="checkbox"><span>Publish passively heard zero-hop repeaters</span></label>
           <div class="mc-form-actions wide-field">
             <button type="submit" class="mc-btn mc-btn-primary">Save observer settings</button>
             <span class="mc-muted">Neighbour documents contain only what was heard: identity, name, SNR and age. No discovery requests are sent.</span>
@@ -165,23 +122,17 @@
             <p>The newest captured frames. Packet contents remain in the bounded RAM ring.</p>
           </div>
         </div>
-        <div class="card table-wrap">
-          <table>
+        <div class="mc-panel flush mc-table-wrap">
+          <table class="mc-table">
             <thead><tr><th>Received</th><th>Dir</th><th>Hash</th><th>Type</th><th>Route</th><th>Length</th><th>SNR</th><th>RSSI</th></tr></thead>
             <tbody id="activityBody"></tbody>
           </table>
-          <p id="activityEmpty" class="empty" hidden>No frames captured yet.</p>
+          <p id="activityEmpty" class="mc-empty-state inline" hidden>No frames captured yet.</p>
         </div>
       </section>
       </main>
     </div>
 
-    <nav class="mc-mobile-nav" aria-label="Observer sections">
-      <a href="#overview" class="mc-mobile-nav-item">Overview</a>
-      <a href="#brokers" class="mc-mobile-nav-item">Brokers</a>
-      <a href="#settings" class="mc-mobile-nav-item">Settings</a>
-      <a href="#activity" class="mc-mobile-nav-item">Activity</a>
-    </nav>
   </div>
 
   <dialog id="brokerDialog" class="mc-dialog observer-dialog">
@@ -194,7 +145,7 @@
         <button type="button" class="mc-icon-btn" id="brokerClose" aria-label="Close"><svg class="mc-icon"><use href="/mcmpy-icons.svg#mc-close"></use></svg></button>
       </div>
       <div class="mc-dialog-body broker-form-fields">
-        <label class="check-field wide-field"><input id="bEnabled" type="checkbox"><span>Enable this broker</span></label>
+        <label class="mc-check wide-field"><input id="bEnabled" type="checkbox"><span>Enable this broker</span></label>
         <label class="mc-field wide-field"><span>Broker URL (mqtt, mqtts, ws or wss)</span><input id="bUrl" maxlength="512" placeholder="wss://broker.example:443/mqtt"></label>
         <label class="mc-field"><span>Authentication</span>
           <select id="bAuth">
@@ -210,8 +161,8 @@
         <label class="mc-field" data-auth="jwt"><span>Owner (optional)</span><input id="bOwner" maxlength="128"></label>
         <label class="mc-field" data-auth="jwt"><span>Email (optional)</span><input id="bEmail" maxlength="256" type="email"></label>
         <label class="mc-field wide-field"><span>Topic template</span><input id="bTopic" maxlength="160" placeholder="meshcore/{iata}/{device}/{type}"><small>Must include {type}. Also supports {iata} and {device}. The public key fills {device}.</small></label>
-        <label class="check-field wide-field"><input id="bVerifyTls" type="checkbox"><span>Verify TLS certificate and hostname</span></label>
-        <p class="warning wide-field" id="bTlsWarning" hidden>Unverified TLS is disabled. An attacker on the network can read broker credentials and observer traffic for this broker.</p>
+        <label class="mc-check wide-field"><input id="bVerifyTls" type="checkbox"><span>Verify TLS certificate and hostname</span></label>
+        <p class="mc-banner mc-banner-warn wide-field" id="bTlsWarning" hidden>Unverified TLS is disabled. An attacker on the network can read broker credentials and observer traffic for this broker.</p>
         <p class="mc-form-error wide-field" id="brokerError" role="alert" hidden></p>
       </div>
       <div class="mc-dialog-foot">

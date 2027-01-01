@@ -13,78 +13,15 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
 <body class="mc-app">
-  <div id="boot" class="mc-boot-screen" role="status" aria-live="polite">
-    <div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
-    <p>Connecting to bulletin board</p>
-  </div>
-
-  <section id="login" class="mc-login-screen" hidden aria-labelledby="loginTitle">
-    <div class="mc-login-frame">
-      <div class="mc-login-brand">
-        <span class="mc-brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-        <span class="mc-brand-word">mcmpy <b>BBS</b></span>
-      </div>
-      <div class="mc-login-copy">
-        <span class="mc-eyebrow">Protected station</span>
-        <h1 id="loginTitle">Sign in to continue</h1>
-        <p>Enter the shared web password configured in manager mode.</p>
-      </div>
-      <form id="loginForm" class="mc-login-form" novalidate>
-        <div class="mc-field">
-          <label for="loginPassword">Device password</label>
-          <input id="loginPassword" name="password" type="password" autocomplete="current-password" autofocus required>
-        </div>
-        <p id="loginError" class="mc-form-error" role="alert" hidden></p>
-        <button type="submit" class="mc-btn mc-btn-primary mc-btn-wide" id="loginSubmit">Sign in</button>
-      </form>
-      <p class="mc-login-foot">One sign-in covers manager and every app on this device. Signing out clears the shared cookie in this browser.</p>
-    </div>
-    <div class="mc-login-decoration" aria-hidden="true">
-      <div class="mc-horizon-line"></div>
-      <div class="mc-login-note">
-        <span class="mc-mono">OPERATOR CONSOLE</span>
-        <span>Accounts, rooms, moderation and policy for the direct-message bulletin board, served entirely by the device.</span>
-      </div>
-    </div>
-  </section>
-
   <div id="app" class="mc-shell" hidden>
-    <aside class="mc-sidebar" aria-label="Primary navigation">
-      <a class="mc-brand" href="#/overview" data-nav-link aria-label="mcmpy BBS home">
-        <span class="mc-brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-        <span class="mc-brand-text">
-          <span class="mc-brand-word">mcmpy <b>BBS</b></span>
-          <span class="mc-brand-sub">Bulletin board console</span>
-        </span>
-      </a>
-
-      <nav class="mc-nav" id="sideNav">
-        <a class="mc-nav-item" data-nav="overview" href="#/overview" data-nav-link><span class="mc-nav-icon" data-icon="overview"></span><span>Overview</span></a>
-        <a class="mc-nav-item" data-nav="rooms" href="#/rooms" data-nav-link><span class="mc-nav-icon" data-icon="room"></span><span>Rooms</span><span class="mc-nav-badge mc-nav-badge-muted" id="navRoomCount">0</span></a>
-        <a class="mc-nav-item" data-nav="accounts" href="#/accounts" data-nav-link><span class="mc-nav-icon" data-icon="users"></span><span>Accounts</span><span class="mc-nav-badge mc-nav-badge-muted" id="navAccountCount">0</span></a>
-        <a class="mc-nav-item" data-nav="activity" href="#/activity" data-nav-link><span class="mc-nav-icon" data-icon="activity"></span><span>Activity</span><span class="mc-nav-badge" id="navSessionCount" hidden>0</span></a>
-        <div class="mc-nav-rule" aria-hidden="true"></div>
-        <a class="mc-nav-item" data-nav="settings" href="#/settings" data-nav-link><span class="mc-nav-icon" data-icon="sliders"></span><span>Settings</span></a>
-      </nav>
-
-    </aside>
+    <aside id="mcNav"></aside>
 
     <div class="mc-workspace">
       <header id="mcTopbar"></header>
 
       <main id="view" class="mc-view" tabindex="-1"></main>
-
-      <nav class="mc-mobile-nav" id="mobileNav" aria-label="Primary navigation">
-        <a class="mc-mobile-nav-item" data-nav="overview" href="#/overview" data-nav-link><span data-icon="overview"></span><span>Overview</span></a>
-        <a class="mc-mobile-nav-item" data-nav="rooms" href="#/rooms" data-nav-link><span data-icon="room"></span><span>Rooms</span></a>
-        <a class="mc-mobile-nav-item" data-nav="accounts" href="#/accounts" data-nav-link><span data-icon="users"></span><span>Accounts</span></a>
-        <a class="mc-mobile-nav-item" data-nav="activity" href="#/activity" data-nav-link><span data-icon="activity"></span><span>Activity</span></a>
-        <a class="mc-mobile-nav-item" data-nav="settings" href="#/settings" data-nav-link><span data-icon="sliders"></span><span>Settings</span></a>
-      </nav>
     </div>
   </div>
-
-  <dialog id="appDialog" class="mc-dialog"></dialog>
 
   <script src="/app.js"></script>
 </body>

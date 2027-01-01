@@ -1,32 +1,7 @@
 /* Companions app styles built on the shared mcmpy foundation. */
 
-.attention-list { display: grid; gap: 8px; margin-bottom: 20px; }
-.attention-item {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-height: 48px;
-  padding: 9px 12px;
-  border: 1px solid var(--mc-line);
-  border-left: 3px solid var(--mc-ink-3);
-  border-radius: 9px;
-  background: var(--mc-surface);
-  font-size: 13px;
-}
-.attention-item.warn { border-left-color: var(--mc-warn); background: color-mix(in srgb, var(--mc-warn-soft) 45%, var(--mc-surface)); }
-.attention-item.danger { border-left-color: var(--mc-danger); background: color-mix(in srgb, var(--mc-danger-soft) 45%, var(--mc-surface)); }
-.attention-item.info { border-left-color: var(--mc-info); background: color-mix(in srgb, var(--mc-info-soft) 45%, var(--mc-surface)); }
-.attention-icon { display: inline-flex; color: var(--mc-ink-2); flex: none; }
-.attention-icon [data-icon] { width: 17px; height: 17px; }
-.attention-copy { flex: 1; min-width: 0; }
-.attention-copy strong { font-weight: 600; }
-.attention-copy span { color: var(--mc-ink-2); }
+.attention-list { margin-bottom: 20px; }
 
-.inline-note { display: flex; gap: 8px; align-items: flex-start; padding: 10px 11px; border: 1px solid var(--mc-line); border-radius: 8px; background: var(--mc-surface-2); color: var(--mc-ink-2); font-size: 12.5px; line-height: 1.45; }
-.inline-note [data-icon] { width: 15px; height: 15px; margin-top: 2px; flex: none; display: inline-flex; color: var(--mc-ink-3); }
-.inline-note.warn { border-color: color-mix(in srgb, var(--mc-warn) 28%, var(--mc-line)); background: var(--mc-warn-soft); color: var(--mc-warn); }
-.inline-note.danger { border-color: color-mix(in srgb, var(--mc-danger) 28%, var(--mc-line)); background: var(--mc-danger-soft); color: var(--mc-danger); }
-.inline-note.warn [data-icon], .inline-note.danger [data-icon] { color: currentColor; }
 /* Companion manager ----------------------------------------------------- */
 .companion-list { display: grid; gap: 12px; }
 .companion-card {
@@ -59,11 +34,6 @@
 .companion-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .ble-row { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
 .ble-row .mc-field { flex: 1; min-width: 220px; }
-
-
-.confirm-points { display: grid; gap: 7px; margin: 13px 0 0; padding: 0; list-style: none; }
-.confirm-points li { display: flex; gap: 8px; align-items: flex-start; color: var(--mc-ink-2); font-size: 12.5px; }
-.confirm-points li::before { content: ""; width: 5px; height: 5px; margin-top: 6px; border-radius: 50%; background: var(--mc-ink-3); flex: none; }
 
 
 .mc-avatar.lg { width: 44px; height: 44px; border-radius: 12px; font-size: 14px; }

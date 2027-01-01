@@ -1,67 +1,17 @@
 /* Stats app styles built on the shared mcmpy foundation. */
 
-.stats-shell { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
-.stats-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-.chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 9px;
-  border: 1px solid var(--mc-line);
-  border-radius: 999px;
-  background: var(--mc-surface-2);
-  color: var(--mc-ink-2);
-  font: 11px var(--mc-font-mono);
-  white-space: nowrap;
-}
-.chip.ok { color: var(--mc-ok); background: var(--mc-ok-soft); border-color: transparent; }
-.chip.warn { color: var(--mc-warn); background: var(--mc-warn-soft); border-color: transparent; }
-.chip.danger { color: var(--mc-danger); background: var(--mc-danger-soft); border-color: transparent; }
-.stats-status .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
-
-.stats-main { width: 100%; max-width: 1280px; margin: 0 auto; padding: 22px 22px 36px; }
-.notice {
-  margin-bottom: 16px;
-  padding: 10px 12px;
-  border-radius: var(--mc-radius);
-  background: var(--mc-info-soft);
-  color: var(--mc-info);
-  font-size: 12px;
-}
 .content { display: flex; flex-direction: column; gap: 18px; }
-.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.page-head p { color: var(--mc-ink-2); margin-top: 4px; }
-
-.grid { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.stats-panel { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; }
+.stats-panel { display: flex; flex-direction: column; gap: 12px; }
 .stats-panel.wide { grid-column: 1 / -1; }
 .stats-panel .mc-panel-head { margin-bottom: 0; }
 
-.rows { display: flex; flex-direction: column; margin: 0; }
-.row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--mc-line);
-  font-size: 12px;
-}
-.row:last-child { border-bottom: 0; }
-.row dt { color: var(--mc-ink-2); }
-.row dd { margin: 0; text-align: right; font-weight: 550; overflow-wrap: anywhere; }
-.row dd.mc-mono { font-weight: 500; font-size: 11px; }
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 .meter-block { display: flex; flex-direction: column; gap: 5px; }
 .meter-copy { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; }
 .meter-copy span:first-child { color: var(--mc-ink-2); }
 .meter-copy b { font-weight: 600; }
-.stats-meter { height: 8px; border: 1px solid var(--mc-line); border-radius: 999px; background: var(--mc-surface-2); overflow: hidden; }
-.stats-meter i { display: block; height: 100%; min-width: 0; border-radius: 999px; background: var(--mc-ok); }
-.stats-meter i.warn { background: var(--mc-warn); }
-.stats-meter i.danger { background: var(--mc-danger); }
-.stats-meter i.info { background: var(--mc-info); }
 
 .resource-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .resource-card { min-width: 0; padding: 12px; border-radius: var(--mc-radius); background: var(--mc-surface-2); display: flex; flex-direction: column; gap: 7px; }
@@ -99,7 +49,6 @@
 .metric span { display: block; color: var(--mc-ink-3); font-size: 10px; letter-spacing: 0.07em; text-transform: uppercase; }
 .metric b { display: block; margin-top: 2px; font-family: var(--mc-font-mono); font-size: 14px; }
 .inline-note { padding: 9px 11px; border-radius: 8px; background: var(--mc-surface-2); color: var(--mc-ink-2); font-size: 12px; }
-.empty { padding: 10px 0; color: var(--mc-ink-3); font-size: 12px; }
 
 .error-list { display: flex; flex-direction: column; gap: 7px; }
 .error-item { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border-radius: 8px; background: var(--mc-danger-soft); color: var(--mc-danger); font-size: 12px; }
@@ -126,9 +75,6 @@
   .counter-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
-  .stats-status { align-items: flex-start; }
-  .stats-status .actions { width: 100%; margin-left: 0; justify-content: flex-end; }
-  .stats-main { padding: 16px 14px 28px; }
   .grid, .grid.three, .resource-grid, .counter-groups, .traffic-grid, .memory-strip { grid-template-columns: 1fr; }
   .footer { padding: 12px 16px; }
 }

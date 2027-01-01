@@ -330,9 +330,10 @@ filters, handles and (for a repeater) forwards independently.
   - `web.shared_asset_response(method, path, headers=None)` serves the shared
     browser assets. The source files live in `webui/`; firmware builds generate
     a frozen `_webui_assets` module from them. `window.McmpyUI` exposes the
-    optional shared topbar helper, request/session helpers, theme control,
-    dialogs, toasts, polling, formatting and icons. Built-in apps and manager
-    mode use the same shared assets and topbar helper; see `docs/webui.md`.
+    optional shared nav, topbar, auth flow, dialog, restart and unsaved-change
+    helpers, request/session helpers, theme control, toasts, polling, formatting
+    and icons. Built-in apps and manager mode use the same shared assets and
+    flows; see `docs/webui.md`.
 - **`system`**: shared device diagnostics and lifecycle helpers:
   - `system.board_info()`, `system.memory_info()`, `system.storage_info()`,
     `system.wifi_info()`, `system.network_snapshot()`, `system.recent_errors(app=None)`
@@ -1077,8 +1078,9 @@ before the `files` field are invalid and require reinstalling the app. See
 
 Apps with a browser UI, terminal/CLI or other user-facing control surface
 should provide a clear **Return to manager** action that confirms and calls
-`mesh.reboot_to_manager()`; web apps with a topbar use the shared profile menu
-and redirect to manager mode after the reboot window. That call
+`mesh.reboot_to_manager()`; web apps with the shared nav, topbar and auth flow
+use the shared profile menu and redirect to manager mode after the reboot
+window. That call
 only sets the boot flag and resets: manager mode is not an app and never starts
 in-process. Connected firmware also exposes the admin `mcmpy manager boot` and
 `mcmpy power` CLI commands on companions and repeaters; `mcmpy manager boot`

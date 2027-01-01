@@ -188,20 +188,17 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertIn(b'<script src="app.js"></script>', html)
         self.assertIn(b'<link rel="icon" type="image/svg+xml" href="/favicon.svg">', html)
         for marker in (b"Apps", b"Files", b"Device", b"mcmpy Manager",
-                       b"Restore backup", b"Extract zip", b'id="sideVersion"',
-                       b'id="mcTopbar"', b'id="viewTitle"', b'id="viewSubtitle"',
-                       b'id="sideMemoryBar"', b'id="deviceMemoryBar"',
+                       b"Restore backup", b"Extract zip",
+                       b'id="mcTopbar"', b'id="mcNav"', b'id="viewTitle"', b'id="viewSubtitle"',
+                       b'id="deviceMemoryBar"',
                        b"Storage and memory", b'id="newFileBtn"',
                        b'id="i-rename"', b'id="i-file-plus"',
                        b'id="i-wrap"', b'id="i-format"',
                        b'id="wifiMode"', b"STA only (fallback AP)",
-                       b'data-nav="wifi"', b'data-nav="lora"', b'data-nav="power"',
                        b'id="viewWifi"', b'id="viewLora"', b'id="viewPower"',
                        b'id="loraForm"', b'id="powerForm"', b'id="powerWifiAutoStop"',
                        b'id="powerPreset"',
                        b'id="loraRxps"', b'id="loraCad"',
-                       b'id="mobileNav"', b'class="mc-mobile-nav"',
-                       b'class="mc-mobile-nav-item active" data-nav="apps"',
                        b'class="mc-check"', b'class="mc-divider"'):
             self.assertIn(marker, html)
         self.assertNotIn(b'data-nav="configs"', html)
@@ -211,6 +208,8 @@ class ManagerAuthAndFileTests(ManagerBase):
             b'id="loraIntThresh"', b'id="loraAgcReset"',
             b"appsActiveBadge", b"logoutBtn", b"pillDevice",
             b"pillStorage", b"pillMemory", b"data-mc-theme-choice",
+            b'id="mobileNav"', b'class="mc-mobile-nav"', b'id="sideVersion"',
+            b'id="rebootBar"', b'id="authScreen"', b'id="modalHost"',
         ):
             self.assertNotIn(removed, html)
         status, ctype, css, css_headers = self.call("GET", "/style.css", auth=False)
@@ -240,9 +239,8 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertIn(b".editor-body.wrap textarea", css)
         self.assertIn(b".file-row:hover .name-rename", css)
         self.assertIn(b".editor textarea:focus", css)
-        backdrop_z = int(re.search(rb"\.backdrop\{[^}]*z-index:(\d+)", css).group(1))
         editor_z = int(re.search(rb"\.editor\{[^}]*z-index:(\d+)", css).group(1))
-        self.assertGreater(backdrop_z, editor_z)
+        self.assertGreater(editor_z, 0)
         status, ctype, js, _js_headers = self.call("GET", "/app.js", auth=False)
         self.assertEqual((status, ctype), (200, "application/javascript"))
         for marker in (b"HttpTransport", b"readZipFile", b"backupApp", b"rebootDevice",
@@ -251,7 +249,10 @@ class ManagerAuthAndFileTests(ManagerBase):
                        b"isJsonPath", b"editorWrap", b"editorFormat",
                        b"mcmpy_manager_wrap", b"Invalid JSON: ",
                        b'value=state.files.path||"/"',
-                       b"McmpyUI.topbar(", b"showManager:false"):
+                       b"McmpyUI.topbar(", b"showManager:false",
+                       b"McmpyUI.nav(", b"McmpyUI.authFlow(",
+                       b"McmpyUI.dialog(", b"McmpyUI.restartNotice(",
+                       b"McmpyUI.unsaved("):
             self.assertIn(marker, js)
         self.assertNotIn(b"Manager port", js)
         self.assertNotIn(b"Web Bluetooth", js)

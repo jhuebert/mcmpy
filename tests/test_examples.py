@@ -76,8 +76,19 @@ class ExampleCompileTests(unittest.TestCase):
             with open(os.path.join(app_dir, "app.js")) as f:
                 app_js = f.read()
             self.assertIn("McmpyUI.topbar(", app_js)
+            self.assertIn("McmpyUI.authFlow(", app_js)
+            self.assertNotIn("confirmDialog(", app_js)
+            self.assertNotIn("id=\"appDialog\"", html)
             self.assertNotIn("data-mc-theme-choice", html)
             self.assertNotIn("connection-pill", html)
+            self.assertNotIn("mc-mobile-nav", html)
+            self.assertNotIn("id=\"loginForm\"", html)
+            self.assertNotIn("id=\"boot\"", html)
+            if app_id == "stats":
+                self.assertNotIn('id="mcNav"', html)
+            else:
+                self.assertIn('id="mcNav"', html)
+                self.assertIn("McmpyUI.nav(", app_js)
             lowered = html.lower()
             for marker in ("cdn", "googleapis", "unpkg", "jsdelivr"):
                 self.assertNotIn(marker, lowered)
@@ -96,7 +107,11 @@ class ExampleCompileTests(unittest.TestCase):
         self.assertIn("--mc-bg", shared_css)
         with open(os.path.join(ROOT, "webui", "mcmpy-ui.js")) as f:
             shared_js = f.read()
-        for marker in ("function topbar(", "data-mc-theme-cycle", "data-mc-profile-action"):
+        for marker in (
+            "function topbar(", "function nav(", "function authFlow(",
+            "function dialog(", "function restartNotice(", "function saveBar(",
+            "function unsavedGuard(", "data-mc-theme-cycle", "data-mc-profile-action",
+        ):
             self.assertIn(marker, shared_js)
         self.assertIn("Return to manager", shared_js)
         self.assertIn("Restart station", shared_js)

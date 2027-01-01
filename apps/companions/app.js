@@ -2,12 +2,12 @@
   "use strict";
 
   var S = null;
-  var authRequired = false;
-  var authenticated = false;
   var appActive = false;
   var pollTimer = null;
-  var dialogSubmit = null;
   var topbar = null;
+  var nav = null;
+  var auth = null;
+  var restartNotice = null;
 
   var ui = { page: "companions", rebootNotes: [] };
 
@@ -88,159 +88,7 @@
     var verb = method || (body !== undefined && body !== null ? "POST" : "GET");
     return McmpyUI.request(path, {
       method: verb,
-      body: body,
-      onUnauthorized: function () {
-        handleUnauthorized(path.indexOf("/api/session") === 0 ? "" : "Session ended. Sign in again.");
-      }
-    });
-  }
-
-  function clearAuthTimers() {
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  }
-  function hidePanels() {
-    $("boot").hidden = true;
-    $("login").hidden = true;
-    $("app").hidden = true;
-  }
-  function showBoot() {
-    hidePanels();
-    var boot = $("boot");
-    if (!boot.querySelector(".boot-mark")) {
-      boot.innerHTML = '<div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>Connecting to station</p>';
-    }
-    boot.hidden = false;
-    boot.classList.remove("is-done");
-  }
-  function showBootError(message) {
-    hidePanels();
-    var boot = $("boot");
-    boot.hidden = false;
-    boot.innerHTML = '<div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div><p>' + esc(message) + '</p><button type="button" class="mc-btn" id="bootRetry">Try again</button>';
-    var retry = $("bootRetry");
-    if (retry) retry.addEventListener("click", startSession);
-  }
-  function showLogin(message) {
-    hidePanels();
-    appActive = false;
-    clearAuthTimers();
-    var login = $("login");
-    login.hidden = false;
-    var err = $("loginError");
-    if (message) {
-      err.textContent = message;
-      err.hidden = false;
-    } else {
-      err.hidden = true;
-      err.textContent = "";
-    }
-    $("loginPassword").value = "";
-    $("loginSubmit").disabled = false;
-    $("loginSubmit").textContent = "Sign in";
-    if (document.activeElement !== $("loginPassword")) {
-      setTimeout(function () { try { $("loginPassword").focus(); } catch (e) {} }, 30);
-    }
-  }
-  function handleUnauthorized(message) {
-    if (!appActive && !$("login").hidden) return;
-    authenticated = false;
-    clearAuthTimers();
-    closeDialog();
-    $("app").hidden = true;
-    $("view").innerHTML = "";
-    showLogin(message || "Sign in required.");
-  }
-  function startSession() {
-    showBoot();
-    McmpyUI.session().then(function (doc) {
-      authRequired = !!doc.auth_required;
-      authenticated = !!doc.authenticated;
-      if (!authenticated) {
-        showLogin("");
-        return;
-      }
-      enterApp();
-    }).catch(function () {
-      showBootError("Could not reach the station.");
-    });
-  }
-  function submitLogin(event) {
-    event.preventDefault();
-    var password = $("loginPassword").value;
-    var err = $("loginError");
-    if (!password) {
-      err.textContent = "Enter the shared device password.";
-      err.hidden = false;
-      return;
-    }
-    var submit = $("loginSubmit");
-    submit.disabled = true;
-    submit.textContent = "Signing in...";
-    err.hidden = true;
-    McmpyUI.login(password).then(function () {
-      authRequired = true;
-      authenticated = true;
-      $("loginPassword").value = "";
-      enterApp();
-    }).catch(function (error) {
-      submit.disabled = false;
-      submit.textContent = "Sign in";
-      err.textContent = error.message || "Sign in failed";
-      err.hidden = false;
-      $("loginPassword").select();
-    });
-  }
-  function logout() {
-    McmpyUI.logout().catch(function () {}).then(function () {
-      authenticated = false;
-      $("app").hidden = true;
-      $("view").innerHTML = "";
-      clearAuthTimers();
-      showLogin("");
-    });
-  }
-
-  // -- dialogs ---------------------------------------------------------------
-
-  function openDialog(html, onSubmit) {
-    var dialog = $("appDialog");
-    dialog.innerHTML = html;
-    dialogSubmit = onSubmit || null;
-    if (dialog.open) dialog.close();
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.setAttribute("open", "");
-    hydrateIcons(dialog);
-    var first = dialog.querySelector("input, select, textarea, .mc-btn-primary");
-    if (first) setTimeout(function () { try { first.focus(); } catch (e) {} }, 30);
-  }
-  function closeDialog() {
-    var dialog = $("appDialog");
-    dialogSubmit = null;
-    if (dialog.open && typeof dialog.close === "function") dialog.close();
-    else dialog.removeAttribute("open");
-  }
-  function dialogError(message) {
-    var box = $("appDialog").querySelector(".form-error");
-    if (box) {
-      box.textContent = message;
-      box.hidden = false;
-    } else {
-      toast(message, true);
-    }
-  }
-  function confirmDialog(options) {
-    var points = options.points && options.points.length ? '<ul class="confirm-points">' + options.points.map(function (p) { return "<li>" + esc(p) + "</li>"; }).join("") + "</ul>" : "";
-    var html = '<form class="mc-dialog-form" method="dialog">' +
-      '<div class="mc-dialog-head"><div><span class="mc-eyebrow">' + esc(options.eyebrow || "Confirm") + "</span><h2>" + esc(options.title || "Are you sure?") + "</h2>" +
-      (options.message ? '<p class="mc-dialog-copy">' + esc(options.message) + "</p>" : "") + "</div>" +
-      '<button type="button" class="mc-icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
-      (points ? '<div class="mc-dialog-body">' + points + "</div>" : "") +
-      '<div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>' + esc(options.cancelLabel || "Cancel") + "</button>" +
-      '<button type="submit" class="mc-btn ' + (options.danger ? "mc-btn-danger mc-btn-solid" : "mc-btn-primary") + '">' + esc(options.confirmLabel || "Continue") + "</button></div></form>";
-    openDialog(html, function (event) {
-      event.preventDefault();
-      closeDialog();
-      if (options.onConfirm) options.onConfirm();
+      body: body
     });
   }
 
@@ -264,33 +112,20 @@
   function updateChrome() {
     if (!S) return;
     var dev = S.device || {};
-    Array.prototype.forEach.call(document.querySelectorAll("[data-nav]"), function (el) {
-      el.classList.toggle("active", el.getAttribute("data-nav") === ui.page);
-    });
-    if (topbar) {
-      topbar.setRestartNeeded(!!dev.reboot_required);
-      topbar.setSignOutVisible(authRequired && authenticated && !!dev.webui_auth);
+    if (nav) nav.setActive(ui.page);
+    if (topbar) topbar.setSignOutVisible(!!dev.webui_auth);
+    if (restartNotice) {
+      restartNotice.setNeeded(!!dev.reboot_required, ui.rebootNotes.length ? ui.rebootNotes.join(" ") : "Saved companion or BLE changes apply after a restart.");
     }
     document.title = "mcmpy Companions";
   }
-  function attentionItems() {
-    var dev = (S && S.device) || {};
-    var items = [];
-    if (dev.reboot_required) {
-      items.push({ tone: "warn", icon: "power", title: "Restart needed", text: ui.rebootNotes.length ? ui.rebootNotes.join(" ") : "Saved companion or BLE changes apply after a restart.", action: '<button type="button" class="mc-btn mc-btn-sm" data-action="reboot">Restart station</button>' });
-    }
-    var errors = errorsList();
-    if (errors.length) {
-      items.push({ tone: "danger", icon: "alert-triangle", title: errors.length + " recorded error" + (errors.length === 1 ? "" : "s"), text: errors[errors.length - 1].where + ": " + errors[errors.length - 1].error });
-    }
-    return items;
-  }
   function renderAttention() {
-    var items = attentionItems();
-    if (!items.length) return "";
-    return '<div class="attention-list">' + items.map(function (item) {
-      return '<div class="attention-item ' + item.tone + '"><span class="attention-icon">' + icon(item.icon) + '</span><div class="attention-copy"><strong>' + esc(item.title) + "</strong> <span>" + esc(item.text) + "</span></div>" + (item.action || "") + "</div>";
-    }).join("") + "</div>";
+    var errors = errorsList();
+    if (!errors.length) return "";
+    var last = errors[errors.length - 1];
+    return '<div class="mc-banner mc-banner-danger attention-list">' + icon("alert-triangle") +
+      '<div class="mc-banner-body"><strong>' + errors.length + " recorded error" + (errors.length === 1 ? "" : "s") +
+      '</strong><span>' + esc(last.where + ": " + last.error) + "</span></div></div>";
   }
   function companionCard(n) {
     var badges = [];
@@ -305,7 +140,7 @@
     else if (S && S.ble_id === n.id) badges.push(badge("BLE after restart", "signal"));
     var endpoint = n.port ? "TCP " + n.port : "Headless";
     var errors = n.errors || [];
-    var errHtml = errors.length ? '<div class="inline-note danger">' + icon("alert-triangle") + "<span>" + esc(errors[errors.length - 1].where + ": " + errors[errors.length - 1].error) + "</span></div>" : "";
+    var errHtml = errors.length ? '<div class="mc-banner mc-banner-danger">' + icon("alert-triangle") + '<div class="mc-banner-body">' + esc(errors[errors.length - 1].where + ": " + errors[errors.length - 1].error) + "</div></div>" : "";
     var disabled = n.live ? "" : " disabled";
     return '<article class="companion-card" data-companion="' + esc(n.id) + '">' +
       '<div class="companion-head">' + avatarFor(n.name || "Companion", "lg") +
@@ -348,8 +183,7 @@
     hydrateIcons($("view"));
   }
   function isEditing() {
-    var dialog = $("appDialog");
-    if (dialog && dialog.open) return true;
+    if (document.querySelector("dialog.mc-dialog[open]")) return true;
     var active = document.activeElement;
     if (active && active.closest && active.closest("#view")) {
       if (/INPUT|TEXTAREA|SELECT/.test(active.tagName)) return true;
@@ -384,16 +218,23 @@
       if (!(err && err.unauthorized)) toast((err && err.message) || "Could not refresh state", true);
     });
   }
+  function stopPolling() {
+    if (pollTimer) { pollTimer.stop(); pollTimer = null; }
+  }
   function startPolling() {
-    clearAuthTimers();
-    pollTimer = setInterval(function () {
-      if (!appActive || document.hidden) return;
-      loadState(true).then(function () {
+    stopPolling();
+    pollTimer = McmpyUI.poll(function () {
+      if (!appActive) return;
+      return loadState(true).then(function () {
         if (appActive && !isEditing()) renderCurrent(false);
-      }).catch(function (err) {
-        if (!(err && err.unauthorized)) toast("Could not refresh state", true);
       });
-    }, 5000);
+    }, 5000, {
+      immediate: false,
+      pauseHidden: true,
+      onError: function (err) {
+        if (!(err && err.unauthorized)) toast("Could not refresh state", true);
+      }
+    });
   }
 
   // -- mutations and dialogs -------------------------------------------------
@@ -413,58 +254,59 @@
     var port = d.port != null ? d.port : 0;
     var block = (S && S.port_block) || { min: 8101, max: 8199 };
     if (!editing && !port) port = nextPort;
-    var html = '<form class="mc-dialog-form" method="dialog">' +
-      '<div class="mc-dialog-head"><div><span class="mc-eyebrow">' + (editing ? "Companion" : "New companion") + "</span><h2>" + (editing ? "Edit companion" : "Add companion") + "</h2>" +
-      '<p class="mc-dialog-copy">' + (editing ? "Name changes apply live. Endpoint and role changes apply after a restart." : "A new chat identity and config are created on first boot. Use port 0 for a headless companion.") + "</p></div>" +
-      '<button type="button" class="mc-icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
-      '<div class="mc-dialog-body"><p class="mc-form-error" role="alert" hidden></p><div class="mc-form-grid">' +
+    var body = '<div class="mc-form-grid">' +
       '<div class="mc-field"><label for="dl_comp_name">Name</label><input id="dl_comp_name" maxlength="31" value="' + esc(d.name || "") + '" required></div>' +
       '<div class="mc-field"><label for="dl_comp_port">TCP port (0 = headless, else ' + block.min + "-" + block.max + ')</label><input id="dl_comp_port" type="number" min="0" max="' + block.max + '" value="' + esc(port) + '"></div>' +
       '<div class="mc-field mc-span-2"><label class="mc-switch-field"><input type="checkbox" id="dl_comp_admin"' + (d.admin !== false ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Admin session</strong><small>Companion clients may authenticate as admin.</small></span></label>' +
       '<label class="mc-switch-field"><input type="checkbox" id="dl_comp_ro"' + (d.read_only ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Read-only session</strong><small>Allowed clients are restricted to read-only commands.</small></span></label>' +
       '<label class="mc-switch-field"><input type="checkbox" id="dl_comp_secrets"' + (d.allow_secrets !== false ? " checked" : "") + '><span class="mc-switch"></span><span class="mc-switch-copy"><strong>Allow secrets</strong><small>Permit secret-bearing companion commands.</small></span></label></div>' +
-      '</div></div><div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>Cancel</button><button type="submit" class="mc-btn mc-btn-primary">' + (editing ? "Save companion" : "Add companion") + "</button></div></form>";
-    openDialog(html, function (event) {
-      event.preventDefault();
-      var name = $("dl_comp_name").value.trim();
-      if (!name) { dialogError("Enter a companion name."); return; }
-      var body = {
-        name: name,
-        port: intValue($("dl_comp_port").value, 0),
-        admin: $("dl_comp_admin").checked,
-        read_only: $("dl_comp_ro").checked,
-        allow_secrets: $("dl_comp_secrets").checked
-      };
-      var url = editing ? "/api/companions/" + encodeURIComponent(d.id) : "/api/companions";
-      api(url, body).then(function (res) {
-        closeDialog();
+      '</div>';
+    McmpyUI.dialog({
+      eyebrow: editing ? "Companion" : "New companion",
+      title: editing ? "Edit companion" : "Add companion",
+      subtitle: editing ? "Name changes apply live. Endpoint and role changes apply after a restart." : "A new chat identity and config are created on first boot. Use port 0 for a headless companion.",
+      body: body,
+      submitLabel: editing ? "Save companion" : "Add companion",
+      onSubmit: async function (form) {
+        var name = form.querySelector("#dl_comp_name").value.trim();
+        if (!name) return "Enter a companion name.";
+        var payload = {
+          name: name,
+          port: intValue(form.querySelector("#dl_comp_port").value, 0),
+          admin: form.querySelector("#dl_comp_admin").checked,
+          read_only: form.querySelector("#dl_comp_ro").checked,
+          allow_secrets: form.querySelector("#dl_comp_secrets").checked
+        };
+        var url = editing ? "/api/companions/" + encodeURIComponent(d.id) : "/api/companions";
+        var res = await api(url, payload);
         var note = editing ? "Companion endpoint or role changed. Restart needed." : "Companion added. Restart needed.";
         if (markReboot(res, note)) toast(editing && !res.reboot_required ? "Companion name saved" : (editing ? "Companion saved. Restart needed." : "Companion added. Restart needed."));
         else toast("Companion saved");
-        return reloadState();
-      }).catch(function (err) { dialogError(err.message); });
+        await reloadState();
+        return true;
+      }
     });
   }
   function openBlePinDialog(node) {
-    var html = '<form class="mc-dialog-form" method="dialog">' +
-      '<div class="mc-dialog-head"><div><span class="mc-eyebrow">BLE pairing</span><h2>Set BLE PIN</h2>' +
-      '<p class="mc-dialog-copy">Six-digit pairing PIN for ' + esc(node.name || "Companion") + ". Use 0 for the default 123456. Applies live.</p></div>" +
-      '<button type="button" class="mc-icon-btn" data-dialog-close aria-label="Close">' + icon("x") + "</button></div>" +
-      '<div class="mc-dialog-body"><p class="mc-form-error" role="alert" hidden></p><div class="mc-field"><label for="dl_ble_pin">BLE PIN</label><input id="dl_ble_pin" type="number" min="0" max="999999" value="' + esc(node.ble_pin != null ? node.ble_pin : 0) + '"></div></div>' +
-      '<div class="mc-dialog-foot"><button type="button" class="mc-btn" data-dialog-close>Cancel</button><button type="submit" class="mc-btn mc-btn-primary">Save PIN</button></div></form>';
-    openDialog(html, function (event) {
-      event.preventDefault();
-      var pin = intValue($("dl_ble_pin").value, NaN);
-      if (isNaN(pin) || pin < 0 || pin > 999999) { dialogError("Enter a PIN from 0 to 999999."); return; }
-      api("/api/nodes/" + encodeURIComponent(node.id) + "/ble-pin", { pin: pin }).then(function () {
-        closeDialog();
+    var body = '<div class="mc-field"><label for="dl_ble_pin">BLE PIN</label><input id="dl_ble_pin" type="number" min="0" max="999999" value="' + esc(node.ble_pin != null ? node.ble_pin : 0) + '"></div>';
+    McmpyUI.dialog({
+      eyebrow: "BLE pairing",
+      title: "Set BLE PIN",
+      subtitle: "Six-digit pairing PIN for " + (node.name || "Companion") + ". Use 0 for the default 123456. Applies live.",
+      body: body,
+      submitLabel: "Save PIN",
+      onSubmit: async function (form) {
+        var pin = intValue(form.querySelector("#dl_ble_pin").value, NaN);
+        if (isNaN(pin) || pin < 0 || pin > 999999) return "Enter a PIN from 0 to 999999.";
+        await api("/api/nodes/" + encodeURIComponent(node.id) + "/ble-pin", { pin: pin });
         toast("BLE PIN updated");
-        return reloadState();
-      }).catch(function (err) { dialogError(err.message); });
+        await reloadState();
+        return true;
+      }
     });
   }
   function removeCompanionConfirm(node) {
-    confirmDialog({
+    McmpyUI.confirm({
       eyebrow: "Companion",
       title: "Remove " + (node.name || "this companion") + "?",
       message: "This permanently erases the companion's saved node config directory, including its identity, contacts, channels and settings.",
@@ -474,14 +316,14 @@
         "Restart the station to apply the changed topology."
       ],
       confirmLabel: "Remove and erase",
-      danger: true,
-      onConfirm: function () {
-        api("/api/companions/" + encodeURIComponent(node.id), {}, "DELETE").then(function (res) {
-          if (markReboot(res, "Companion removed and saved config erased. Restart needed.")) toast("Companion removed and erased. Restart needed.");
-          else toast("Companion removed");
-          return reloadState();
-        }).catch(function (err) { toast(err.message, true); });
-      }
+      danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      api("/api/companions/" + encodeURIComponent(node.id), {}, "DELETE").then(function (res) {
+        if (markReboot(res, "Companion removed and saved config erased. Restart needed.")) toast("Companion removed and erased. Restart needed.");
+        else toast("Companion removed");
+        return reloadState();
+      }).catch(function (err) { toast(err.message, true); });
     });
   }
   function saveBleSelection(select) {
@@ -519,10 +361,23 @@
     toast("Unknown action: " + action, true);
   }
   function bindGlobalEvents() {
+    nav = McmpyUI.nav({
+      mount: "#mcNav",
+      brand: {
+        app: "Companions",
+        subtitle: "Companion manager",
+        href: "#/companions",
+        ariaLabel: "mcmpy Companions home"
+      },
+      label: "Primary navigation",
+      items: [
+        { id: "companions", label: "Companions", href: "#/companions", icon: iconSvg("layers") }
+      ]
+    });
     topbar = McmpyUI.topbar({
       mount: "#mcTopbar",
       appName: "Companions",
-      onSignOut: logout,
+      onSignOut: function () { if (auth) auth.signOut(); },
       restartPoints: function () {
         var points = ui.rebootNotes.length ? ui.rebootNotes.slice() : [];
         allNodes().forEach(function (n) { if (n.pending) points.push((n.name || "Companion") + " is waiting to load."); });
@@ -532,29 +387,10 @@
         return points;
       }
     });
-    $("loginForm").addEventListener("submit", submitLogin);
-    var reveal = $("loginReveal");
-    reveal.innerHTML = iconSvg("eye");
-    reveal.addEventListener("click", function () {
-      var input = $("loginPassword");
-      var show = input.type === "password";
-      input.type = show ? "text" : "password";
-      reveal.innerHTML = iconSvg(show ? "eye-off" : "eye");
-      reveal.setAttribute("aria-pressed", show ? "true" : "false");
-      reveal.setAttribute("aria-label", show ? "Hide password" : "Show password");
-      input.focus();
+    restartNotice = McmpyUI.restartNotice({
+      topbar: topbar,
+      onRestart: function () { topbar.restart(); }
     });
-    $("appDialog").addEventListener("submit", function (event) {
-      event.preventDefault();
-      if (dialogSubmit) dialogSubmit(event, event.target);
-    });
-    $("appDialog").addEventListener("click", function (event) {
-      if (event.target && event.target.closest && event.target.closest("[data-dialog-close]")) closeDialog();
-      else if (event.target === $("appDialog")) closeDialog();
-    });
-    $("appDialog").addEventListener("close", function () { dialogSubmit = null; });
-    $("appDialog").addEventListener("cancel", function () { dialogSubmit = null; });
-
     document.addEventListener("click", function (event) {
       var target = event.target;
       if (!target || !target.closest) return;
@@ -575,41 +411,51 @@
     document.addEventListener("submit", function (event) {
       var form = event.target;
       if (!form || !form.getAttribute) return;
-      if (form.closest && form.closest("#appDialog")) return;
       if (form.getAttribute("data-form") === "save-ble") {
         event.preventDefault();
         saveBleSelection($("bleSel"));
       }
     });
     window.addEventListener("hashchange", function () { applyRoute(false); });
-    document.addEventListener("visibilitychange", function () {
-      if (document.hidden || !appActive) return;
-      loadState(true).then(function () {
-        if (!isEditing()) renderCurrent(false);
-      }).catch(function () {});
-    });
   }
 
-  function enterApp() {
+  function onLeave() {
+    appActive = false;
+    stopPolling();
+    S = null;
+    ui.rebootNotes = [];
+    $("view").innerHTML = "";
+    if (restartNotice) restartNotice.hide();
+  }
+
+  function boot() {
     McmpyUI.enhance();
-    loadState(false).then(function () {
-      $("login").hidden = true;
-      $("app").hidden = false;
-      appActive = true;
-      hydrateIcons(document);
-      applyRoute(true);
-      startPolling();
-      setTimeout(function () {
-        var boot = $("boot");
-        if (boot) boot.classList.add("is-done");
-        setTimeout(function () { if (boot) boot.hidden = true; }, 220);
-      }, 30);
-    }).catch(function (err) {
-      if (err && err.unauthorized) return;
-      showBootError("Could not load station state.");
+    bindGlobalEvents();
+    auth = McmpyUI.authFlow({
+      app: "#app",
+      boot: { text: "Connecting to station" },
+      errorText: "Could not reach the station",
+      login: {
+        brand: { app: "Companions" },
+        eyebrow: "Protected station",
+        title: "Sign in to continue",
+        description: "Enter the shared web password configured in manager mode.",
+        note: { label: "COMPANION MANAGER", text: "Companion endpoints, BLE and adverts. Day-to-day use belongs in a MeshCore client." }
+      },
+      onEnter: async function () {
+        appActive = true;
+        await loadState(false);
+        hydrateIcons(document);
+        applyRoute(true);
+        startPolling();
+      },
+      onLeave: onLeave,
+      onSession: function (session) {
+        if (topbar) topbar.setSignOutVisible(!!(session && session.auth_required));
+      }
     });
+    auth.start();
   }
 
-  bindGlobalEvents();
-  startSession();
+  boot();
 })();

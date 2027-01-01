@@ -13,57 +13,29 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
 <body class="mc-app">
-  <div id="boot" class="mc-boot-screen" role="status" aria-live="polite">
-    <div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
-    <p>Loading device diagnostics</p>
-  </div>
+  <div id="app" class="mc-shell" hidden>
+    <div class="mc-workspace">
+      <header id="mcTopbar"></header>
 
-  <section id="login" class="mc-login-screen" hidden aria-labelledby="loginTitle">
-    <div class="mc-login-frame">
-      <div class="mc-login-brand">
-        <span class="mc-brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>
-        <span class="mc-brand-word">mcmpy <b>Stats</b></span>
-      </div>
-      <span class="mc-eyebrow">Read-only diagnostics</span>
-      <h1 id="loginTitle">Sign in to continue</h1>
-      <p class="mc-muted">Enter the shared web password configured in manager mode.</p>
-      <form id="loginForm" class="mc-stack" novalidate>
-        <label class="mc-field">
-          <span>Device password</span>
-          <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
-        </label>
-        <p id="loginError" class="mc-form-error" role="alert" hidden></p>
-        <button type="submit" class="mc-btn mc-btn-primary mc-btn-wide" id="loginSubmit">Sign in</button>
-      </form>
-      <p class="mc-login-foot">One sign-in covers manager and every app on this device.</p>
-    </div>
-    <div class="mc-login-note" aria-hidden="true">
-      <span class="mc-mono">DEVICE DIAGNOSTICS</span>
-      <span>System, memory, flash, radio, network, kernel resources and observed traffic, served entirely by the device.</span>
-    </div>
-  </section>
-
-  <div id="app" class="stats-shell" hidden>
-    <header id="mcTopbar"></header>
-
-    <main id="view" class="stats-main" aria-live="polite">
-      <div class="stats-status">
-        <div class="chips" aria-live="polite">
-          <span class="chip" id="boardChip">Board -</span>
-          <span class="chip" id="wifiChip">WiFi -</span>
-          <span class="chip" id="uptimeChip">Uptime -</span>
+      <main id="view" class="mc-view" aria-live="polite">
+        <div class="mc-status-row">
+          <div class="mc-row" aria-live="polite">
+            <span class="mc-badge mc-badge-mono" id="boardChip">Board -</span>
+            <span class="mc-badge mc-badge-mono" id="wifiChip">WiFi -</span>
+            <span class="mc-badge mc-badge-mono" id="uptimeChip">Uptime -</span>
+          </div>
+          <div class="mc-row">
+            <button type="button" class="mc-btn mc-btn-sm" id="refreshBtn">Refresh</button>
+          </div>
         </div>
-        <div class="actions">
-          <button type="button" class="mc-btn" id="refreshBtn">Refresh</button>
-        </div>
-      </div>
-      <div id="notice" class="notice" hidden></div>
-      <div id="content" class="content"></div>
-    </main>
-    <footer class="footer">
-      <span id="updatedAt">Not loaded</span>
-      <span>Read-only. Refresh updates this page manually; traffic counters reset when the device restarts.</span>
-    </footer>
+        <div id="notice" class="mc-banner mc-banner-info" role="alert" hidden></div>
+        <div id="content" class="content"></div>
+      </main>
+      <footer class="footer">
+        <span id="updatedAt">Not loaded</span>
+        <span>Read-only. Refresh updates this page manually; traffic counters reset when the device restarts.</span>
+      </footer>
+    </div>
   </div>
 
   <script src="/app.js"></script>

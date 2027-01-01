@@ -29,8 +29,9 @@ use port `0`.
 The app has no messaging, contacts, channels, regions, neighbours, routes,
 traces, path discovery, console, clock sync, access or power screens. Those
 stay in the SDK, companion protocol, Repeater app and client apps. The shared
-web password is managed in manager mode; the topbar keeps the theme cycle
-button and profile menu for restart, return to manager and sign out.
+web password is managed in manager mode; the shared nav, topbar and auth flow
+provide the theme cycle button, profile menu and sign-in for restart, return to
+manager and sign out.
 
 ## Companion cap and ports
 

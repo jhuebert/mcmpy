@@ -2,11 +2,12 @@
 
 Installed apps and manager mode build their browser UI on a common set of CSS
 tokens, components, icons and JavaScript helpers. Manager mode is treated as a
-special app and uses the same shared CSS, topbar helper and JS flows as
-installed apps. The foundation remains optional for third-party apps: apps
-that link its assets keep their own routes, data, layouts and auth behaviour,
-and may use only the pieces that help them. The built-in apps and manager are
-the reference consumers of the shared topbar and profile menu.
+special app and uses the same shared CSS, navigation, topbar, auth flow,
+dialog handling and JS flows as installed apps. The foundation remains optional
+for third-party apps: apps that link its assets keep their own routes, data and
+layouts, and may use only the pieces that help them. The built-in apps and
+manager are the reference consumers of the shared navigation, topbar, profile
+menu and auth flow.
 
 Firmware builds freeze `webui/` into `_webui_assets`. `web.WebApp` and manager
 mode serve the same files:
@@ -88,14 +89,16 @@ Inside `mc-app`:
 | Area | Classes |
 |---|---|
 | Brand and boot | `.mc-brand-mark`, `.mc-topbar-mark`, `.mc-boot-mark`, `.mc-boot-screen` |
-| Sign in | `.mc-login-screen`, `.mc-login-frame`, `.mc-login-brand`, `.mc-login-copy`, `.mc-login-form`, `.mc-login-foot`, `.mc-login-decoration`, `.mc-horizon-line`, `.mc-login-note` |
-| App shell | `.mc-shell`, `.mc-sidebar`, `.mc-brand`, `.mc-nav`, `.mc-nav-item`, `.mc-nav-icon`, `.mc-nav-badge`, `.mc-sidebar-foot`, `.mc-workspace`, `.mc-topbar`, `.mc-topbar-left`, `.mc-topbar-mark`, `.mc-topbar-crumb`, `.mc-topbar-actions`, `.mc-mobile-nav`, `.mc-mobile-nav-item` |
+| Sign in | `.mc-login-screen`, `.mc-login-frame`, `.mc-login-brand`, `.mc-login-copy`, `.mc-login-form`, `.mc-login-foot`, `.mc-login-decoration`, `.mc-horizon-line`, `.mc-login-note`, `.mc-login-custom`, `.mc-login-single` |
+| App shell | `.mc-shell`, `.mc-sidebar`, `.mc-brand`, `.mc-nav`, `.mc-nav-item`, `.mc-nav-icon`, `.mc-nav-badge`, `.mc-nav-rule`, `.mc-sidebar-foot`, `.mc-workspace`, `.mc-topbar`, `.mc-topbar-left`, `.mc-topbar-mark`, `.mc-topbar-crumb`, `.mc-topbar-actions` |
+| Navigation | Single `.mc-sidebar` renders as the full sidebar, tablet icon rail and mobile bottom navigation. Items accept `data-nav`, badges, optional icons and separators. The footer slot is hidden on compact and mobile layouts. |
 | Topbar and profile | `.mc-theme-cycle`, `.mc-account`, `.mc-profile`, `.mc-profile-dot`, `.mc-menu-panel`, `.mc-menu-item`, `.mc-menu-item-warn` |
-| Page and panels | `.mc-view`, `.mc-page-head`, `.mc-page-actions`, `.mc-section-head`, `.mc-panel`, `.mc-panel-head`, `.mc-panel-title`, `.mc-panel-sub`, `.mc-panel-body`, `.mc-panel-foot` |
+| Page and panels | `.mc-view`, `.mc-page-head`, `.mc-page-actions`, `.mc-section-head`, `.mc-panel`, `.mc-panel-head`, `.mc-panel-title`, `.mc-panel-sub`, `.mc-panel-body`, `.mc-panel-foot`, `.mc-toolbar`, `.mc-toolbar-group`, `.mc-toolbar-search`, `.mc-toolbar-select`, `.mc-toolbar-spacer`, `.mc-toolbar-note`, `.mc-status-row` |
 | Buttons | `.mc-btn` with `.mc-btn-primary`, `.mc-btn-secondary`, `.mc-btn-ghost`, `.mc-btn-soft`, `.mc-btn-ink`, `.mc-btn-danger`, `.mc-btn-solid`, `.mc-btn-sm`, `.mc-btn-lg`, `.mc-btn-icon`, `.mc-btn-wide`; `.mc-icon-btn`, `.mc-link-btn` |
 | Forms | `.mc-field`, `.mc-field-label`, `.mc-hint`, `.mc-field-help`, `.mc-field-error`, `.mc-form-error`, `.mc-form-grid`, `.mc-cols-3`, `.mc-cols-4`, `.mc-span-2`, `.mc-span-3`, `.mc-span-all`, `.mc-input-group`, `.mc-input-with-action`, `.mc-input-action`, `.mc-check`, `.mc-switch-field`, `.mc-switch`, `.mc-switch-copy`, `.mc-form-actions` |
-| Data | `.mc-divider`, `.mc-badge` with `.mc-badge-ok`, `.mc-badge-warn`, `.mc-badge-pending`, `.mc-badge-danger`, `.mc-badge-info`, `.mc-badge-signal`, `.mc-badge-mono`; `.mc-banner`, `.mc-empty-state`, `.mc-data-list`, `.mc-copy-row`, `.mc-tag-row`, `.mc-meter`, `.mc-progress-line`, `.mc-stat-band`, `.mc-stat-card`, `.mc-stat-value`, `.mc-stat-note`, `.mc-table-wrap`, `.mc-table`, `.mc-avatar` |
-| Overlays | `dialog.mc-dialog`, `.mc-dialog-form`, `.mc-dialog-head`, `.mc-dialog-body`, `.mc-dialog-foot`, `.mc-dialog-copy`, `.mc-confirm-points`, `.mc-reboot-overlay`, `.mc-reboot-card`, `.mc-toast-stack`, `.mc-toast` |
+| Data | `.mc-divider`, `.mc-badge` with `.mc-badge-ok`, `.mc-badge-warn`, `.mc-badge-pending`, `.mc-badge-danger`, `.mc-badge-info`, `.mc-badge-signal`, `.mc-badge-mono`; `.mc-banner`, `.mc-empty-state` with `.compact` and `.inline`, `.mc-data-list`, `.mc-copy-row`, `.mc-tag-row`, `.mc-meter` with `.ok`, `.warn`, `.danger`, `.info`; `.mc-progress-line`, `.mc-stat-band`, `.mc-stat-card`, `.mc-stat-value`, `.mc-stat-note`, `.mc-table-wrap`, `.mc-table`, `.mc-avatar` |
+| Actions and state | `.mc-save-bar`, `.mc-save-copy`, `.mc-save-count`, `.mc-save-note`, `.mc-save-actions`; `.mc-restart-notice`, `.mc-restart-copy`, `.mc-restart-actions` |
+| Overlays | `dialog.mc-dialog`, `.mc-dialog-form`, `.mc-dialog-head`, `.mc-dialog-body`, `.mc-dialog-foot`, `.mc-dialog-copy`, `.mc-confirm-points`, `.mc-dialog-busy`, `.mc-reboot-overlay`, `.mc-reboot-card`, `.mc-toast-stack`, `.mc-toast` |
 
 Component example:
 
@@ -138,13 +141,20 @@ handling or document listeners until the matching method is called.
 | `auth.*` | Namespace for the same session and configuration helpers |
 | `themeControl.init()`, `.apply(pref)`, `.get()`, `.onChange(fn)` | Theme management and cycle button updates |
 | `topbar(options)` | Render the optional standard topbar, theme cycle button and profile menu; returns controller methods |
+| `nav(options)` | Render the responsive sidebar and bottom navigation with brand, items, badges, separators and footer slot; returns controller methods |
+| `authScreen(options)` | Render only the shared sign-in screen for apps that manage auth themselves |
+| `authFlow(options)` | Own startup, preflight, session, login, sign-out, 401 expiry, boot/error states, custom setup state and dialog cleanup |
+| `dialog(options)`, `confirm(options)` | Shared promise-based native dialog for custom content, buttons, validation and form submission, plus confirmation wrapper |
+| `openDialog(target)`, `closeDialog(target, value)`, `closeAllDialogs(value)` | Helpers for static native dialog markup and active dialog cleanup |
+| `restartNotice(options)` | Shared restart-required notice below the topbar with Later and Restart actions and topbar indicator sync |
+| `saveBar(options)`, `unsaved(options)` | Shared save bar renderer and dirty-state guard with `beforeunload` and leave confirmation |
+| `showOverlay(eyebrow, title, message)`, `hideOverlay()` | Shared blocking reboot/status overlay |
 | `icon(name, options)` | Return an inline SVG referencing `/mcmpy-icons.svg` |
 | `toast(message, kind, options)` | Create a toast in a shared stack; kinds are `error`, `ok` or empty |
 | `copy(value, options)` | Clipboard copy with fallback and optional toast |
-| `openDialog(target)`, `closeDialog(target, value)`, `confirm(options)` | Native dialog helpers |
 | `poll(fn, intervalMs, options)` | Non-overlapping polling with visibility pause, backoff, `run()` and `stop()` |
 | `enhance()` | Install delegated handlers for menus, copy buttons and dialog open/close attributes |
-| `format.*` | `bytes`, `number`, `duration`, `relativeTime`, `dateTime` |
+| `format.*` | `bytes`, `number`, `duration`, `uptime`, `relativeTime`, `dateTime`, `date`, `shortDateTime`, `time` |
 | `esc(value)` | HTML escaping |
 
 Request errors carry `status`, `doc` and, for authenticated 401 responses,
@@ -214,6 +224,139 @@ use `setSignOutVisible` to match auth state and `setRestartNeeded` to mark the
 profile button and Restart item when saved changes need a reboot. Manager mode
 uses the same helper and shared CSS as apps.
 
+### Shared navigation
+
+`McmpyUI.nav` renders one `.mc-sidebar` element that CSS turns into the full
+sidebar on desktop, the compact icon rail on tablet and the bottom navigation
+on mobile. Apps mount it with an empty element:
+
+```html
+<div id="app" class="mc-shell">
+  <aside id="mcNav"></aside>
+  <div class="mc-workspace">
+    <header id="mcTopbar"></header>
+    <main id="view" class="mc-view"></main>
+  </div>
+</div>
+```
+
+```javascript
+var nav = McmpyUI.nav({
+  mount: "#mcNav",
+  brand: { app: "My App", subtitle: "Local console", href: "#/home" },
+  label: "Primary navigation",
+  items: [
+    { id: "home", label: "Home", href: "#/home", icon: "home" },
+    { id: "items", label: "Items", href: "#/items", badge: "0", badgeMuted: true },
+    { rule: true },
+    { id: "settings", label: "Settings", href: "#/settings" }
+  ],
+  onSelect: function (item, event) { /* optional link guard */ },
+  footer: function (element) { /* optional custom footer */ }
+});
+nav.setActive("home");
+nav.setBadge("items", 4, { muted: true });
+```
+
+Items with `href` render links; items without one render buttons and call
+`onSelect` or the item's `onSelect`. Icons can be shared sprite names, inline
+markup or a function returning markup, or omitted. Badges update through
+`setBadge(id, value, { muted, hidden })`. `setActive(id)` updates classes and
+`aria-current`. Rules render separators on desktop and are hidden on mobile.
+Items marked `mobile: false` stay out of the bottom navigation, and overflow
+scrolls instead of crushing labels. `footer` accepts HTML, a DOM node or a
+callback; custom footers are intended for the full sidebar and stay hidden on
+compact and mobile layouts. The component adds `.mc-has-nav` to the body and
+`data-mc-nav` to the shell so shared padding, toast and save-bar offsets apply
+only when navigation is present. Apps without navigation, such as Stats, use
+the shell and workspace without it. The controller also exposes `element`,
+`footerElement` and `setFooter(content)`.
+
+### Shared auth flow
+
+`McmpyUI.authFlow` owns the common authentication lifecycle. Apps opt in and
+call `start()` once:
+
+```javascript
+var auth = McmpyUI.authFlow({
+  app: "#app",
+  boot: { text: "Connecting to station" },
+  login: {
+    brand: { app: "My App" },
+    eyebrow: "Protected station",
+    title: "Sign in to continue",
+    description: "Enter the shared web password.",
+    note: { label: "MY APP", text: "Served entirely by the device." }
+  },
+  preflight: async function (flow) { /* optional gate */ },
+  onEnter: async function (session) { await loadState(); startTimers(); },
+  onLeave: function (reason) { stopTimers(); clearState(); },
+  onSession: function (session) { topbar.setSignOutVisible(!!(session && session.auth_required)); }
+});
+auth.start();
+```
+
+The flow renders the shared boot, error and login screens and owns session
+checks, password validation, reveal toggle, busy state, error display, login,
+sign-out, session-expiry handling and dialog cleanup. On entry it calls
+`onEnter(session)` and reveals `app`; on sign-out or a 401 it calls
+`onLeave(reason)` and hides the app. Apps stop timers, streams and views in
+`onLeave` and keep polling setup in `onEnter`. `preflight(flow)` can return
+`false` after calling `flow.showCustom(...)` for a custom pre-auth screen;
+manager first-run setup uses this to render its password form in the same auth
+layout. The flow sets the shared 401 handler, so app request wrappers do not
+add `onUnauthorized` login handling. Controller methods are `start()`,
+`retry()`, `signOut()`, `showLogin(message)`, `showCustom(options)`,
+`isAuthenticated()`, `expire()` and `session()`. `authScreen(options)` exposes
+the same sign-in screen alone for apps that keep their own lifecycle.
+
+### Shared dialogs
+
+`McmpyUI.dialog(options)` creates a native `<dialog class="mc-dialog">` and
+returns a promise for the chosen value. `McmpyUI.confirm(options)` is the
+standard confirmation wrapper. Static dialogs can still use the shared markup
+and `openDialog`/`closeDialog` or `data-mc-dialog-open`/`data-mc-dialog-close`.
+
+Common options are `eyebrow`, `title`, `subtitle`, `message`, `points`, `body`
+(HTML, a DOM node or a function), `buttons` (`label`, `value`, `variant`,
+`validate`, `dismiss`, `submit`), `onSubmit(form, context, event)`,
+`onMount(dialog, close, context)`, `dismissValue`, `dismissible`, `showClose`
+and `submitLabel`/`cancelLabel`. Form dialogs support async submission, busy
+locking, validation errors returned as strings, thrown errors and custom
+buttons. Dialogs dismiss on Escape, backdrop click or the close control when
+allowed, focus the first field or primary action, restore focus and register
+with `closeAllDialogs`, which the auth flow calls when the session ends.
+Manager modal code uses this helper through a small adapter; apps use it
+directly and keep only app-specific dialog content.
+
+### Restart notice and unsaved changes
+
+`McmpyUI.restartNotice({ topbar, onRestart })` renders the shared restart banner
+below the topbar, with notes, Later and Restart actions. `show(notes, force)`,
+`setNeeded(needed, notes)`, `dismiss()` and `hide()` update it; it synchronises
+the topbar restart indicator when a topbar controller is supplied. Later hides
+the banner while the profile dot remains the compact reminder.
+
+`McmpyUI.saveBar(options)` renders the shared sticky save bar and exposes
+`show()`, `hide()`, `setCount(value)` and `setNote(title, detail)`.
+`McmpyUI.unsaved({ onChange, title, message, confirmLabel, cancelLabel })`
+tracks dirty state, updates save bars through `onChange`, installs the
+`beforeunload` guard and offers `confirmLeave(overrides)` using the shared
+dialog. Callers decide when a draft is dirty and still own their save logic.
+Restart and sign-out stay immediate; the guard covers in-app navigation and
+browser unload.
+
+### Page formatting helpers
+
+Shared formatting classes cover toolbars (`mc-toolbar` and its groups, search
+and select modifiers), status rows (`mc-status-row` with `mc-badge`), banners
+(`mc-banner` with `mc-banner-warn`, `mc-banner-info`, `mc-banner-danger`),
+empty states (`mc-empty-state` with `compact` and `inline`), panels, data lists
+and meters. `McmpyUI.format` provides `bytes(value, { units, digits, signed })`,
+`number`, `duration`, `uptime`, `relativeTime(epoch, nowSeconds)`, `dateTime`,
+`date`, `shortDateTime(epoch, { year, seconds })` and `time(epoch, { seconds })`.
+Domain-specific formatters stay in the app.
+
 ### Polling
 
 ```javascript
@@ -247,10 +390,19 @@ app that owns them.
 
 ## Topbar and action conventions
 
-- Every built-in app and manager uses the shared topbar helper: app mark and
-  name on the left, theme cycle button and profile menu on the right. Keep
-  context controls and status in page content instead of topbar chips or
-  connection indicators.
+- Every built-in app and manager uses the shared nav and topbar helpers. The
+  single nav element provides the sidebar, tablet rail and mobile bottom bar;
+  custom footer content stays in the sidebar footer slot. The topbar shows only
+  the app mark and name on the left and the theme cycle button plus profile menu
+  on the right. Keep context controls and status in page content instead of
+  topbar chips or connection indicators.
+- Every built-in app and manager uses the shared auth flow for login, sign-out,
+  session expiry and boot/error states, and the shared dialog helpers for
+  modals and confirmations. Do not add private login, logout, 401 or
+  modal/backdrop implementations.
+- Restart-required changes use the shared restart notice and restart flow;
+  unsaved app drafts use the shared save bar, dirty-state guard and leave
+  confirmation.
 - The profile menu is the single home for Restart station, Return to manager
   (apps only) and Sign out when auth is enabled. Returning to manager redirects
   to the manager UI automatically after the reboot window.
@@ -260,23 +412,27 @@ app that owns them.
   actions use `.mc-btn.mc-btn-sm.mc-btn-icon` with semantic variants; dense row
   utilities use `.mc-icon-btn`.
 - Manager mode is a special app: keep its layout, files, editor, firmware and
-  hardware screens in `manager/`, but use the same shared CSS, topbar helper,
-  theme behavior, session client and action flows as installed apps.
+  hardware screens in `manager/`, but use the same shared CSS, navigation,
+  topbar, auth flow, dialog handling, restart notice, unsaved guard and action
+  flows as installed apps.
 
 ## Manager mode
 
-Manager links the same assets and icons, uses the same tokens, topbar helper,
-theme behavior and session client as installed apps, including the same
-profile menu with `Return to manager` omitted. Manager-specific layout, files,
-editor, firmware and hardware screens stay in `manager/` and build on the
-shared foundation. Manager mode serves the shared asset routes itself, using
-the frozen copies from `_webui_assets`.
+Manager links the same assets and icons, uses the same tokens, navigation,
+topbar, auth flow, dialog handling, restart notice and session client as
+installed apps, including the same profile menu with `Return to manager`
+omitted. Its storage, heap and version footer is a custom nav footer slot.
+Manager-specific layout, files, editor, firmware and hardware screens stay in
+`manager/` and build on the shared foundation. Manager mode serves the shared
+asset routes itself, using the frozen copies from `_webui_assets`.
 
 ## Extending the foundation
 
 - Add a shared component when at least two consumers need the same
   domain-neutral behaviour and it can be expressed with tokens.
 - Keep app-specific visuals in app CSS with local classes and shared tokens.
+- Keep navigation, auth, dialog, restart and unsaved flows in `webui/`; extend
+  their options or slots instead of forking a manager or app copy.
 - Add helpers as explicit methods without automatic page side effects.
 - Keep assets offline. `tools/build_webui_assets.py` rejects external CDN
   markers when generating the frozen module.

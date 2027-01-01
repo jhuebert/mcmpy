@@ -342,17 +342,32 @@
     else el.removeAttribute("open");
   }
 
-  function confirmAction(options) {
+  var activeDialogs = [];
+
+  function dialogButtonClass(variant) {
+    if (variant === "primary") return "mc-btn mc-btn-primary";
+    if (variant === "danger") return "mc-btn mc-btn-danger mc-btn-solid";
+    if (variant === "ghost") return "mc-btn mc-btn-ghost";
+    if (variant === "secondary") return "mc-btn mc-btn-secondary";
+    return "mc-btn";
+  }
+
+  function dialog(options) {
     options = options || {};
     if (!document.createElement("dialog").showModal) {
+      if (typeof options.fallback === "function") return Promise.resolve(options.fallback());
       return Promise.resolve(window.confirm(String(options.message || options.title || "Continue?")));
     }
     return new Promise(function (resolve) {
       var dialog = document.createElement("dialog");
-      dialog.className = "mc-dialog";
-      var form = document.createElement("form");
+      dialog.className = "mc-dialog" + (options.className ? " " + options.className : "");
+      var useForm = options.form === true || typeof options.onSubmit === "function";
+      var form = document.createElement(useForm ? "form" : "div");
       form.className = "mc-dialog-form";
-      form.method = "dialog";
+      if (useForm) {
+        form.setAttribute("novalidate", "");
+        form.noValidate = true;
+      }
       var head = document.createElement("div");
       head.className = "mc-dialog-head";
       var titleWrap = document.createElement("div");
@@ -366,11 +381,22 @@
       title.textContent = String(options.title || "Confirm");
       titleWrap.appendChild(title);
       if (options.subtitle) {
-        var sub = document.createElement("p");
-        sub.textContent = String(options.subtitle);
-        titleWrap.appendChild(sub);
+        var subtitle = document.createElement("p");
+        subtitle.textContent = String(options.subtitle);
+        titleWrap.appendChild(subtitle);
       }
       head.appendChild(titleWrap);
+      var dismissible = options.dismissible !== false;
+      var dismissValue = options.dismissValue === undefined ? null : options.dismissValue;
+      var closeButton = null;
+      if (dismissible && options.showClose !== false) {
+        closeButton = document.createElement("button");
+        closeButton.type = "button";
+        closeButton.className = "mc-icon-btn";
+        closeButton.setAttribute("aria-label", String(options.closeLabel || "Close"));
+        closeButton.innerHTML = icon("close");
+        head.appendChild(closeButton);
+      }
       var body = document.createElement("div");
       body.className = "mc-dialog-body";
       if (options.message) {
@@ -389,32 +415,221 @@
         }
         body.appendChild(points);
       }
+      if (options.body) {
+        if (typeof options.body === "function") {
+          var supplied = options.body(body);
+          if (supplied) body.appendChild(supplied);
+        } else if (typeof options.body === "string") {
+          var holder = document.createElement("div");
+          holder.innerHTML = options.body;
+          while (holder.firstChild) body.appendChild(holder.firstChild);
+        } else if (options.body.nodeType) {
+          body.appendChild(options.body);
+        }
+      }
+      var error = document.createElement("p");
+      error.className = "mc-form-error";
+      error.setAttribute("role", "alert");
+      error.hidden = true;
+      body.appendChild(error);
       var foot = document.createElement("div");
       foot.className = "mc-dialog-foot";
-      var cancel = document.createElement("button");
-      cancel.type = "submit";
-      cancel.value = "cancel";
-      cancel.className = "mc-btn mc-btn-ghost";
-      cancel.textContent = String(options.cancelLabel || "Cancel");
-      var ok = document.createElement("button");
-      ok.type = "submit";
-      ok.value = "ok";
-      ok.className = "mc-btn " + (options.danger ? "mc-btn-danger mc-btn-solid" : "mc-btn-primary");
-      ok.textContent = String(options.confirmLabel || "Confirm");
-      foot.appendChild(cancel);
-      foot.appendChild(ok);
+      var buttons = options.buttons;
+      if (!buttons) {
+        if (typeof options.onSubmit === "function") {
+          buttons = [
+            { label: options.cancelLabel || "Cancel", value: null, variant: "ghost", dismiss: true },
+            { label: options.submitLabel || "Save", variant: options.danger ? "danger" : "primary", submit: true }
+          ];
+        } else {
+          buttons = [{ label: options.closeLabel || "Close", value: null, variant: "primary" }];
+        }
+      }
+      var buttonEls = [];
+      for (var bi = 0; bi < buttons.length; bi++) {
+        var spec = buttons[bi] || {};
+        var button = document.createElement("button");
+        var isSubmit = spec.submit === true || spec.type === "submit";
+        button.type = isSubmit ? "submit" : "button";
+        button.className = dialogButtonClass(spec.variant || spec.kind);
+        button.textContent = String(spec.label || "OK");
+        if (spec.value !== undefined) button.value = spec.value;
+        button._mcOriginalDisabled = !!spec.disabled;
+        button.disabled = button._mcOriginalDisabled;
+        foot.appendChild(button);
+        buttonEls.push({ el: button, spec: spec, submit: isSubmit });
+      }
       form.appendChild(head);
       form.appendChild(body);
       form.appendChild(foot);
       dialog.appendChild(form);
-      dialog.addEventListener("close", function () {
-        var accepted = dialog.returnValue === "ok";
+      var settled = false;
+      var busy = false;
+      var entry = null;
+      function setError(message) {
+        if (message) {
+          error.textContent = String(message);
+          error.hidden = false;
+        } else {
+          error.textContent = "";
+          error.hidden = true;
+        }
+      }
+      function setBusy(value) {
+        busy = !!value;
+        dialog.classList.toggle("mc-dialog-busy", busy);
+        for (var i = 0; i < buttonEls.length; i++) {
+          buttonEls[i].el.disabled = busy || buttonEls[i].el._mcOriginalDisabled;
+        }
+        if (closeButton) closeButton.disabled = busy;
+      }
+      function finish(value) {
+        if (settled) return;
+        settled = true;
+        var idx = activeDialogs.indexOf(entry);
+        if (idx >= 0) activeDialogs.splice(idx, 1);
+        if (dialog.open) {
+          try { dialog.close(); } catch (e) {}
+        }
         if (dialog.parentNode) dialog.parentNode.removeChild(dialog);
-        resolve(accepted);
+        resolve(value);
+      }
+      var ctx = {
+        dialog: dialog,
+        form: form,
+        body: body,
+        close: finish,
+        setError: setError,
+        clearError: function () { setError(""); },
+        setBusy: setBusy
+      };
+      entry = { dialog: dialog, close: function (value) { finish(value === undefined ? dismissValue : value); } };
+      activeDialogs.push(entry);
+      if (closeButton) {
+        closeButton.addEventListener("click", function () { if (!busy) finish(dismissValue); });
+      }
+      for (var ei = 0; ei < buttonEls.length; ei++) {
+        (function (record) {
+          if (record.submit) return;
+          record.el.addEventListener("click", function (event) {
+            if (busy) return;
+            if (record.spec.dismiss) {
+              event.preventDefault();
+              finish(record.spec.value === undefined ? dismissValue : record.spec.value);
+              return;
+            }
+            var result = true;
+            if (typeof record.spec.validate === "function") {
+              try { result = record.spec.validate(dialog, ctx); } catch (err) { result = err && err.message ? err.message : String(err); }
+            }
+            Promise.resolve(result).then(function (valid) {
+              if (settled) return;
+              if (typeof valid === "string") { setError(valid); return; }
+              if (valid === false) return;
+              finish(record.spec.value);
+            });
+          });
+        })(buttonEls[ei]);
+      }
+      if (useForm) {
+        form.addEventListener("submit", function (event) {
+          event.preventDefault();
+          if (busy || settled) return;
+          var submitter = event.submitter || null;
+          if (typeof options.onSubmit !== "function") {
+            if (submitter) finish(submitter.value === undefined ? true : submitter.value);
+            return;
+          }
+          setError("");
+          var result;
+          try {
+            result = options.onSubmit(form, ctx, event);
+          } catch (err) {
+            setError(err && err.message ? err.message : String(err));
+            return;
+          }
+          function handleResult(value) {
+            if (settled) return;
+            if (value === false || value === undefined) { setBusy(false); return; }
+            if (typeof value === "string") { setBusy(false); setError(value); return; }
+            setBusy(false);
+            finish(value);
+          }
+          if (result && typeof result.then === "function") {
+            setBusy(true);
+            result.then(handleResult, function (err) {
+              setBusy(false);
+              setError(err && err.message ? err.message : String(err));
+            });
+          } else {
+            handleResult(result);
+          }
+        });
+      }
+      dialog.addEventListener("cancel", function (event) {
+        event.preventDefault();
+        if (dismissible && !busy) finish(dismissValue);
+      });
+      dialog.addEventListener("click", function (event) {
+        if (event.target === dialog && dismissible && !busy) finish(dismissValue);
+      });
+      dialog.addEventListener("close", function () {
+        if (!settled) finish(dismissValue);
       });
       document.body.appendChild(dialog);
-      dialog.showModal();
+      try { dialog.showModal(); } catch (e) { dialog.setAttribute("open", ""); }
+      if (typeof options.onMount === "function") {
+        try { options.onMount(dialog, finish, ctx); } catch (err) { setError(err && err.message ? err.message : String(err)); }
+      }
+      window.setTimeout(function () {
+        if (settled) return;
+        var focus = form.querySelector("input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([disabled]), select:not([disabled]), textarea:not([disabled])");
+        if (!focus) focus = form.querySelector("input:not([type=hidden]):not([disabled])");
+        if (!focus) {
+          var primary = foot.querySelector(".mc-btn-primary, .mc-btn-danger, .mc-btn");
+          if (primary) focus = primary;
+        }
+        if (!focus) focus = closeButton || dialog;
+        try { focus.focus(); } catch (e) {}
+      }, 30);
     });
+  }
+
+  function closeAllDialogs(value) {
+    var open = activeDialogs.slice();
+    for (var i = 0; i < open.length; i++) {
+      try { open[i].close(value === undefined ? null : value); } catch (e) {}
+    }
+    var nodes = document.querySelectorAll ? document.querySelectorAll("dialog.mc-dialog[open]") : [];
+    for (var j = 0; j < nodes.length; j++) {
+      try {
+        if (typeof nodes[j].close === "function") nodes[j].close();
+        else nodes[j].removeAttribute("open");
+      } catch (e) {}
+    }
+  }
+
+  function confirmAction(options) {
+    options = options || {};
+    if (!document.createElement("dialog").showModal) {
+      return Promise.resolve(window.confirm(String(options.message || options.title || "Continue?")));
+    }
+    return dialog({
+      className: options.className || "",
+      eyebrow: options.eyebrow || "",
+      title: options.title || "Confirm",
+      subtitle: options.subtitle || "",
+      message: options.message,
+      points: options.points,
+      body: options.body,
+      showClose: options.showClose,
+      dismissible: options.dismissible,
+      dismissValue: false,
+      buttons: [
+        { label: options.cancelLabel || "Cancel", value: false, variant: "ghost", dismiss: true },
+        { label: options.confirmLabel || "Confirm", value: true, variant: options.danger ? "danger" : "primary" }
+      ]
+    }).then(function (value) { return value === true || value === "ok"; });
   }
 
   var rebootOverlay = null;
@@ -738,7 +953,7 @@
     var n = Number(value);
     if (!isFinite(n)) return "-";
     var base = options.binary === false ? 1000 : 1024;
-    var units = options.binary === false ? ["B", "kB", "MB", "GB"] : ["B", "KiB", "MiB", "GiB"];
+    var units = options.units || (options.binary === false ? ["B", "kB", "MB", "GB"] : ["B", "KiB", "MiB", "GiB"]);
     var idx = 0;
     var abs = Math.abs(n);
     while (abs >= base && idx < units.length - 1) {
@@ -767,6 +982,45 @@
     if (m) return m + "m " + sec + "s";
     return sec + "s";
   }
+  function uptime(seconds) {
+    if (seconds == null || isNaN(Number(seconds))) return "n/a";
+    var s = Math.max(0, Math.floor(Number(seconds)));
+    var days = Math.floor(s / 86400);
+    var hours = Math.floor((s % 86400) / 3600);
+    var mins = Math.floor((s % 3600) / 60);
+    var secs = s % 60;
+    if (days) return days + "d " + hours + "h " + mins + "m";
+    if (hours) return hours + "h " + mins + "m";
+    if (mins) return mins + "m " + secs + "s";
+    return secs + "s";
+  }
+  function dateOnly(epochSeconds) {
+    if (!epochSeconds) return "n/a";
+    var d = new Date(Number(epochSeconds) * 1000);
+    if (isNaN(d.getTime())) return "n/a";
+    try { return d.toISOString().slice(0, 10); } catch (e) { return "n/a"; }
+  }
+  function shortDateTime(epochSeconds, options) {
+    options = options || {};
+    if (!epochSeconds) return "-";
+    var d = new Date(Number(epochSeconds) * 1000);
+    if (isNaN(d.getTime())) return "-";
+    var opts = { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
+    if (options.seconds) opts.second = "2-digit";
+    if (options.year) opts.year = "numeric";
+    try { return d.toLocaleString([], opts); }
+    catch (e) { return d.toISOString().slice(0, options.seconds ? 19 : 16).replace("T", " "); }
+  }
+  function timeOnly(epochSeconds, options) {
+    options = options || {};
+    if (!epochSeconds) return "-";
+    var d = new Date(Number(epochSeconds) * 1000);
+    if (isNaN(d.getTime())) return "-";
+    var opts = { hour: "numeric", minute: "2-digit" };
+    if (options.seconds !== false) opts.second = "2-digit";
+    try { return d.toLocaleString([], opts); }
+    catch (e) { return d.toISOString().slice(11, options.seconds === false ? 16 : 19); }
+  }
 
   function relativeTime(epochSeconds, nowSeconds) {
     var now = nowSeconds == null ? Math.floor(Date.now() / 1000) : Number(nowSeconds);
@@ -782,6 +1036,699 @@
     var d = new Date(Number(epochSeconds || 0) * 1000);
     if (isNaN(d.getTime())) return "-";
     return d.toLocaleString();
+  }
+
+  function asElement(target) {
+    if (!target) return null;
+    if (typeof target === "string") return document.querySelector(target);
+    return target;
+  }
+
+  function brandMarkHtml(mark) {
+    if (typeof mark === "string" && mark.indexOf("<") >= 0) return mark;
+    return '<span class="mc-brand-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></span>';
+  }
+
+  function navIconHtml(item) {
+    var value = item ? item.icon : null;
+    if (typeof value === "function") return String(value(item) || "");
+    if (typeof value === "string" && value) {
+      if (value.charAt(0) === "<") return value;
+      return icon(value);
+    }
+    return "";
+  }
+
+  function nav(options) {
+    options = options || {};
+    enhance();
+    var mount = asElement(options.mount || "#mcNav");
+    if (!mount) {
+      mount = document.createElement("aside");
+      mount.id = "mcNav";
+      var host = document.querySelector(".mc-shell") || document.querySelector(".mc-workspace");
+      if (host) host.insertBefore(mount, host.firstChild);
+      else document.body.insertBefore(mount, document.body.firstChild);
+    }
+    mount.className = "mc-sidebar";
+    var shell = mount.closest ? mount.closest(".mc-shell") : null;
+    if (shell) shell.setAttribute("data-mc-nav", "true");
+    if (document.body && document.body.classList) document.body.classList.add("mc-has-nav");
+    var brand = options.brand;
+    var html = "";
+    if (brand && brand !== false) {
+      var brandTag = brand.href ? "a" : "div";
+      var brandAttrs = ' class="mc-brand"';
+      if (brand.href) {
+        brandAttrs += ' href="' + esc(brand.href) + '" data-nav-link';
+        brandAttrs += ' aria-label="' + esc(brand.ariaLabel || ((brand.name || "mcmpy") + " " + (brand.app || "") + " home")) + '"';
+      }
+      html += '<' + brandTag + brandAttrs + '>' + brandMarkHtml(brand.mark) +
+        '<span class="mc-brand-text"><span class="mc-brand-word">' + esc(brand.name || "mcmpy") +
+        (brand.app ? ' <b>' + esc(brand.app) + '</b>' : '') + '</span>' +
+        (brand.subtitle ? '<span class="mc-brand-sub">' + esc(brand.subtitle) + '</span>' : '') +
+        '</span></' + brandTag + '>';
+    }
+    var items = options.items || [];
+    html += '<nav class="mc-nav" aria-label="' + esc(options.label || "Primary navigation") + '">';
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i] || {};
+      if (item.rule) {
+        html += '<div class="mc-nav-rule" aria-hidden="true"></div>';
+        continue;
+      }
+      if (!item.id) continue;
+      var label = item.label || item.id;
+      var tag = item.href ? "a" : "button";
+      var attrs = ' class="mc-nav-item" data-nav="' + esc(item.id) + '"';
+      attrs += item.href ? ' href="' + esc(item.href) + '"' : ' type="button"';
+      attrs += ' aria-label="' + esc(item.ariaLabel || label) + '" title="' + esc(item.title || label) + '"';
+      if (item.mobile === false) attrs += ' data-mc-mobile="false"';
+      var iconHtml = navIconHtml(item);
+      var badgeHtml = "";
+      if (item.badge !== undefined || item.badgeId) {
+        var badgeValue = item.badge == null ? "" : item.badge;
+        var badgeHidden = item.badgeHidden || badgeValue === "" || badgeValue == null;
+        badgeHtml = '<span class="mc-nav-badge' + (item.badgeMuted ? ' mc-nav-badge-muted' : '') + '" data-nav-badge' + (badgeHidden ? ' hidden' : '') + '>' + esc(badgeValue) + '</span>';
+      }
+      html += '<' + tag + attrs + '>' +
+        (iconHtml ? '<span class="mc-nav-icon" aria-hidden="true">' + iconHtml + '</span>' : '') +
+        '<span>' + esc(label) + '</span>' + badgeHtml + '</' + tag + '>';
+    }
+    html += '</nav>';
+    mount.innerHTML = html;
+    var footerEl = null;
+    function setFooter(content) {
+      if (!footerEl) {
+        footerEl = document.createElement("div");
+        footerEl.className = "mc-sidebar-foot";
+        mount.appendChild(footerEl);
+      }
+      footerEl.innerHTML = "";
+      if (typeof content === "function") content(footerEl);
+      else if (content && content.nodeType) footerEl.appendChild(content);
+      else if (typeof content === "string") footerEl.innerHTML = content;
+    }
+    if (options.footer !== undefined && options.footer !== null && options.footer !== false) setFooter(options.footer);
+    function findItem(id) {
+      for (var j = 0; j < items.length; j++) if (items[j] && items[j].id === id) return items[j];
+      return null;
+    }
+    mount.addEventListener("click", function (event) {
+      var target = event.target && event.target.closest ? event.target.closest("[data-nav]") : null;
+      if (!target || !mount.contains(target)) return;
+      var item = findItem(target.getAttribute("data-nav"));
+      if (!item) return;
+      var result = true;
+      if (typeof item.onSelect === "function") result = item.onSelect(item, event);
+      if (result !== false && typeof options.onSelect === "function") result = options.onSelect(item, event);
+      if (result === false) event.preventDefault();
+    });
+    if (brand && brand.href && typeof options.onBrandSelect === "function") {
+      var brandEl = mount.querySelector(".mc-brand");
+      if (brandEl) brandEl.addEventListener("click", function (event) {
+        var result = options.onBrandSelect(event);
+        if (result === false) event.preventDefault();
+      });
+    }
+    function setActive(id) {
+      var nodes = mount.querySelectorAll("[data-nav]");
+      for (var k = 0; k < nodes.length; k++) {
+        var active = nodes[k].getAttribute("data-nav") === id;
+        nodes[k].classList.toggle("active", active);
+        if (active) nodes[k].setAttribute("aria-current", "page");
+        else nodes[k].removeAttribute("aria-current");
+      }
+    }
+    function setBadge(id, value, badgeOptions) {
+      badgeOptions = badgeOptions || {};
+      var nodes = mount.querySelectorAll("[data-nav]");
+      for (var k = 0; k < nodes.length; k++) {
+        if (nodes[k].getAttribute("data-nav") !== id) continue;
+        var badge = nodes[k].querySelector("[data-nav-badge]");
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = "mc-nav-badge";
+          badge.setAttribute("data-nav-badge", "");
+          nodes[k].appendChild(badge);
+        }
+        var text = value == null ? "" : String(value);
+        badge.textContent = text;
+        badge.hidden = badgeOptions.hidden === true || text === "";
+        if (badgeOptions.muted !== undefined) badge.classList.toggle("mc-nav-badge-muted", !!badgeOptions.muted);
+      }
+    }
+    if (options.active) setActive(options.active);
+    return {
+      element: mount,
+      footerElement: footerEl,
+      setActive: setActive,
+      setBadge: setBadge,
+      setFooter: setFooter
+    };
+  }
+
+  function createAuthScreen(options) {
+    options = options || {};
+    var screenOptions = options.login || options;
+    var brand = screenOptions.brand || {};
+    var appName = brand.app || screenOptions.appName || document.title || "mcmpy";
+    var brandName = brand.name || "mcmpy";
+    var mount = asElement(screenOptions.mount);
+    var screen = mount || document.createElement("section");
+    if (!mount) document.body.appendChild(screen);
+    screen.className = "mc-login-screen";
+    screen.setAttribute("aria-labelledby", "mcLoginTitle");
+    var note = screenOptions.note === undefined ? { label: "MCMPY", text: "Local station web interface. Served entirely by the device." } : screenOptions.note;
+    var decoration = screenOptions.decoration !== false && note !== false && note !== null;
+    screen.innerHTML = '<div class="mc-login-frame">' +
+      '<div class="mc-login-brand">' + brandMarkHtml(brand.mark) +
+      '<span class="mc-brand-word">' + esc(brandName) + (appName ? ' <b>' + esc(appName) + '</b>' : '') + '</span></div>' +
+      '<div data-mc-auth-content></div></div>' +
+      (decoration ? '<div class="mc-login-decoration" aria-hidden="true"><div class="mc-horizon-line"></div><div class="mc-login-note">' +
+        (note && note.label ? '<span class="mc-mono">' + esc(note.label) + '</span>' : '') +
+        (note && note.text ? '<span>' + esc(note.text) + '</span>' : '') +
+        '</div></div>' : '');
+    if (!decoration) screen.classList.add("mc-login-single");
+    var content = screen.querySelector("[data-mc-auth-content]");
+    var submit = typeof screenOptions.onSubmit === "function" ? screenOptions.onSubmit : (typeof options.onSubmit === "function" ? options.onSubmit : null);
+    var revealed = false;
+    function setError(message) {
+      var err = content.querySelector(".mc-form-error");
+      if (!err) return;
+      if (message) {
+        err.textContent = String(message);
+        err.hidden = false;
+      } else {
+        err.textContent = "";
+        err.hidden = true;
+      }
+    }
+    function copyHtml(eyebrow, title, description) {
+      return (eyebrow ? '<span class="mc-eyebrow">' + esc(eyebrow) + '</span>' : '') +
+        '<h1 id="mcLoginTitle">' + esc(title || "Sign in to continue") + '</h1>' +
+        (description ? '<p>' + esc(description) + '</p>' : '');
+    }
+    function showLogin(message) {
+      revealed = false;
+      var eyebrow = screenOptions.eyebrow || "";
+      var title = screenOptions.title || "Sign in to continue";
+      var description = screenOptions.description || "Enter the shared web password configured in manager mode.";
+      var foot = screenOptions.foot === undefined ? "One sign-in covers manager and every app on this device." : screenOptions.foot;
+      var passwordLabel = screenOptions.passwordLabel || "Device password";
+      content.innerHTML = '<div class="mc-login-copy">' + copyHtml(eyebrow, title, description) + '</div>' +
+        '<form class="mc-login-form" novalidate>' +
+        '<label class="mc-field" for="mcLoginPassword"><span>' + esc(passwordLabel) + '</span>' +
+        '<div class="mc-input-with-action"><input id="mcLoginPassword" name="password" type="password" autocomplete="current-password" required>' +
+        '<button type="button" class="mc-input-action" data-mc-password-reveal aria-label="Show password" aria-pressed="false">' + icon("eye") + '</button></div></label>' +
+        '<p class="mc-form-error" role="alert" hidden></p>' +
+        '<button type="submit" class="mc-btn mc-btn-primary mc-btn-wide" data-mc-login-submit>' + esc(screenOptions.submitLabel || "Sign in") + '</button>' +
+        '</form>' +
+        (foot ? '<p class="mc-login-foot">' + esc(foot) + '</p>' : '');
+      var form = content.querySelector("form");
+      var input = content.querySelector("#mcLoginPassword");
+      var reveal = content.querySelector("[data-mc-password-reveal]");
+      var error = content.querySelector(".mc-form-error");
+      var button = content.querySelector("[data-mc-login-submit]");
+      if (message) {
+        error.textContent = String(message);
+        error.hidden = false;
+      }
+      reveal.addEventListener("click", function () {
+        revealed = !revealed;
+        input.type = revealed ? "text" : "password";
+        reveal.innerHTML = icon(revealed ? "eye-off" : "eye");
+        reveal.setAttribute("aria-pressed", revealed ? "true" : "false");
+        reveal.setAttribute("aria-label", revealed ? "Hide password" : "Show password");
+        try { input.focus(); } catch (e) {}
+      });
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        if (button.disabled) return;
+        var password = input.value;
+        if (!password) {
+          error.textContent = "Enter the shared device password.";
+          error.hidden = false;
+          try { input.focus(); } catch (e) {}
+          return;
+        }
+        error.hidden = true;
+        button.disabled = true;
+        var oldLabel = button.textContent;
+        button.textContent = "Signing in...";
+        var action;
+        if (submit) {
+          action = submit(password, controller);
+        } else {
+          action = login(password).then(function (result) {
+            if (typeof screenOptions.onSignedIn === "function") return screenOptions.onSignedIn(result);
+            window.location.reload();
+          });
+        }
+        Promise.resolve(action).then(function () {
+          if (button && button.parentNode) {
+            button.disabled = false;
+            button.textContent = oldLabel;
+          }
+        }, function (err) {
+          if (button && button.parentNode) {
+            button.disabled = false;
+            button.textContent = oldLabel;
+          }
+          error.textContent = err && err.message ? err.message : String(err);
+          error.hidden = false;
+          try { input.select(); input.focus(); } catch (e) {}
+        });
+      });
+      window.setTimeout(function () { try { input.focus(); } catch (e) {} }, 30);
+    }
+    function showCustom(custom) {
+      custom = custom || {};
+      content.innerHTML = '<div class="mc-login-copy">' + copyHtml(custom.eyebrow, custom.title || "Continue", custom.description || "") + '</div>' +
+        '<div class="mc-login-custom">' + (custom.body || "") + '</div>' +
+        (custom.foot ? '<p class="mc-login-foot">' + esc(custom.foot) + '</p>' : '');
+      if (typeof custom.onMount === "function") {
+        try { custom.onMount(content, controller); } catch (e) {}
+      }
+    }
+    function show(message) {
+      screen.hidden = false;
+      screen.classList.remove("hidden");
+      showLogin(message || "");
+    }
+    function hide() {
+      screen.hidden = true;
+      screen.classList.add("hidden");
+    }
+    var controller = {
+      element: screen,
+      show: show,
+      hide: hide,
+      setError: setError,
+      showCustom: function (custom) {
+        screen.hidden = false;
+        screen.classList.remove("hidden");
+        showCustom(custom);
+      }
+    };
+    hide();
+    return controller;
+  }
+
+  function authScreen(options) {
+    enhance();
+    return createAuthScreen(options || {});
+  }
+
+  function authFlow(options) {
+    options = options || {};
+    enhance();
+    var appEl = asElement(options.app);
+    function setAppVisible(visible) {
+      if (!appEl) return;
+      appEl.hidden = !visible;
+      if (appEl.classList) appEl.classList.toggle("hidden", !visible);
+    }
+    var bootEl = document.createElement("div");
+    bootEl.className = "mc-boot-screen";
+    bootEl.setAttribute("role", "status");
+    bootEl.setAttribute("aria-live", "polite");
+    bootEl.hidden = true;
+    bootEl.innerHTML = '<div class="mc-boot-mark" aria-hidden="true"><span></span><span></span><span></span><i></i></div>' +
+      '<p data-mc-boot-text></p><button type="button" class="mc-btn" data-mc-boot-retry hidden>' + esc(options.retryLabel || "Try again") + '</button>';
+    document.body.appendChild(bootEl);
+    var bootText = bootEl.querySelector("[data-mc-boot-text]");
+    var bootRetry = bootEl.querySelector("[data-mc-boot-retry]");
+    function bootLabel() {
+      if (typeof options.boot === "string") return options.boot;
+      if (options.boot && options.boot.text) return options.boot.text;
+      return "Connecting to station";
+    }
+    function showBoot(text) {
+      bootEl.hidden = false;
+      bootEl.classList.remove("hidden");
+      bootText.textContent = String(text || bootLabel());
+      bootRetry.hidden = true;
+    }
+    function hideBoot() {
+      bootEl.hidden = true;
+      bootEl.classList.add("hidden");
+    }
+    function showError(message, retry) {
+      bootEl.hidden = false;
+      bootEl.classList.remove("hidden");
+      bootText.textContent = String(message || options.errorText || "Could not reach the station");
+      bootRetry.hidden = false;
+      bootRetry.onclick = function () { if (typeof retry === "function") retry(); else start(); };
+    }
+    var auth = createAuthScreen({
+      login: options.login || {},
+      onSubmit: function (password) { return submitPassword(password); }
+    });
+    var generation = 0;
+    var state = "idle";
+    var inApp = false;
+    var currentSession = null;
+    var handlingUnauthorized = false;
+    function notifySession(sessionDoc) {
+      if (typeof options.onSession === "function") {
+        try { options.onSession(sessionDoc); } catch (e) {}
+      }
+    }
+    function showLoginScreen(sessionDoc, message) {
+      hideBoot();
+      setAppVisible(false);
+      inApp = false;
+      state = "login";
+      if (sessionDoc) {
+        currentSession = sessionDoc;
+        notifySession(sessionDoc);
+      }
+      auth.show(message || "");
+    }
+    function enter(sessionDoc) {
+      var g = ++generation;
+      inApp = true;
+      currentSession = sessionDoc || null;
+      state = "entering";
+      auth.hide();
+      setAppVisible(false);
+      showBoot(typeof options.enterText === "string" ? options.enterText : "Loading station");
+      notifySession(sessionDoc);
+      var result;
+      try {
+        result = typeof options.onEnter === "function" ? options.onEnter(sessionDoc) : null;
+      } catch (err) {
+        result = Promise.reject(err);
+      }
+      return Promise.resolve(result).then(function () {
+        if (g !== generation) return;
+        state = "app";
+        hideBoot();
+        setAppVisible(true);
+      }, function (error) {
+        if (g !== generation) return;
+        inApp = false;
+        setAppVisible(false);
+        state = "error";
+        showError((options.loadErrorText || "Could not load the station") + (error && error.message ? ": " + error.message : ""), start);
+      });
+    }
+    function submitPassword(password) {
+      return login(password).then(function () {
+        return session();
+      }).then(function (sessionDoc) {
+        if (!sessionDoc || !sessionDoc.authenticated) throw new Error("Sign in failed");
+        return enter(sessionDoc);
+      });
+    }
+    function start() {
+      var g = ++generation;
+      if (inApp) {
+        inApp = false;
+        closeAllDialogs(null);
+        if (typeof options.onLeave === "function") {
+          try { options.onLeave("restart"); } catch (e) {}
+        }
+      }
+      setAppVisible(false);
+      auth.hide();
+      state = "starting";
+      showBoot(bootLabel());
+      var chain = Promise.resolve();
+      if (typeof options.preflight === "function") {
+        chain = chain.then(function () { return options.preflight(controller); });
+      }
+      return chain.then(function (result) {
+        if (g !== generation) return;
+        if (result === false) {
+          hideBoot();
+          return;
+        }
+        return session().then(function (sessionDoc) {
+          if (g !== generation) return;
+          if (sessionDoc && sessionDoc.authenticated) return enter(sessionDoc);
+          showLoginScreen(sessionDoc, "");
+        });
+      }).catch(function (error) {
+        if (g !== generation) return;
+        auth.hide();
+        setAppVisible(false);
+        state = "error";
+        showError((options.errorText || "Could not reach the station") + (error && error.message ? ": " + error.message : ""), start);
+      });
+    }
+    function handleUnauthorized() {
+      if (handlingUnauthorized) return;
+      if (!inApp && state !== "entering") return;
+      handlingUnauthorized = true;
+      var g = ++generation;
+      inApp = false;
+      closeAllDialogs(null);
+      if (typeof options.onLeave === "function") {
+        try { options.onLeave("expired"); } catch (e) {}
+      }
+      setAppVisible(false);
+      hideBoot();
+      var fallback = { auth_required: true, authenticated: false };
+      currentSession = fallback;
+      notifySession(fallback);
+      state = "login";
+      auth.show("Session expired. Sign in again to continue.");
+      session().then(function (sessionDoc) {
+        if (g === generation) {
+          currentSession = sessionDoc;
+          notifySession(sessionDoc);
+        }
+      }).catch(function () {});
+      handlingUnauthorized = false;
+    }
+    function signOut() {
+      var g = ++generation;
+      var wasActive = inApp;
+      inApp = false;
+      closeAllDialogs(null);
+      if (wasActive && typeof options.onLeave === "function") {
+        try { options.onLeave("logout"); } catch (e) {}
+      }
+      setAppVisible(false);
+      auth.hide();
+      showBoot("Signing out");
+      logout().catch(function () {}).then(function () {
+        return session().catch(function () { return { auth_required: true, authenticated: false }; });
+      }).then(function (sessionDoc) {
+        if (g !== generation) return;
+        if (sessionDoc && sessionDoc.authenticated) return enter(sessionDoc);
+        showLoginScreen(sessionDoc, "Signed out.");
+      });
+    }
+    function showLogin(message) {
+      var g = ++generation;
+      if (inApp) {
+        inApp = false;
+        closeAllDialogs(null);
+        if (typeof options.onLeave === "function") {
+          try { options.onLeave("login"); } catch (e) {}
+        }
+      }
+      hideBoot();
+      setAppVisible(false);
+      state = "login";
+      auth.show(message || "");
+    }
+    function showCustom(custom) {
+      generation++;
+      inApp = false;
+      setAppVisible(false);
+      hideBoot();
+      state = "custom";
+      auth.showCustom(custom || {});
+    }
+    var controller = {
+      start: start,
+      retry: start,
+      signOut: signOut,
+      showLogin: showLogin,
+      showCustom: showCustom,
+      isAuthenticated: function () { return inApp; },
+      expire: handleUnauthorized,
+      session: function () { return currentSession; },
+      element: auth.element
+    };
+    setUnauthorizedHandler(handleUnauthorized);
+    return controller;
+  }
+
+  function noteText(value) {
+    if (Object.prototype.toString.call(value) === "[object Array]") {
+      var parts = [];
+      for (var i = 0; i < value.length; i++) if (value[i]) parts.push(String(value[i]));
+      return parts.join(" ");
+    }
+    return value ? String(value) : "";
+  }
+
+  function restartNotice(options) {
+    options = options || {};
+    enhance();
+    var el = asElement(options.mount);
+    if (!el) {
+      el = document.createElement("div");
+      var workspace = document.querySelector(".mc-workspace");
+      var top = document.getElementById("mcTopbar") || document.querySelector(".mc-topbar");
+      if (workspace && top && top.parentNode === workspace) workspace.insertBefore(el, top.nextSibling);
+      else if (workspace) workspace.insertBefore(el, workspace.firstChild);
+      else if (top && top.parentNode) top.parentNode.insertBefore(el, top.nextSibling);
+      else document.body.insertBefore(el, document.body.firstChild);
+    }
+    el.className = "mc-restart-notice";
+    el.hidden = true;
+    el.setAttribute("role", "status");
+    el.innerHTML = '<div class="mc-restart-copy">' + icon("power") +
+      '<div><strong>' + esc(options.title || "Restart needed") + '</strong>' +
+      '<span data-mc-restart-notes></span></div></div>' +
+      '<div class="mc-restart-actions">' +
+      (options.showLater === false ? "" : '<button type="button" class="mc-btn mc-btn-sm mc-btn-ghost" data-mc-restart-action="later">' + esc(options.laterLabel || "Later") + '</button>') +
+      '<button type="button" class="mc-btn mc-btn-sm mc-btn-primary" data-mc-restart-action="restart">' + esc(options.restartLabel || "Restart station") + '</button>' +
+      '</div>';
+    var notesEl = el.querySelector("[data-mc-restart-notes]");
+    var defaultNotes = options.notes || "Saved changes apply after a restart.";
+    var dismissed = false;
+    var lastNotes = "";
+    function setTopbar(needed) {
+      if (options.topbar && typeof options.topbar.setRestartNeeded === "function") options.topbar.setRestartNeeded(!!needed);
+    }
+    el.addEventListener("click", function (event) {
+      var button = event.target && event.target.closest ? event.target.closest("[data-mc-restart-action]") : null;
+      if (!button) return;
+      var action = button.getAttribute("data-mc-restart-action");
+      if (action === "later") {
+        dismissed = true;
+        el.hidden = true;
+      } else if (action === "restart") {
+        if (typeof options.onRestart === "function") options.onRestart();
+        else restartStation(options);
+      }
+    });
+    function apply(needed, notes, force) {
+      needed = !!needed;
+      if (!needed) {
+        dismissed = false;
+        lastNotes = "";
+        el.hidden = true;
+        setTopbar(false);
+        return;
+      }
+      var text = noteText(notes) || noteText(defaultNotes);
+      if (text !== lastNotes || force) {
+        lastNotes = text;
+        dismissed = false;
+      }
+      notesEl.textContent = text;
+      el.hidden = dismissed;
+      setTopbar(true);
+    }
+    function show(notes, force) { apply(true, notes, !!force); }
+    function hide() { apply(false); }
+    function dismiss() { dismissed = true; el.hidden = true; }
+    return {
+      element: el,
+      show: show,
+      hide: hide,
+      dismiss: dismiss,
+      setNeeded: function (needed, notes) { apply(needed, notes, false); }
+    };
+  }
+
+  function saveBar(options) {
+    options = options || {};
+    var el = asElement(options.mount);
+    if (!el) {
+      el = document.createElement("div");
+      var host = asElement(options.container) || document.body;
+      host.appendChild(el);
+    }
+    el.className = "mc-save-bar";
+    el.hidden = options.hidden !== false;
+    var actions = options.actions || [];
+    var countHtml = options.showCount ? '<span class="mc-save-count" hidden>0</span>' : '';
+    var buttonsHtml = "";
+    for (var i = 0; i < actions.length; i++) {
+      var action = actions[i] || {};
+      var cls = dialogButtonClass(action.variant || action.kind).replace("mc-btn", "mc-btn mc-btn-sm");
+      buttonsHtml += '<button type="button" class="' + cls + '" data-mc-save-action="' + esc(action.id || String(i)) + '">' + esc(action.label || "Save") + '</button>';
+    }
+    el.innerHTML = '<div class="mc-save-copy">' + countHtml +
+      '<span class="mc-save-note"><strong data-mc-save-title>' + esc(options.note || "Unsaved changes") + '</strong>' +
+      '<span data-mc-save-detail>' + esc(options.detail || "") + '</span></span></div>' +
+      '<div class="mc-save-actions">' + buttonsHtml + '</div>';
+    var countEl = el.querySelector(".mc-save-count");
+    var titleEl = el.querySelector("[data-mc-save-title]");
+    var detailEl = el.querySelector("[data-mc-save-detail]");
+    el.addEventListener("click", function (event) {
+      var button = event.target && event.target.closest ? event.target.closest("[data-mc-save-action]") : null;
+      if (!button) return;
+      if (typeof options.onAction === "function") options.onAction(button.getAttribute("data-mc-save-action"), event);
+    });
+    return {
+      element: el,
+      show: function () { el.hidden = false; },
+      hide: function () { el.hidden = true; },
+      setCount: function (value) {
+        if (!countEl) return;
+        var has = value !== null && value !== undefined && value !== false && Number(value) > 0;
+        countEl.hidden = !has;
+        if (has) countEl.textContent = String(value);
+      },
+      setNote: function (title, detail) {
+        if (titleEl && title !== undefined) titleEl.textContent = String(title);
+        if (detailEl && detail !== undefined) detailEl.textContent = String(detail);
+      }
+    };
+  }
+
+  function unsavedGuard(options) {
+    options = options || {};
+    var dirty = false;
+    function setDirty(value) {
+      value = !!value;
+      if (dirty === value) return;
+      dirty = value;
+      if (typeof options.onChange === "function") {
+        try { options.onChange(dirty); } catch (e) {}
+      }
+    }
+    function confirmLeave(overrides) {
+      if (!dirty) return Promise.resolve(true);
+      overrides = overrides || {};
+      return confirmAction({
+        eyebrow: overrides.eyebrow || options.eyebrow || "",
+        title: overrides.title || options.title || "Discard unsaved changes?",
+        message: overrides.message || options.message || "Unsaved changes will be lost.",
+        confirmLabel: overrides.confirmLabel || options.confirmLabel || "Discard",
+        cancelLabel: overrides.cancelLabel || options.cancelLabel || "Keep editing",
+        danger: true
+      }).then(function (ok) {
+        if (ok && options.resetOnConfirm !== false) setDirty(false);
+        return ok;
+      });
+    }
+    function beforeUnload(event) {
+      if (!dirty) return;
+      event.preventDefault();
+      event.returnValue = "";
+      return "";
+    }
+    if (options.beforeUnload !== false) window.addEventListener("beforeunload", beforeUnload);
+    return {
+      setDirty: setDirty,
+      isDirty: function () { return dirty; },
+      reset: function () { setDirty(false); },
+      confirmLeave: confirmLeave,
+      dispose: function () {
+        if (options.beforeUnload !== false) window.removeEventListener("beforeunload", beforeUnload);
+      }
+    };
   }
 
   var api = {
@@ -800,7 +1747,17 @@
     copy: copy,
     openDialog: openDialog,
     closeDialog: closeDialog,
+    closeAllDialogs: closeAllDialogs,
+    dialog: dialog,
     confirm: confirmAction,
+    nav: nav,
+    authScreen: authScreen,
+    authFlow: authFlow,
+    restartNotice: restartNotice,
+    saveBar: saveBar,
+    showOverlay: showRebootOverlay,
+    hideOverlay: hideRebootOverlay,
+    unsaved: unsavedGuard,
     poll: poll,
     enhance: enhance,
     applyTheme: applyTheme,
@@ -816,8 +1773,12 @@
       bytes: bytes,
       number: number,
       duration: duration,
+      uptime: uptime,
       relativeTime: relativeTime,
-      dateTime: dateTime
+      dateTime: dateTime,
+      date: dateOnly,
+      shortDateTime: shortDateTime,
+      time: timeOnly
     }
   };
   api.auth = {
