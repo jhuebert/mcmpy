@@ -178,6 +178,11 @@ class CompanionsManager(web.WebApp):
         for entry in self.state.get("companions", []):
             make_companion = self.app.Companion if self.app is not None else mesh.Companion
             try:
+                config_dir = self._companion_config_dir(entry["id"], entry)
+                config_path = config_dir + "/config.json"
+                is_new = not (
+                    storage.exists(config_path) or storage.exists(config_path + ".bak")
+                )
                 node = make_companion(
                     entry.get("config_name") or entry.get("id"),
                     port=entry.get("port"),
@@ -192,9 +197,12 @@ class CompanionsManager(web.WebApp):
             except Exception as exc:
                 self.node_errors[entry["id"]] = str(exc) or type(exc).__name__
                 continue
-            want_name = entry.get("name") or ""
-            if want_name and want_name != node.name():
-                node.name(want_name)
+            if is_new:
+                # Apply the app name only on first creation; later boots trust
+                # the persisted node config, which MeshCore clients can rename.
+                want_name = entry.get("name") or ""
+                if want_name and want_name != node.name():
+                    node.name(want_name)
             self.nodes[entry["id"]] = node
         return self
 
@@ -231,7 +239,7 @@ class CompanionsManager(web.WebApp):
                 "live": False,
                 "pending": not bool(error),
                 "port": entry.get("port") or None,
-                "ble": bool(self.state.get("ble_id") == node_id),
+                "ble": False,
                 "ble_name": "",
                 "ble_pin": 0,
                 "admin": admin,
@@ -244,6 +252,7 @@ class CompanionsManager(web.WebApp):
                 "errors": [],
             }
         admin = bool(getattr(node, "admin", True))
+        is_ble = bool(getattr(node, "ble", False))
         return {
             "id": node_id,
             "kind": "companion",
@@ -253,8 +262,8 @@ class CompanionsManager(web.WebApp):
             "live": True,
             "pending": False,
             "port": getattr(node, "port", None),
-            "ble": bool(self.state.get("ble_id") == node_id),
-            "ble_name": getattr(node, "ble_name", "") or "",
+            "ble": is_ble,
+            "ble_name": node.ble_name() if is_ble and hasattr(node, "ble_name") else "",
             "ble_pin": node.ble_pin() if hasattr(node, "ble_pin") else 0,
             "admin": admin,
             "read_only": bool(getattr(node, "read_only", False)),
@@ -268,8 +277,17 @@ class CompanionsManager(web.WebApp):
 
     def snapshot(self):
         nodes = []
+        names_changed = False
         for entry in self.state.get("companions", []):
-            nodes.append(self._node_snapshot(entry["id"], self.nodes.get(entry["id"]), entry))
+            node = self.nodes.get(entry["id"])
+            if node is not None:
+                live_name = node.name()
+                if live_name and entry.get("name") != live_name:
+                    entry["name"] = live_name
+                    names_changed = True
+            nodes.append(self._node_snapshot(entry["id"], node, entry))
+        if names_changed:
+            self.save()
         return {
             "app": {"id": APP_ID, "name": APP_NAME, "version": APP_VERSION, "port": self.port},
             "device": self.auth_snapshot(

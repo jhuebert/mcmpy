@@ -567,7 +567,11 @@ Common methods on `BaseNode`:
   `manual_add_contacts` are the contact auto-add/manual-add bitmasks;
   `advert_loc_policy` controls whether adverts include position; `ble_pin`
   sets the BLE pairing PIN (`0` uses the 123456 default) and applies live to a
-  running BLE service. Direct DM ACKs use the contact's learned `out_path`,
+  running BLE service. Only the BLE-enabled companion exposes or updates its
+  PIN: non-BLE companions report `0` and raise `ValueError` on update.
+  `ble_name()` returns the live `MeshCore-<node name>` BLE GAP name derived
+  from the node name; renaming the node updates the BLE transport and idle
+  advertising. Direct DM ACKs use the contact's learned `out_path`,
   falling back to a flooded ACK when no route is known; plain DM ACKs carry
   MeshCore's 6-byte format. With `multi_acks` enabled, a direct-routed DM ACK
   sends a MeshCore multipart ACK (`PacketType.MULTIPART` with

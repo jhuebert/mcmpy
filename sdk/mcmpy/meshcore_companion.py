@@ -725,7 +725,12 @@ class MeshCoreCompanionSession:
                 min(MAX_CHANNELS, 255),
             )
         )
-        frame.extend(struct.pack("<I", int(getattr(self.runtime, "ble_pin", 0)) & 0xFFFFFFFF))
+        node = getattr(self.runtime, "_node", None)
+        if node is not None and hasattr(node, "ble_pin"):
+            ble_pin = node.ble_pin()
+        else:
+            ble_pin = int(getattr(self.runtime, "ble_pin", 0) or 0)
+        frame.extend(struct.pack("<I", int(ble_pin) & 0xFFFFFFFF))
         frame.extend(_pad(b"2026-12-18", 12))
         frame.extend(_pad(self._device_model(), 40))
         frame.extend(_pad(VERSION.encode("utf-8", "replace"), 20))
@@ -954,7 +959,14 @@ class MeshCoreCompanionSession:
         if len(data) < 1:
             return [self._err(ERR_CODE_UNSUPPORTED_CMD)]
         name = _clip_utf8_bytes(_decode_str(data), 31)
-        self.runtime.set_name(name)
+        node = getattr(self.runtime, "_node", None)
+        if node is not None and hasattr(node, "name"):
+            try:
+                node.name(name)
+            except ValueError:
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
+        else:
+            self.runtime.set_name(name)
         self._persist()
         return [self._ok()]
 
@@ -1513,7 +1525,10 @@ class MeshCoreCompanionSession:
             return [self._err(ERR_CODE_ILLEGAL_ARG)]
         node = getattr(self.runtime, "_node", None)
         if node is not None and hasattr(node, "ble_pin"):
-            node.ble_pin(pin)
+            try:
+                node.ble_pin(pin)
+            except ValueError:
+                return [self._err(ERR_CODE_ILLEGAL_ARG)]
         else:
             self.runtime.ble_pin = pin
         self._persist()

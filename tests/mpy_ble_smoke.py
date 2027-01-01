@@ -92,12 +92,19 @@ async def main():
     rt.add_channel("home", psk=b"secret")
     rt.start(0)
     ble = FakeBLE()
-    transport = BleByteTransport(ble=ble, name="mpy-ble", uuid_cls=lambda s: s)
+    transport = BleByteTransport(ble=ble, name="MeshCore-mpy-ble", uuid_cls=lambda s: s)
     service = BleCompanionService(rt, transport, admin=True)
     task = asyncio.create_task(service.run())
     await wait_for(lambda: len(ble.adv) >= 1)
     assert ble.active() and ble.active_calls == [True], ble.active_calls
     assert ble.buffer_calls == [(ble.rx_handle, 176, False)], ble.buffer_calls
+    assert transport.passkey == 123456
+    adv = bytes(ble.adv[-1][1])
+    assert b"mpy-ble" not in adv and b"\x11\x07" in adv, adv
+    assert b"MeshCore-mpy-ble" in bytes(ble.adv[-1][2]), ble.adv[-1]
+    assert transport.set_name("MeshCore-renamed") is True
+    assert b"MeshCore-renamed" not in bytes(ble.adv[-1][1])
+    assert b"MeshCore-renamed" in bytes(ble.adv[-1][2]), ble.adv[-1]
     assert transport._irq(30, (1, b"\x01" * 7, b"\x02" * 32)) is True
     assert transport._irq(29, (1, 0, b"\x01" * 7)) == b"\x02" * 32
     # Bond-secret persistence roundtrip (simulated reboot).
@@ -128,8 +135,9 @@ async def main():
     await wait_for(lambda: len(ble.outbound()) >= 5)
     f = ble.outbound()
     assert f[0] == 5 and f[4:36] == rt.pubkey, f
+    adv_before = len(ble.adv)
     ble.disconnect()
-    await wait_for(lambda: len(ble.adv) >= 2)
+    await wait_for(lambda: len(ble.adv) > adv_before)
     ble.connect()
     transport._irq(21, (ble.conn, 179))
     await wait_for(lambda: service.sessions >= 2)

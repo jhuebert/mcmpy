@@ -1188,7 +1188,6 @@ class Companion(BaseNode):
         config_name="companion",
         port=None,
         ble=False,
-        ble_name=None,
         admin=True,
         read_only=False,
         allow_secrets=True,
@@ -1206,7 +1205,6 @@ class Companion(BaseNode):
             self._adv_type = int(adv_type) & 0x0F
         self.port = port
         self.ble = bool(ble)
-        self.ble_name = ble_name
         self.admin = bool(admin)
         self.read_only = bool(read_only)
         self.allow_secrets = bool(allow_secrets)
@@ -1226,8 +1224,22 @@ class Companion(BaseNode):
             )
         if self.port is not None or self.ble:
             self.runtime.lifecycle("boot", self._start_companion)
-        if self.ble and not self.ble_name:
-            self.ble_name = "MeshCore-" + self.runtime.name
+        if self.ble:
+            self.runtime._name_changed = self._on_ble_name_changed
+
+    def ble_name(self):
+        """Return the live BLE GAP name derived from the node name."""
+        return "MeshCore-" + (self.runtime.name or "")
+
+    def _on_ble_name_changed(self, _name=None):
+        service = getattr(self, "_ble_service", None)
+        transport = getattr(service, "transport", None) if service is not None else None
+        set_name = getattr(transport, "set_name", None) if transport is not None else None
+        if set_name is not None:
+            try:
+                set_name(self.ble_name())
+            except Exception:
+                pass
 
     async def _start_companion(self):
         from .meshcore_companion import SessionACL, create_tls_context
@@ -1259,12 +1271,12 @@ class Companion(BaseNode):
             )
         if self.ble:
             from ._config import BLE_SECRETS_FILENAME, config_file_path
-            from .ble_companion import BleByteTransport, BleCompanionService
+            from .ble_companion import BleByteTransport, BleCompanionService, DEFAULT_BLE_PIN
 
             config_path = getattr(self.runtime, "config_path", None)
             transport = BleByteTransport(
-                name=self.ble_name,
-                passkey=self.ble_pin() or 123456,
+                name=self.ble_name(),
+                passkey=self.ble_pin() or DEFAULT_BLE_PIN,
                 secrets_path=config_file_path(config_path, BLE_SECRETS_FILENAME)
                 if config_path
                 else None,
@@ -1282,9 +1294,15 @@ class Companion(BaseNode):
     def ble_pin(self, value=_UNSET):
         """Get or set the BLE pairing PIN (0 restores the 123456 default).
 
-        Takes effect for the next pairing immediately when the BLE service
-        is running and persists through the node config.
+        Only the BLE-enabled companion exposes or updates its PIN. Non-BLE
+        companions report 0 and reject updates. On a BLE companion, takes
+        effect for the next pairing immediately when the BLE service is
+        running and persists through the node config.
         """
+        if not self.ble:
+            if value is _UNSET:
+                return 0
+            raise ValueError("BLE PIN is only available on the BLE-enabled companion")
         if value is _UNSET:
             return int(getattr(self.runtime, "ble_pin", 0) or 0)
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 999999:
@@ -1293,7 +1311,9 @@ class Companion(BaseNode):
         service = getattr(self, "_ble_service", None)
         transport = getattr(service, "transport", None) if service is not None else None
         if transport is not None:
-            transport.passkey = value or 123456
+            from .ble_companion import DEFAULT_BLE_PIN
+
+            transport.passkey = value or DEFAULT_BLE_PIN
         self._sync_config()
         return self
 
@@ -1334,7 +1354,7 @@ class Companion(BaseNode):
             else:
                 parts.append(
                     "ble advertising name=%s sessions=%d admin=%s"
-                    % (self.ble_name, self._ble_service.sessions, self.admin)
+                    % (self.ble_name(), self._ble_service.sessions, self.admin)
                 )
         if not parts:
             return "headless (no TCP/BLE endpoint)"

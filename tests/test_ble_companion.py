@@ -72,8 +72,12 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ble.adv_calls and ble.adv_calls[-1][0] == 100000)
         adv = bytes(ble.adv_calls[-1][1])
         self.assertLessEqual(len(adv), 31)
-        self.assertIn(bytes.fromhex("9ecadc240ee5a9e093f3a3b50100406e"), adv)
-        self.assertIn(b"mcmpy-te", adv)
+        self.assertEqual(
+            adv,
+            b"\x02\x01\x06\x11\x07"
+            + bytes.fromhex("9ecadc240ee5a9e093f3a3b50100406e"),
+        )
+        self.assertNotIn(b"mcmpy", adv)
         rsp = bytes(ble.adv_calls[-1][2])
         self.assertIn(b"mcmpy-test", rsp)
         self.assertEqual(transport._rx_handle, ble.rx_handle)
@@ -213,18 +217,25 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
         transport.start()
         self.assertIn({"gap_name": b"mcmpy-test"}, ble.config_calls)
         self.assertIn(
-            {"io": 1, "mitm": True, "le_secure": True, "bond": True},
+            {"io": 0, "mitm": True, "le_secure": True, "bond": True},
             ble.config_calls,
         )
+        # Display-only pairing shows the configured fixed PIN for the client
+        # to enter instead of using numeric comparison.
         transport._irq(FakeBLE._IRQ_PASSKEY_ACTION, (5, 3, 0))
         self.assertEqual(ble.passkeys, [(5, 3, 123456)])
         self.assertEqual(transport.passkey_actions, 1)
         self.assertEqual(transport.last_passkey_action, 3)
         self.assertEqual(transport.last_passkey, 123456)
         self.assertEqual(transport.last_passkey_error, "")
+        transport._irq(FakeBLE._IRQ_PASSKEY_ACTION, (5, 4, 123456))
+        self.assertEqual(ble.passkeys[-1], (5, 4, 0))
+        self.assertEqual(transport.passkey_actions, 2)
+        self.assertEqual(transport.last_passkey_action, 4)
+        self.assertEqual(transport.last_passkey, 0)
         ble.gap_passkey = lambda *args: (_ for _ in ()).throw(OSError("inject failed"))
         transport._irq(FakeBLE._IRQ_PASSKEY_ACTION, (5, 4, 123456))
-        self.assertEqual(transport.passkey_actions, 2)
+        self.assertEqual(transport.passkey_actions, 3)
         self.assertEqual(transport.last_passkey_action, 4)
         self.assertEqual(transport.last_passkey_error, "OSError('inject failed')")
         key = b"\x01" * 7
@@ -244,14 +255,15 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             ble1 = FakeBLE()
             t1 = BleByteTransport(ble=ble1, uuid_cls=lambda s: s, secrets_path=path)
             t1.start()
-            # Security is configured even with the default passkey of 0,
+            # Security is configured with the default passkey of 123456,
             # because the characteristics require an authenticated link.
+            self.assertEqual(t1.passkey, 123456)
             self.assertIn(
-                {"io": 1, "mitm": True, "le_secure": True, "bond": True},
+                {"io": 0, "mitm": True, "le_secure": True, "bond": True},
                 ble1.config_calls,
             )
             t1._irq(FakeBLE._IRQ_PASSKEY_ACTION, (5, 3, 999999))
-            self.assertEqual(ble1.passkeys, [(5, 3, 0)])
+            self.assertEqual(ble1.passkeys, [(5, 3, 123456)])
             irk = b"\x07" * 16
             peer = b"\x01" * 7
             self.assertTrue(t1._irq(FakeBLE._IRQ_SET_SECRET, (10, b"irk", irk)))
@@ -274,6 +286,24 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(t2._irq(FakeBLE._IRQ_SET_SECRET, (1, last_peer, None)))
             t3 = BleByteTransport(ble=FakeBLE(), uuid_cls=lambda s: s, secrets_path=path)
             self.assertIsNone(t3._irq(FakeBLE._IRQ_GET_SECRET, (1, 0, last_peer)))
+
+    async def test_set_name_updates_gap_name_and_advertising(self):
+        ble = FakeBLE()
+        transport = BleByteTransport(
+            ble=ble, name="MeshCore-Old", uuid_cls=lambda s: s
+        )
+        transport.start()
+        self.assertIn({"gap_name": b"MeshCore-Old"}, ble.config_calls)
+        adv_before = len(ble.adv_calls)
+        self.assertTrue(transport.set_name("MeshCore-New"))
+        self.assertFalse(transport.set_name("MeshCore-New"))
+        self.assertIn({"gap_name": b"MeshCore-New"}, ble.config_calls)
+        self.assertGreater(len(ble.adv_calls), adv_before)
+        adv = bytes(ble.adv_calls[-1][1])
+        self.assertNotIn(b"MeshCore", adv)
+        rsp = bytes(ble.adv_calls[-1][2])
+        self.assertIn(b"MeshCore-New", rsp)
+        self.assertNotIn(b"MeshCore-Old", rsp)
 
     async def test_overflow_disconnects(self):
         ble = FakeBLE()
