@@ -53,6 +53,9 @@ class FakeNode:
     def repeat(self, value=None):
         return False
 
+    def configure_headless(self, path_hash_mode=1):
+        self.headless_path_hash_mode = path_hash_mode
+
     def save(self):
         self.saved += 1
         return True
@@ -71,6 +74,7 @@ mgr = observerapp.make_observer(
     reset_fn=lambda: None,
     asset_dir="apps/observer",
 )
+assert node.headless_path_hash_mode == 1
 
 
 def call(method, path, doc=None):

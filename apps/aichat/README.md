@@ -22,7 +22,9 @@ after enabling the app.
    (non-browser clients can use `Authorization: Bearer <token>`).
 4. On **Bot**, choose a bot name and personality and configure one hashtag or
    private channel. Set the private channel key if needed. Keys are write-only
-   and are never returned by the API.
+   and are never returned by the API. Set an optional public `#region` for
+   outgoing channel responses (blank sends unscoped; incoming messages are not
+   filtered by region) and pick the path hash width, defaulting to 2-byte hops.
 5. On **Model**, set an OpenAI-compatible endpoint, model name, optional API key
    and sampling limits. OpenRouter and a local `llama-server` are common
    choices. **Test connection** sends one minimal request with the tool schemas
@@ -66,10 +68,11 @@ function tools and `tool_choice: "auto"`:
 The fixed system prompt explains that the bot is an AI, that people use the
 channel mainly to talk with it while other humans sometimes talk among
 themselves, that it should read the room and not reply to everything, that
-messages are short plain text on a slow shared radio, that sender names are
-unauthenticated display labels, that mentioning someone uses the MeshCore form
-`@[Name]`, and how memory, wake-ups and tools work. Only bot name and
-personality are tunable; the rest of the prompt stays in code.
+messages are short plain text on a slow shared radio, that replies should stay
+short, that sender names are unauthenticated display labels, that mentioning
+someone uses the MeshCore form `@[Name]`, and how memory, wake-ups and tools
+work. Only bot name, personality, region and path hash width are tunable; the
+rest of the prompt stays in code.
 
 If a newer channel message arrives while a model request is in flight, the
 response is discarded and the newer message batch is evaluated again with the
@@ -85,10 +88,13 @@ sender prefix. AI Chat sends at most one message per response. The body is
 strictly under 140 UTF-8 bytes and is further limited by the sender prefix.
 Responses automatically include MeshCore mentions for the sender or senders of
 the messages in the turn, in the form `@[Sender]`, unless the model already
-included a mention. Mention tags count toward the body byte limit. Longer model
-text is truncated once at a safe UTF-8 boundary, preferring a word boundary,
-before sending. The effective byte limit and current bot name are always
-present in the prompt and `send_message` tool description.
+included a mention. Mention tags count toward the body byte limit, and the
+per-turn tool schema and prompt reserve those bytes so the model gets the exact
+remaining budget and is told to target roughly 80 to 100 bytes. If a reply is
+still over budget, the app asks the model once for a shorter reply; if it is
+still too long, the text is truncated safely at a UTF-8/word boundary before
+sending and the last request records `truncated`. The current bot name is
+always present in the prompt and `send_message` tool description.
 
 Outgoing messages obey the persisted **Behavior** settings:
 
@@ -148,7 +154,10 @@ while clearing pending messages and wake-ups.
 - The transcript and model notes are stored in
   `/config/apps/aichat/memory.json`, bounded by the limits above.
 - The headless station node config lives under the app's private config
-  directory. Pending wakes, timers, last request info and counters are RAM-only.
+  directory. The station has contact auto-add disabled and ignores built-in RF
+  request/control replies; path hash mode and optional public region are
+  persisted there. Pending wakes, timers, last request info and counters are
+  RAM-only.
 - The API key and channel key are write-only in the UI and are never returned
   by `/api/state` or other routes, never included in model prompts, and are
   redacted from error messages. The app itself has no tools that read files or

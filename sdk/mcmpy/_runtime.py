@@ -105,6 +105,8 @@ class Runtime(_events._HandlerDispatch):
         self.time_offset = 0
         self._dirty = False
         self.path_hash_mode = 0
+        self.suppress_requests = False
+        self.suppress_contact_writes = False
         self.autoadd_config = 0
         self.autoadd_max_hops = 0
         self.manual_add_contacts = 0

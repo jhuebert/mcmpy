@@ -564,6 +564,7 @@ class BotsManager(web.WebApp):
         )
         if self.node.name() != STATION_NAME:
             self.node.name(STATION_NAME)
+        self.node.configure_headless()
         # Listeners observe without retaining a companion inbox copy.
         self.node.inbox_limit(0)
         self._subscription = self.node.listen(

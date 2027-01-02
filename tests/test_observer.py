@@ -47,6 +47,10 @@ class FakeNode:
             return self._repeat
         self._repeat = bool(value)
 
+    def configure_headless(self, path_hash_mode=1):
+        self._repeat = False
+        self.headless_path_hash_mode = path_hash_mode
+
     def save(self):
         self.saves += 1
         return True
@@ -346,6 +350,10 @@ class ObserverAppTests(unittest.TestCase):
             self.assertEqual([r["direction"] for r in manager.records], ["rx", "rx"])
             self.assertEqual(manager.snapshot()["identity"]["role"], "companion")
             self.assertEqual(manager.port, 8499)
+            self.assertEqual(manager.node.manual_add_contacts(), 1)
+            self.assertEqual(manager.node.autoadd_config(), 0)
+            self.assertEqual(manager.node.path_hash_mode(), 1)
+            self.assertTrue(manager.node.runtime.suppress_requests)
         finally:
             context._shutdown_hooks = []
             context.dispose()

@@ -492,6 +492,19 @@ class MessagingTests(unittest.TestCase):
         kinds = [k for k, _ in events]
         self.assertIn("advert", kinds)
 
+    def test_headless_contact_writes_suppressed(self):
+        self.b.suppress_contact_writes = True
+        before = self.b.contact_find(self.a.pubkey)
+        self.assertIsNotNone(before)
+        self.a.set_name("alice-renamed")
+        res = self.a.send_advert(timestamp=5000)
+        self.assertTrue(res.success)
+        self.sim.run_for(1000, step_ms=10)
+        after = self.b.contact_find(self.a.pubkey)
+        self.assertEqual(after.name, "alice")
+        self.assertEqual(after.last_advert, before.last_advert)
+        self.assertNotIn(self.a.pubkey, self.b.messaging._advert_blobs)
+
     def test_airtime_based_timeout_estimates(self):
         contact = self.a.contact_find(self.b.pubkey)
         self.assertGreater(

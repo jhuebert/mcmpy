@@ -885,7 +885,7 @@ textarea.mc-input { min-height: 84px; line-height: 1.5; resize: vertical; }
 .mc-panel-head h2,
 .mc-panel-title { font-size: 16px; font-weight: 600; line-height: 1.25; }
 .mc-panel-sub { margin-top: 4px; color: var(--mc-ink-2); font-size: 12.5px; }
-.mc-panel-body { min-width: 0; }
+.mc-panel-body { min-width: 0; display: grid; gap: 12px; align-content: start; }
 .mc-panel-foot {
   margin-top: 16px;
   padding-top: 12px;

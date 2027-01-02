@@ -507,8 +507,9 @@ Common methods on `BaseNode`:
   `sha256(name_bytes[:30])[:16]` with an implicit `#` for non-hashtag names,
   private `$name` regions require an explicit 16-byte `psk`, wildcard `*` is
   rejected; sets default flood scope, registers region channel and region
-  metadata for `pkt.region`), `remove_region(name)`, `regions` list of
-  `(name, key)`.
+  metadata for `pkt.region`), `remove_region(name)`, `set_default_scope(name)`
+  to set a configured region as the default flood scope or `""` to clear it,
+  `regions` list of `(name, key)`.
 - Channels: `add_channel("#test")` derives key from hashtag name;
   `add_channel("home", psk=bytes)` private channel; optional `hash=`;
   `remove_channel(name)`, `channel(name)` returns `Channel(name, hash)` handle
@@ -572,7 +573,13 @@ Common methods on `BaseNode`:
   `node.autoadd_config(0..255)`, `node.manual_add_contacts(0..255)`,
   `node.advert_loc_policy(0..2)` and (on `Companion`) `node.ble_pin(0..999999)`
   get/set persisted core fields and keep the runtime synced with the node
-  config. `repeat` toggles companion forwarding; `path_hash_mode` selects the
+  config. `node.configure_headless(path_hash_mode=1)` applies channel-only
+  headless defaults: forwarding and multi-acks off, contact auto-add disabled
+  (`manual_add_contacts=1`, `autoadd_config=0`), selected path hash width, and
+  direct datagrams (including DMs and built-in RF request/control replies)
+  suppressed. Existing contacts are left
+  untouched; future advert processing does not add or update contacts or advert
+  blobs. Headless apps such as AI Chat, Bots and Observer call it explicitly. `repeat` toggles companion forwarding; `path_hash_mode` selects the
   flood path hash size (1/2/3 bytes); `autoadd_config` and
   `manual_add_contacts` are the contact auto-add/manual-add bitmasks;
   `advert_loc_policy` controls whether adverts include position; `ble_pin`

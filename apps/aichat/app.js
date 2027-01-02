@@ -115,7 +115,9 @@
         personality: value("botPersonality"),
         kind: value("channelKind"),
         channel: value("channelName"),
-        key: value("channelKey")
+        key: value("channelKey"),
+        region: value("channelRegion"),
+        pathHash: value("stationPathHash")
       });
     }
     if (currentView === "model") {
@@ -305,6 +307,8 @@
       '<p class="mc-panel-sub">Runs as a headless Companion with no adverts, BLE, TCP or commands.</p></div></div><div class="mc-panel-body">' +
       '<dl class="mc-data-list">' + dataRow("Station", esc(state.station.name)) +
       dataRow("Public key", esc(state.station.pubkey), true) +
+      dataRow("Path hashes", esc((Number(state.station.path_hash_mode) + 1) + "-byte hops"), true) +
+      dataRow("Region", esc(state.station.region || "Unscoped"), true) +
       dataRow("Device uptime", esc(fmtDuration(status.uptime_s))) +
       dataRow("WiFi", esc(mode + (network.sta && network.sta.ip ? " / " + network.sta.ip : ""))) + '</dl>' +
       '<p class="model-note">Channel context is sent to the configured model endpoint. The API key and channel key are write-only and never included in model prompts or API responses. App configuration, including keys, is stored as plain JSON on the device flash.</p></div></section>';
@@ -323,7 +327,7 @@
     var bytes = utf8Bytes(name + ": ");
     var limit = Math.max(1, Math.min(state.limits.max_reply_bytes, state.limits.wire_message_bytes - bytes));
     el.innerHTML = "Reply budget: <strong>" + limit + " bytes</strong>. Messages are strictly below 140 UTF-8 bytes and must fit the " +
-      state.limits.wire_message_bytes + "-byte MeshCore channel message including the sender prefix.";
+      state.limits.wire_message_bytes + "-byte MeshCore channel message including the sender prefix. Sender mentions are added automatically and count toward this budget.";
   }
 
   function updateChannelFields() {
@@ -353,6 +357,8 @@
     if ($("channelKind")) $("channelKind").value = state.channel.kind || "hashtag";
     if ($("channelName")) $("channelName").value = state.channel.name || "";
     if ($("channelKey")) $("channelKey").value = "";
+    if ($("channelRegion")) $("channelRegion").value = state.channel.region || "";
+    if ($("stationPathHash")) $("stationPathHash").value = String(state.station.path_hash_mode != null ? state.station.path_hash_mode : 1);
     updateChannelFields();
     updateBudgetHint();
   }
@@ -391,6 +397,20 @@
       '<small id="channelKeyHelp" class="mc-field-help"></small></label>' +
       '<p class="model-note">Hashtag channel names start with #. Private channel names do not and use a 16 or 32 byte shared key. Changing channels keeps the transcript and memory notes, as requested, but clears pending messages and any wake-up.</p>' +
       '</div></section>' +
+      '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Mesh routing</h2>' +
+      '<p class="mc-panel-sub">Regional scope and path hash width for messages originated by this headless station.</p></div></div>' +
+      '<div class="mc-panel-body"><div class="mc-form-grid">' +
+      '<label class="mc-field"><span>Region (optional)</span>' +
+      '<input id="channelRegion" class="mc-input" maxlength="31" value="' + attr(state.channel.region || "") + '" placeholder="#region" autocomplete="off">' +
+      '<small class="mc-field-help">Public #region name. Blank sends unscoped. Responses use this region transport code; incoming messages are not filtered by region.</small></label>' +
+      '<label class="mc-field"><span>Path hash width</span>' +
+      '<select id="stationPathHash" class="mc-input">' +
+      '<option value="0"' + (state.station.path_hash_mode === 0 ? " selected" : "") + '>1-byte hops</option>' +
+      '<option value="1"' + (state.station.path_hash_mode !== 0 && state.station.path_hash_mode !== 2 ? " selected" : "") + '>2-byte hops</option>' +
+      '<option value="2"' + (state.station.path_hash_mode === 2 ? " selected" : "") + '>3-byte hops</option>' +
+      '</select>' +
+      '<small class="mc-field-help">2-byte hops are recommended to avoid path hash collisions. New stations default to 2-byte.</small></label>' +
+      '</div></div></section>' +
       '</form><aside class="form-side">' +
       '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">How replies work</h2></div></div><div class="mc-panel-body">' +
       '<p class="model-note">Every message on the configured channel is recorded and passed to the model in short batches. The model reads the room and calls send_message only when it wants to speak. At most one message is posted per response.</p>' +
@@ -400,7 +420,10 @@
       dataRow("Memory notes cap", esc(limit.memory_chars + " characters"), true) + '</dl></div></section>' +
       '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Shared station</h2></div></div><div class="mc-panel-body">' +
       '<dl class="mc-data-list">' + dataRow("Name", esc(state.station.name)) + dataRow("Public key", esc(state.station.pubkey), true) +
-      dataRow("Transports", "None") + dataRow("Adverts", "Off") + dataRow("Direct messages", "Ignored") + '</dl></div></section>' +
+      dataRow("Path hashes", esc((Number(state.station.path_hash_mode) + 1) + "-byte hops"), true) +
+      dataRow("Region", esc(state.channel.region || "Unscoped"), true) +
+      dataRow("Transports", "None") + dataRow("Adverts", "Off") + dataRow("Direct messages", "Ignored") +
+      dataRow("Contact auto-add", "Off") + dataRow("RF requests", "Ignored") + '</dl></div></section>' +
       '</aside></div>';
     return html;
   }
@@ -660,8 +683,10 @@
       personality: value("botPersonality"),
       channel: {
         kind: value("channelKind"),
-        name: value("channelName")
-      }
+        name: value("channelName"),
+        region: value("channelRegion")
+      },
+      path_hash_mode: Number(value("stationPathHash"))
     };
     var key = value("channelKey");
     if (key) doc.channel.psk_hex = key;

@@ -73,6 +73,10 @@ status, ctype, body = dispatch("GET", "/api/state")
 assert status == 200, body
 state = json.loads(body)
 assert state["station"]["name"] == "Bots Station"
+assert mgr.node.manual_add_contacts() == 1
+assert mgr.node.autoadd_config() == 0
+assert mgr.node.path_hash_mode() == 1
+assert mgr.node.runtime.suppress_requests is True
 assert state["open_access"] is True
 assert state["channels"] == []
 assert state["bots"] == []

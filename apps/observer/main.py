@@ -238,6 +238,8 @@ class ObserverManager(web.WebApp):
             if node.repeat():
                 node.repeat(False)
                 changed = True
+            if hasattr(node, "configure_headless"):
+                node.configure_headless()
             if changed:
                 node.save()
         except Exception:

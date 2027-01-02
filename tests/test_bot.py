@@ -247,6 +247,11 @@ class BotAppTests(unittest.TestCase):
         self.assertIsNone(self.mgr.node.port)
         self.assertFalse(self.mgr.node.ble)
         self.assertEqual(self.mgr.node.port, None)
+        self.assertEqual(self.mgr.node.manual_add_contacts(), 1)
+        self.assertEqual(self.mgr.node.autoadd_config(), 0)
+        self.assertEqual(self.mgr.node.path_hash_mode(), 1)
+        self.assertFalse(self.mgr.node.repeat())
+        self.assertTrue(self.mgr.node.runtime.suppress_requests)
         self.assertTrue(self.mgr._subscription.active)
         self.assertTrue(
             any(

@@ -802,7 +802,13 @@ class Messenger:
             now = self._timestamp()
             is_new = existing is None
             added = False
-            if existing is not None or self._advert_allowed(adv["adv_type"], pkt.path_hash_count):
+            if (
+                not getattr(rt, "suppress_contact_writes", False)
+                and (
+                    existing is not None
+                    or self._advert_allowed(adv["adv_type"], pkt.path_hash_count)
+                )
+            ):
                 flags = existing.flags if existing is not None else 0
                 rc = rt.add_contact(
                     adv["pubkey"],
@@ -1682,8 +1688,12 @@ class Messenger:
                 ack_int = struct.unpack_from("<I", payload, 1)[0]
                 self._resolve_ack(ack_int, payload[1:5], b"")
         elif ptype == 0x07:  # ANON_REQ
+            if getattr(self.runtime, "suppress_requests", False):
+                return
             self._handle_anon_req(pkt)
         elif ptype == 0x0B:  # CONTROL
+            if getattr(self.runtime, "suppress_requests", False):
+                return
             # Only direct zero-hop control packets with the 0x80 bit set are
             # delivered/acted on (matches Mesh::onRecvPacket()).
             if (
@@ -1880,6 +1890,8 @@ class Messenger:
         )
 
     def _handle_datagram(self, pkt):
+        if getattr(self.runtime, "suppress_requests", False):
+            return
         result = self._decrypt_datagram(pkt)
         if result is None:
             return

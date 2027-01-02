@@ -109,6 +109,27 @@ class ExtendedCompanionTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(fut.done, payload)
             a.messaging._pending_requests.pop(res.tag, None)
 
+    def test_suppress_requests_ignores_anonymous_requests(self):
+        sim = VirtualMesh()
+        a = sim.add_node("suppress-a", lib_path=LIB)
+        b = sim.add_node("suppress-b", lib_path=LIB)
+        a.start(0)
+        b.start(0)
+        b.suppress_requests = True
+        res = a.messaging.send_anon_request(b.pubkey, bytes((7,)), timeout_ms=500)
+        self.assertIsNotNone(res)
+        fut = a.messaging._pending_requests[res.tag]
+        sim.run_for(500, step_ms=10)
+        self.assertFalse(fut.done)
+        # Direct messages are also ignored when the headless opt-out is active.
+        sim2, na, nb = setup_pair()
+        nb.suppress_requests = True
+        res = na.messaging.send_contact_text(nb.pubkey, "hello dm", timestamp=1)
+        self.assertTrue(res.success)
+        sim2.run_for(800, step_ms=10)
+        self.assertIsNone(nb.next_message())
+        self.assertEqual(na.messaging.acks_received, 0)
+
     def test_status_telemetry_and_path_discovery(self):
         sim, a, b = setup_pair()
         b.battery_mv = 4100

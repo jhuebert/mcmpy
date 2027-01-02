@@ -128,6 +128,25 @@ def _clean_channel_name(value, allow_empty=False):
     return text
 
 
+def _clean_region(value):
+    if not isinstance(value, str):
+        raise ValueError("region must be a string")
+    text = value.strip()
+    if not text:
+        return ""
+    if text.startswith("$") or text.startswith("*"):
+        raise ValueError("only public #region names are supported")
+    if not text.startswith("#"):
+        text = "#" + text
+    if len(text) < 2 or _utf8_len(text) > 31:
+        raise ValueError("region must be 2..31 characters including '#'")
+    for ch in text:
+        code = ord(ch)
+        if code == 0 or code < 32 or code == 127:
+            raise ValueError("region contains a control character")
+    return text
+
+
 def _normalize_psk(psk_hex):
     psk = util.hex_bytes(psk_hex, "channel key", clean=True)
     if len(psk) not in (16, 32):
@@ -174,11 +193,12 @@ def _default_state():
     return {
         "version": STATE_VERSION,
         "paused": False,
+        "station": {"path_hash_mode": 1},
         "bot": {
             "name": DEFAULT_BOT_NAME,
             "personality": DEFAULT_PERSONALITY,
         },
-        "channel": {"name": "", "kind": "hashtag", "psk": ""},
+        "channel": {"name": "", "kind": "hashtag", "psk": "", "region": ""},
         "model": {
             "url": "",
             "model": "",
@@ -207,6 +227,14 @@ def _load_state(path):
         return state, errors
     if isinstance(doc.get("paused"), bool):
         state["paused"] = doc["paused"]
+    station = doc.get("station")
+    if isinstance(station, dict) and "path_hash_mode" in station:
+        try:
+            state["station"]["path_hash_mode"] = _int_value(
+                station, "path_hash_mode", state["station"]["path_hash_mode"], 0, 2
+            )
+        except Exception as exc:
+            errors.append(str(exc))
     bot = doc.get("bot")
     if isinstance(bot, dict):
         if "name" in bot:
@@ -243,6 +271,11 @@ def _load_state(path):
                     ).hex()
                 except Exception as exc:
                     errors.append("channel key: %s" % exc)
+        if "region" in channel:
+            try:
+                state["channel"]["region"] = _clean_region(channel.get("region"))
+            except Exception as exc:
+                errors.append("region: %s" % exc)
     model = doc.get("model")
     if isinstance(model, dict):
         if "url" in model:
@@ -320,25 +353,23 @@ def _default_personality():
     return DEFAULT_PERSONALITY
 
 
-def _prepare_bot_update(current_bot, current_channel, data):
+def _prepare_bot_update(current_bot, current_channel, current_station, data):
     if not isinstance(data, dict):
         raise ValueError("bot update must be an object")
     name = _clean_bot_name(data.get("name", current_bot["name"]))
     personality = _clean_personality(
         data.get("personality", current_bot["personality"])
     )
-    channel = {
-        "name": current_channel.get("name", ""),
-        "kind": current_channel.get("kind", "hashtag"),
-        "psk": current_channel.get("psk", ""),
-    }
+    region = current_channel.get("region", "")
     if "channel" in data:
         raw = data.get("channel")
         if not isinstance(raw, dict):
             raise ValueError("channel must be an object")
+        if "region" in raw:
+            region = _clean_region(raw.get("region"))
         name_value = _clean_channel_name(raw.get("name", ""), allow_empty=True)
         if not name_value:
-            channel = {"name": "", "kind": "hashtag", "psk": ""}
+            channel = {"name": "", "kind": "hashtag", "psk": "", "region": region}
         else:
             kind = raw.get("kind", "hashtag")
             if kind not in ("hashtag", "private"):
@@ -346,7 +377,7 @@ def _prepare_bot_update(current_bot, current_channel, data):
             if kind == "hashtag":
                 if not name_value.startswith("#") or len(name_value) < 2:
                     raise ValueError("hashtag channels start with '#' and need a name")
-                channel = {"name": name_value, "kind": "hashtag", "psk": ""}
+                channel = {"name": name_value, "kind": "hashtag", "psk": "", "region": region}
             else:
                 if name_value.startswith("#"):
                     raise ValueError("private channel names must not start with '#'")
@@ -365,8 +396,21 @@ def _prepare_bot_update(current_bot, current_channel, data):
                     psk = current_channel["psk"]
                 else:
                     raise ValueError("private channel key is required")
-                channel = {"name": name_value, "kind": "private", "psk": psk}
-    return {"name": name, "personality": personality}, channel
+                channel = {"name": name_value, "kind": "private", "psk": psk, "region": region}
+    else:
+        channel = {
+            "name": current_channel.get("name", ""),
+            "kind": current_channel.get("kind", "hashtag"),
+            "psk": current_channel.get("psk", ""),
+            "region": region,
+        }
+    station = {
+        "path_hash_mode": _int_value(
+            data, "path_hash_mode",
+            current_station.get("path_hash_mode", 1), 0, 2,
+        )
+    }
+    return {"name": name, "personality": personality}, channel, station
 
 
 def _prepare_model_update(current, data):
@@ -482,21 +526,32 @@ def _truncate_utf8(text, max_bytes):
 
 def _fit_reply_text(text, senders, limit):
     if not senders or any("@[%s]" % sender in text for sender in senders):
-        return _truncate_utf8(text, limit)
-    mention = ""
-    for sender in senders:
-        tag = "@[%s]" % sender
-        candidate = (mention + " " + tag) if mention else tag
-        if len(candidate.encode("utf-8")) + 1 > limit:
-            break
-        mention = candidate
+        fitted = _truncate_utf8(text, limit)
+        return fitted, fitted != text
+    mention = ai.mention_prefix(senders, limit)
     if not mention:
-        return _truncate_utf8(text, limit)
+        fitted = _truncate_utf8(text, limit)
+        return fitted, fitted != text
     room = limit - len(mention.encode("utf-8")) - 1
     body = _truncate_utf8(text, room)
-    if body:
-        return mention + " " + body
-    return mention
+    fitted = (mention + " " + body) if body else mention
+    return fitted, body != text
+
+
+def _first_send_text(calls):
+    for call in calls or []:
+        if not isinstance(call, dict) or call.get("name") != ai.TOOL_SEND_MESSAGE:
+            continue
+        args = call.get("arguments")
+        if not isinstance(args, dict):
+            continue
+        text = args.get("text")
+        if not isinstance(text, str) or len(text) > 4000:
+            continue
+        cleaned = clean_prompt_line(text)
+        if cleaned:
+            return cleaned
+    return None
 
 
 # -- manager ------------------------------------------------------------------
@@ -549,6 +604,12 @@ class AIChatManager(web.WebApp):
 
         self.state, self.config_errors = _load_state(self.state_path)
         try:
+            self.node.configure_headless(
+                path_hash_mode=self.state["station"]["path_hash_mode"]
+            )
+        except Exception as exc:
+            self.config_errors.append("station: %s" % exc)
+        try:
             self._apply_channel(self.state["channel"])
         except Exception as exc:
             self.config_errors.append("channel: %s" % exc)
@@ -596,7 +657,17 @@ class AIChatManager(web.WebApp):
 
     def _apply_channel(self, channel):
         name = channel.get("name", "")
-        existing = [str(handle.name) for handle in self.node.channels()]
+        region = channel.get("region", "")
+        regions = [item[0] for item in self.node.regions_list]
+        for old_region in regions:
+            if old_region != region:
+                self.node.remove_region(old_region)
+        if region:
+            if region not in [item[0] for item in self.node.regions_list]:
+                self.node.add_region(region)
+            self.node.set_default_scope(region)
+        elif getattr(self.node.runtime, "default_scope_name", ""):
+            self.node.set_default_scope("")
         if name:
             kind = channel.get("kind", "hashtag")
             if kind == "private":
@@ -606,8 +677,13 @@ class AIChatManager(web.WebApp):
                 if not name.startswith("#") or len(name) < 2:
                     raise ValueError("hashtag channels start with '#' and need a name")
                 self.node.add_channel(name)
-        for old in existing:
-            if old != name:
+        desired = set()
+        if name:
+            desired.add(name)
+        if region:
+            desired.add(region)
+        for old in [str(handle.name) for handle in self.node.channels()]:
+            if old not in desired:
                 self.node.remove_channel(old)
 
     def _secrets(self):
@@ -653,18 +729,23 @@ class AIChatManager(web.WebApp):
             self._request_stale = True
 
     def update_bot(self, data):
-        bot, channel = _prepare_bot_update(
-            self.state["bot"], self.state["channel"], data
+        bot, channel, station = _prepare_bot_update(
+            self.state["bot"], self.state["channel"], self.state["station"], data
         )
         old_channel = dict(self.state["channel"])
         channel_changed = (
             old_channel.get("name") != channel.get("name")
             or old_channel.get("kind") != channel.get("kind")
             or old_channel.get("psk") != channel.get("psk")
+            or old_channel.get("region") != channel.get("region")
         )
+        old_path_hash = self.state["station"].get("path_hash_mode", 1)
         self._apply_channel(channel)
+        if station["path_hash_mode"] != old_path_hash:
+            self.node.path_hash_mode(station["path_hash_mode"])
         self.state["bot"] = bot
         self.state["channel"] = channel
+        self.state["station"] = station
         self._save_state()
         if channel_changed:
             self._cancel_pending_work(clear_wake=True, clear_pending=True)
@@ -935,6 +1016,8 @@ class AIChatManager(web.WebApp):
                 "when_s": now_s,
                 "tools": [],
                 "tool_errors": [],
+                "truncated": False,
+                "short_retry": False,
             }
             self._request_stale = False
             if self._pending and not self.state.get("paused"):
@@ -951,6 +1034,8 @@ class AIChatManager(web.WebApp):
                 "tools": [],
                 "tool_errors": [],
                 "error": message,
+                "truncated": False,
+                "short_retry": False,
             }
             if stale:
                 if self._pending:
@@ -962,7 +1047,7 @@ class AIChatManager(web.WebApp):
                     self._retry_due_s = now_s + delay
                     self._retry_messages = list(batch)
             return
-        calls = result.get("calls", [])
+        calls = list(result.get("calls", []))
         usage = result.get("usage", {})
         last = {
             "state": "ok",
@@ -975,6 +1060,8 @@ class AIChatManager(web.WebApp):
             "completion_tokens": usage.get("completion_tokens"),
             "total_tokens": usage.get("total_tokens"),
             "sent": False,
+            "truncated": False,
+            "short_retry": False,
         }
         self._last_request = last
         if stale:
@@ -983,6 +1070,71 @@ class AIChatManager(web.WebApp):
             if self._pending:
                 self._pending_due_s = now_s
             return
+        plan = ai.reply_plan(self.state["bot"]["name"], batch)
+        send_text = _first_send_text(calls)
+        if send_text is not None:
+            _fitted, over_budget = _fit_reply_text(
+                send_text, plan["senders"], plan["full_limit"]
+            )
+            if over_budget:
+                last["short_retry"] = True
+                retry_messages = list(messages)
+                retry_messages.append({
+                    "role": "user",
+                    "content": (
+                        "Your send_message reply was too long for MeshCore. Reply "
+                        "again with the same intent using send_message and at most "
+                        "%d UTF-8 bytes of text, ideally 80 bytes or less."
+                        % plan["limit"]
+                    ),
+                })
+                retry_result = None
+                retry_error = None
+                try:
+                    retry_result = await ai.chat_completion(
+                        model_cfg, retry_messages, tools
+                    )
+                except Exception as exc:
+                    retry_error = exc
+                latency_ms = max(0, int(util.elapsed_ms(start_ms, util.mono_ms())))
+                now_s = self._now_s()
+                if (
+                    self.state.get("paused")
+                    or self._request_stale
+                    or self._message_seq != started_seq
+                ):
+                    last["state"] = "stale"
+                    last["latency_ms"] = latency_ms
+                    last["when_s"] = now_s
+                    self._stale_discarded += 1
+                    self._request_stale = False
+                    if self._pending and not self.state.get("paused"):
+                        self._pending_due_s = now_s
+                    return
+                if retry_error is not None:
+                    message = self._record_error(
+                        "request", retry_error, (model_cfg.get("api_key", ""),)
+                    )
+                    last["tool_errors"] = (
+                        list(last.get("tool_errors", [])) + ["shorter retry: " + message]
+                    )[:8]
+                elif retry_result is not None:
+                    retry_calls = list(retry_result.get("calls", []))
+                    retry_usage = retry_result.get("usage", {})
+                    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                        if retry_usage.get(key) is not None:
+                            last[key] = retry_usage.get(key)
+                    errors = list(last.get("tool_errors", []))
+                    errors.extend(retry_result.get("tool_errors", []))
+                    last["tool_errors"] = errors[:8]
+                    if _first_send_text(retry_calls) is not None:
+                        calls = [
+                            call for call in calls
+                            if call.get("name") != ai.TOOL_SEND_MESSAGE
+                        ] + retry_calls
+                    last["tools"] = [call.get("name", "") for call in calls]
+                    last["latency_ms"] = latency_ms
+                    last["when_s"] = now_s
         self._clear_last_error()
         self._apply_tool_calls(calls)
         self._last_turn_s = now_s
@@ -1070,15 +1222,9 @@ class AIChatManager(web.WebApp):
                 self._note_tool_error("unknown tool: %s" % str(name)[:64])
 
     def _batch_senders(self):
-        bot_name = str(self.state["bot"].get("name", "")).lower()
-        names = []
-        for entry in self._request_messages or []:
-            sender = clean_prompt_line(entry.get("sender", ""))
-            if not sender or sender.lower() == bot_name:
-                continue
-            if sender not in names:
-                names.append(sender)
-        return names
+        return ai.batch_senders(
+            self._request_messages or [], self.state["bot"].get("name", "")
+        )
 
     def _reply_delay_ms(self):
         delay_s = int(self.state["behavior"].get("min_reply_delay_s", 0) or 0)
@@ -1111,7 +1257,9 @@ class AIChatManager(web.WebApp):
             self._last_action = {"action": "empty", "when_s": self._now_s()}
             return False
         limit = ai.reply_byte_limit(bot_name)
-        fitted = _fit_reply_text(cleaned, self._batch_senders(), limit)
+        fitted, truncated = _fit_reply_text(
+            cleaned, self._batch_senders(), limit
+        )
         if not fitted:
             self._last_action = {"action": "empty", "when_s": self._now_s()}
             return False
@@ -1161,6 +1309,8 @@ class AIChatManager(web.WebApp):
         self._sent_times.append(now_s)
         self._replies_sent += 1
         self._last_action = {"action": "sent", "when_s": now_s}
+        if self._last_request is not None:
+            self._last_request["truncated"] = bool(truncated)
         self.memory.append(bot_name, fitted, True, now_s)
         if self.memory.last_error:
             self._memory_errors += 1
@@ -1208,6 +1358,7 @@ class AIChatManager(web.WebApp):
             "name": channel.get("name", ""),
             "kind": channel.get("kind", "hashtag"),
             "key_set": bool(channel.get("psk")),
+            "region": channel.get("region", ""),
         }
         pending_wake = None
         if self._wake_due_s is not None:
@@ -1235,6 +1386,8 @@ class AIChatManager(web.WebApp):
                 "pubkey": bytes(self.node.pubkey).hex().upper(),
                 "headless": True,
                 "advertises": False,
+                "path_hash_mode": self.state["station"]["path_hash_mode"],
+                "region": channel.get("region", ""),
             },
             "paused": bool(self.state.get("paused")),
             "channel_configured": bool(channel.get("name")),

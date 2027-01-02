@@ -392,7 +392,8 @@ covers repeater identity, forwarding, filters/policies and traffic diagnostics.
 Shared LoRa radio settings are managed only in manager mode and apply to nodes
 from all apps.
 The Bots app runs named local channel bots with ordered regex rules, reply substitutions, pacing
-and a live activity feed. The BBS app answers MeshCore direct messages with
+and a live activity feed. Its shared headless station disables contact auto-add,
+ignores direct and RF request traffic, and defaults to 2-byte path hashes. The BBS app answers MeshCore direct messages with
 accounts, rooms, Mail, blocking and moderation commands, and provides an
 operator web console on `:8300/` for accounts, rooms, public messages, policy,
 sessions and activity. Mail contents stay hidden from the console. The
@@ -407,10 +408,13 @@ kernel resource usage and counters, observed device traffic and device errors.
 It owns no node and has no reset actions; refresh reloads the page manually.
 The AI Chat app runs a headless channel companion on one configured channel,
 using an OpenAI-compatible model with tool calling. It decides when to speak,
-posts at most one short message per response under the bot name, keeps bounded
-recent context and model-maintained private notes, supports relative wake-ups
-and exposes only configuration, read-only status, pause and forget controls on
-`:8600/`.
+posts at most one short message per response under the bot name with automatic
+`@[Sender]` mentions, retries once for a shorter reply before safely
+truncating, keeps bounded recent context and model-maintained private notes,
+supports relative wake-ups and exposes only configuration, read-only status,
+pause and forget controls on `:8600/`. Its station defaults to 2-byte path
+hashes, accepts an optional public region for outgoing responses, disables
+contact auto-add and ignores built-in RF requests.
 Repeater and Companions keep only the stats directly related to their own
 operations, and manager mode remains the standalone place for device settings.
 Focused starter example packages live under `examples/`.

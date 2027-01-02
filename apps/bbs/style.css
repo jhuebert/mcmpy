@@ -85,7 +85,7 @@
 .fact-box small { color: var(--mc-ink-3); font-size: 11px; }
 .mail-note { display: flex; align-items: flex-start; gap: 9px; padding: 11px 12px; border-radius: var(--mc-radius); border: 1px solid color-mix(in srgb, var(--mc-info) 22%, var(--mc-line)); background: var(--mc-info-soft); color: var(--mc-ink-2); font-size: 12px; }
 .mail-note [data-icon] { color: var(--mc-info); margin-top: 1px; }
-.policy-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 12px; }
+.policy-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .copy-box { display: flex; align-items: center; gap: 8px; padding: 12px; border: 1px solid var(--mc-line); border-radius: var(--mc-radius); background: var(--mc-surface-2); }
 .copy-box code { flex: 1; font-family: var(--mc-font-mono); font-size: 18px; font-weight: 500; letter-spacing: 0.08em; overflow-wrap: anywhere; }
 .account-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; padding: 12px; border: 1px solid var(--mc-line); border-radius: var(--mc-radius); background: var(--mc-surface-2); }

@@ -1213,7 +1213,7 @@
       '<span class="mc-badge ' + (state.paused ?"warn" : "ok") + '">' + (state.paused ? "Paused" : "Active") + '</span></div>' +
       '<div class="mc-panel-body"><label class="mc-switch-field"><input type="checkbox" data-pause-toggle' + (state.paused ? " checked" : "") + '><span class="mc-switch"></span>' +
       '<span class="mc-switch-copy"><strong>Pause all replies</strong><small>Messages still appear in Activity and matching replies are rendered, but nothing transmits. This switch is persisted.</small></span></label>' +
-      '<p class="mc-field-help" style="margin-top:10px">Each bot also has its own minimum reply interval. Pacing and last reply times are memory-only and reset on reboot.</p></div></section>';
+      '<p class="mc-field-help">Each bot also has its own minimum reply interval. Pacing and last reply times are memory-only and reset on reboot.</p></div></section>';
 
     // Station identity
     html += '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Station identity</h2><p class="mc-panel-sub">One shared headless Companion owns the radio identity and channel keys for every bot.</p></div></div>' +

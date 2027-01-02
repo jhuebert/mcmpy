@@ -35,6 +35,7 @@ class SharedWebTests(unittest.TestCase):
         self.assertIn(b".mc-btn-primary", css_text)
         self.assertIn(b"dialog.mc-dialog", css_text)
         self.assertIn(b".mc-panel", css_text)
+        self.assertIn(b".mc-panel-body { min-width: 0; display: grid; gap: 12px; align-content: start; }", css_text)
         self.assertIn(b"function poll(", js_text)
         self.assertIn(b"function toast(", js_text)
         self.assertIn(b"themeControl", js_text)

@@ -1157,12 +1157,12 @@
       '<div class="mc-panel-body">' +
       '<label class="mc-switch-field"><input type="checkbox" id="verifyToggle"' + (verify ? " checked" : "") + '><span class="mc-switch"></span>' +
       '<span class="mc-switch-copy"><strong>Require account verification</strong><span>When enabled, new accounts stay Unvalidated and cannot read rooms until an Aide or Sysop validates them. Disabling treats Unvalidated accounts as Users.</span></span></label>' +
-      '<div class="mc-field" style="margin-top:14px"><label for="guestRoomInput">Guest room</label>' +
+      '<div class="mc-field"><label for="guestRoomInput">Guest room</label>' +
       '<div class="mc-input-group"><input id="guestRoomInput" class="mc-input" maxlength="' + state.limits.max_room_name + '" value="' + attr(guest) + '" placeholder="Off" autocomplete="off">' +
       '<button type="button" class="mc-btn mc-btn-secondary" data-action="save-guest-room">Save</button></div>' +
       '<span class="mc-field-help">Confines Unvalidated accounts to one room. Enter an existing room name, a new name to create it, or leave blank / type off to disable. Built-in rooms: ' +
       esc(state.rooms.map(function (r) { return r.name; }).join(", ")) + '.</span></div>' +
-      '<div class="mail-note" style="margin-top:14px">' + icon("info") + '<div>' + (verify
+      '<div class="mail-note">' + icon("info") + '<div>' + (verify
         ? "Verification is required. Unvalidated users cannot read or post outside an assigned guest room."
         : "Open BBS is active. New registrations can participate without validation even if a guest room is set.") + '</div></div>' +
       '</div></section>';
@@ -1175,7 +1175,7 @@
       '<button type="button" class="mc-btn mc-btn-sm mc-btn-icon mc-btn-secondary" data-action="copy-pubkey" title="Copy public key" aria-label="Copy public key">' + icon("copy") + '</button></div></dd></div>' +
       '<div><dt>Contacts</dt><dd>' + state.node.contacts + ' of ' + state.node.max_contacts + ' contact slots used. Chat adverts are auto-added; the oldest non-account contact is pruned when full.</dd></div>' +
       '<div><dt>Adverts</dt><dd>No automatic adverts. Send a manual chat advert when you want users to discover the BBS node.</dd></div>' +
-      '</dl><div class="settings-actions"><button type="button" class="mc-btn mc-btn-secondary" data-action="send-advert">' + icon("broadcast") + 'Send chat advert now</button></div></div></section>';
+      '</dl><div class="mc-form-actions"><button type="button" class="mc-btn mc-btn-secondary" data-action="send-advert">' + icon("broadcast") + 'Send chat advert now</button></div></div></section>';
 
     html += '</div><div class="settings-side">';
 

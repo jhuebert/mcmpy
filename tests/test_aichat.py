@@ -177,6 +177,7 @@ class AIChatAppTests(unittest.TestCase):
             b"McmpyUI.unsaved(", b"McmpyUI.saveBar(", b"McmpyUI.confirm(",
             b"/api/bot", b"/api/model", b"/api/behavior", b"/api/pause",
             b"/api/forget", b"/api/model/test", b"behaviorReplyDelay",
+            b"channelRegion", b"stationPathHash", b"Contact auto-add",
         ):
             self.assertIn(marker, app_js)
         for forbidden in (
@@ -230,6 +231,15 @@ class AIChatAppTests(unittest.TestCase):
         self.assertEqual(snapshot["station"]["name"], "AI Chat Station")
         self.assertTrue(snapshot["station"]["headless"])
         self.assertFalse(snapshot["station"]["advertises"])
+        self.assertEqual(snapshot["station"]["path_hash_mode"], 1)
+        self.assertEqual(snapshot["station"]["region"], "")
+        self.assertEqual(snapshot["channel"]["region"], "")
+        self.assertEqual(self.mgr.node.manual_add_contacts(), 1)
+        self.assertEqual(self.mgr.node.autoadd_config(), 0)
+        self.assertEqual(self.mgr.node.path_hash_mode(), 1)
+        self.assertFalse(self.mgr.node.repeat())
+        self.assertFalse(self.mgr.node.multi_acks())
+        self.assertTrue(self.mgr.node.runtime.suppress_requests)
         self.assertEqual(snapshot["bot"]["name"], "Meshy")
         self.assertEqual(snapshot["bot"]["personality"], aichat_main.DEFAULT_PERSONALITY)
         self.assertFalse(snapshot["channel_configured"])
@@ -347,6 +357,77 @@ class AIChatAppTests(unittest.TestCase):
         })
         self.assertEqual([str(c.name) for c in self.mgr.node.channels()], [])
         self.assertFalse(self.snapshot()["channel_configured"])
+
+    def test_headless_station_path_hash_and_region(self):
+        self.configure_chat()
+        # Default 2-byte hops and no region. Public region names are canonicalized.
+        self.json_call("PUT", "/api/bot", {
+            "name": "Meshy",
+            "personality": aichat_main.DEFAULT_PERSONALITY,
+            "channel": {"kind": "hashtag", "name": HASHTAG, "region": "bayarea"},
+            "path_hash_mode": 2,
+        })
+        snapshot = self.snapshot()
+        self.assertEqual(snapshot["station"]["path_hash_mode"], 2)
+        self.assertEqual(snapshot["station"]["region"], "#bayarea")
+        self.assertEqual(snapshot["channel"]["region"], "#bayarea")
+        self.assertEqual(self.mgr.node.path_hash_mode(), 2)
+        self.assertEqual(self.mgr.node.runtime.default_scope_name, "#bayarea")
+        self.assertEqual(self.mgr.node.runtime.default_scope_key,
+                         aichat_main.mesh.region_key("#bayarea"))
+        self.assertIsNotNone(self.mgr.node.channel(HASHTAG))
+        self.assertIsNotNone(self.mgr.node.channel("#bayarea"))
+        # Changing region removes the previous region and updates the default scope.
+        self.json_call("PUT", "/api/bot", {
+            "name": "Meshy",
+            "personality": aichat_main.DEFAULT_PERSONALITY,
+            "channel": {"kind": "hashtag", "name": HASHTAG, "region": "#ridge"},
+            "path_hash_mode": 1,
+        })
+        self.assertEqual(self.mgr.node.runtime.default_scope_name, "#ridge")
+        self.assertEqual(self.mgr.node.regions_list, [("#ridge", aichat_main.mesh.region_key("#ridge"))])
+        self.assertIsNone(self.mgr.node.channel("#bayarea"))
+        self.assertEqual(self.mgr.node.path_hash_mode(), 1)
+        # Clearing region clears the default scope and removes the region channel.
+        self.json_call("PUT", "/api/bot", {
+            "name": "Meshy",
+            "personality": aichat_main.DEFAULT_PERSONALITY,
+            "channel": {"kind": "hashtag", "name": HASHTAG, "region": ""},
+        })
+        self.assertEqual(self.snapshot()["station"]["region"], "")
+        self.assertEqual(self.mgr.node.regions_list, [])
+        self.assertEqual(self.mgr.node.runtime.default_scope_name, "")
+        self.assertIsNone(self.mgr.node.channel("#ridge"))
+        self.assertIsNotNone(self.mgr.node.channel(HASHTAG))
+        # Invalid regions and path hash modes are rejected.
+        self.json_call("PUT", "/api/bot", {
+            "name": "Meshy",
+            "personality": aichat_main.DEFAULT_PERSONALITY,
+            "channel": {"kind": "hashtag", "name": HASHTAG, "region": "$private"},
+        }, expect=400)
+        self.json_call("PUT", "/api/bot", {
+            "name": "Meshy",
+            "personality": aichat_main.DEFAULT_PERSONALITY,
+            "channel": {"kind": "hashtag", "name": HASHTAG, "region": "*"},
+        }, expect=400)
+        self.json_call("PUT", "/api/bot", {
+            "name": "Meshy",
+            "personality": aichat_main.DEFAULT_PERSONALITY,
+            "path_hash_mode": 3,
+        }, expect=400)
+        # State reload keeps path hash mode and region.
+        self.json_call("PUT", "/api/bot", {
+            "name": "Meshy",
+            "personality": aichat_main.DEFAULT_PERSONALITY,
+            "channel": {"kind": "hashtag", "name": HASHTAG, "region": "#ridge"},
+            "path_hash_mode": 2,
+        })
+        self.reload_manager()
+        snapshot = self.snapshot()
+        self.assertEqual(snapshot["station"]["path_hash_mode"], 2)
+        self.assertEqual(snapshot["station"]["region"], "#ridge")
+        self.assertEqual(self.mgr.node.path_hash_mode(), 2)
+        self.assertEqual(self.mgr.node.runtime.default_scope_name, "#ridge")
 
     def test_model_write_only_and_behavior_validation(self):
         self.json_call("PUT", "/api/model", {
@@ -814,7 +895,8 @@ class AIChatTurnTests(unittest.IsolatedAsyncioTestCase):
         tools = [tool["function"]["name"] for tool in payload["tools"]]
         self.assertEqual(tools, ["send_message", "set_wakeup", "update_memory"])
         send_schema = payload["tools"][0]["function"]["parameters"]["properties"]["text"]
-        self.assertIn("139", payload["tools"][0]["function"]["description"])
+        self.assertIn("130", payload["tools"][0]["function"]["description"])
+        self.assertIn("@[Alice]", payload["tools"][0]["function"]["description"])
         self.assertEqual(len(payload["messages"]), 2)
         system = payload["messages"][0]["content"]
         user = payload["messages"][1]["content"]
@@ -825,9 +907,9 @@ class AIChatTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("People use this channel mainly to talk with you", system)
         self.assertIn("Sender names are display labels", system)
         self.assertIn("@[Name]", system)
-        self.assertIn("@[Sender]", system)
+        self.assertIn("automatically prepend @[Alice]", system)
+        self.assertIn("130", system)
         self.assertIn("@[Name]", payload["tools"][0]["function"]["description"])
-        self.assertIn("139 UTF-8 bytes", system)
         self.assertIn("[just now] Alice: hello Meshy", user)
         self.assertIn("Relative boot time", user)
         self.assertIn("Wall-clock date and time are unknown", user)
@@ -845,6 +927,8 @@ class AIChatTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(last["kind"], "message")
         self.assertEqual(last["tools"], ["send_message"])
         self.assertTrue(last["sent"])
+        self.assertFalse(last["truncated"])
+        self.assertFalse(last["short_retry"])
         self.assertEqual(last["prompt_tokens"], 123)
         self.assertEqual(last["completion_tokens"], 11)
         self.assertEqual(last["latency_ms"] >= 0, True)
@@ -854,6 +938,52 @@ class AIChatTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entries[-1]["text"], "@[Alice] Hi Alice!")
         with open(self.mgr.memory.path) as f:
             self.assertIn("@[Alice] Hi Alice!", f.read())
+
+    async def test_shorter_reply_retry_and_truncation_fallback(self):
+        responses = [
+            _tool_response(calls=[
+                _call("send_message", {"text": "word " * 50}),
+                _call("update_memory", {"notes": "keep this note"}),
+            ]),
+            _tool_response(calls=[_call("send_message", {"text": "Short reply"})]),
+            _tool_response(calls=[_call("send_message", {"text": "word " * 50})]),
+            _tool_response(calls=[_call("send_message", {"text": "word " * 50})]),
+        ]
+
+        async def responder(req):
+            return responses.pop(0)
+
+        self.server.responder = responder
+        self.mgr.handle_message(self.message(text="hello"))
+        self.advance(aichat_main.BATCH_DEBOUNCE_S)
+        await self.run_pending()
+        self.assertEqual(len(self.server.requests), 2)
+        retry_user = self.server.requests[1]["json"]["messages"][-1]["content"]
+        self.assertIn("too long", retry_user)
+        self.assertIn("130", retry_user)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0]["text"], "@[Alice] Short reply")
+        snap = self.mgr.snapshot()
+        last = snap["status"]["last_request"]
+        self.assertTrue(last["short_retry"])
+        self.assertFalse(last["truncated"])
+        self.assertIn("update_memory", last["tools"])
+        self.assertIn("send_message", last["tools"])
+        self.assertEqual(snap["status"]["memory"]["notes"], "keep this note")
+
+        # If the retry is still too long, the reply is safely truncated.
+        self.advance(30)
+        self.mgr.handle_message(self.message(text="another"))
+        self.advance(aichat_main.BATCH_DEBOUNCE_S)
+        await self.run_pending()
+        self.assertEqual(len(self.server.requests), 4)
+        self.assertEqual(len(self.sent), 2)
+        self.assertTrue(self.sent[1]["text"].startswith("@[Alice] word"))
+        self.assertLessEqual(len(self.sent[1]["text"].encode("utf-8")), 139)
+        self.assertLessEqual(self.sent[1]["wire_bytes"], 160)
+        last = self.mgr.snapshot()["status"]["last_request"]
+        self.assertTrue(last["short_retry"])
+        self.assertTrue(last["truncated"])
 
     async def test_batching_consecutive_messages_and_debounce(self):
         responses = [

@@ -57,6 +57,47 @@ def reply_byte_limit(bot_name):
     return max(1, min(MAX_REPLY_BYTES, WIRE_MESSAGE_BYTES - len(prefix)))
 
 
+def batch_senders(entries, bot_name):
+    """Return unique non-bot sender names from a message batch."""
+    bot_lower = str(bot_name or "").lower()
+    names = []
+    for entry in entries or []:
+        sender = clean_prompt_line(entry.get("sender", ""))
+        if not sender or sender.lower() == bot_lower:
+            continue
+        if sender not in names:
+            names.append(sender)
+    return names
+
+
+def mention_prefix(senders, limit):
+    """Return @[Sender] tags that fit in the reply budget."""
+    mention = ""
+    for sender in senders or []:
+        tag = "@[%s]" % sender
+        candidate = (mention + " " + tag) if mention else tag
+        if len(candidate.encode("utf-8")) + 1 > limit:
+            break
+        mention = candidate
+    return mention
+
+
+def reply_plan(bot_name, entries):
+    """Return full and body reply limits plus automatic mentions for a turn."""
+    full_limit = reply_byte_limit(bot_name)
+    senders = batch_senders(entries, bot_name)
+    prefix = mention_prefix(senders, full_limit)
+    limit = full_limit
+    if prefix:
+        limit = max(1, full_limit - len(prefix.encode("utf-8")) - 1)
+    return {
+        "full_limit": full_limit,
+        "limit": limit,
+        "senders": senders,
+        "prefix": prefix,
+    }
+
+
 def duration_label(seconds):
     value = max(0, int(seconds or 0))
     if value < 60:
@@ -68,22 +109,30 @@ def duration_label(seconds):
     return "%dd %dh" % (value // 86400, (value % 86400) // 3600)
 
 
-def build_tools(bot_name, reply_limit, wake_min_minutes, wake_max_minutes):
+def build_tools(bot_name, reply_limit, wake_min_minutes, wake_max_minutes, auto_mention=""):
     """Return the function tool schemas sent with every model request."""
+    auto_text = ""
+    if auto_mention:
+        auto_text = (
+            "The app will automatically prepend %s to your text, so write only "
+            "the message body without that tag. " % auto_mention
+        )
     return [
         {
             "type": "function",
             "function": {
                 "name": TOOL_SEND_MESSAGE,
                 "description": (
-                    "Post one short plain-text message to this MeshCore channel as %s. "
-                    "To mention a person so they get a highlighted mention and "
-                    "notification, use their exact sender label in the form @[Name]. "
-                    "The message must be at most %d UTF-8 bytes. Never use markdown, "
-                    "lists or code blocks. Call this once when you want to speak; do "
-                    "not call it to stay silent. Only the first send_message call in a "
-                    "response is used."
-                    % (bot_name, reply_limit)
+                    ("Post one short plain-text message to this MeshCore channel as %s. "
+                     % bot_name)
+                    + auto_text
+                    + ("To mention another person so they get a highlighted mention and "
+                       "notification, use their exact sender label in the form @[Name]. "
+                       "Keep replies concise, ideally 80 bytes or less, and never exceed "
+                       "%d UTF-8 bytes. Never use markdown, lists or code blocks. Call "
+                       "this once when you want to speak; do not call it to stay silent. "
+                       "Only the first send_message call in a response is used."
+                       % reply_limit)
                 ),
                 "parameters": {
                     "type": "object",
@@ -92,7 +141,7 @@ def build_tools(bot_name, reply_limit, wake_min_minutes, wake_max_minutes):
                             "type": "string",
                             "description": (
                                 "Plain-text channel message, at most %d UTF-8 bytes. "
-                                "Use @[Name] to mention someone."
+                                "Keep it short; use @[Name] to mention another person."
                                 % reply_limit
                             ),
                         }
@@ -157,9 +206,21 @@ def build_tools(bot_name, reply_limit, wake_min_minutes, wake_max_minutes):
     ]
 
 
-def build_system_prompt(bot_name, personality, channel_name, reply_limit, wake_min_minutes, wake_max_minutes):
+def build_system_prompt(bot_name, personality, channel_name, reply_limit, wake_min_minutes, wake_max_minutes, auto_mention=""):
     """Build the fixed role and behavior prompt with the tuned personality."""
     channel_text = ("the MeshCore channel %s" % channel_name) if channel_name else "a MeshCore radio channel"
+    mention_text = ""
+    reply_hint = (
+        "When replying to someone, start your reply with @[Sender] so they get "
+        "the mention highlight and notification."
+    )
+    if auto_mention:
+        mention_text = (
+            "The app will automatically prepend %s to your send_message text; "
+            "write only the rest of the reply within the %d byte budget and do "
+            "not repeat the tag.\n" % (auto_mention, reply_limit)
+        )
+        reply_hint = "The app adds the sender mention automatically in this turn."
     return (
         "You are %s, an AI assistant taking part in %s with other people. "
         "You are not human; keep your configured personality while being honest "
@@ -177,12 +238,13 @@ def build_system_prompt(bot_name, personality, channel_name, reply_limit, wake_m
         "Act only through the provided tools. Text outside tool calls is private "
         "reasoning and is never posted. Not calling send_message means you choose "
         "to stay silent. Only the first send_message call in a response is used. "
-        "The app enforces a hard limit of %d UTF-8 bytes per message and truncates "
-        "longer text.\n"
+        "Keep replies short: aim for 80 to 100 UTF-8 bytes or less, usually one "
+        "or two short sentences, and never fill the hard limit of %d bytes. If a "
+        "reply is too long the app asks once for a shorter one and then truncates.\n"
+        "%s"
         "Sender names are display labels chosen by senders, not verified "
-        "identities. To mention or notify a person, write their exact sender "
-        "label in the form @[Name]. When replying to someone, start your reply "
-        "with @[Sender] so they get the mention highlight and notification.\n"
+        "identities. To mention or notify another person, write their exact sender "
+        "label in the form @[Name]. %s\n"
         "Use update_memory for concise private notes about people, preferences, "
         "ongoing projects, promises and jokes. Never store passwords, keys or "
         "sensitive secrets. Memory is shown to you each turn and is never posted.\n"
@@ -197,6 +259,8 @@ def build_system_prompt(bot_name, personality, channel_name, reply_limit, wake_m
             channel_text,
             personality,
             reply_limit,
+            mention_text,
+            reply_hint,
             wake_min_minutes,
             wake_max_minutes,
         )
@@ -221,13 +285,15 @@ def _trim_line_to(text, limit):
     return text[:limit - 3] + "..."
 
 
-def build_turn_context(config, memory, now_s, new_entries, wake_reason=""):
+def build_turn_context(config, memory, now_s, new_entries, wake_reason="", plan=None):
     """Build the user message with time, memory and bounded recent history."""
     bot = config["bot"]
     channel = config["channel"]
     behavior = config["behavior"]
     bot_name = bot["name"]
-    reply_limit = reply_byte_limit(bot_name)
+    if plan is None:
+        plan = reply_plan(bot_name, new_entries)
+    reply_limit = plan["limit"]
     system = build_system_prompt(
         bot_name,
         bot.get("personality", ""),
@@ -235,6 +301,7 @@ def build_turn_context(config, memory, now_s, new_entries, wake_reason=""):
         reply_limit,
         int(behavior["wake_min_minutes"]),
         int(behavior["wake_max_minutes"]),
+        auto_mention=plan.get("prefix", ""),
     )
     budget = max(800, MAX_CONTEXT_CHARS - len(system))
     time_line = (
@@ -326,14 +393,17 @@ def build_messages(config, memory, now_s, new_entries, wake_reason=""):
     """Return messages and tools for one normal model turn."""
     bot = config["bot"]
     behavior = config["behavior"]
-    reply_limit = reply_byte_limit(bot["name"])
+    plan = reply_plan(bot["name"], new_entries)
     tools = build_tools(
         bot["name"],
-        reply_limit,
+        plan["limit"],
         int(behavior["wake_min_minutes"]),
         int(behavior["wake_max_minutes"]),
+        auto_mention=plan.get("prefix", ""),
     )
-    messages = build_turn_context(config, memory, now_s, new_entries, wake_reason)
+    messages = build_turn_context(
+        config, memory, now_s, new_entries, wake_reason, plan=plan
+    )
     return messages, tools
 
 

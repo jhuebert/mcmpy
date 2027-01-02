@@ -533,6 +533,29 @@ class BaseNode:
         self._sync_config()
         return self
 
+    def configure_headless(self, path_hash_mode=1):
+        """Apply channel-only headless defaults to this node.
+
+        Disables forwarding, direct-message multi-acks, contact auto-add and
+        built-in RF request/control replies, and sets the default path hash
+        width. Values already set are left untouched to avoid flash writes.
+        """
+        if isinstance(path_hash_mode, bool) or not isinstance(path_hash_mode, int) or path_hash_mode not in (0, 1, 2):
+            raise ValueError("path hash mode must be 0, 1 or 2")
+        if self.repeat():
+            self.repeat(False)
+        if self.multi_acks():
+            self.multi_acks(False)
+        if self.manual_add_contacts() != 1:
+            self.manual_add_contacts(1)
+        if self.autoadd_config() != 0:
+            self.autoadd_config(0)
+        if self.path_hash_mode() != path_hash_mode:
+            self.path_hash_mode(path_hash_mode)
+        self.runtime.suppress_requests = True
+        self.runtime.suppress_contact_writes = True
+        return self
+
     def advert_loc_policy(self, policy=_UNSET):
         """Get/set advert location policy (0=none, 1=share, 2=prefs)."""
         if policy is _UNSET:
@@ -624,6 +647,28 @@ class BaseNode:
     @property
     def regions_list(self):
         return list(self.regions)
+
+    def set_default_scope(self, name=""):
+        """Set or clear the default flood scope for a configured region."""
+        if name in (None, ""):
+            self.runtime.default_scope_name = ""
+            self.runtime.default_scope_key = b"\x00" * 16
+            self.runtime.kv_del("sys.scope")
+            self._sync_config()
+            return self
+        canonical = _canonical_region(name)
+        key = None
+        for region_name, region_key_value in self.regions:
+            if region_name == canonical:
+                key = bytes(region_key_value)
+                break
+        if key is None:
+            raise ValueError("unknown region: %s" % canonical)
+        self.runtime.default_scope_name = canonical
+        self.runtime.default_scope_key = key
+        self.runtime.kv_set("sys.scope", canonical.encode())
+        self._sync_config()
+        return self
 
     def add_channel(self, name, psk=None, hash=None):
         if not isinstance(name, str) or not name:

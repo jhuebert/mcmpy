@@ -68,6 +68,12 @@ assert state["app"]["id"] == "aichat"
 assert state["app"]["port"] == 8600
 assert state["bot"]["name"] == "Meshy"
 assert state["station"]["name"] == "AI Chat Station"
+assert state["station"]["path_hash_mode"] == 1
+assert state["channel"]["region"] == ""
+assert mgr.node.manual_add_contacts() == 1
+assert mgr.node.autoadd_config() == 0
+assert mgr.node.path_hash_mode() == 1
+assert mgr.node.runtime.suppress_requests is True
 assert state["channel_configured"] is False
 assert state["model_configured"] is False
 assert state["limits"]["max_reply_bytes"] == 139

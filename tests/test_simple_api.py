@@ -677,6 +677,48 @@ class NodeApiTests(unittest.TestCase):
         self.assertEqual(APP.interval.get(), 9)
         self.assertEqual(r.runtime.run_command("op x", role="operator"), "op:x")
 
+    def test_headless_preset_and_default_scope(self):
+        c = mesh.Companion(
+            "headless-preset", port=None, ble=False,
+            public_channel=False, lib_path=LIB,
+        )
+        self.assertIs(c.configure_headless(), c)
+        self.assertFalse(c.repeat())
+        self.assertFalse(c.multi_acks())
+        self.assertEqual(c.manual_add_contacts(), 1)
+        self.assertEqual(c.autoadd_config(), 0)
+        self.assertEqual(c.path_hash_mode(), 1)
+        self.assertTrue(c.runtime.suppress_requests)
+        self.assertTrue(c.runtime.suppress_contact_writes)
+        self.assertEqual(c.config().manual_add_contacts.get(), 1)
+        self.assertEqual(c.config().autoadd_config.get(), 0)
+        self.assertEqual(c.config().path_hash_mode.get(), 1)
+        with self.assertRaises(ValueError):
+            c.configure_headless(path_hash_mode=3)
+        # Default scope helper sets and clears a configured region.
+        c.add_region("#oma")
+        self.assertIs(c.set_default_scope("#oma"), c)
+        self.assertEqual(c.runtime.default_scope_name, "#oma")
+        self.assertEqual(c.runtime.default_scope_key, mesh.region_key("#oma"))
+        c.save()
+        pub = c.pubkey
+        mesh.reset()
+        c2 = mesh.Companion(
+            "headless-preset", port=None, ble=False,
+            public_channel=False, lib_path=LIB,
+        )
+        self.assertEqual(c2.pubkey, pub)
+        self.assertEqual(c2.runtime.default_scope_name, "#oma")
+        self.assertEqual(c2.runtime.default_scope_key, mesh.region_key("#oma"))
+        c2.configure_headless(path_hash_mode=2)
+        self.assertEqual(c2.path_hash_mode(), 2)
+        with self.assertRaises(ValueError):
+            c2.set_default_scope("#missing")
+        self.assertIs(c2.set_default_scope(""), c2)
+        self.assertEqual(c2.runtime.default_scope_name, "")
+        self.assertEqual(c2.runtime.default_scope_key, b"\x00" * 16)
+        self.assertEqual(c2.runtime.kv_get("sys.scope"), None)
+
     def test_companion_public_channel_and_ble_pin_api(self):
         bare = mesh.Companion("bare", port=None, ble=False, public_channel=False, lib_path=LIB)
         self.assertEqual(bare.channels(), [])

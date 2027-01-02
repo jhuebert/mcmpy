@@ -5,7 +5,9 @@ and a local web UI on port 8400.
 
 The app owns a dedicated headless Companion identity. It does not expose
 companion TCP or BLE transports, advertise, forward, repeat or send neighbour
-discovery requests. Packet and status documents report `"role": "companion"`
+discovery requests. It uses the shared headless preset: contact auto-add is
+disabled, built-in RF request/control replies are ignored, and 2-byte path
+hashes are the default. Packet and status documents report `"role": "companion"`
 and `"repeat": false`.
 
 ## Setup
