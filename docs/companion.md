@@ -259,7 +259,11 @@ service over MicroPython `bluetooth`/`ubluetooth`:
   with no `0x3C`/`0x3E` stream header (that framing is only for TCP/serial
   stream transports; the BLE transport translates between the two). The
   preferred ATT MTU is 179 (176-byte payload plus 3-byte ATT header), one
-  frame per notification, with 60 ms minimum notification spacing. A payload
+  frame per notification, with 15 ms minimum notification spacing between
+  independent responses so sequential companion sync commands are not
+  throttled by a fixed 60 ms write delay. Multi-frame responses and queued
+  replies (such as pipelined `GET_CHANNEL` or `GET_CONTACTS` frames) drain
+  with 10 ms burst spacing. A payload
   larger than the negotiated `MTU-3` is chunked across notifications as a
   fallback. The negotiated MTU is tracked from MTU exchange events, and the
   RX characteristic GATT buffer is sized to the maximum payload so writes
@@ -271,9 +275,12 @@ service over MicroPython `bluetooth`/`ubluetooth`:
   not wake the CPU on a timer. Power tuning (`ble_adv_ms`, `ble_tx_dbm`,
   `ble_conn_ms`, `ble_lat`, `ble_sync_ms`, `ble_quiet_s` and `ble_sleep`)
   lives in `PowerConfig` and is edited in manager mode. Connected parameter
-  updates are requested only after an encrypted, bonded link, using an
-  iOS-safe interval window and 4..6 second supervision timeout; the fast sync
-  profile returns to the idle profile after the quiet timeout.
+  updates start on the fast profile after encryption and authentication
+  complete without requiring bonding, using an iOS-safe interval window and
+  4..6 second supervision timeout. The switch uses the same adaptive model as
+  the EasySky and IoTThinks companion branches: a burst of three client frames
+  within 2 seconds promotes back to the fast profile, and the link returns to
+  the idle profile after the quiet timeout.
 - BLE advertising mirrors MeshCore firmware: the 31-byte advertising packet
   carries the 128-bit service UUID only; the complete GAP name is sent in the
   scan response. The GAP name is always `MeshCore-<node name>` derived live

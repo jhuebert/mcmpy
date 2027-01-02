@@ -170,8 +170,20 @@ class PowerConfigTests(unittest.TestCase):
         for preset_id, item in presets.items():
             st = power.save_config(item["values"], apply=False)
             self.assertEqual(st["preset"], preset_id)
-            st = power.save_config({"ble_lat": 3}, apply=False)
+            st = power.save_config({"ble_lat": 9}, apply=False)
             self.assertEqual(st["preset"], "custom")
+        for preset_id, conn, lat in (
+            ("plugged_in", 60, 1),
+            ("battery", 60, 1),
+            ("min_power", 60, 3),
+            ("fast", 30, 0),
+            ("max_performance", 30, 0),
+        ):
+            values = presets[preset_id]["values"]
+            self.assertEqual(values["ble_conn_ms"], conn)
+            self.assertEqual(values["ble_lat"], lat)
+            self.assertEqual(values["ble_sync_ms"], 15)
+            self.assertEqual(values["ble_quiet_s"], 2)
 
     def test_activity_boosts_device_tick_then_expires(self):
         power.config().idle_tick_ms.set(500)

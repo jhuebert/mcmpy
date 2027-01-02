@@ -792,6 +792,14 @@ textarea.mc-input { min-height: 84px; line-height: 1.5; resize: vertical; }
 .mc-field { display: grid; gap: 6px; align-content: start; min-width: 0; }
 .mc-field > label,
 .mc-field-label { color: var(--mc-ink-2); font-size: 12.5px; font-weight: 550; }
+.mc-field.mc-check-field::before {
+  content: "\00a0";
+  color: var(--mc-ink-2);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.mc-field.mc-check-field > .mc-check { min-height: var(--mc-control-h); align-items: center; }
+.mc-field.mc-check-field > .mc-check input { margin-top: 0; }
 .mc-field .mc-hint,
 .mc-field-help { margin: 0; color: var(--mc-ink-3); font-size: 12px; line-height: 1.45; }
 .mc-field-error { color: var(--mc-danger); font-size: 12px; }

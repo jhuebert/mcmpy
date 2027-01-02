@@ -98,8 +98,11 @@ filters, handles and (for a repeater) forwards independently.
       disables fast-profile switching), `ble_quiet_s` (default 2, 1..3600) and
       `ble_sleep` (bool, default `False`) control BLE advertising, TX power,
       connected timing and controller modem sleep. Connected parameter updates
-      are requested only after an encrypted, bonded link using an iOS-safe
-      interval window and 4..6 second supervision timeout.
+      start on the fast profile after encryption and authentication complete
+      (no bonding requirement), use an iOS-safe interval window and 4..6 second
+      supervision timeout, retry failed requests, and drop to the idle profile
+      after the quiet timeout. Multi-frame command responses use shorter
+      notification spacing than independent responses.
   - `power.wifi_auto_stop()` returns the saved WiFi auto-stop flag; apps may
     read it for status and command replies. `power.status()` returns the
     tuning fields plus live state (`cpu_freq_hz`, `default_cpu_freq_hz`,

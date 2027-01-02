@@ -79,7 +79,10 @@
 .progress-item .line{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--mc-ink-2);margin-bottom:4px}
 .progress-item .line b{color:var(--mc-ink);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .progress-item .mc-meter{height:6px}
+.progress-item.busy .mc-meter i{animation:mc-loading-sweep 1.3s ease-in-out infinite}
 .editor .mc-save-bar{position:static;margin:12px 16px}
+#powerStatus{margin-top:12px}
+#loraNotice,#powerNotice{margin-top:12px}
 /* device forms */
 .mc-form-grid .mc-span-all{grid-column:1/-1}
 .mc-form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px;padding-top:14px;border-top:1px solid var(--mc-line);flex-wrap:wrap}

@@ -207,9 +207,9 @@ the Power screen:
 
 | Preset | WiFi-stop switch | CPU | Idle tick | BLE |
 |---|---|---|---|---|
-| **Plugged in** | off (WiFi stays up) | 80/80 MHz, light sleep on | 100 ms | adv 1000, TX 3 dBm, conn 200, lat 4, sync 30, quiet 5, modem sleep on |
-| **Battery** | on | 80/80 MHz, light sleep on | 500 ms | same power-tuned BLE timing |
-| **Minimum power** | on | 80/80 MHz, light sleep on | 1000 ms | adv 2000, same connected timing |
+| **Plugged in** | off (WiFi stays up) | 80/80 MHz, light sleep on | 100 ms | adv 1000, TX 3 dBm, conn 60, lat 1, sync 15, quiet 2, modem sleep on |
+| **Battery** | on | 80/80 MHz, light sleep on | 500 ms | adv 1000, conn 60, lat 1, sync 15, quiet 2, TX 3 dBm, modem sleep on |
+| **Minimum power** | on | 80/80 MHz, light sleep on | 1000 ms | adv 2000, conn 60, lat 3, sync 15, quiet 2, TX 3 dBm, modem sleep on |
 | **Fast response** | off | 160/80 MHz, light sleep on | 20 ms | adv 200, conn 30, lat 0, sync 15, quiet 2, TX 3 dBm, modem sleep on |
 | **Max performance** | off | 240/240 MHz, light sleep on | 10 ms | adv 200, conn 30, lat 0, sync 15, quiet 2, TX 3 dBm, modem sleep on |
 
@@ -231,7 +231,9 @@ gain stay in the LoRa view.
 Bench idle draw on XIAO S3 WIO with a jittery meter, in STA mode with
 `wifi_pm=max_modem`, RX power saving set to `max`, RX boosted gain off, TX
 power 22 dBm, MQTT brokers disabled and no HTTP traffic during the reading.
-Values are average mA with observed min-max in parentheses:
+These values were recorded without an active BLE client, before the adaptive
+connected timing update; connected-link draw depends on the phone's negotiated
+interval. Values are average mA with observed min-max in parentheses:
 
 | Preset | Observer (WiFi held up + radio RX) | Companions (BLE + radio) | Repeater (radio) |
 |---|---|---|---|
@@ -275,8 +277,11 @@ Tunable fields:
 - **BLE advertising interval, TX power, idle interval, idle latency, fast sync
   interval, quiet timeout and Bluetooth controller modem sleep**: control BLE
   advertising, connected timing and controller sleep. Connected parameter
-  updates are requested only after an encrypted, bonded link. `0` leaves the
-  idle connection interval to the phone or disables fast/slow switching.
+  updates start on the fast profile after encryption and authentication, retry
+  failed requests, and return to the idle profile after the quiet timeout. `0`
+  leaves the idle connection interval to the phone or disables fast/slow
+  switching. Multi-frame and queued responses such as simultaneous channel
+  list frames use shorter burst notification spacing than separate responses.
 
 When **Allow WiFi to stop after the idle session window** is on:
 

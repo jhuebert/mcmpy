@@ -446,7 +446,7 @@ class MeshCoreCompanionSession:
 
     # -- output -----------------------------------------------------------
 
-    def _enqueue(self, payload, drop_oldest=False):
+    def _enqueue(self, payload, drop_oldest=False, burst=False):
         if self.max_queue and len(self._outbox) >= self.max_queue:
             if drop_oldest:
                 self._outbox.pop(0)
@@ -454,7 +454,8 @@ class MeshCoreCompanionSession:
                 self.dropped_frames += 1
                 return False
             self.dropped_frames += 1
-        self._outbox.append(payload)
+        burst = bool(burst) or bool(self._outbox)
+        self._outbox.append((payload, True) if burst else payload)
         event = self._write_event
         if event is not None:
             event.set()
@@ -467,9 +468,14 @@ class MeshCoreCompanionSession:
             if event is not None:
                 event.clear()
             payload = None
+            burst = False
             wait_ms = None
             if self._outbox:
-                payload = self._outbox.pop(0)
+                item = self._outbox.pop(0)
+                if isinstance(item, tuple):
+                    payload, burst = item
+                else:
+                    payload = item
             elif self.heartbeat_interval_s:
                 # OpenHop heartbeat: CURR_TIME frame when the outbound
                 # queue has been idle for the heartbeat interval.
@@ -487,7 +493,11 @@ class MeshCoreCompanionSession:
                     continue
                 frame = struct.pack("<BH", FRAME_OUTBOUND_PREFIX, len(payload)) + payload
                 try:
-                    await self.transport.write(frame)
+                    write_burst = getattr(self.transport, "write_burst", None) if burst else None
+                    if write_burst is not None:
+                        await write_burst(frame)
+                    else:
+                        await self.transport.write(frame)
                     last_write_ms = _mono_ms()
                 except Exception:
                     self._closing = True
@@ -2034,8 +2044,8 @@ class MeshCoreCompanionSession:
                 payload = await self._read_exact(length)
                 if payload is None:
                     break
-                for frame in self.handle_payload(payload):
-                    self._enqueue(frame)
+                for index, frame in enumerate(self.handle_payload(payload)):
+                    self._enqueue(frame, burst=index > 0)
         finally:
             self.runtime.remove_event_listener(self._on_runtime_event)
             self.runtime.remove_message_listener(self._on_message_event)

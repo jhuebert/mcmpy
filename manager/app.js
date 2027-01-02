@@ -151,16 +151,21 @@ async function enterShell(){
   if(state.files.entries.length===0)await goFiles(state.files.path||"/",{push:false});
 }
 
-function updateHeader(){
-  const info=state.info||{};
-  const dev=info.device||{};
-  const storage=info.storage||{};
+function updateStorageReadouts(){
+  const storage=(state.info||{}).storage||{};
   const storageUsage=usage(Number(storage.used_kb||0)*1024,Number(storage.total_kb||0)*1024);
-  $("#sideVersion").textContent=dev.version?("v"+dev.version):"-";
   $("#sideStorage").textContent=storageUsage.text;
   $("#sideStorageBar").style.width=storageUsage.pct+"%";
   $("#deviceStorageBar").style.width=storageUsage.pct+"%";
   $("#deviceStorageText").textContent="Storage: "+storageUsage.text+(storageUsage.total>0?" ("+storageUsage.pct+"% used)":"");
+  const foot=$("#fileFootInfo");
+  if(foot)foot.textContent=fmtBytes((storage.used_kb||0)*1024)+" used";
+}
+function updateHeader(){
+  const info=state.info||{};
+  const dev=info.device||{};
+  $("#sideVersion").textContent=dev.version?("v"+dev.version):"-";
+  updateStorageReadouts();
   const heap=heapUsage(info.memory);
   $("#sideMemory").textContent=heap.text;
   $("#sideMemoryBar").style.width=heap.pct+"%";
@@ -244,15 +249,23 @@ function createProgress(title){
   }
   function update(item,fraction,status){
     if(!item||!item.row)return;
+    item.row.classList.remove("busy");
     item.bar.style.width=Math.max(0,Math.min(100,Math.round(fraction*100)))+"%";
     if(status)item.status.textContent=status;
   }
   function done(item,status){
     if(!item||!item.row)return;
+    item.row.classList.remove("busy");
     item.bar.style.width="100%";
     item.status.textContent=status||"Done";
   }
-  const handle={close:close,add:add,update:update,done:done};
+  function busy(item,status){
+    if(!item||!item.row)return;
+    item.row.classList.add("busy");
+    item.bar.style.width="35%";
+    if(status)item.status.textContent=status;
+  }
+  const handle={close:close,add:add,update:update,done:done,busy:busy};
   state.progress=handle;
   return handle;
 }
@@ -772,7 +785,7 @@ function renderFiles(){
   $("#pathInput").value=f.path;
   $("#fileFootPath").textContent=f.path;
   $("#fileCount").textContent=f.entries.length+" item"+(f.entries.length===1?"":"s");
-  $("#fileFootInfo").textContent=(state.info&&state.info.storage)?(fmtBytes((state.info.storage.used_kb||0)*1024)+" used"):"";
+  updateStorageReadouts();
   const list=$("#fileList");
   if(!f.entries.length){
     list.innerHTML='<div class="mc-empty-state"><div class="mc-empty-icon">'+icon("folder")+'</div><h3>This folder is empty</h3><p>Upload files, create a file or folder, or extract a zip here.</p></div>';
@@ -977,13 +990,18 @@ async function deleteEntries(paths){
     buttons:[{label:"Cancel",value:null},{label:"Delete",kind:"danger",value:true}]
   });
   if(!ok)return;
+  const prog=createProgress("Deleting");
+  const item=prog.add(label);
+  prog.busy(item,"Deleting...");
   try{
     await api("POST","/api/files/delete",{paths:paths});
+    prog.done(item,"Deleted");
+    prog.close();
     state.files.selected.clear();
-    await goFiles(state.files.path,{push:false});
     await refreshInfo();
+    await goFiles(state.files.path,{push:false});
     toast("Deleted","ok");
-  }catch(err){fail(err);}
+  }catch(err){prog.close();fail(err);}
 }
 async function refreshInfo(){
   const info=await api("GET","/api/state");
@@ -1079,8 +1097,8 @@ async function uploadFiles(files,folderMode){
       prog.done(pitem);
     }
     prog.close();
-    await goFiles(current,{push:false});
     await refreshInfo();
+    await goFiles(current,{push:false});
     toast("Uploaded "+items.length+" file"+(items.length===1?"":"s"),"ok");
   }catch(err){prog.close();fail(err);}
 }
@@ -1098,8 +1116,8 @@ async function extractZip(file){
       prog.done(item);
     }
     prog.close();
-    await goFiles(state.files.path,{push:false});
     await refreshInfo();
+    await goFiles(state.files.path,{push:false});
     toast("Extracted "+files.length+" files","ok");
   }catch(err){prog.close();fail(err);}
 }

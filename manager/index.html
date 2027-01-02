@@ -187,9 +187,9 @@
               <div class="mc-field"><label for="loraTx">TX power (dBm)</label><input id="loraTx" type="number" min="-9" max="22" step="1" required></div>
               <div class="mc-field"><label for="loraPreamble">Preamble symbols</label><input id="loraPreamble" type="number" min="0" max="65535" step="1" required><div class="mc-field-help" id="loraPreambleHint"></div></div>
               <div class="mc-field"><label for="loraDuty">TX duty cycle (%)</label><input id="loraDuty" type="number" min="1" max="100" step="0.1" required><div class="mc-field-help">Default 50%. Lower it for regional limits such as EU 868 MHz.</div></div>
-              <div class="mc-field"><label class="mc-check"><input id="loraCad" type="checkbox"><span>CAD/LBT before TX</span></label><div class="mc-field-help">Hardware channel activity detection before transmitting, applied device-wide.</div></div>
+              <div class="mc-field mc-check-field"><label class="mc-check"><input id="loraCad" type="checkbox"><span>CAD/LBT before TX</span></label><div class="mc-field-help">Hardware channel activity detection before transmitting, applied device-wide.</div></div>
               <div class="mc-field"><label for="loraRxps">RX power saving</label><select id="loraRxps"><option value="off">Off (continuous RX)</option><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="max">Max safe saving</option></select><div class="mc-field-help" id="loraRxpsHint"></div></div>
-              <div class="mc-field"><label class="mc-check"><input id="loraRxBoost" type="checkbox"><span>Boosted RX gain</span></label><div class="mc-field-help">Off saves roughly 0.5 mA with 1 to 2 dB less RX sensitivity.</div></div>
+              <div class="mc-field mc-check-field"><label class="mc-check"><input id="loraRxBoost" type="checkbox"><span>Boosted RX gain</span></label><div class="mc-field-help">Off saves roughly 0.5 mA with 1 to 2 dB less RX sensitivity.</div></div>
             </div>
             <div class="mc-banner mc-banner-warn" id="loraNotice" hidden></div>
             <div class="mc-form-actions"><button class="mc-btn mc-btn-primary" type="submit"><svg><use href="#i-save"/></svg>Save LoRa settings</button></div>
@@ -215,7 +215,7 @@
               <div class="mc-field"><label for="powerCpuMax">CPU max MHz</label><select id="powerCpuMax"><option value="240">240</option><option value="160">160</option><option value="80">80</option></select></div>
               <div class="mc-field"><label for="powerCpuMin">CPU min MHz</label><select id="powerCpuMin"><option value="240">240</option><option value="160">160</option><option value="80">80</option></select></div>
               <div class="mc-field"><label for="powerIdleTick">Idle tick (ms)</label><input id="powerIdleTick" type="number" min="1" max="1000" step="1" required></div>
-              <div class="mc-field"><label class="mc-check"><input id="powerLightSleep" type="checkbox"><span>Automatic CPU light sleep (tickless)</span></label></div>
+              <div class="mc-field mc-check-field"><label class="mc-check"><input id="powerLightSleep" type="checkbox"><span>Automatic CPU light sleep (tickless)</span></label></div>
             </div>
             <div class="mc-divider"></div>
             <div class="mc-form-grid">
@@ -225,7 +225,7 @@
               <div class="mc-field"><label for="powerBleLat">BLE idle latency</label><input id="powerBleLat" type="number" min="0" max="9" step="1" required></div>
               <div class="mc-field"><label for="powerBleSync">BLE fast sync interval (ms)</label><input id="powerBleSync" type="number" min="0" max="1000" step="5" required><div class="mc-field-help">0 disables the fast/slow switch.</div></div>
               <div class="mc-field"><label for="powerBleQuiet">BLE quiet timeout (s)</label><input id="powerBleQuiet" type="number" min="1" max="3600" step="1" required></div>
-              <div class="mc-field"><label class="mc-check"><input id="powerBleSleep" type="checkbox"><span>Bluetooth controller modem sleep</span></label></div>
+              <div class="mc-field mc-check-field"><label class="mc-check"><input id="powerBleSleep" type="checkbox"><span>Bluetooth controller modem sleep</span></label></div>
             </div>
             <div class="mc-field-help" id="powerStatus"></div>
             <div class="mc-banner mc-banner-warn" id="powerNotice" hidden></div>

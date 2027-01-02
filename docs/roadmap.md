@@ -56,7 +56,9 @@ Done:
   frozen micropython-lib networking bundle.
 - Device-global power tuning (`mcmpy.power`, `/config/power/config.json`):
   `wifi_auto_stop` WiFi-stop switch, CPU frequency and tickless light-sleep
-  controls, idle tick, BLE advertising/connection timing and controller modem
+  controls, idle tick, BLE advertising/connection timing with adaptive fast
+  sync and idle profiles matching the EasySky/IoTThinks companion branches,
+  burst notification pacing for multi-frame responses, and controller modem
   sleep, manager Power view with Plugged in/Battery/Minimum power/Fast
   response/Max performance presets and automatic Custom matching, `mcmpy
   power` CLI, tickless asyncio scheduler wait with activity boosts, WiFi
@@ -161,7 +163,9 @@ Remaining validation and follow-ups:
   upload, live radio/power tuning, SX1262 CAD clear-scan TX, BLE
   numeric-comparison pairing, connected BLE profiles, Observer MQTT status and
   neighbor publishing to a local broker, and bench current measurements for
-  the power presets. Still pending: Wi-Fi STA/AP and TLS on ESP32, SX1262 on
+  the power presets. Still pending: hardware validation of the adaptive BLE
+  fast/idle timing and burst notification pacing, Wi-Fi STA/AP and TLS on
+  ESP32, SX1262 on
   Heltec V4 family boards, BLE on other boards, on-air interoperability with
   MeshCore nodes/apps, guarded RXPS presets on hardware, and the per-board
   recovery button gesture.

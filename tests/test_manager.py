@@ -199,7 +199,7 @@ class ManagerAuthAndFileTests(ManagerBase):
                        b'id="loraForm"', b'id="powerForm"', b'id="powerWifiAutoStop"',
                        b'id="powerPreset"',
                        b'id="loraRxps"', b'id="loraCad"',
-                       b'class="mc-check"', b'class="mc-divider"'):
+                       b'class="mc-check"', b"mc-check-field", b'class="mc-divider"'):
             self.assertIn(marker, html)
         self.assertNotIn(b'data-nav="configs"', html)
         self.assertNotIn(b"<style>", html)
@@ -222,6 +222,9 @@ class ManagerAuthAndFileTests(ManagerBase):
         self.assertEqual((status, css304), (304, b""))
         self.assertEqual(css304_headers["ETag"], css_headers["ETag"])
         self.assertIn(b".file-shell", css)
+        self.assertIn(b"#powerNotice", css)
+        self.assertIn(b"margin-top:12px", css)
+        self.assertIn(b"progress-item.busy", css)
         self.assertIn(b"/mcmpy-ui.css", html)
         self.assertIn(b"/mcmpy-ui.js", html)
         self.assertIn(b'class="mc-app"', html)
@@ -1060,6 +1063,8 @@ class ManagerHttpTests(ManagerBase):
     def test_upload_preflight_validates_manifest_shape(self):
         with open(os.path.join(ROOT, "manager", "app.js"), "r") as f:
             js = f.read()
+        self.assertIn("function updateStorageReadouts()", js)
+        self.assertIn('prog.busy(item,"Deleting...")', js)
         self.assertIn("function validateAppManifest(manifest)", js)
         self.assertIn("app.json files must be a non-empty list", js)
         self.assertIn("app.json files must include entry source", js)

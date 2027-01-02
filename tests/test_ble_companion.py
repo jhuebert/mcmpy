@@ -2,6 +2,7 @@ import asyncio
 import os
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -38,7 +39,7 @@ from mcmpy.meshcore_companion import (  # noqa: E402
 LIB = os.environ.get("MCMPY_LIB", os.path.join(ROOT, "build", "libmcmpy.so"))
 
 
-from _helpers import FakeBLE  # noqa: E402
+from _helpers import FakeBLE, frame  # noqa: E402
 
 
 def notify_payloads(ble):
@@ -160,6 +161,176 @@ class BleTransportTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 service.stop()
                 await asyncio.wait_for(task, timeout=2)
+
+    async def test_auth_starts_fast_profile_without_bonded(self):
+        ble = FakeBLE()
+        transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
+        values = {"ble_conn_ms": 60, "ble_lat": 1, "ble_sync_ms": 15, "ble_quiet_s": 2}
+        transport._power_value = lambda name, default: values.get(name, default)
+        calls = []
+
+        def set_params(conn_handle, interval_ms, latency, timeout_ms):
+            calls.append((conn_handle, interval_ms, latency, timeout_ms))
+            return 0
+
+        fake = types.SimpleNamespace(ble_set_conn_params=set_params)
+        transport.start()
+        with mock.patch.dict(sys.modules, {"_mcmpy": fake}), \
+                mock.patch.object(ble_companion, "_mono_ms", return_value=1000):
+            ble.connect(5, secured=False)
+            transport._irq(FakeBLE._IRQ_ENCRYPTION_UPDATE, (5, 1, 1, 0, 16))
+            transport._maybe_idle_profile()
+        self.assertEqual(calls, [(5, 15, 0, 4000)])
+        self.assertTrue(transport._fast)
+        self.assertEqual(transport.last_conn_update_rc, 0)
+
+    async def test_profile_update_retries_and_burst_promotes_back(self):
+        ble = FakeBLE()
+        transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
+        values = {"ble_conn_ms": 60, "ble_lat": 1, "ble_sync_ms": 15, "ble_quiet_s": 2}
+        transport._power_value = lambda name, default: values.get(name, default)
+        calls = []
+        results = [5, 0, 0, 0]
+
+        def set_params(conn_handle, interval_ms, latency, timeout_ms):
+            calls.append((conn_handle, interval_ms, latency, timeout_ms))
+            return results.pop(0) if results else 0
+
+        fake = types.SimpleNamespace(ble_set_conn_params=set_params)
+        transport.start()
+        now = [1000]
+
+        def mono():
+            return now[0]
+
+        with mock.patch.dict(sys.modules, {"_mcmpy": fake}), \
+                mock.patch.object(ble_companion, "_mono_ms", mono):
+            ble.connect(5, secured=False)
+            transport._irq(FakeBLE._IRQ_ENCRYPTION_UPDATE, (5, 1, 1, 0, 16))
+            transport._maybe_idle_profile()
+            self.assertTrue(transport._profile_pending)
+            self.assertEqual(transport.last_conn_update_rc, 5)
+            now[0] = 1050
+            transport._maybe_idle_profile()
+            self.assertEqual(len(calls), 1)
+            now[0] = 1100
+            transport._maybe_idle_profile()
+            self.assertEqual(calls[-1], (5, 15, 0, 4000))
+            self.assertFalse(transport._profile_pending)
+            self.assertEqual(transport.last_conn_update_rc, 0)
+
+            now[0] = 3100
+            transport._maybe_idle_profile()
+            self.assertEqual(calls[-1], (5, 60, 1, 4000))
+            self.assertFalse(transport._fast)
+
+            now[0] = 4000
+            transport._note_activity()
+            now[0] = 4100
+            transport._note_activity()
+            self.assertFalse(transport._fast)
+            now[0] = 4200
+            transport._note_activity()
+            self.assertTrue(transport._fast)
+            transport._maybe_idle_profile()
+            self.assertEqual(calls[-1], (5, 15, 0, 4000))
+
+    async def test_burst_write_uses_short_notification_spacing(self):
+        ble = FakeBLE()
+        transport = BleByteTransport(ble=ble, uuid_cls=lambda s: s)
+        transport.start()
+        ble.connect(1)
+        sleeps = []
+
+        async def fake_sleep(ms):
+            sleeps.append(ms)
+
+        transport._last_notify_ms = 1000
+        with mock.patch.object(ble_companion, "_sleep_ms", fake_sleep), \
+                mock.patch.object(ble_companion, "_mono_ms", return_value=1000):
+            await transport.write(b"normal")
+            await transport.write_burst(b"burst")
+        self.assertEqual(sleeps, [15, 10])
+
+    async def test_queued_independent_frames_use_burst_transport(self):
+        rt = Runtime(name="ble-queued-burst", lib_path=LIB)
+        rt.start(0)
+
+        class RecordingTransport:
+            def __init__(self):
+                self.calls = []
+                self.closed = False
+
+            async def write(self, data):
+                self.calls.append(("normal", bytes(data)))
+
+            async def write_burst(self, data):
+                self.calls.append(("burst", bytes(data)))
+
+            def close(self):
+                self.closed = True
+
+        transport = RecordingTransport()
+        session = MeshCoreCompanionSession(rt, transport, heartbeat_interval_s=0)
+        session._write_event = asyncio.Event()
+        task = asyncio.create_task(session._writer_loop())
+        try:
+            session._enqueue(b"\x01")
+            session._enqueue(b"\x02")
+            await wait_for(lambda: len(transport.calls) >= 2)
+            self.assertEqual(
+                [kind for kind, _ in transport.calls], ["normal", "burst"]
+            )
+        finally:
+            session._closing = True
+            session._write_event.set()
+            await asyncio.wait_for(task, timeout=1)
+
+    async def test_multi_frame_response_uses_burst_transport(self):
+        rt = Runtime(name="ble-burst", lib_path=LIB)
+        rt.start(0)
+
+        class BurstTransport:
+            def __init__(self, incoming):
+                self._buf = bytearray(incoming)
+                self._closed = False
+                self._wake = asyncio.Event()
+                self.calls = []
+
+            async def read_exact(self, n):
+                while len(self._buf) < n:
+                    if self._closed:
+                        return None
+                    await self._wake.wait()
+                out = bytes(self._buf[:n])
+                self._buf = self._buf[n:]
+                return out
+
+            async def write(self, data):
+                self.calls.append(("normal", bytes(data)))
+
+            async def write_burst(self, data):
+                self.calls.append(("burst", bytes(data)))
+
+            def close(self):
+                self._closed = True
+                self._wake.set()
+
+        transport = BurstTransport(frame(bytes((CMD_GET_CHANNEL,))))
+        session = MeshCoreCompanionSession(rt, transport, admin=True)
+        task = asyncio.create_task(session.run())
+        try:
+            await wait_for(lambda: len(transport.calls) >= 40)
+            self.assertEqual(len(transport.calls), 40)
+            self.assertEqual(transport.calls[0][0], "normal")
+            self.assertTrue(all(kind == "burst" for kind, _ in transport.calls[1:]))
+            self.assertTrue(all(data[3] == 18 for _, data in transport.calls))
+        finally:
+            transport.close()
+            try:
+                await asyncio.wait_for(task, timeout=2)
+            except Exception:
+                task.cancel()
 
     async def test_write_uses_negotiated_mtu_and_retries_notify(self):
         ble = FakeBLE()

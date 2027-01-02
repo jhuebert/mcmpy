@@ -96,7 +96,16 @@ MAX_RX_BUFFER = 1024
 _STREAM_IN_PREFIX = 0x3C
 _STREAM_OUT_PREFIX = 0x3E
 MAX_BLE_PAYLOAD = 176
-NOTIFY_MIN_INTERVAL_MS = 60
+# Independent responses keep a small gap, close to the fast connection
+# interval, so a sync that issues sequential commands is not throttled to
+# one frame per 60 ms like upstream's fixed write delay. Queued or
+# multi-frame replies drain faster.
+NOTIFY_MIN_INTERVAL_MS = 15
+NOTIFY_BURST_INTERVAL_MS = 10
+SYNC_BURST_FRAMES = 3
+SYNC_BURST_WINDOW_MS = 2000
+CONN_UPDATE_RETRY_MS = 100
+CONN_UPDATE_MAX_ATTEMPTS = 5
 # Secret-store types used by the MicroPython NimBLE port (modbluetooth.h).
 # Type 10 is our own IRK, loaded by the host at sync time; it must never
 # be evicted, or peer identity resolution breaks across reboots.
@@ -209,6 +218,10 @@ class BleByteTransport:
         self._last_activity_ms = 0
         self._burst = 0
         self._profile_pending = False
+        self._profile_attempts = 0
+        self._profile_retry_at_ms = 0
+        self.last_conn_update_rc = None
+        self.last_conn_update_error = ""
         self._last_notify_ms = 0
         self.rx_frames = 0
         self.tx_frames = 0
@@ -242,16 +255,18 @@ class BleByteTransport:
 
     def _apply_conn_profile(self, fast):
         conn_handle = self._conn_handle
-        if conn_handle is None or not self.encrypted or not self.bonded:
-            return
-        idle_ms = int(self._power_value("ble_conn_ms", 0))
-        if idle_ms <= 0:
-            return
+        if conn_handle is None or not self.encrypted or not self.authenticated:
+            return False
         sync_ms = int(self._power_value("ble_sync_ms", 0))
-        if fast and sync_ms > 0:
+        idle_ms = int(self._power_value("ble_conn_ms", 0))
+        if fast:
+            if sync_ms <= 0:
+                return False
             interval_ms = sync_ms
             latency = 0
         else:
+            if idle_ms <= 0:
+                return True  # the phone decides; nothing to request
             interval_ms = idle_ms
             latency = int(self._power_value("ble_lat", 0))
         # Mirror the reference branch's iOS-safe window and timeout rules:
@@ -266,12 +281,22 @@ class BleByteTransport:
             timeout_ms = 6000
         try:
             import _mcmpy
-
-            fn = getattr(_mcmpy, "ble_set_conn_params", None)
-            if fn is not None:
-                fn(int(conn_handle), int(interval_ms), int(latency), int(timeout_ms))
-        except Exception:
-            pass
+        except ImportError:
+            return True
+        fn = getattr(_mcmpy, "ble_set_conn_params", None)
+        if fn is None:
+            self.last_conn_update_rc = None
+            self.last_conn_update_error = ""
+            return True
+        try:
+            rc = int(fn(int(conn_handle), int(interval_ms), int(latency), int(timeout_ms)))
+        except Exception as exc:
+            self.last_conn_update_rc = None
+            self.last_conn_update_error = repr(exc)
+            return False
+        self.last_conn_update_rc = rc
+        self.last_conn_update_error = "" if rc == 0 else "rc=%d" % (rc,)
+        return rc == 0
 
     def is_secured(self):
         return self._conn_handle is not None and bool(self.encrypted) and bool(self.authenticated)
@@ -283,10 +308,27 @@ class BleByteTransport:
         self._fast = bool(fast)
         self._burst = 0
         self._profile_pending = True
+        self._profile_attempts = 0
+        self._profile_retry_at_ms = 0
+
+    def _flush_profile(self, now_ms):
+        if not self._profile_pending or now_ms < self._profile_retry_at_ms:
+            return
+        if self._apply_conn_profile(self._fast):
+            self._profile_pending = False
+            self._profile_attempts = 0
+            self._profile_retry_at_ms = 0
+            return
+        self._profile_attempts += 1
+        if self._profile_attempts >= CONN_UPDATE_MAX_ATTEMPTS:
+            self._profile_pending = False
+            self._profile_retry_at_ms = 0
+            return
+        self._profile_retry_at_ms = now_ms + CONN_UPDATE_RETRY_MS
 
     def _note_activity(self):
         self._last_activity_ms = _mono_ms()
-        if self._conn_handle is None or not self.encrypted or not self.bonded:
+        if self._conn_handle is None or not self.encrypted or not self.authenticated:
             return
         sync_ms = int(self._power_value("ble_sync_ms", 0))
         idle_ms = int(self._power_value("ble_conn_ms", 0))
@@ -294,24 +336,20 @@ class BleByteTransport:
             return
         if self._burst < 255:
             self._burst += 1
-        if self._burst >= 3:
+        if self._burst >= SYNC_BURST_FRAMES:
             self._set_fast_profile(True)
 
     def _maybe_idle_profile(self):
-        if self._conn_handle is None or not self.encrypted or not self.bonded:
+        if self._conn_handle is None or not self.encrypted or not self.authenticated:
             return
-        if self._profile_pending:
-            self._profile_pending = False
-            self._apply_conn_profile(self._fast)
-        if not self._fast:
-            return
-        quiet_s = int(self._power_value("ble_quiet_s", 5))
-        quiet_ms = _elapsed(self._last_activity_ms, _mono_ms())
-        if quiet_ms >= quiet_s * 1000:
-            self._set_fast_profile(False)
-            self._profile_pending = False
-            self._apply_conn_profile(False)
-        elif self._burst and quiet_ms > 2000:
+        now_ms = _mono_ms()
+        self._flush_profile(now_ms)
+        if self._fast:
+            quiet_s = int(self._power_value("ble_quiet_s", 2))
+            if _elapsed(self._last_activity_ms, now_ms) >= quiet_s * 1000:
+                self._set_fast_profile(False)
+                self._flush_profile(now_ms)
+        elif self._burst and _elapsed(self._last_activity_ms, now_ms) > SYNC_BURST_WINDOW_MS:
             self._burst = 0
 
     def poll_ms(self):
@@ -634,9 +672,13 @@ class BleByteTransport:
             self.encrypted = 0
             self.authenticated = 0
             self.bonded = 0
-            self._fast = int(self._power_value("ble_sync_ms", 0)) > 0
+            self._fast = False
             self._burst = 0
             self._profile_pending = False
+            self._profile_attempts = 0
+            self._profile_retry_at_ms = 0
+            self.last_conn_update_rc = None
+            self.last_conn_update_error = ""
             self._last_notify_ms = 0
             if self.on_connect is not None:
                 try:
@@ -651,7 +693,10 @@ class BleByteTransport:
             self.encrypted = 0
             self.authenticated = 0
             self.bonded = 0
+            self._fast = False
             self._profile_pending = False
+            self._profile_attempts = 0
+            self._profile_retry_at_ms = 0
             self._burst = 0
             if self.on_disconnect is not None:
                 try:
@@ -663,7 +708,6 @@ class BleByteTransport:
             conn_handle, attr_handle = data[0], data[1]
             if attr_handle != self._rx_handle:
                 return
-            self._note_activity()
             try:
                 chunk = self.ble.gatts_read(attr_handle)
             except Exception:
@@ -676,6 +720,7 @@ class BleByteTransport:
                 # upstream BLE interfaces drop frames over the max.
                 self.dropped_writes += 1
                 return
+            self._note_activity()
             # BLE writes carry raw bytes.  MeshCore companion frames are
             # synthesized back into the stream framing the session reads;
             # callers that pass framing=False receive raw bytes.
@@ -730,9 +775,13 @@ class BleByteTransport:
                 pass
             self._last_activity_ms = _mono_ms()
             self._burst = 0
-            if self.encrypted and self.bonded:
-                self._fast = int(self._power_value("ble_sync_ms", 0)) > 0
+            if self.encrypted and self.authenticated:
+                sync_ms = int(self._power_value("ble_sync_ms", 0))
+                idle_ms = int(self._power_value("ble_conn_ms", 0))
+                self._fast = bool(sync_ms > 0 and idle_ms > 0)
                 self._profile_pending = True
+                self._profile_attempts = 0
+                self._profile_retry_at_ms = 0
             return
         if event == self._irq_connection_update:
             try:
@@ -778,7 +827,7 @@ class BleByteTransport:
             self._maybe_idle_profile()
             timeout_ms = None
             if self._fast:
-                quiet_s = int(self._power_value("ble_quiet_s", 5))
+                quiet_s = int(self._power_value("ble_quiet_s", 2))
                 elapsed = _elapsed(self._last_activity_ms, _mono_ms())
                 remaining = quiet_s * 1000 - elapsed
                 if remaining <= 0:
@@ -787,12 +836,22 @@ class BleByteTransport:
                         continue
                     remaining = 1
                 timeout_ms = remaining
+            elif self._profile_pending:
+                timeout_ms = self._profile_retry_at_ms - _mono_ms()
+                if timeout_ms <= 0:
+                    timeout_ms = 1
             await self.wait_event(timeout_ms)
         out = bytes(self._rx[:n])
         self._rx = self._rx[n:]
         return out
 
     async def write(self, data):
+        await self._write(data, False)
+
+    async def write_burst(self, data):
+        await self._write(data, True)
+
+    async def _write(self, data, burst):
         data = bytes(data)
         if self._conn_handle is None:
             self.dropped_notifies += 1
@@ -813,9 +872,10 @@ class BleByteTransport:
             # Fallback for clients that never negotiate a MeshCore MTU.
             self.mtu_splits += 1
             chunks = [payload[i : i + limit] for i in range(0, len(payload), limit)]
+        min_interval = NOTIFY_BURST_INTERVAL_MS if burst else NOTIFY_MIN_INTERVAL_MS
         for chunk in chunks:
             if self._last_notify_ms:
-                wait = NOTIFY_MIN_INTERVAL_MS - _elapsed(self._last_notify_ms, _mono_ms())
+                wait = min_interval - _elapsed(self._last_notify_ms, _mono_ms())
                 if wait > 0:
                     await _sleep_ms(wait)
             # A write can be delivered by the host while SMP key
