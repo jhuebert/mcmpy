@@ -72,60 +72,65 @@ class FilterServiceTests(unittest.TestCase):
         self.assertTrue(veto)
         self.assertTrue(sf.observations)
 
-    def test_node_filter_document_validation_and_multiple_files(self):
-        relay = flt.FilterPolicy(rules=[
-            flt.Rule(
-                "drop-type",
-                flt.ValueMatch(
-                    flt.Field.PAYLOAD_TYPE, flt.Operator.IS, mesh.PacketType.RAW_CUSTOM
-                ),
-                flt.Action(flt.ActionKind.DROP),
-            )
-        ])
-        responder = flt.FilterPolicy(rules=[
-            flt.Rule(
-                "ping",
-                flt.ValueMatch(flt.Field.TEXT, flt.Operator.IS, "ping"),
-                flt.Action(
-                    flt.ActionKind.REPLY,
-                    reply=flt.ReplyTemplate([flt.TemplatePart.literal("pong")]),
-                ),
-            )
-        ])
-        doc = flt.NodeFilterDocument(
-            relay,
-            [("ping", responder)],
-            {"advert_limiter": {"enabled": True, "limit": 2, "window_ms": 5000}},
-        )
-        again = flt.NodeFilterDocument.from_dict(doc.to_dict())
-        self.assertEqual(again.to_dict(), doc.to_dict())
-        # Validation rejects invalid service settings and responder actions.
-        with self.assertRaises(ValueError):
-            flt.NodeFilterDocument(relay, [], {"advert_limiter": {"enabled": True, "limit": 0}})
-        with self.assertRaises(ValueError):
-            flt.NodeFilterDocument(relay, [], {"unknown": {}})
-        with self.assertRaises(ValueError):
-            flt.NodeFilterDocument(relay, [("bad", flt.FilterPolicy(rules=[
-                flt.Rule(
+    def test_relay_filter_document_validation_and_files(self):
+        doc = flt.RelayFilterDocument(
+            rules=[
+                flt.RelayRule(
+                    "r1",
+                    "Drop raw",
                     "drop",
-                    flt.ValueMatch(flt.Field.TEXT, flt.Operator.IS, "x"),
-                    flt.Action(flt.ActionKind.DROP),
+                    {"types": ["raw_custom"]},
                 )
-            ]))])
-        # Multiple independent filter files live side by side with envelopes.
+            ],
+            services={
+                "advert_limiter": {"enabled": True, "hours": 24},
+                "dead_pair": {"enabled": True},
+            },
+            channels=[
+                flt.RelayChannel("Public", b"secret-key-01234"),
+                flt.RelayChannel("#test"),
+            ],
+        )
+        again = flt.RelayFilterDocument.from_dict(doc.to_dict())
+        self.assertEqual(again.to_dict(), doc.to_dict())
+        with self.assertRaises(ValueError):
+            flt.RelayFilterDocument(
+                rules=[flt.RelayRule("r1", "bad", "drop", {"channels": ["missing"]})],
+                channels=[flt.RelayChannel("Public", b"secret-key-01234")],
+            )
+        with self.assertRaises(ValueError):
+            flt.RelayFilterDocument(
+                rules=[flt.RelayRule("r1", "bad", "drop", {"text": "(unclosed"})]
+            )
+        with self.assertRaises(ValueError):
+            flt.RelayFilterDocument(
+                channels=[flt.RelayChannel("Private")],
+            )
+        with self.assertRaises(ValueError):
+            flt.RelayFilterDocument(
+                services={"advert_limiter": {"enabled": True, "hours": 0}}
+            )
+        with self.assertRaises(ValueError):
+            flt.RelayFilterDocument(services={"unknown": {}})
         tmp = tempfile.mkdtemp(prefix="mcmpy-filters-")
         try:
-            a = flt.FilterFile(os.path.join(tmp, "a.json"), "filters.node", flt.NodeFilterDocument)
-            b = flt.FilterFile(os.path.join(tmp, "b.json"), "filters.node", flt.NodeFilterDocument)
-            a.save(doc)
-            b.save(flt.NodeFilterDocument())
-            self.assertTrue(os.path.exists(os.path.join(tmp, "a.json")))
-            self.assertTrue(os.path.exists(os.path.join(tmp, "b.json")))
-            self.assertEqual(a.load().to_dict(), doc.to_dict())
-            self.assertEqual(b.load().relay.rules, [])
-            # A different model kind cannot be silently loaded.
+            store = flt.FilterFile(
+                os.path.join(tmp, "filters.json"),
+                "repeater.filters",
+                flt.RelayFilterDocument,
+            )
+            store.save(doc)
+            self.assertEqual(store.load().to_dict(), doc.to_dict())
+            default_store = flt.FilterFile(
+                os.path.join(tmp, "fresh.json"),
+                "repeater.filters",
+                flt.RelayFilterDocument,
+            )
+            self.assertEqual(default_store.load().to_dict(), flt.RelayFilterDocument().to_dict())
             wrong = flt.FilterFile(
-                os.path.join(tmp, "a.json"), "filters.other", flt.NodeFilterDocument
+                os.path.join(tmp, "filters.json"),
+                "filters.other",
+                flt.RelayFilterDocument,
             )
             with self.assertRaises(ValueError):
                 wrong.load()

@@ -61,12 +61,12 @@ class ScreenshotFixtureTests(unittest.TestCase):
 
         repeater = shots.load_fixture("repeater")
         self.assertEqual(repeater["state"]["app"]["port"], 8000)
-        self.assertEqual(
-            [n["id"] for n in repeater["state"]["nodes"]],
-            ["repeater"],
-        )
+        self.assertTrue(repeater["state"]["repeater"]["live"])
+        self.assertNotIn("nodes", repeater["state"])
+        self.assertNotIn("needs_setup", repeater["state"]["device"])
         self.assertGreater(len(repeater["packets"]), 0)
-        self.assertGreater(len(repeater["filters"]["nodes"]), 0)
+        self.assertGreater(len(repeater["filters"]["document"]["rules"]), 0)
+        self.assertGreater(len(repeater["filters"]["channels"]), 0)
 
         with shots.FixtureServer("launcher", launcher) as server:
             html = self._get_text(server.url)
@@ -126,12 +126,15 @@ class ScreenshotFixtureTests(unittest.TestCase):
             self.assertIn("mcmpy Repeater", html)
             session = self._get_json(server.url + "api/session")
             self.assertTrue(session["auth_required"])
-            packets = self._get_json(server.url + "api/packets?limit=128")
+            packets = self._get_json(server.url + "api/packets")
             self.assertGreater(len(packets["packets"]), 0)
             filters = self._get_json(server.url + "api/filters")
-            self.assertEqual(filters["nodes"][0]["id"], "repeater")
+            self.assertEqual(filters["document"]["rules"][0]["id"], "r1")
+            incremental = self._get_json(server.url + "api/packets?after=6")
+            self.assertGreater(len(incremental["packets"]), 0)
             state = self._get_json(server.url + "api/state")
             self.assertNotIn("radio", state)
+            self.assertNotIn("nodes", state)
 
     def test_doc_image_references_and_generated_files_exist(self):
         rel_pages = (

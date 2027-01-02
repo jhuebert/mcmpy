@@ -1,85 +1,86 @@
 # Repeater app
 
-The Repeater app turns an ESP32 mcmpy board into a focused repeater station
-console. Enabling the app always creates and runs the device's single
-`Repeater` node. The offline web UI listens on port `8000` and uses the shared
-WiFi settings from manager mode. It is a standalone app and can run alongside
-the Companions and Bot apps.
+The Repeater app turns an ESP32 mcmpy board into a focused relay filter
+console. Enabling the app always owns the device's single `Repeater` node,
+because relay filtering needs that node's forwarding stage. The offline web UI
+listens on port `8000` and uses the shared WiFi settings from manager mode.
+
+Standard repeater configuration belongs to MeshCore clients: identity,
+position, forwarding, advert schedule, regions, neighbours, ACL and passwords.
+This app owns only what clients do not configure elsewhere: relay rules,
+automatic protections, filter channel keys and the local packet outcome log.
 
 ## Screenshots
-
-### Home
-
-<p align="center">
-  <img src="../../docs/images/repeater/home.png" alt="Repeater Home with radio activity, forwarding stats and quick actions" width="760">
-</p>
-
-### Traffic
-
-<p align="center">
-  <img src="../../docs/images/repeater/traffic.png" alt="Repeater Traffic view with live packet stream and packet inspector" width="760">
-</p>
-
-### Configure
-
-<p align="center">
-  <img src="../../docs/images/repeater/configure.png" alt="Repeater identity and forwarding configuration" width="760">
-</p>
 
 ### Filters
 
 <p align="center">
-  <img src="../../docs/images/repeater/filters.png" alt="Per-node filtering policies and recent decisions" width="760">
+  <img src="../../docs/images/repeater/filters.png" alt="Repeater Filters with ordered rules, automatic protections and channel keys" width="760">
+</p>
+
+### Packets
+
+<p align="center">
+  <img src="../../docs/images/repeater/packets.png" alt="Repeater Packets table with outcomes and matched rules" width="760">
 </p>
 
 ## What it covers
 
-- **Home**: attention items, RX/TX activity history, repeater node status,
-  forwarding counters and quick actions.
-- **Network**: repeater contacts, neighbours, regions, ACL clients, routes and
-  direct traces.
-- **Traffic**: live `DEVICE_RX`/`DEVICE_TX` packet ring with type and route
-  filters, packet inspector, advert history, RX/TX pulse chart and recorded
-  errors. The packet ring is bounded RAM only.
-- **Configure**: identity and position with browser geolocation fill, advert
-  location policy, zero-hop and flood advert intervals, path hash mode,
-  forwarding and login switches, multi-ACK and access passwords; the per-node
-  JSON policy editor with relay rules, responder policies, adaptive services
-  (`advert_limiter`, `spam`, `dead_pair`), validation before apply and recent
-  decision records; and owner console. Restart is available from the profile
-  menu and the Configure header; use the profile menu to return to manager.
-  Radio settings and app backup/restore are managed centrally in manager
-  mode.
+- **Filters**: manual rules checked top to bottom, first match wins, with drop
+  and allow actions, an apply switch and monitor-only mode. The rule editor
+  covers payload types, route, hop, length, SNR and RSSI ranges, path hash
+  chains with position and hop width, source hashes, filter channels and
+  channel hash, regions, sender and text regexes, probability and throttle.
+  Rule cards show per-rule match counts and support reordering, editing,
+  duplicating and deletion. Changes apply immediately as one validated
+  revision.
+- **Automatic protections**: advert limiter (one advert per origin per window
+  in hours) and dead-pair backoff, each with its own switch and counters.
+- **Channels for content rules**: keyed channels stored inside the filter
+  document. They decrypt relay traffic for sender and text rules without
+  adding channels to the repeater node. Hashtag names derive their key.
+- **Packets**: a slim bounded RAM log of received frames with type, route,
+  hops, SNR, decoded channel/sender/text when filter keys decrypt it, relay
+  outcome and matched rule or service. Outcomes cover Forwarded, Blocked,
+  Local, Duplicate and Transit. The log resets on restart.
 
-The repeater never exposes messaging, channels or channels-based chat. Contact
-entries, regions, neighbours, ACL and traces are available on the repeater
-scope.
+The app has no node selector, traffic inspector, advanced console, network
+tabs, setup wizard or station settings editor.
 
-## State and policies
+## State
 
-Desired app state lives in `/config/apps/repeater/state.json` and the repeater
-node config lives under `/config/apps/repeater/repeater/`. Shared radio
-settings live in `/config/radio/config.json` and are managed in manager mode.
-Filter documents are stored under `/config/apps/repeater/filters/<node_id>.json`
-and apply while the app is active even when no browser is connected.
-
-Fresh state creates the repeater node immediately. First-run setup offers
-naming it and setting its identity. Existing WebUI data under
-`/config/apps/webui/` is not migrated.
+Filter rules, protections, channel keys and the app's revision live in
+`/config/apps/repeater/filters.json`. The repeater node config stays under the
+repeater app scope. Filters apply while the app is active, with or without a
+browser connected. Match counters and the packet log are RAM-only. There is no
+legacy state file or migration from older filter documents.
 
 ## Access, WiFi and ports
 
 Manager mode owns the shared web password. Apps read it through `mesh.auth`
 read-only and use the shared `mcmpy_session` SSO cookie (or an
 `Authorization: Bearer <token>` header for non-browser clients). With no
-password set, the app runs in open access. Signing out
-clears the shared cookie for all apps on this host. WiFi credentials and mode come from
-`/config/network/config.json` and are configured in manager mode; the app does
-not duplicate provisioning or override the saved hostname.
+password set, the app runs in open access. WiFi credentials and mode come from
+`/config/network/config.json` and are configured in manager mode.
 
 | Service | Port |
 |---|---:|
 | Repeater app UI | `8000` |
+
+## API
+
+The app exposes a small single-repeater API:
+
+- `GET /api/state`: station summary, errors and packet count
+- `GET /api/packets[?after=N]`: incremental packet outcome log
+- `GET /api/filters`: document, revision, channels, regions and counters
+- `PUT /api/filters`: replace the document with an expected `revision`
+- `POST /api/filters/reset`: reset rules, protections, channels and counters
+- `POST /api/filters/stats/reset`: reset match counters
+- `POST /api/filters/channels` and `DELETE /api/filters/channels`: manage
+  filter-owned channel keys
+
+Shared session, reboot and manager routes come from `WebApp`.
 
 ## Install
 
@@ -92,6 +93,3 @@ Package a local checkout with:
 ```bash
 tools/package_app.py apps/repeater
 ```
-
-This compiles `main.py` to `main.mpy` and stores `index.html`, `style.css` and
-`app.js` as precompressed static assets; fonts and the favicon stay plain.

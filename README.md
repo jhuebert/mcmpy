@@ -16,7 +16,7 @@ MeshCore clients and other nodes can join the same mesh.
 
 <p align="center">
   <img src="docs/images/manager/apps.png" alt="mcmpy manager showing installed apps" width="360">
-  <img src="docs/images/repeater/home.png" alt="mcmpy Repeater home dashboard" width="360">
+  <img src="docs/images/repeater/filters.png" alt="mcmpy Repeater filter rules and protections" width="360">
   <img src="docs/images/companions/companions.png" alt="mcmpy Companions companion manager" width="360">
 </p>
 
@@ -116,7 +116,7 @@ app format, `AppContext`, packaging tool and authoring guidance.
 
 | App | What it does |
 |---|---|
-| [`apps/repeater/`](apps/repeater/README.md) | Repeater console on `8000` with identity, forwarding, filters, traffic and diagnostics |
+| [`apps/repeater/`](apps/repeater/README.md) | Repeater filters and packet outcome log on `8000`; standard station config stays in MeshCore clients |
 | [`apps/companions/`](apps/companions/README.md) | Companion manager on `8100` for multiple companions, TCP/BLE endpoints and adverts |
 | [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, pacing and a web UI on `8200` |
 | [`apps/bbs/`](apps/bbs/README.md) | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console on `8300` |

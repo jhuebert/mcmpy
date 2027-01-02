@@ -200,8 +200,7 @@ class StatsCleanupTests(unittest.TestCase):
         from repeater import main as rpt_mod
 
         rpt_mgr = rpt_mod.RepeaterManager(
-            rpt_mod._default_state(),
-            os.path.join(self.tmp, "repeater", "state.json"),
+            config_root=os.path.join(self.tmp, "apps", "repeater") + "/",
             reset_fn=lambda: None,
             asset_dir=os.path.join(ROOT, "apps", "repeater"),
         )

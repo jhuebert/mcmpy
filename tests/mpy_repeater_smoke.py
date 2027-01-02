@@ -42,7 +42,7 @@ mesh.run = _orig_run
 mesh.reset()
 
 mgr = repeaterapp.make_repeater(
-    state_path=ROOT + "/config/apps/repeater/state.json",
+    config_root=ROOT + "/config/apps/repeater/",
     asset_dir="apps/repeater",
     reset_fn=lambda: None,
 )
@@ -69,28 +69,67 @@ status, ctype, body, headers = static("/style.css")
 assert status == 200 and ctype == "text/css"
 assert headers["Cache-Control"] == "public, no-cache" and "ETag" in headers
 status, ctype, body, _ = static("/app.js")
-assert status == 200 and b"/api/filters" in body and b"sessionStorage" not in body
-assert b"Access and sign-in" not in body and b"Power and manager" not in body
+assert status == 200 and b"/api/filters" in body and b"/api/packets" in body
+assert b"sessionStorage" not in body and b"Advanced console" not in body
 
 status, ctype, body = dispatch("GET", "/api/state")[:3]
 assert status == 200, body
 state = json.loads(body)
 assert state["app"]["id"] == "repeater" and state["device"]["port"] == 8000
-assert state["nodes"][0]["live"] is True
-assert state["device"]["needs_setup"] is True
+assert state["repeater"]["live"] is True and "nodes" not in state
+assert state["packets"]["seq"] == 0
 
-status, ctype, body = dispatch("POST", "/api/repeater", {"name": "Hilltop", "latitude": 47.6})[:3]
-assert status == 200, body
-assert mgr.repeater.name() == "Hilltop"
-status, ctype, body = dispatch("POST", "/api/radio", {"sf": 9})[:3]
-assert status == 404, body
-assert mesh.radio.config().sf.get() == 8
-status, ctype, body = dispatch("POST", "/api/setup", {"repeater": {"name": "Hilltop 2"}})[:3]
-assert status == 200 and json.loads(body)["ok"]
 status, ctype, body = dispatch("GET", "/api/filters")[:3]
-assert status == 200 and json.loads(body)["nodes"][0]["id"] == "repeater"
-assert dispatch("GET", "/api/backup")[0] == 404
-assert dispatch("POST", "/api/backup/import", {})[0] == 404
+assert status == 200, body
+filters = json.loads(body)
+assert filters["revision"] == 1
+doc = {
+    "version": 1,
+    "rules_enabled": True,
+    "monitor": False,
+    "rules": [
+        {
+            "id": "r1",
+            "name": "Drop raw",
+            "enabled": True,
+            "action": "drop",
+            "match": {"types": ["raw_custom"]},
+            "probability": 100,
+            "throttle_s": 0,
+        }
+    ],
+    "services": {
+        "advert_limiter": {"enabled": False, "hours": 0},
+        "dead_pair": {"enabled": False},
+    },
+}
+status, ctype, body = dispatch(
+    "PUT", "/api/filters", {"revision": 1, "document": doc}
+)[:3]
+assert status == 200, body
+assert json.loads(body)["revision"] == 2
+status, ctype, body = dispatch(
+    "POST", "/api/filters/channels", {"revision": 2, "name": "#test"}
+)[:3]
+assert status == 200, body
+assert json.loads(body)["channels"][0]["derived"] is True
+
+raw = mesh.build_packet(mesh.Route.DIRECT, mesh.PacketType.RAW_CUSTOM, b"hi")
+mgr.repeater.runtime.backend.inject_rx(raw, -20, -70, 100)
+mgr.repeater.runtime.step(100)
+status, ctype, body = dispatch("GET", "/api/packets")[:3]
+assert status == 200, body
+packets = json.loads(body)
+assert packets["seq"] == 1 and packets["packets"][0]["outcome"] == "blocked", packets
+assert packets["packets"][0]["decisions"][0]["name"] == "Drop raw"
+
+for method, path in (
+    ("GET", "/api/events"),
+    ("POST", "/api/repeater"),
+    ("POST", "/api/setup"),
+    ("GET", "/api/backup"),
+):
+    assert dispatch(method, path, {})[0] == 404, (method, path)
 
 # Shared manager-owned password and SSO cookie work on MicroPython.
 mesh.auth.set_password("smoke-pass-123")

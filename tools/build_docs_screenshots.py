@@ -10,7 +10,7 @@ Requires Chrome or Chromium. Set CHROME_BIN to choose a browser binary.
 
 Usage:
     tools/build_docs_screenshots.py
-    tools/build_docs_screenshots.py --only manager/apps repeater/home
+    tools/build_docs_screenshots.py --only manager/apps repeater/filters
     tools/build_docs_screenshots.py --list
 """
 
@@ -85,33 +85,19 @@ SHOTS = (
         "budget": 16000,
     },
     {
-        "name": "repeater/home",
+        "name": "repeater/filters",
         "kind": "repeater",
-        "query": {"view": "home"},
+        "query": {"view": "filters"},
         "width": 1440,
-        "height": 960,
+        "height": 1220,
         "budget": 16000,
     },
     {
-        "name": "repeater/traffic",
+        "name": "repeater/packets",
         "kind": "repeater",
-        "query": {"view": "traffic", "click": "packet-row"},
+        "query": {"view": "packets"},
         "width": 1440,
-        "height": 960,
-    },
-    {
-        "name": "repeater/configure",
-        "kind": "repeater",
-        "query": {"view": "configure-repeater"},
-        "width": 1440,
-        "height": 960,
-    },
-    {
-        "name": "repeater/filters",
-        "kind": "repeater",
-        "query": {"view": "configure-filters"},
-        "width": 1440,
-        "height": 960,
+        "height": 1000,
     },
 )
 
@@ -121,25 +107,10 @@ APP_VIEWS = {
         "companions": "#/companions",
     },
     "repeater": {
-        "home": "#/home",
-        "network": "#/network/contacts",
-        "network-contacts": "#/network/contacts",
-        "network-neighbors": "#/network/neighbors",
-        "network-regions": "#/network/regions",
-        "network-acl": "#/network/acl",
-        "network-routes": "#/network/routes",
-        "traffic": "#/traffic",
-        "configure": "#/configure/repeater",
-        "configure-repeater": "#/configure/repeater",
-        "configure-filters": "#/configure/filters",
-        "configure-console": "#/configure/console",
+        "filters": "#/filters",
+        "packets": "#/packets",
     },
 }
-CLICK_TARGETS = {
-    "packet-row": ".packet-row[data-packet-seq]",
-}
-
-
 def load_fixture(kind):
     name = "manager.json" if kind == "manager" else kind + ".json"
     with open(os.path.join(FIXTURE_DIR, name), "r") as f:
@@ -184,55 +155,31 @@ def manager_page(index_html, query):
     return index_html.replace(marker, bootstrap + marker, 1)
 
 
-def _app_bootstrap(kind, view, click, node_id):
-    default_hash = "#/companions" if kind == "companions" else "#/home"
+def _app_bootstrap(kind, view):
+    default_hash = "#/companions" if kind == "companions" else "#/filters"
     target_hash = APP_VIEWS[kind].get(view, default_hash)
-    click_selector = CLICK_TARGETS.get(click, "")
     return """
 <script>
 (function(){
   var targetHash = %s;
-  var nodeId = %s;
-  var clickSelector = %s;
-  var routeSent = false;
   var timer = setInterval(function(){
     var app = document.getElementById("app");
     if (!app || app.hidden) return;
-    if (!routeSent) {
-      if (location.hash !== targetHash) location.hash = targetHash;
-      routeSent = true;
-      return;
-    }
-    if (nodeId) {
-      var scope = document.getElementById("globalNodeSel");
-      if (!scope || scope.value !== nodeId) {
-        if (!scope) return;
-        scope.value = nodeId;
-        scope.dispatchEvent(new Event("change", { bubbles: true }));
-        return;
-      }
-    }
-    if (clickSelector) {
-      var target = document.querySelector(clickSelector);
-      if (!target) return;
-      target.click();
-    }
+    if (location.hash !== targetHash) location.hash = targetHash;
     clearInterval(timer);
   }, 60);
 })();
 </script>
-""" % (json.dumps(target_hash), json.dumps(node_id), json.dumps(click_selector))
+""" % (json.dumps(target_hash),)
 
 
 def app_page(kind, index_html, query):
-    default_view = "companions" if kind == "companions" else "home"
+    default_view = "companions" if kind == "companions" else "filters"
     view = (query.get("view") or [default_view])[0]
-    click = (query.get("click") or [""])[0]
-    node_id = (query.get("node") or [""])[0]
     marker = '<script src="/app.js"></script>'
     if marker not in index_html:
         raise RuntimeError("apps/%s/index.html is missing app.js script tag" % kind)
-    bootstrap = _app_bootstrap(kind, view, click, node_id)
+    bootstrap = _app_bootstrap(kind, view)
     return index_html.replace(marker, bootstrap + marker, 1)
 
 def _http_send(handler, status, ctype, payload, head_only=False):
@@ -415,7 +362,14 @@ def make_app_handler(kind, fixture):
                 _http_send(self, 200, "application/json", _json_payload(doc), head_only)
                 return True
             if path == "/api/packets":
-                doc = {"ok": True, "packets": packets}
+                after = (query.get("after") or [""])[0]
+                rows = packets
+                if after:
+                    try:
+                        rows = [p for p in packets if int(p.get("seq", 0)) > int(after)]
+                    except Exception:
+                        rows = []
+                doc = {"ok": True, "seq": len(packets), "packets": rows}
                 _http_send(self, 200, "application/json", _json_payload(doc), head_only)
                 return True
             if path == "/api/filters" and filters is not None:
