@@ -225,7 +225,7 @@
         '<button type="button" class="mc-icon-btn" data-mc-copy="' + esc(pubkey) + '" data-mc-copy-label="Public key copied" title="Copy public key" aria-label="Copy public key">' + icon("copy") + "</button></div>" :
         '<span class="mc-muted">Unavailable</span>') + "</div></section>";
     var defaultWarning = rep.admin_password_is_default ?
-      '<div class="mc-banner mc-banner-warn">' + icon("alert-triangle") +
+      '<div class="mc-banner mc-banner-warn repeater-warning">' + icon("alert-triangle") +
       '<div class="mc-banner-body"><strong>Default admin password is still active</strong>' +
       "<span>Set a new repeater admin password before exposing this station.</span></div></div>" : "";
     var password = '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Admin password</h2>' +
