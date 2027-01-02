@@ -67,8 +67,9 @@ The fixed system prompt explains that the bot is an AI, that people use the
 channel mainly to talk with it while other humans sometimes talk among
 themselves, that it should read the room and not reply to everything, that
 messages are short plain text on a slow shared radio, that sender names are
-unauthenticated display labels, and how memory, wake-ups and tools work. Only
-bot name and personality are tunable; the rest of the prompt stays in code.
+unauthenticated display labels, that mentioning someone uses the MeshCore form
+`@[Name]`, and how memory, wake-ups and tools work. Only bot name and
+personality are tunable; the rest of the prompt stays in code.
 
 If a newer channel message arrives while a model request is in flight, the
 response is discarded and the newer message batch is evaluated again with the
@@ -82,24 +83,30 @@ memory notes and configuration.
 MeshCore channel messages are limited to 160 bytes including the `Name: `
 sender prefix. AI Chat sends at most one message per response. The body is
 strictly under 140 UTF-8 bytes and is further limited by the sender prefix.
-Longer model text is truncated once at a safe UTF-8 boundary, preferring a word
-boundary, before sending. The effective byte limit and current bot name are
-always present in the prompt and `send_message` tool description.
+Responses automatically include MeshCore mentions for the sender or senders of
+the messages in the turn, in the form `@[Sender]`, unless the model already
+included a mention. Mention tags count toward the body byte limit. Longer model
+text is truncated once at a safe UTF-8 boundary, preferring a word boundary,
+before sending. The effective byte limit and current bot name are always
+present in the prompt and `send_message` tool description.
 
 Outgoing messages obey the persisted **Behavior** settings:
 
 | Setting | Default | Range |
 |---|---:|---:|
+| Minimum reply delay | 10 seconds | 0 to 3600 |
 | Minimum gap between sends | 20 seconds | 0 to 3600 |
-| Maximum messages per hour | 6 | 1 to 60 |
+| Maximum messages per hour | 30 | 1 to 60 |
 | Minimum wake-up delay | 1 minute | 1 to 1440 minutes |
 | Maximum wake-up delay | 24 hours | 1 to 10080 minutes |
 | Retry delay after a failed request | 30 seconds | 0 to 600 (0 disables) |
 
-A reply that arrives inside the minimum gap or after the hourly cap is skipped
-and recorded in status counters; it is never queued for late delivery. Errors
-are shown in the UI and redacted of secrets. No error text is posted to the
-channel.
+A response is queued for transmit no sooner than the minimum reply delay after
+the latest incoming message in the turn. That delay is passed to the kernel
+outbound queue so it does not block the app or radio loop. A reply that arrives
+inside the minimum gap or after the hourly cap is skipped and recorded in
+status counters; it is never queued for late delivery. Errors are shown in the
+UI and redacted of secrets. No error text is posted to the channel.
 
 ## Model endpoint
 

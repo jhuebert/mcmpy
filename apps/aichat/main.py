@@ -189,8 +189,9 @@ def _default_state():
             "verify_tls": True,
         },
         "behavior": {
+            "min_reply_delay_s": 10,
             "min_send_gap_s": 20,
-            "max_messages_per_hour": 6,
+            "max_messages_per_hour": 30,
             "wake_min_minutes": 1,
             "wake_max_minutes": 1440,
             "retry_delay_s": 30,
@@ -293,6 +294,7 @@ def _load_state(path):
     behavior = doc.get("behavior")
     if isinstance(behavior, dict):
         ranges = {
+            "min_reply_delay_s": (0, 3600),
             "min_send_gap_s": (0, 3600),
             "max_messages_per_hour": (1, 60),
             "wake_min_minutes": (1, 1440),
@@ -427,6 +429,10 @@ def _prepare_behavior_update(current, data):
     if not isinstance(data, dict):
         raise ValueError("behavior update must be an object")
     out = dict(current)
+    if "min_reply_delay_s" in data:
+        out["min_reply_delay_s"] = _int_value(
+            data, "min_reply_delay_s", out["min_reply_delay_s"], 0, 3600
+        )
     if "min_send_gap_s" in data:
         out["min_send_gap_s"] = _int_value(data, "min_send_gap_s", out["min_send_gap_s"], 0, 3600)
     if "max_messages_per_hour" in data:
@@ -472,6 +478,25 @@ def _truncate_utf8(text, max_bytes):
         if len(prefix.encode("utf-8")) >= max(1, max_bytes // 2):
             cut = prefix
     return cut.strip()
+
+
+def _fit_reply_text(text, senders, limit):
+    if not senders or any("@[%s]" % sender in text for sender in senders):
+        return _truncate_utf8(text, limit)
+    mention = ""
+    for sender in senders:
+        tag = "@[%s]" % sender
+        candidate = (mention + " " + tag) if mention else tag
+        if len(candidate.encode("utf-8")) + 1 > limit:
+            break
+        mention = candidate
+    if not mention:
+        return _truncate_utf8(text, limit)
+    room = limit - len(mention.encode("utf-8")) - 1
+    body = _truncate_utf8(text, room)
+    if body:
+        return mention + " " + body
+    return mention
 
 
 # -- manager ------------------------------------------------------------------
@@ -756,6 +781,7 @@ class AIChatManager(web.WebApp):
         text = str(getattr(msg, "text", "") or "")
         now_s = self._now_s()
         entry = self.memory.append(sender, text, False, now_s)
+        entry["received_ms"] = clock.now_ms()
         if self.memory.last_error:
             self._memory_errors += 1
             self._record_error("memory", OSError(self.memory.last_error))
@@ -1043,6 +1069,33 @@ class AIChatManager(web.WebApp):
             else:
                 self._note_tool_error("unknown tool: %s" % str(name)[:64])
 
+    def _batch_senders(self):
+        bot_name = str(self.state["bot"].get("name", "")).lower()
+        names = []
+        for entry in self._request_messages or []:
+            sender = clean_prompt_line(entry.get("sender", ""))
+            if not sender or sender.lower() == bot_name:
+                continue
+            if sender not in names:
+                names.append(sender)
+        return names
+
+    def _reply_delay_ms(self):
+        delay_s = int(self.state["behavior"].get("min_reply_delay_s", 0) or 0)
+        if delay_s <= 0:
+            return 0
+        received_ms = None
+        for entry in reversed(self._request_messages or []):
+            value = entry.get("received_ms")
+            if isinstance(value, int) and not isinstance(value, bool):
+                received_ms = value
+                break
+        if received_ms is None:
+            return 0
+        elapsed = int(util.elapsed_ms(received_ms, clock.now_ms()))
+        remaining = delay_s * 1000 - elapsed
+        return remaining if remaining > 0 else 0
+
     def _send_channel_text(self, text):
         if self.state.get("paused"):
             self._last_action = {"action": "paused", "when_s": self._now_s()}
@@ -1053,8 +1106,12 @@ class AIChatManager(web.WebApp):
             self._last_action = {"action": "error", "when_s": self._now_s()}
             return False
         bot_name = self.state["bot"]["name"]
+        cleaned = clean_prompt_line(text)
+        if not cleaned:
+            self._last_action = {"action": "empty", "when_s": self._now_s()}
+            return False
         limit = ai.reply_byte_limit(bot_name)
-        fitted = _truncate_utf8(clean_prompt_line(text), limit)
+        fitted = _fit_reply_text(cleaned, self._batch_senders(), limit)
         if not fitted:
             self._last_action = {"action": "empty", "when_s": self._now_s()}
             return False
@@ -1084,7 +1141,10 @@ class AIChatManager(web.WebApp):
             return False
         try:
             result = self.node.send_channel_message(
-                channel_name, fitted, sender_name=bot_name
+                channel_name,
+                fitted,
+                sender_name=bot_name,
+                delay_ms=self._reply_delay_ms(),
             )
             success = bool(result)
             if hasattr(result, "success"):
@@ -1231,6 +1291,7 @@ class AIChatManager(web.WebApp):
                 "model_timeout_min": MIN_MODEL_TIMEOUT_S,
                 "model_timeout_max": MAX_MODEL_TIMEOUT_S,
                 "behavior_ranges": {
+                    "min_reply_delay_s": [0, 3600],
                     "min_send_gap_s": [0, 3600],
                     "max_messages_per_hour": [1, 60],
                     "wake_min_minutes": [1, 1440],

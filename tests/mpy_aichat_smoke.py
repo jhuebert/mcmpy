@@ -73,6 +73,8 @@ assert state["model_configured"] is False
 assert state["limits"]["max_reply_bytes"] == 139
 assert state["limits"]["memory_chars"] == 1500
 assert state["limits"]["context_chars"] == 5000
+assert state["behavior"]["min_reply_delay_s"] == 10
+assert state["behavior"]["max_messages_per_hour"] == 30
 
 # Bot, single channel and write-only keys.
 status, ctype, body = dispatch(
@@ -214,7 +216,7 @@ aichatapp.ai.chat_completion = original_chat
 assert len(sent) == 1, sent
 assert sent[0][0] == "#mpy"
 assert sent[0][2] == "Meshy"
-assert sent[0][1] == "Hello from MicroPython"
+assert sent[0][1] == "@[Alice] Hello from MicroPython"
 assert len(sent[0][1].encode("utf-8")) < 140
 state = json.loads(dispatch("GET", "/api/state")[2])
 assert state["status"]["last_request"]["state"] == "ok"

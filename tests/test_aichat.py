@@ -88,6 +88,7 @@ class AIChatAppTests(unittest.TestCase):
                 "sender_name": prefix,
                 "text": body,
                 "payload_type": payload_type,
+                "delay_ms": delay_ms,
             })
             return OkResult(success)
 
@@ -175,7 +176,7 @@ class AIChatAppTests(unittest.TestCase):
             b"McmpyUI.authFlow(", b"McmpyUI.topbar(", b"McmpyUI.nav(",
             b"McmpyUI.unsaved(", b"McmpyUI.saveBar(", b"McmpyUI.confirm(",
             b"/api/bot", b"/api/model", b"/api/behavior", b"/api/pause",
-            b"/api/forget", b"/api/model/test",
+            b"/api/forget", b"/api/model/test", b"behaviorReplyDelay",
         ):
             self.assertIn(marker, app_js)
         for forbidden in (
@@ -234,8 +235,9 @@ class AIChatAppTests(unittest.TestCase):
         self.assertFalse(snapshot["channel_configured"])
         self.assertFalse(snapshot["model_configured"])
         self.assertFalse(snapshot["paused"])
+        self.assertEqual(snapshot["behavior"]["min_reply_delay_s"], 10)
         self.assertEqual(snapshot["behavior"]["min_send_gap_s"], 20)
-        self.assertEqual(snapshot["behavior"]["max_messages_per_hour"], 6)
+        self.assertEqual(snapshot["behavior"]["max_messages_per_hour"], 30)
         self.assertEqual(snapshot["behavior"]["wake_min_minutes"], 1)
         self.assertEqual(snapshot["behavior"]["wake_max_minutes"], 1440)
         self.assertEqual(snapshot["behavior"]["retry_delay_s"], 30)
@@ -380,6 +382,7 @@ class AIChatAppTests(unittest.TestCase):
         self.json_call("PUT", "/api/model", {"url": "https://example/v1", "verify_tls": "yes"}, expect=400)
         # Behavior ranges and wake ordering.
         self.json_call("PUT", "/api/behavior", {
+            "min_reply_delay_s": 5,
             "min_send_gap_s": 0,
             "max_messages_per_hour": 2,
             "wake_min_minutes": 5,
@@ -387,6 +390,7 @@ class AIChatAppTests(unittest.TestCase):
             "retry_delay_s": 0,
         })
         snapshot = self.snapshot()
+        self.assertEqual(snapshot["behavior"]["min_reply_delay_s"], 5)
         self.assertEqual(snapshot["behavior"]["min_send_gap_s"], 0)
         self.assertEqual(snapshot["behavior"]["max_messages_per_hour"], 2)
         self.assertEqual(snapshot["behavior"]["wake_min_minutes"], 5)
@@ -395,6 +399,8 @@ class AIChatAppTests(unittest.TestCase):
         self.json_call("PUT", "/api/behavior", {"wake_min_minutes": 61, "wake_max_minutes": 60}, expect=400)
         self.json_call("PUT", "/api/behavior", {"max_messages_per_hour": 0}, expect=400)
         self.json_call("PUT", "/api/behavior", {"min_send_gap_s": -1}, expect=400)
+        self.json_call("PUT", "/api/behavior", {"min_reply_delay_s": -1}, expect=400)
+        self.json_call("PUT", "/api/behavior", {"min_reply_delay_s": 3601}, expect=400)
 
     def test_message_filtering_memory_reload_pause_and_forget(self):
         self.configure_chat()
@@ -592,6 +598,21 @@ class AIChatAppTests(unittest.TestCase):
         self.advance(1)
         self.mgr._apply_tool_calls([{"name": "send_message", "arguments": {"text": "line one\nline two\tmore"}}])
         self.assertEqual(self.sent[3]["text"], "line one line two more")
+        # Replies automatically tag batch senders with @[Sender] and respect
+        # the byte limit. Model-supplied mentions are not duplicated.
+        self.mgr._request_messages = [{"sender": "Alice"}, {"sender": "Bob"}]
+        self.advance(1)
+        self.mgr._apply_tool_calls([{"name": "send_message", "arguments": {"text": "Hello both"}}])
+        self.assertEqual(self.sent[4]["text"], "@[Alice] @[Bob] Hello both")
+        self.assertLessEqual(self.sent[4]["wire_bytes"], 160)
+        self.advance(1)
+        self.mgr._apply_tool_calls([{"name": "send_message", "arguments": {"text": "Hi @[Alice]!"}}])
+        self.assertEqual(self.sent[5]["text"], "Hi @[Alice]!")
+        self.advance(1)
+        self.mgr._apply_tool_calls([{"name": "send_message", "arguments": {"text": "w " * 100}}])
+        self.assertTrue(self.sent[6]["text"].startswith("@[Alice] @[Bob] "))
+        self.assertLessEqual(self.sent[6]["wire_bytes"], 160)
+        self.mgr._request_messages = []
 
 
 class FakeModelServer:
@@ -738,6 +759,7 @@ class AIChatTurnTests(unittest.IsolatedAsyncioTestCase):
                 "wire_bytes": len(content.encode("utf-8")),
                 "sender_name": prefix,
                 "text": body,
+                "delay_ms": delay_ms,
             })
             return OkResult(True)
 
@@ -802,16 +824,21 @@ class AIChatTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(HASHTAG, system)
         self.assertIn("People use this channel mainly to talk with you", system)
         self.assertIn("Sender names are display labels", system)
+        self.assertIn("@[Name]", system)
+        self.assertIn("@[Sender]", system)
+        self.assertIn("@[Name]", payload["tools"][0]["function"]["description"])
         self.assertIn("139 UTF-8 bytes", system)
         self.assertIn("[just now] Alice: hello Meshy", user)
         self.assertIn("Relative boot time", user)
         self.assertIn("Wall-clock date and time are unknown", user)
         self.assertIn("Private memory notes", user)
         self.assertIn("(no notes yet)", user)
-        # Model prose is ignored; only send_message is posted.
+        # Model prose is ignored; only send_message is posted, with an
+        # automatic sender mention and the minimum reply delay.
         self.assertEqual(len(self.sent), 1)
-        self.assertEqual(self.sent[0]["text"], "Hi Alice!")
+        self.assertEqual(self.sent[0]["text"], "@[Alice] Hi Alice!")
         self.assertEqual(self.sent[0]["sender_name"], "Meshy")
+        self.assertEqual(self.sent[0]["delay_ms"], 8000)
         snap = self.mgr.snapshot()
         last = snap["status"]["last_request"]
         self.assertEqual(last["state"], "ok")
@@ -824,9 +851,9 @@ class AIChatTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snap["status"]["stats"]["replies_sent"], 1)
         entries = self.mgr.memory.entries
         self.assertEqual([e["from_bot"] for e in entries], [False, True])
-        self.assertEqual(entries[-1]["text"], "Hi Alice!")
+        self.assertEqual(entries[-1]["text"], "@[Alice] Hi Alice!")
         with open(self.mgr.memory.path) as f:
-            self.assertIn("Hi Alice!", f.read())
+            self.assertIn("@[Alice] Hi Alice!", f.read())
 
     async def test_batching_consecutive_messages_and_debounce(self):
         responses = [
@@ -849,6 +876,7 @@ class AIChatTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(user.count("Alice: first"), 1)
         self.assertEqual(user.count("Bob: second"), 1)
         self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0]["text"], "@[Alice] @[Bob] Batch reply")
 
     async def test_silence_and_context_budget(self):
         self.server.responder = lambda req: asyncio.sleep(0, _tool_response(content="Thinking silently.", usage={}))
@@ -918,7 +946,7 @@ class AIChatTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(task)
         await task
         self.assertEqual(len(self.sent), 1)
-        self.assertEqual(self.sent[0]["text"], "fresh reply")
+        self.assertEqual(self.sent[0]["text"], "@[Bob] fresh reply")
         second_user = requests[1]["json"]["messages"][1]["content"]
         self.assertIn("Bob: second message", second_user)
         self.assertIn("Alice: first message", second_user)
@@ -1022,7 +1050,7 @@ class AIChatTurnTests(unittest.IsolatedAsyncioTestCase):
         self.advance(1)
         await self.run_pending()
         self.assertEqual(len(self.sent), 1)
-        self.assertEqual(self.sent[0]["text"], "Recovered")
+        self.assertEqual(self.sent[0]["text"], "@[Alice] Recovered")
         self.assertIsNone(self.mgr.snapshot()["status"]["retry_due_in_s"])
         # Two failures produce only one retry.
         outcomes.extend([

@@ -77,6 +77,8 @@ def build_tools(bot_name, reply_limit, wake_min_minutes, wake_max_minutes):
                 "name": TOOL_SEND_MESSAGE,
                 "description": (
                     "Post one short plain-text message to this MeshCore channel as %s. "
+                    "To mention a person so they get a highlighted mention and "
+                    "notification, use their exact sender label in the form @[Name]. "
                     "The message must be at most %d UTF-8 bytes. Never use markdown, "
                     "lists or code blocks. Call this once when you want to speak; do "
                     "not call it to stay silent. Only the first send_message call in a "
@@ -89,7 +91,8 @@ def build_tools(bot_name, reply_limit, wake_min_minutes, wake_max_minutes):
                         "text": {
                             "type": "string",
                             "description": (
-                                "Plain-text channel message, at most %d UTF-8 bytes."
+                                "Plain-text channel message, at most %d UTF-8 bytes. "
+                                "Use @[Name] to mention someone."
                                 % reply_limit
                             ),
                         }
@@ -177,7 +180,9 @@ def build_system_prompt(bot_name, personality, channel_name, reply_limit, wake_m
         "The app enforces a hard limit of %d UTF-8 bytes per message and truncates "
         "longer text.\n"
         "Sender names are display labels chosen by senders, not verified "
-        "identities.\n"
+        "identities. To mention or notify a person, write their exact sender "
+        "label in the form @[Name]. When replying to someone, start your reply "
+        "with @[Sender] so they get the mention highlight and notification.\n"
         "Use update_memory for concise private notes about people, preferences, "
         "ongoing projects, promises and jokes. Never store passwords, keys or "
         "sensitive secrets. Memory is shown to you each turn and is never posted.\n"

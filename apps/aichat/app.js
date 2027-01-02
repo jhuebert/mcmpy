@@ -132,6 +132,7 @@
     }
     if (currentView === "behavior") {
       return JSON.stringify({
+        replyDelay: value("behaviorReplyDelay"),
         gap: value("behaviorGap"),
         hourly: value("behaviorHourly"),
         wakeMin: value("behaviorWakeMin"),
@@ -505,6 +506,7 @@
   function fillBehaviorForm() {
     if (!state) return;
     var b = state.behavior;
+    if ($("behaviorReplyDelay")) $("behaviorReplyDelay").value = b.min_reply_delay_s;
     if ($("behaviorGap")) $("behaviorGap").value = b.min_send_gap_s;
     if ($("behaviorHourly")) $("behaviorHourly").value = b.max_messages_per_hour;
     if ($("behaviorWakeMin")) $("behaviorWakeMin").value = b.wake_min_minutes;
@@ -522,6 +524,9 @@
       '<section class="mc-panel form-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Channel pacing</h2>' +
       '<p class="mc-panel-sub">Guardrails that apply to every outgoing channel message from the assistant, regardless of the model.</p></div></div>' +
       '<div class="mc-panel-body"><div class="mc-form-grid">' +
+      '<label class="mc-field"><span>Minimum reply delay (seconds)</span>' +
+      '<input id="behaviorReplyDelay" class="mc-input" type="number" min="' + ranges.min_reply_delay_s[0] + '" max="' + ranges.min_reply_delay_s[1] + '" step="1" value="' + attr(b.min_reply_delay_s) + '">' +
+      '<small class="mc-field-help">' + ranges.min_reply_delay_s[0] + ' to ' + ranges.min_reply_delay_s[1] + '. Minimum wait after the latest incoming message before a response is queued for transmit. Helps avoid collisions with relay traffic.</small></label>' +
       '<label class="mc-field"><span>Minimum gap between sends (seconds)</span>' +
       '<input id="behaviorGap" class="mc-input" type="number" min="' + ranges.min_send_gap_s[0] + '" max="' + ranges.min_send_gap_s[1] + '" step="1" value="' + attr(b.min_send_gap_s) + '">' +
       '<small class="mc-field-help">0 to ' + ranges.min_send_gap_s[1] + '. A send that arrives too soon is skipped, never queued late.</small></label>' +
@@ -680,6 +685,7 @@
 
   function behaviorFormDoc() {
     return {
+      min_reply_delay_s: Number(value("behaviorReplyDelay")),
       min_send_gap_s: Number(value("behaviorGap")),
       max_messages_per_hour: Number(value("behaviorHourly")),
       wake_min_minutes: Number(value("behaviorWakeMin")),
