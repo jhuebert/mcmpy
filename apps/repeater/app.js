@@ -1073,6 +1073,7 @@
       if (!target || !target.closest) return;
       var actionBtn = target.closest("[data-action]");
       if (actionBtn) {
+        if (/INPUT|SELECT|TEXTAREA/.test(actionBtn.tagName)) return;
         event.preventDefault();
         handleAction(actionBtn.getAttribute("data-action"), actionBtn);
       }
