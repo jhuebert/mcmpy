@@ -503,9 +503,10 @@ Common methods on `BaseNode`:
   `pubkey` read-only bytes property; `position()` getter returning
   `(lat, lon)` degrees / `position(lat, lon)` setter;
   `set_position_microdegrees(lat, lon)`; `admin_password(pw)` setter only
-  (stores a salted verifier; `None` clears); `guest_password(pw)`,
-  `read_only_password(pw)`, `owner_info(text)`, `allow_read_only(bool)`
-  getters/setters for repeater/server access control.
+  (stores a salted verifier; `None` clears; at most 15 UTF-8 bytes);
+  `guest_password(pw)`, `read_only_password(pw)` (same 15-byte limit),
+  `owner_info(text)`, `allow_read_only(bool)` getters/setters for
+  repeater/server access control.
 - Regions: `add_region(name, psk=None)` (canonicalises `#`; public names derive
   `sha256(name_bytes[:30])[:16]` with an implicit `#` for non-hashtag names,
   private `$name` regions require an explicit 16-byte `psk`, wildcard `*` is
@@ -561,7 +562,9 @@ Common methods on `BaseNode`:
   prefix on `TXT_TYPE_SIGNED_PLAIN` (room-server post pushes). `send_login`
   sends MeshCore's room (`timestamp, sync_since, password`) or
   repeater/sensor (`timestamp, password`) ANON_REQ and matches the reply by
-  peer key. Exported wire constants: `ADV_TYPE_CHAT/REPEATER/ROOM/SENSOR`,
+  peer key. MeshCore login passwords are limited to 15 bytes; `send_login`
+  truncates longer input. Exported wire constants:
+  `ADV_TYPE_CHAT/REPEATER/ROOM/SENSOR`,
   `TXT_TYPE_PLAIN/CLI_DATA/SIGNED_PLAIN/CLI_COMMAND`,
   `REQ_TYPE_GET_STATUS/KEEP_ALIVE/GET_TELEMETRY_DATA/GET_OWNER_INFO`,
   `RESP_SERVER_LOGIN_OK`.

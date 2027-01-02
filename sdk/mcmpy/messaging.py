@@ -65,6 +65,22 @@ ADV_NAME_MASK = 0x80
 MAX_ADVERT_DATA_SIZE = 32
 MAX_TEXT_LEN = 160
 MAX_GROUP_DATA_LENGTH = 165
+MAX_PASSWORD_BYTES = 15
+
+
+def password_bytes(password, label="password"):
+    """Validate a MeshCore login password and return its UTF-8 bytes."""
+    if not isinstance(password, str):
+        raise ValueError("%s must be a string" % label)
+    raw = password.encode("utf-8")
+    if len(raw) > MAX_PASSWORD_BYTES:
+        raise ValueError(
+            "%s must be at most %d bytes" % (label, MAX_PASSWORD_BYTES)
+        )
+    if b"\x00" in raw:
+        raise ValueError("%s must not contain NUL" % label)
+    return raw
+
 
 REQ_TYPE_GET_STATUS = 0x01
 REQ_TYPE_KEEP_ALIVE = 0x02
@@ -1484,7 +1500,7 @@ class Messenger:
             password = password.encode("utf-8", "replace")
         else:
             password = bytes(password or b"")
-        password = password[:15]
+        password = password[:MAX_PASSWORD_BYTES]
         if sync_since is None:
             sync_since = int(getattr(contact, "sync_since", 0) or 0) if contact is not None else 0
         tag = self._next_tag()

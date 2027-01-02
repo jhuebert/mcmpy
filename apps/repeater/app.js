@@ -1511,7 +1511,7 @@
       '<div class="mc-form-grid">' +
       '<div class="mc-field"><label for="r_guest">Guest password</label><input id="r_guest" name="guest_password" maxlength="15" value="' + esc(vals.guest_password) + '"' + dis + '></div>' +
       '<div class="mc-field"><label for="r_ropw">Read-only password</label><input id="r_ropw" name="read_only_password" maxlength="15" value="' + esc(vals.read_only_password) + '"' + dis + '></div>' +
-      '<div class="mc-field"><label for="r_adminpw">New admin password</label><input id="r_adminpw" name="admin_password" type="password" maxlength="64" placeholder="Blank = keep current" autocomplete="new-password"' + dis + '></div>' +
+      '<div class="mc-field"><label for="r_adminpw">New admin password</label><input id="r_adminpw" name="admin_password" type="password" maxlength="15" placeholder="Blank = keep current" autocomplete="new-password"' + dis + '></div>' +
       '</div></section></div>' + changeBarHtml() + "</form>" +
       '<div style="height:16px"></div><div class="settings-columns"><section class="mc-panel form-panel"><div class="mc-panel-head"><div><h3 class="mc-panel-title">Adverts and discovery</h3><p class="mc-panel-sub">Send an advert now or ask nearby repeaters to answer discovery. Replies appear in Network.</p></div></div>' +
       '<div class="mc-form-actions">' +
@@ -1787,7 +1787,7 @@
       '<div class="mc-field mc-span-2"><label for="wz_name">Repeater name</label><input id="wz_name" maxlength="31" value="' + esc(rep.name && rep.name !== "repeater" ? rep.name : "") + '"></div>' +
       '<div class="mc-field"><label for="wz_lat">Latitude</label><input id="wz_lat" type="number" step="0.000001" min="-90" max="90" value="' + esc(rep.latitude != null && rep.live ? fmtInputNum(rep.latitude) : "") + '"></div>' +
       '<div class="mc-field"><label for="wz_lon">Longitude</label><input id="wz_lon" type="number" step="0.000001" min="-180" max="180" value="' + esc(rep.longitude != null && rep.live ? fmtInputNum(rep.longitude) : "") + '"></div>' +
-      '<div class="mc-field"><label for="wz_admin">Repeater admin password</label><input id="wz_admin" type="password" maxlength="64" autocomplete="new-password" placeholder="Blank = keep current"></div>' +
+      '<div class="mc-field"><label for="wz_admin">Repeater admin password</label><input id="wz_admin" type="password" maxlength="15" autocomplete="new-password" placeholder="Blank = keep current"></div>' +
       '</div>';
     McmpyUI.dialog({
       eyebrow: "Getting started",

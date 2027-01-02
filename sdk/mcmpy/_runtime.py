@@ -26,7 +26,7 @@ from ._constants import (
     VERSION,
 )
 from ._model import OUT_PATH_UNKNOWN, Channel, Contact, Packet, decode_path_len, encode_path_len
-from .messaging import Messenger, TXT_TYPE_PLAIN, _channel_secret32
+from .messaging import Messenger, TXT_TYPE_PLAIN, _channel_secret32, password_bytes
 from ._telemetry import TelemetryService
 from . import filtering as _flt
 from . import events as _events
@@ -2175,7 +2175,12 @@ class Runtime(_events._HandlerDispatch):
         return "OK"
 
     def _fw_set_auth_field(self, key, value, node):
-        pw = value[:15]
+        pw = value
+        label = "guest password" if key == "guest.password" else "read-only password"
+        try:
+            password_bytes(pw, label)
+        except ValueError as exc:
+            return "Error, %s" % (exc,)
         guest = getattr(self, "guest_password", "") or ""
         ro = getattr(self, "read_only_password", "") or ""
         admin_ok = bool(
@@ -2528,9 +2533,13 @@ class Runtime(_events._HandlerDispatch):
             parts = rest.split(None, 1)
             return self._fw_set(parts[0], parts[1] if len(parts) > 1 else "", allow_secrets=allow_secrets)
         if line.startswith("password "):
-            pw = line[9:].strip()[:15]
+            pw = line[9:].strip()
             if not pw:
                 return "Error, empty password"
+            try:
+                password_bytes(pw, "admin password")
+            except ValueError as exc:
+                return "Error, %s" % (exc,)
             rt = self
             guest = getattr(rt, "guest_password", "") or ""
             ro = getattr(rt, "read_only_password", "") or ""

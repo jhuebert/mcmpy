@@ -43,8 +43,9 @@ the Companions and Bot apps.
   errors. The packet ring is bounded RAM only.
 - **Configure**: identity and position with browser geolocation fill, advert
   location policy, zero-hop and flood advert intervals, path hash mode,
-  forwarding and login switches, multi-ACK and access passwords; the per-node
-  JSON policy editor with relay rules, responder policies, adaptive services
+  forwarding and login switches, multi-ACK and access passwords (each up to
+  15 UTF-8 bytes); the per-node JSON policy editor with relay rules,
+  responder policies, adaptive services
   (`advert_limiter`, `spam`, `dead_pair`), validation before apply and recent
   decision records; and owner console. Restart is available from the profile
   menu and the Configure header; use the profile menu to return to manager.

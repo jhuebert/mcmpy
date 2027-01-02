@@ -239,6 +239,18 @@ class RepeaterAppTests(unittest.TestCase):
         self.assertEqual(self.mgr.repeater.name(), "Fresh Hill")
         self.assertFalse(self.state()["device"]["needs_setup"])
 
+    def test_repeater_password_limits(self):
+        self.json_call("POST", "/api/repeater", {"admin_password": "x" * 16}, expect=400)
+        self.json_call("POST", "/api/repeater", {"admin_password": "é" * 8}, expect=400)
+        self.assertFalse(self.mgr.repeater.check_admin_password("x" * 16))
+        changed = self.json_call(
+            "POST", "/api/repeater", {"admin_password": "x" * 15}
+        )
+        self.assertTrue(changed["ok"])
+        self.assertTrue(self.mgr.repeater.check_admin_password("x" * 15))
+        self.json_call("POST", "/api/repeater", {"guest_password": "é" * 8}, expect=400)
+        self.json_call("POST", "/api/repeater", {"read_only_password": "é" * 8}, expect=400)
+
     def test_validation_reboot_and_http(self):
         # WiFi is device-global; there are no provisioning endpoints in this app.
         cfg = mesh.net.config()
