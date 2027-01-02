@@ -30,6 +30,7 @@ from ._device import get_device
 from .util import random_seed_32
 from ._model import Contact
 from ._runtime import Runtime
+from .messaging import password_bytes
 
 _UNSET = object()
 DEFAULT_BOARDS_DIR = "/boards"
@@ -434,7 +435,9 @@ class BaseNode:
             # the role default for Repeaters, matching MeshCore firmware).
             self.runtime.kv_set("sys.admin", b"")
         elif isinstance(password, str) and password:
-            verifier = hashlib.sha256(b"mcmpy-admin:" + password.encode()).digest()
+            verifier = hashlib.sha256(
+                b"mcmpy-admin:" + password_bytes(password, "admin password")
+            ).digest()
             self.runtime.kv_set("sys.admin", verifier)
         else:
             raise ValueError("admin password must be a non-empty string or None")
@@ -461,8 +464,9 @@ class BaseNode:
             return self.runtime.guest_password
         if password is None:
             password = ""
-        if not isinstance(password, str) or len(password) > 15:
-            raise ValueError("guest password must be a string up to 15 characters")
+        if not isinstance(password, str):
+            raise ValueError("guest password must be a string")
+        password_bytes(password, "guest password")
         self.runtime.guest_password = password
         self._sync_config()
         return self
@@ -472,8 +476,9 @@ class BaseNode:
             return self.runtime.read_only_password
         if password is None:
             password = ""
-        if not isinstance(password, str) or len(password) > 15:
-            raise ValueError("read-only password must be a string up to 15 characters")
+        if not isinstance(password, str):
+            raise ValueError("read-only password must be a string")
+        password_bytes(password, "read-only password")
         self.runtime.read_only_password = password
         self._sync_config()
         return self

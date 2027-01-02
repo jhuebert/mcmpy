@@ -559,7 +559,8 @@ AI Chat app. Sign in again because cookies are scoped to the host.
 - Change the default setup AP passphrase and set a manager password on every
   device you deploy.
 - Change the default repeater admin password (`password`) in the Repeater app
-  or through a MeshCore client.
+  or through a MeshCore client. Admin, guest and read-only passwords are
+  limited to 15 UTF-8 bytes because MeshCore clients send at most 15 bytes.
 - Change the default companion BLE pairing PIN (`123456`) if you use BLE
   companion access on a crowded device.
 - App backups contain secrets. Treat backup zips like passwords.

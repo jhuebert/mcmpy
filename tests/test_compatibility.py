@@ -417,6 +417,57 @@ class RepeaterProtocolTests(unittest.TestCase):
         self.assertFalse(r3.check_admin_password("password"))
         self.assertFalse(r3.check_admin_password(""))
 
+    def test_password_byte_limit_and_direct_flood_login(self):
+        dev, rpt, cli, session, events = self._pair()
+        password = "fifteen-chars!!"
+        self.assertEqual(len(password), 15)
+        rpt.admin_password(password)
+        self.assertTrue(rpt.check_admin_password(password))
+        for bad in ("x" * 16, "é" * 8, "abc\x00def"):
+            with self.assertRaises(ValueError):
+                rpt.admin_password(bad)
+        with self.assertRaises(ValueError):
+            rpt.guest_password("x" * 16)
+        with self.assertRaises(ValueError):
+            rpt.guest_password("é" * 8)
+        with self.assertRaises(ValueError):
+            rpt.read_only_password("x" * 16)
+        self.assertTrue(rpt.check_admin_password(password))
+        self.assertEqual(
+            rpt.server.execute_cli("password " + "y" * 16),
+            "Error, admin password must be at most 15 bytes",
+        )
+        self.assertTrue(rpt.check_admin_password(password))
+        self.assertEqual(
+            rpt.server.execute_cli("set guest.password " + "g" * 16),
+            "Error, guest password must be at most 15 bytes",
+        )
+        self.assertEqual(rpt.guest_password(), "guest")
+        self.assertEqual(
+            rpt.server.execute_cli("set ro.password " + "r" * 16),
+            "Error, read-only password must be at most 15 bytes",
+        )
+        self.assertEqual(rpt.read_only_password(), "ro")
+
+        payload = bytes((CMD_SEND_LOGIN,)) + rpt.pubkey + password.encode()
+        cli.runtime.set_contact_meta(rpt.pubkey, out_path=b"", out_path_len=0)
+        events.clear()
+        self.assertEqual(session.handle_payload(payload)[0][0], RESP_CODE_SENT)
+        dev.run_for(1500, step_ms=20)
+        logins = [o for k, o in events if k == "response" and o.get("kind") == "login"]
+        self.assertEqual(len(logins), 1)
+        self.assertEqual(logins[0]["data"][0], mesh.RESP_SERVER_LOGIN_OK)
+        self.assertEqual(logins[0]["data"][3] & 3, 3)
+
+        cli.runtime.set_contact_meta(rpt.pubkey, out_path=b"", out_path_len=0xFF)
+        events.clear()
+        self.assertEqual(session.handle_payload(payload)[0][0], RESP_CODE_SENT)
+        dev.run_for(2500, step_ms=20)
+        logins = [o for k, o in events if k == "response" and o.get("kind") == "login"]
+        self.assertEqual(len(logins), 1)
+        self.assertEqual(logins[0]["data"][0], mesh.RESP_SERVER_LOGIN_OK)
+        self.assertEqual(logins[0]["data"][3] & 3, 3)
+
     def test_region_cli_and_discovery_filter(self):
         dev, rpt, cli, session, events = self._pair()
         self.assertEqual(rpt.server.execute_cli("region denyf test"), "OK")
