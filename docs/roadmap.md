@@ -128,7 +128,8 @@ Done:
   per-node policy documents, multiple policy JSON files with envelopes,
   advert limiter, dead-pair tracker, spam filter and bounded RAM-only table,
   Bloom, rate-gate, correlation and scoring helpers. The Repeater app owns
-  per-node filter documents and a Configure > Filters editor/API.
+  basic station setup, the single-repeater filter document with rule,
+  protection and channel-key UI, plus a packet outcome log API.
 - Flat JSON key/value config files, MeshCore room login/signed-post sync
   primitives, premier installable apps in `apps/` (`repeater` port `8000`,
   `companions` port `8100` with TCP endpoints `8101-8199`, `bot` port `8200`,

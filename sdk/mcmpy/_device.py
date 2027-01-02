@@ -56,6 +56,7 @@ class Device(_events._HandlerDispatch):
         self._errors = []
         self._init_dispatch(False)
         self._global_rx_wanted = False
+        self._outcome_wanted = False
         self._last_global_rx = None
         self.simulate_air = False
 
@@ -84,6 +85,8 @@ class Device(_events._HandlerDispatch):
             pass
         if self._global_rx_wanted:
             self._attach_runtime_rx_listener(node.runtime)
+        if self._outcome_wanted:
+            self._attach_runtime_outcome_listener(node.runtime)
         return node
 
     def remove_node(self, node):
@@ -98,12 +101,25 @@ class Device(_events._HandlerDispatch):
             lambda kind, pkt: self._on_runtime_event(kind, pkt)
         )
 
+    def _attach_runtime_outcome_listener(self, runtime):
+        runtime.add_outcome_listener(self._on_runtime_outcome)
+
     def _enable_global_rx(self):
         if self._global_rx_wanted:
             return
         self._global_rx_wanted = True
         for node in self.nodes:
             self._attach_runtime_rx_listener(node.runtime)
+
+    def _enable_outcome_listeners(self):
+        if self._outcome_wanted:
+            return
+        self._outcome_wanted = True
+        for node in self.nodes:
+            self._attach_runtime_outcome_listener(node.runtime)
+
+    def _on_runtime_outcome(self, record):
+        self._dispatch_event(_flt.Events.PACKET_OUTCOME, record)
 
     def _dispatch_rx(self, pkt):
         self._dispatch_event(_flt.Events.DEVICE_RX, pkt)
@@ -139,6 +155,8 @@ class Device(_events._HandlerDispatch):
         self._subscriptions.append(sub)
         if event in (_flt.Events.DEVICE_RX, _flt.Events.DEVICE_ADVERT):
             self._enable_global_rx()
+        elif event == _flt.Events.PACKET_OUTCOME:
+            self._enable_outcome_listeners()
         return sub
 
     def _remove_subscription(self, sub):

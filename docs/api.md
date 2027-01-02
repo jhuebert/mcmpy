@@ -701,11 +701,13 @@ def tick():
 Typed device observers in an app use `@app.listen(event, when=None)` or
 `app.listen(event, handler, when=None)` (the global `mesh.listen` form is for
 standalone scripts and tests). Device events are
-`filtering.Events.DEVICE_RX`, `DEVICE_TX` and `DEVICE_ADVERT`. `DEVICE_RX` is
-the pre-node-filter raw frame observer and
+`filtering.Events.DEVICE_RX`, `DEVICE_TX`, `DEVICE_ADVERT` and
+`PACKET_OUTCOME`. `DEVICE_RX` is the pre-node-filter raw frame observer and
 also sees duplicate frames; `DEVICE_TX` carries `Packet.origin`;
-`DEVICE_ADVERT` carries the verified/unverified `Advert` mapping. Both the
-decorator and explicit form return a subscription handle with `close()`.
+`DEVICE_ADVERT` carries the verified/unverified `Advert` mapping;
+`PACKET_OUTCOME` carries a per-frame outcome record with stage decisions and
+is covered under the filtering toolkit below. Both the decorator and explicit
+form return a subscription handle with `close()`.
 
 ```python
 from mcmpy import filtering as flt
@@ -907,11 +909,19 @@ files store stable readable names, never numeric constant values.
   `from_trace`, `from_command`, `from_decision` or `Facts(values)` build known
   facts. Missing values are `UNKNOWN`. `ValueMatch(field, operator, value,
   capture=None)` supports `IS`, `IN`, `INTERVAL`, `REGEX` and `CONTAINS`.
-  Captures are kept only from successful positive branches; `Not` never
-  publishes captures and failed `Any` branches do not either.
-- **Rules and actions**: `Rule(id, when, then, enabled=True)` pairs a condition
-  with `Action(kind, reason="", reply=None)`. Kinds are `DROP`, `FORWARD`,
-  `ALLOW` and `REPLY`. `ReplyTemplate` contains `TemplatePart` literal,
+  `PathMatch(hashes, anchor="any")` matches a sliding chain of 1 to 4 adjacent
+  flood path hashes with anchors `any`, `first`, `last` or `whole`, comparing
+  the leading `min(hash length, path hash size)` bytes. Packet facts include
+  `packet.hash`, `packet.path_hash_size` and `packet.path_bytes`. Captures are
+  kept only from successful positive branches; `Not` never publishes captures
+  and failed `Any` branches do not either.
+- **Rules and actions**: `Rule(id, when, then, enabled=True, probability=100,
+  throttle_s=0)` pairs a condition with `Action(kind, reason="", reply=None)`.
+  Kinds are `DROP`, `FORWARD`, `ALLOW` and `REPLY`. Probability is a
+  deterministic FNV-1a roll over the rule id and packet hash. `throttle_s` is a
+  per-rule rate gate: the first matching packet in each window slips past and
+  further matches inside the window decide the rule. Failed gates fall through
+  to the next rule. `ReplyTemplate` contains `TemplatePart` literal,
   message-field, named capture with group number, or node-state items.
   `render(facts, captures, state_values)` returns `None` if a required value is
   unavailable and bounds output by `MAX_REPLY_LEN`.
@@ -939,37 +949,50 @@ files store stable readable names, never numeric constant values.
   nested objects and arrays are validated by the model classes. Saves validate
   first and use `storage.atomic_write`; loads fall back to `.bak`, never write
   defaults and raise for an existing invalid file. Constructing or loading a
-  store writes nothing. `NodeFilterDocument` holds a per-node relay policy,
-  ordered responder policies and adaptive service settings (`advert_limiter`,
-  `spam`, `dead_pair`). Static guards are supplied in code when plans are
-  compiled and are never copied into stored files.
-- **Repeater app integration**: the Repeater app stores one
-  `filters/<node_id>.json`
-  document per node under its app config directory, applies it at boot and
-  while active without needing a browser connection, and exposes
-  `GET /api/filters`, `GET /api/filters/catalog`,
-  `GET /api/filters/nodes/<id>`, `POST /api/filters/nodes/<id>` (expected
-  `revision` plus whole `document`), `DELETE /api/filters/nodes/<id>` and
-  `/api/filters/nodes/<id>/decisions`. Invalid revisions leave the active plan
-  unchanged. The Configure > Filters panel edits the JSON document and shows
-  local decision records; matching and validation remain on the node.
+  store writes nothing.
+- **Relay filter document**: `RelayFilterDocument` is the single-repeater
+  filter document used by the Repeater app. It holds ordered `RelayRule`
+  entries (id, name, enabled, `drop` or `allow`, semantic match fields,
+  probability and throttle), service settings for `advert_limiter`
+  (`enabled`, `hours`) and `dead_pair` (`enabled`), and filter-owned
+  `RelayChannel` keys. Rule predicates cover payload types, route, hop, length,
+  SNR and RSSI intervals, source hashes, path chains and anchors, path hash
+  widths, channel names and hash, regions, sender regex and text regex.
+  Hashtag channel keys derive from the channel name; other channels need a 16
+  or 32 byte key. `compile()` validates and returns the relay `StagePolicy`,
+  adaptive service objects, filter channel list and active flag. Channel keys
+  are passed to `runtime.set_filter_channels(...)` so relay-stage decryption
+  uses them without touching the node's own channel store.
+- **Packet outcome event**: device listeners for `Events.PACKET_OUTCOME`
+  receive one record per received frame with `node_pubkey`, timestamp, type,
+  route, hops, SNR, RSSI, packet hash, decoded channel/sender/text when the
+  filter keys decrypt them, an `outcome` (`forwarded`, `blocked`, `local`,
+  `duplicate` or `transit`) and a `decisions` list carrying stage, rule id,
+  source, effect, verdict, enforcement and errors. Stage-dropped packets are
+  included even though they never reach node event handlers.
+- **Repeater app integration**: the Repeater app stores
+  `/config/apps/repeater/filters.json` as a `repeater.filters` file, applies it
+  at boot and while active without needing a browser connection, and exposes
+  `GET /api/filters`, `PUT /api/filters` (expected `revision` plus whole
+  `document`), `POST /api/filters/reset`, `POST /api/filters/stats/reset`,
+  `POST /api/filters/channels`, `DELETE /api/filters/channels`,
+  `GET /api/packets` and `GET /api/state`. Invalid revisions or documents leave
+  the active plan unchanged. Standard repeater configuration stays in MeshCore
+  clients.
 
 ```python
 from mcmpy import filtering as flt
 
 store = flt.FilterFile(
-    app.config_dir() + "filters/repeater.json",
-    "filters.node",
-    flt.NodeFilterDocument,
+    app.config_dir() + "filters.json",
+    "repeater.filters",
+    flt.RelayFilterDocument,
 )
 doc = store.load()
-node.set_policy(
-    flt.Stages.RELAY,
-    flt.RelayPolicy(
-        operator=("user", doc.relay),
-        adaptive=[("advert_limiter", flt.AdvertLimiter(limit=4, window_ms=60000))],
-    ),
-)
+compiled = doc.compile()
+node.runtime.set_filter_channels(compiled["channels"])
+if compiled["active"]:
+    node.set_policy(flt.Stages.RELAY, compiled["policy"])
 ```
 
 ### Packet, Message and Advert helpers
@@ -997,8 +1020,8 @@ also exported from `mcmpy`.
   `payload_len`; `snr`/`rssi`; `src` -> `src_hash`; `path`/`hsize` ->
   `path`/`path_hash_size`/`path_tokens`; `chan` -> node view `channel`;
   `chanhash` -> `channel_hash`; `region` -> node view `region`; `sender`/`text`
-  -> node view `sender`/`text`. `prob`, `throttle`, `action` are user logic
-  (`random`, `util.RateLimiter`, return `PASS`/`DROP`/`FORWARD`).
+  -> node view `sender`/`text`. `prob`, `throttle` and `action` are covered by
+  `Rule(probability=..., throttle_s=...)` and `ActionKind.DROP`/`FORWARD`.
 - **`Advert`** is a dict subclass supporting attribute access (`adv.verified`,
   `adv.pubkey`, `adv.timestamp`, `adv.name`, `adv.lat`, `adv.lon`, `adv.snr`,
   `adv.rssi`, ...).

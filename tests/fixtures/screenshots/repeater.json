@@ -1,408 +1,360 @@
 {
   "name": "mcmpy Repeater app fixture",
   "state": {
-    "device": {
-      "uptime_s": 172800,
-      "epoch": 1797964200,
-      "boot_id": "7a3f9c21",
-      "webui_port": 8000,
-      "webui_auth": true,
-      "needs_setup": false,
-      "event_seq": 42,
-      "reboot_required": false,
-      "port": 8000,
-      "manager_managed_auth": true
-    },
-    "compact": false,
-    "nodes": [
-      {
-        "id": "repeater",
-        "kind": "repeater",
-        "config_name": "repeater",
-        "name": "Hilltop Repeater",
-        "pubkey": "FF2325970CC3165F9F49C767C16AACD9018557EFEE5449737EA68A63F7EB06EE",
-        "live": true,
-        "pending": false,
-        "position": [
-          47.6062,
-          -122.3321
-        ],
-        "latitude": 47.6062,
-        "longitude": -122.3321,
-        "status": "repeater core",
-        "stats": {
-          "rx_total": 1284,
-          "rx_forwarded": 612,
-          "tx_total": 498
-        },
-        "errors": [],
-        "pending_inbox": 0,
-        "repeat": true,
-        "owner_info": "Hilltop mesh node",
-        "guest_password": "",
-        "read_only_password": "",
-        "allow_read_only": false,
-        "advert_loc_policy": 1,
-        "path_hash_mode": 1,
-        "multi_acks": true,
-        "advert_interval_s": 0,
-        "flood_advert_interval_s": 169200,
-        "regions": [
-          {
-            "name": "#pnw"
-          }
-        ],
-        "neighbors": [
-          {
-            "pubkey": "C9235BF4F56CD86930725A382DE307E862D4A5D1088664938BC886B5B3C50AAC",
-            "name": "Ridge Repeater",
-            "snr": 6.5,
-            "heard_timestamp": 1797964170,
-            "advert_timestamp": 1797964110,
-            "latitude": 47.7,
-            "longitude": -122.2
-          }
-        ],
-        "acl_clients": [
-          {
-            "pubkey": "EB1396577C0FD12E0FB34A3B9BF1740799182FCA076F4D76CD2C2BE35287BA9B",
-            "name": "Field Laptop",
-            "permissions": 3,
-            "shared_login": false,
-            "last_activity": 1797963900,
-            "last_timestamp": 1797963900,
-            "out_path_len": 255
-          }
-        ],
-        "contacts": [
-          {
-            "pubkey": "60DE1AAB0B0B77563B2F461BF0C143C99D5305D2950464295C00119548F66618",
-            "name": "Weather Station",
-            "type": 4,
-            "last_seen": 1797964080,
-            "last_advert": 1797964020,
-            "out_path": "AA BB",
-            "out_path_len": 2,
-            "out_hops": 1,
-            "path_hash_size": 1
-          }
-        ]
-      }
-    ],
-    "counts": {
-      "packets": 12,
-      "adverts": 2,
-      "traces": 1,
-      "events": 42
-    },
-    "history": [
-      {
-        "rx_total": 80,
-        "tx_total": 32,
-        "rx_forwarded": 42
-      },
-      {
-        "rx_total": 192,
-        "tx_total": 75,
-        "rx_forwarded": 93
-      },
-      {
-        "rx_total": 304,
-        "tx_total": 118,
-        "rx_forwarded": 144
-      },
-      {
-        "rx_total": 416,
-        "tx_total": 161,
-        "rx_forwarded": 195
-      },
-      {
-        "rx_total": 528,
-        "tx_total": 204,
-        "rx_forwarded": 246
-      },
-      {
-        "rx_total": 640,
-        "tx_total": 247,
-        "rx_forwarded": 297
-      },
-      {
-        "rx_total": 752,
-        "tx_total": 290,
-        "rx_forwarded": 348
-      },
-      {
-        "rx_total": 864,
-        "tx_total": 333,
-        "rx_forwarded": 399
-      },
-      {
-        "rx_total": 976,
-        "tx_total": 376,
-        "rx_forwarded": 450
-      },
-      {
-        "rx_total": 1088,
-        "tx_total": 419,
-        "rx_forwarded": 501
-      },
-      {
-        "rx_total": 1200,
-        "tx_total": 462,
-        "rx_forwarded": 552
-      },
-      {
-        "rx_total": 1312,
-        "tx_total": 505,
-        "rx_forwarded": 603
-      }
-    ],
-    "adverts": [
-      {
-        "pubkey": "60DE1AAB0B0B77563B2F461BF0C143C99D5305D2950464295C00119548F66618",
-        "name": "Weather Station",
-        "adv_type": 4,
-        "snr": -4.5,
-        "timestamp": 1797964020,
-        "verified": true
-      },
-      {
-        "pubkey": "C9235BF4F56CD86930725A382DE307E862D4A5D1088664938BC886B5B3C50AAC",
-        "name": "Ridge Repeater",
-        "adv_type": 2,
-        "snr": 6.5,
-        "timestamp": 1797964110,
-        "verified": true
-      }
-    ],
-    "traces": [
-      {
-        "node_id": "c1",
-        "tag": 7,
-        "path_hashes_hex": "A1B2 C3D4",
-        "path_snrs": [
-          7.2,
-          5.8
-        ],
-        "final_snr": 1.8
-      }
-    ],
-    "path_discoveries": [
-      {
-        "node_id": "c1",
-        "peer": "60DE1AAB0B0B77563B2F461BF0C143C99D5305D2950464295C00119548F66618",
-        "tag": 3,
-        "in_path": "AA BB",
-        "out_path": "AA BB"
-      }
-    ],
-    "device_errors": [],
-    "features": {
-      "sse": true,
-      "polling": true,
-      "local_nodes": true
-    },
     "app": {
       "id": "repeater",
       "name": "Repeater",
       "version": "1.0.0",
       "port": 8000
     },
-    "messages": []
+    "device": {
+      "uptime_s": 172800,
+      "epoch": 1797964200,
+      "boot_id": "7a3f9c21",
+      "webui_port": 8000,
+      "webui_auth": true,
+      "reboot_required": false,
+      "port": 8000,
+      "manager_managed_auth": true
+    },
+    "repeater": {
+      "live": true,
+      "name": "Hilltop Repeater",
+      "pubkey": "FF2325970CC3165F9F49C767C16AACD9018557EFEE5449737EA68A63F7EB06EE",
+      "status": "repeater core",
+      "stats": {
+        "rx_total": 1284,
+        "rx_forwarded": 612,
+        "tx_total": 498
+      },
+      "errors": [],
+      "admin_password_is_default": false
+    },
+    "device_errors": [],
+    "filter_error": null,
+    "packets": {
+      "seq": 8,
+      "count": 8
+    }
   },
-  "messages": [],
   "packets": [
     {
       "seq": 1,
-      "direction": "rx",
-      "payload_type_name": "Advert",
-      "route_name": "Flood",
-      "hops": 1,
+      "time": "2026-12-22T18:29:30+00:00",
+      "time_s": 1797964170,
+      "type": 5,
+      "type_name": "GRP_TXT",
+      "route": "flood",
+      "hops": 2,
       "snr": 6.5,
-      "rssi": -80,
-      "path": "AA",
-      "packet_hash": "4A7F2C8B1D09E625",
-      "payload_hex": "04A1B2C3D4",
-      "raw_hex": "010204A1B2C3D4"
+      "rssi": -78,
+      "length": 42,
+      "channel": "Public",
+      "sender": "Alice",
+      "text": "hello from the ridge",
+      "outcome": "forwarded",
+      "decisions": []
     },
     {
       "seq": 2,
-      "direction": "rx",
-      "payload_type_name": "TxtMsg",
-      "route_name": "Flood",
-      "hops": 1,
-      "snr": 7.2,
-      "rssi": -78,
-      "path": "AA BB",
-      "packet_hash": "9C31D2A04E7B1180",
-      "payload_hex": "02FFAA1188",
-      "raw_hex": "010202FFAA1188"
+      "time": "2026-12-22T18:29:35+00:00",
+      "time_s": 1797964175,
+      "type": 5,
+      "type_name": "GRP_TXT",
+      "route": "flood",
+      "hops": 2,
+      "snr": 5.1,
+      "rssi": -84,
+      "length": 67,
+      "channel": "Public",
+      "sender": "Promo Bot",
+      "text": "Big sale today only, buy now",
+      "outcome": "blocked",
+      "decisions": [
+        {
+          "stage": "relay",
+          "rule_id": "r1",
+          "name": "Drop promo",
+          "kind": "drop",
+          "verdict": "drop",
+          "source": "rules",
+          "enforce": true,
+          "reason": "Drop promo"
+        }
+      ]
     },
     {
       "seq": 3,
-      "direction": "tx",
-      "payload_type_name": "Ack",
-      "route_name": "Direct",
+      "time": "2026-12-22T18:29:41+00:00",
+      "time_s": 1797964181,
+      "type": 4,
+      "type_name": "ADVERT",
+      "route": "flood",
       "hops": 1,
-      "snr": 7.4,
-      "rssi": -76,
-      "path": "AA",
-      "packet_hash": "11F0A9C3B45D7E21",
-      "payload_hex": "0300AB12",
-      "raw_hex": "01030300AB12"
+      "snr": 4.8,
+      "rssi": -86,
+      "length": 68,
+      "channel": "",
+      "sender": "",
+      "text": "",
+      "outcome": "blocked",
+      "decisions": [
+        {
+          "stage": "relay",
+          "rule_id": "advert_limiter",
+          "name": "Advert limiter",
+          "kind": "drop",
+          "verdict": "drop",
+          "source": "adaptive",
+          "enforce": true,
+          "reason": "adaptive:advert_limiter"
+        }
+      ]
     },
     {
       "seq": 4,
-      "direction": "rx",
-      "payload_type_name": "TxtMsg",
-      "route_name": "Direct",
-      "hops": 1,
-      "snr": 6.8,
-      "rssi": -80,
-      "path": "AA BB",
-      "packet_hash": "75B6E1C90D3A4F22",
-      "payload_hex": "02EEAA1203",
-      "raw_hex": "010202EEAA1203"
+      "time": "2026-12-22T18:29:45+00:00",
+      "time_s": 1797964185,
+      "type": 0,
+      "type_name": "REQ",
+      "route": "flood",
+      "hops": 3,
+      "snr": 2.2,
+      "rssi": -95,
+      "length": 14,
+      "channel": "",
+      "sender": "",
+      "text": "",
+      "outcome": "blocked",
+      "decisions": [
+        {
+          "stage": "relay",
+          "rule_id": "dead_pair",
+          "name": "Dead-pair backoff",
+          "kind": "drop",
+          "verdict": "drop",
+          "source": "adaptive",
+          "enforce": true,
+          "reason": "adaptive:dead_pair"
+        }
+      ]
     },
     {
       "seq": 5,
-      "direction": "rx",
-      "payload_type_name": "Req",
-      "route_name": "Flood",
-      "hops": 2,
-      "snr": 4.1,
-      "rssi": -91,
-      "path": "AA BB CC",
-      "packet_hash": "D2E9F04A1B6C3380",
-      "payload_hex": "0401AAF0",
-      "raw_hex": "01020401AAF0"
+      "time": "2026-12-22T18:29:52+00:00",
+      "time_s": 1797964192,
+      "type": 2,
+      "type_name": "TXT",
+      "route": "direct",
+      "hops": 0,
+      "snr": 7.4,
+      "rssi": -73,
+      "length": 38,
+      "channel": "",
+      "sender": "",
+      "text": "",
+      "outcome": "local",
+      "decisions": []
     },
     {
       "seq": 6,
-      "direction": "tx",
-      "payload_type_name": "Path",
-      "route_name": "Flood",
+      "time": "2026-12-22T18:29:58+00:00",
+      "time_s": 1797964198,
+      "type": 5,
+      "type_name": "GRP_TXT",
+      "route": "flood",
       "hops": 1,
-      "snr": 7.0,
-      "rssi": -77,
-      "path": "AA",
-      "packet_hash": "E84C7A12F0D95611",
-      "payload_hex": "05001122",
-      "raw_hex": "010305001122"
+      "snr": 8.0,
+      "rssi": -70,
+      "length": 45,
+      "channel": "#pnw",
+      "sender": "Bob",
+      "text": "Trail is clear near the summit",
+      "outcome": "forwarded",
+      "decisions": [
+        {
+          "stage": "relay",
+          "rule_id": "r3",
+          "name": "Allow weather station",
+          "kind": "forward",
+          "verdict": "pass",
+          "source": "rules",
+          "enforce": true,
+          "reason": "Allow weather station"
+        }
+      ]
     },
     {
       "seq": 7,
-      "direction": "rx",
-      "payload_type_name": "Ack",
-      "route_name": "Direct",
-      "hops": 1,
-      "snr": 7.1,
-      "rssi": -75,
-      "path": "AA",
-      "packet_hash": "3B9A0C5D7E2F4812",
-      "payload_hex": "0300CD34",
-      "raw_hex": "01030300CD34"
+      "time": "2026-12-22T18:30:04+00:00",
+      "time_s": 1797964204,
+      "type": 5,
+      "type_name": "GRP_TXT",
+      "route": "flood",
+      "hops": 2,
+      "snr": 3.5,
+      "rssi": -91,
+      "length": 91,
+      "channel": "Public",
+      "sender": "Long Poster",
+      "text": "A long flood message repeated across far hops",
+      "outcome": "blocked",
+      "decisions": [
+        {
+          "stage": "relay",
+          "rule_id": "r2",
+          "name": "Limit long floods",
+          "kind": "drop",
+          "verdict": "drop",
+          "source": "rules",
+          "enforce": true,
+          "reason": "Limit long floods"
+        }
+      ]
     },
     {
       "seq": 8,
-      "direction": "tx",
-      "payload_type_name": "Advert",
-      "route_name": "Flood",
-      "hops": 0,
-      "snr": 0.0,
-      "rssi": 0,
-      "path": "",
-      "packet_hash": "6F0D2E4C8A1B7933",
-      "payload_hex": "04FF",
-      "raw_hex": "010304FF"
-    },
-    {
-      "seq": 9,
-      "direction": "rx",
-      "payload_type_name": "TxtMsg",
-      "route_name": "Flood",
+      "time": "2026-12-22T18:30:11+00:00",
+      "time_s": 1797964211,
+      "type": 5,
+      "type_name": "GRP_TXT",
+      "route": "flood",
       "hops": 2,
-      "snr": 3.8,
-      "rssi": -93,
-      "path": "AA BB CC",
-      "packet_hash": "88C1D5A2E9F04714",
-      "payload_hex": "02DDBB77",
-      "raw_hex": "010202DDBB77"
-    },
-    {
-      "seq": 10,
-      "direction": "rx",
-      "payload_type_name": "Response",
-      "route_name": "Direct",
-      "hops": 1,
-      "snr": 6.2,
+      "snr": 5.8,
       "rssi": -82,
-      "path": "AA",
-      "packet_hash": "A4E7B0C3D8F12215",
-      "payload_hex": "0601AA44",
-      "raw_hex": "01030601AA44"
-    },
-    {
-      "seq": 11,
-      "direction": "rx",
-      "payload_type_name": "Advert",
-      "route_name": "Flood",
-      "hops": 1,
-      "snr": 5.4,
-      "rssi": -86,
-      "path": "AA",
-      "packet_hash": "5C9D1F2A0E7B3616",
-      "payload_hex": "04CC",
-      "raw_hex": "010204CC"
-    },
-    {
-      "seq": 12,
-      "direction": "tx",
-      "payload_type_name": "TxtMsg",
-      "route_name": "Flood",
-      "hops": 1,
-      "snr": 6.9,
-      "rssi": -78,
-      "path": "AA",
-      "packet_hash": "7E2A4C9B6D1F0817",
-      "payload_hex": "02FF5512",
-      "raw_hex": "010302FF5512"
+      "length": 55,
+      "channel": "Public",
+      "sender": "Promo Bot",
+      "text": "Another sale message",
+      "outcome": "forwarded",
+      "decisions": [
+        {
+          "stage": "relay",
+          "rule_id": "r1",
+          "name": "Drop promo",
+          "kind": "drop",
+          "verdict": "drop",
+          "source": "rules",
+          "enforce": false,
+          "reason": "Drop promo"
+        }
+      ]
     }
   ],
-  "pending_inbox": {},
   "filters": {
     "ok": true,
-    "catalog": {
-      "events": [],
-      "stages": [],
-      "operators": [],
-      "effects": []
-    },
-    "nodes": [
-      {
-        "id": "repeater",
-        "kind": "repeater",
-        "name": "Hilltop Repeater",
-        "revision": 1,
-        "document": {
-          "relay": {
-            "enabled": true,
-            "default": "forward",
-            "mode": "enforce",
-            "rules": []
+    "revision": 4,
+    "document": {
+      "version": 1,
+      "rules_enabled": true,
+      "monitor": false,
+      "rules": [
+        {
+          "id": "r1",
+          "name": "Drop promo",
+          "enabled": true,
+          "action": "drop",
+          "match": {
+            "types": [
+              "grp_txt"
+            ],
+            "channels": [
+              "Public"
+            ],
+            "text": "buy|sale|promo"
           },
-          "responders": [],
-          "settings": {
-            "advert_limiter": {
-              "enabled": false
-            }
-          }
+          "probability": 100,
+          "throttle_s": 0
         },
-        "responders": [],
-        "decisions": [],
-        "dead_pair": null,
-        "error": null
+        {
+          "id": "r2",
+          "name": "Limit long floods",
+          "enabled": true,
+          "action": "drop",
+          "match": {
+            "route": "flood",
+            "hops": [
+              4,
+              null
+            ],
+            "length": [
+              80,
+              null
+            ]
+          },
+          "probability": 100,
+          "throttle_s": 0
+        },
+        {
+          "id": "r3",
+          "name": "Allow weather station",
+          "enabled": false,
+          "action": "allow",
+          "match": {
+            "channels": [
+              "#pnw"
+            ],
+            "regions": [
+              "#pnw"
+            ],
+            "sender": "^Weather"
+          },
+          "probability": 100,
+          "throttle_s": 0
+        }
+      ],
+      "services": {
+        "advert_limiter": {
+          "enabled": true,
+          "hours": 24
+        },
+        "dead_pair": {
+          "enabled": true
+        }
       }
-    ]
+    },
+    "channels": [
+      {
+        "name": "Public",
+        "hash": 43,
+        "derived": false
+      },
+      {
+        "name": "#pnw",
+        "hash": 112,
+        "derived": true
+      }
+    ],
+    "stats": {
+      "rules": {
+        "r1": 14,
+        "r2": 3,
+        "r3": 0
+      },
+      "services": {
+        "advert_limiter": {
+          "drops": 6,
+          "tracked": 4
+        },
+        "dead_pair": {
+          "drops": 2,
+          "state": {
+            "pending": 1,
+            "probes_throttled": 2,
+            "tracked": 5,
+            "dead": 2
+          }
+        }
+      }
+    },
+    "regions": [
+      "#pnw",
+      "#seattle"
+    ],
+    "limits": {
+      "rules": 128,
+      "channels": 32
+    },
+    "error": null
   }
 }

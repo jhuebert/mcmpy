@@ -786,12 +786,15 @@ The former monolithic WebUI is split into two standalone premier apps that
 share one radio and one manager-owned web password:
 
 - **`apps/repeater/`** (app id `repeater`, port `8000`) always owns the single
-  Repeater node. It provides Home, Network (contacts, neighbours, regions, ACL,
-  routes and traces), Traffic (live packet stream, inspector, adverts and RF
-  diagnostics), and Configure (identity/position, adverts, forwarding,
-  passwords, per-node filters/policies and console). Restart is in the profile
-  menu and Configure header; Return to manager is in the profile menu. App
-  backup and restore live in manager mode.
+  Repeater node. It provides **Repeater** (name, public key, admin password
+  change and manual zero-hop and flood adverts), **Filters** (ordered relay
+  rules with the full fork predicate surface, monitor-only mode, per-rule
+  match counts, advert limiter, dead-pair backoff and filter-owned channel
+  keys) and **Packets** (a slim bounded RAM log of received frames with
+  outcome and matched rule or service). Other repeater configuration such as
+  position, forwarding, advert schedule, regions, neighbours and ACL belongs
+  to MeshCore clients. Restart and Return to manager are in the profile menu.
+  App backup and restore live in manager mode.
 - **`apps/companions/`** (app id `companions`, port `8100`) is a focused
   companion manager for multiple Companion nodes. It provides **Companions**
   (companion cards with add/edit/remove, endpoint ports in `8101-8199`,
@@ -813,27 +816,26 @@ apps on the same host, signing out clears it for all apps in that browser, and
 changing the password invalidates every session. Both apps use shared WiFi
 credentials and the saved hostname from `/config/network/config.json`.
 
-Fresh app state lives under `/config/apps/repeater/state.json` and
-`/config/apps/companions/state.json`; node configs live under their app scope.
-Old `/config/apps/webui/` data is not migrated. The Companions app has no
-small hard-coded companion cap: TCP ports stay in `8101-8199`, new companions
-default to the next free port, and current firmware node-pool exhaustion is
-reported per node instead of taking down the app. Shared LoRa radio settings,
-TX duty cycle, CAD and RX power saving are edited centrally in manager mode's
-LoRa view (`POST /api/radio`) and apply to every node; app snapshots and UIs
-carry no radio configuration.
+Repeater filters live in `/config/apps/repeater/filters.json`; the repeater
+node config stays under the repeater app scope and companion app state lives
+under `/config/apps/companions/state.json`. Old `/config/apps/webui/` data is
+not migrated. The Companions app has no small hard-coded companion cap: TCP
+ports stay in `8101-8199`, new companions default to the next free port, and
+current firmware node-pool exhaustion is reported per node instead of taking
+down the app. Shared LoRa radio settings, TX duty cycle, CAD and RX power
+saving are edited centrally in manager mode's LoRa view (`POST /api/radio`)
+and apply to every node; app snapshots and UIs carry no radio configuration.
 
 The JSON APIs are pure request dispatch on `RepeaterManager` and
-`CompanionsManager`. The Repeater app exposes
-`GET/POST/DELETE /api/session`, `GET /api/state[?compact=1]`, `GET /api/events`
-(SSE), `/api/clock/sync`, `/api/reboot`, `/api/manager`, `/api/repeater`,
-`/api/packets`, `/api/filters`,
-`/api/filters/nodes/<id>`, `/api/setup`, `/api/advert` and node
-regions/contacts/command/advert/discover/trace plus `neighbors/remove` and
-`acl/remove`. The Companions app exposes `GET/POST/DELETE /api/session`,
-`GET /api/state`, `/api/reboot`, `/api/manager`, `/api/companions` CRUD,
-`/api/ble`, and node advert and ble-pin actions. Complete app and config
-backup/restore is handled in manager mode. Covered by `tests/test_repeater.py`,
+`CompanionsManager`. The Repeater app exposes `GET/POST/DELETE /api/session`,
+`GET /api/state`, `POST /api/repeater`, `POST /api/advert`,
+`GET /api/packets[?after=N]`, `GET/PUT /api/filters`,
+`POST /api/filters/reset`, `POST /api/filters/stats/reset`,
+`POST/DELETE /api/filters/channels`, `/api/reboot` and `/api/manager`. The
+Companions app exposes `GET/POST/DELETE /api/session`, `GET /api/state`,
+`/api/reboot`, `/api/manager`, `/api/companions` CRUD, `/api/ble`, and node
+advert and ble-pin actions. Complete app and config backup/restore is handled
+in manager mode. Covered by `tests/test_repeater.py`,
 `tests/test_companions.py`, `tests/mpy_repeater_smoke.py` and
 `tests/mpy_companions_smoke.py`.
 

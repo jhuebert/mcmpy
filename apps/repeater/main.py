@@ -1,86 +1,31 @@
-# mcmpy Repeater app: one device repeater with traffic and policies.
+# mcmpy Repeater app: filters and packet outcome log for the single repeater.
 #
-# Serves a styled, fully offline web UI (index.html, style.css, app.js in
-# this app directory, installed under /apps/repeater/) plus a JSON API on
-# REPEATER_PORT (8000). The app always owns the device's single Repeater node
-# while enabled. It covers repeater identity, forwarding and advert settings,
-# network/ACL/regions/routes, live traffic diagnostics, per-node filtering and
-# policies, console and restart/return to manager.
+# Serves a small offline web UI (index.html, style.css, app.js in this app
+# directory, installed under /apps/repeater/) plus a JSON API on
+# REPEATER_PORT (8000). The app owns the device's single Repeater node while
+# enabled. Standard repeater configuration (identity, forwarding, adverts,
+# regions, neighbours, ACL, clock and passwords) belongs to MeshCore clients.
+# This app owns relay filters, filter channel keys, automatic protections and
+# the bounded RAM-only packet outcome log.
 #
 # WiFi credentials and mode come from the shared device NetworkConfig at
 # /config/network/config.json, configured in manager mode. The shared web
 # password and SSO session are owned by manager mode via mesh.auth.
 import os
 
-try:
-    import asyncio
-except ImportError:  # pragma: no cover - minimal ports without asyncio
-    asyncio = None
-
-try:
-    import json
-except ImportError:  # pragma: no cover - older MicroPython builds
-    import ujson as json
-
 import mcmpy as mesh
-from mcmpy import clock, filtering as flt, http, net, nodeadmin, storage, system, util, web
+from mcmpy import clock, filtering as flt, http, nodeadmin, system, util, web
 
 APP_ID = "repeater"
 APP_NAME = "Repeater"
 APP_VERSION = "1.0.0"
 REPEATER_PORT = 8000
 MAX_BODY = 65536
-AUTH_RETRY_MS = 30000
-STATE_VERSION = 1
 MAX_PACKETS = 96
-MAX_ADVERTS = 48
-MAX_EVENTS = 128
-MAX_HISTORY = 72
-MAX_TRACES = 32
-MAX_CONTACTS_SHOWN = 100
+MAX_TEXT_CHARS = 160
 ASSET_DIR = "/repeater"
-
-
-# -- state -------------------------------------------------------------------
-
-
-def _state_path(app=None):
-    if app is not None:
-        return app.config_dir() + "state.json"
-    return "/config/apps/repeater/state.json"
-
-
-def _default_state():
-    return {
-        "version": STATE_VERSION,
-        "setup_done": False,
-        "repeater": {"config_name": "repeater"},
-    }
-
-
-def _normalize_state(doc):
-    """Merge a persisted or imported document over the current defaults."""
-    state = _default_state()
-    if not isinstance(doc, dict):
-        return state
-    for key in ("version", "setup_done"):
-        if key in doc:
-            state[key] = doc[key]
-    rpt = doc.get("repeater")
-    if isinstance(rpt, dict) and isinstance(rpt.get("config_name"), str) and rpt.get("config_name"):
-        state["repeater"]["config_name"] = rpt["config_name"]
-    return state
-
-
-def _load_state(path):
-    doc = storage.load_json(path, None)
-    if doc is None:
-        return _default_state()
-    return _normalize_state(doc)
-
-
-def _save_state(path, state):
-    storage.save_json(path, state)
+FILTER_FILENAME = "filters.json"
+FILTER_KIND = "repeater.filters"
 
 
 def _boot_id():
@@ -90,843 +35,516 @@ def _boot_id():
         return "%08x" % (int(clock.now_ms()) & 0xFFFFFFFF)
 
 
-# -- validation helpers ----------------------------------------------------------
+def _clip_text(value, limit):
+    text = str(value or "")
+    if len(text) > limit:
+        return text[: limit - 3] + "..."
+    return text
 
 
-# -- manager -----------------------------------------------------------------------
+def _service_name(rule_id):
+    if rule_id == "advert_limiter":
+        return "Advert limiter"
+    if rule_id == "dead_pair":
+        return "Dead-pair backoff"
+    return rule_id or "Filter"
 
 
 class RepeaterManager(web.WebApp):
-    """Owns the repeater node, observers, rings and HTTP dispatch."""
+    """Owns the repeater node, filter document and packet outcome ring."""
 
-    def __init__(self, state, state_path, reset_fn=None, port=REPEATER_PORT, asset_dir=None, app=None):
-        self.state = state
-        self.state_path = state_path
+    def __init__(self, config_root=None, reset_fn=None, port=REPEATER_PORT,
+                 asset_dir=None, app=None):
         self.app = app
-        root = state_path.rsplit("/", 1)[0] if "/" in state_path else ""
-        self.config_root = app.config_dir() if app is not None else (root + "/" if root else "/")
+        if config_root is None:
+            config_root = app.config_dir() if app is not None else "/config/apps/repeater/"
+        if not config_root.endswith("/"):
+            config_root += "/"
+        self.config_root = config_root
         self.init_web(reset_fn=reset_fn, port=port)
         self.asset_dir = asset_dir or web.default_asset_dir(
             ASSET_DIR, globals().get("__file__"), extra=("/apps/repeater",)
         )
         self._static = http.StaticFiles(self.asset_dir)
         self.repeater = None
-        self.nodes = {}
         self.boot_id = _boot_id()
-        self.messages = []
+        self.filter_store = flt.FilterFile(
+            config_root + FILTER_FILENAME,
+            FILTER_KIND,
+            flt.RelayFilterDocument,
+        )
+        self.document = flt.RelayFilterDocument()
+        self.filter_revision = 0
+        self.filter_error = None
         self.packets = []
-        self.adverts = []
-        self.events = util.EventLog(MAX_EVENTS, time_fn=clock.iso)
-        self.history = []
-        self.traces = []
-        self.path_discoveries = {}
-        self._msg_seq = 0
-        self._pkt_seq = 0
-        self._pending_acks = {}
-        self._observers_registered = False
-        self.reboot_required = False
-        self._filter_handles = {}
-        self._filter_services = {}
-        self._filter_errors = {}
+        self._packet_seq = 0
+        self._relay_handle = None
+        self._advert_limiter = None
+        self._dead_pair = None
+        self._rule_hits = {}
+        self._service_hits = {"advert_limiter": 0, "dead_pair": 0}
+        self._outcome_sub = None
 
-    # -- persistence / boot ----------------------------------------------------
-
-    def save(self):
-        _save_state(self.state_path, self.state)
+    # -- boot / document application -----------------------------------------
 
     def build_nodes(self):
-        """Create the live repeater node (call once at boot)."""
-        self.repeater = None
-        self.nodes = {}
-        rpt_cfg = self.state.get("repeater") or {}
-        config_name = rpt_cfg.get("config_name") or "repeater"
+        """Create the live repeater node and apply saved filters."""
         if self.app is not None:
-            self.repeater = self.app.Repeater(config_name)
+            self.repeater = self.app.Repeater("repeater")
         else:
-            self.repeater = mesh.Repeater(config_name)
-        self.nodes["repeater"] = self.repeater
-        self._register_observers()
-        self._apply_all_filters()
+            self.repeater = mesh.Repeater("repeater")
+        self._register_outcome_listener()
+        self._load_document()
         return self
 
-    # -- filtering policies ----------------------------------------------------
-
-    def _filter_path(self, node_id):
-        return self.config_root + "filters/" + str(node_id) + ".json"
-
-    def _filter_store(self, node_id):
-        return flt.FilterFile(
-            self._filter_path(node_id),
-            "filters.node",
-            flt.NodeFilterDocument,
-        )
-
-    def _load_filter_document(self, node_id):
-        store = self._filter_store(node_id)
-        try:
-            doc = store.load()
-            self._filter_errors.pop(node_id, None)
-            return doc
-        except Exception as exc:
-            self._filter_errors[node_id] = str(exc)
-            return flt.NodeFilterDocument()
-
-    def _build_relay_policy(self, document, dead_pair=None):
-        settings = document.settings or {}
-        adaptive = []
-        advert = settings.get("advert_limiter") or {}
-        if advert.get("enabled"):
-            adaptive.append((
-                "advert_limiter",
-                flt.AdvertLimiter(
-                    limit=int(advert.get("limit", 4)),
-                    window_ms=int(advert.get("window_ms", 60000)),
-                    name="advert_limiter",
-                ),
-            ))
-        spam = settings.get("spam") or {}
-        if spam.get("enabled"):
-            sf = flt.SpamFilter(
-                threshold=spam.get("threshold", 100),
-                window_ms=int(spam.get("window_ms", 60000)),
-                warmup_ms=int(spam.get("warmup_ms", 5000)),
-                name="spam",
-                enforce=bool(spam.get("enforce", False)),
-            )
-            signals = spam.get("signals") or [{"name": "repeat", "weight": 20, "cap": 100}]
-            for sig in signals:
-                sf.add_signal(sig["name"], sig.get("weight", 0), sig.get("cap", 0))
-            adaptive.append(("spam", sf))
-        if dead_pair is not None:
-            adaptive.append(("dead_pair", dead_pair))
-        relay = flt.RelayPolicy(
-            operator=("user", document.relay),
-            adaptive=adaptive,
-            mode=document.relay.mode,
-            default=document.relay.default,
-        )
-        relay.validate_for(flt.Stages.RELAY)
-        return relay
-
-    def _apply_all_filters(self):
-        for node_id, node, _kind, _entry in self._all_nodes():
-            self._apply_node_filters(node_id, node, self._load_filter_document(node_id))
-
-    def _apply_node_filters(self, node_id, node, document):
-        handles = self._filter_handles.get(node_id) or {}
-        old_relay = handles.get("relay")
-        if old_relay is not None:
-            try:
-                old_relay.close()
-            except Exception:
-                pass
-        for old in handles.get("responders", []):
-            try:
-                old.close()
-            except Exception:
-                pass
-        settings = document.settings or {}
-        dead = settings.get("dead_pair") or {}
-        dead_pair = None
-        if dead.get("enabled"):
-            dead_pair = flt.DeadPairFilter(
-                ttl_ms=int(dead.get("ttl_ms", 30000)),
-                probe_interval_ms=int(dead.get("probe_interval_ms", 5000)),
-            )
-        relay_policy = self._build_relay_policy(document, dead_pair)
-        has_relay = (
-            document.relay.rules
-            or relay_policy.adaptive
-            or document.relay.default != flt.DefaultAction.FORWARD
-        )
-        new_relay = None
-        if has_relay:
-            new_relay = node.set_policy(flt.Stages.RELAY, relay_policy)
-        else:
-            try:
-                node.remove_policy(flt.Stages.RELAY)
-            except Exception:
-                pass
-        responder_handles = []
-        for name, policy in document.responders:
-            responder_handles.append(node.add_responder(name=name, policy=policy))
-        self._filter_handles[node_id] = {
-            "relay": new_relay,
-            "responders": responder_handles,
-        }
-        self._filter_services[node_id] = {"dead_pair": dead_pair}
-        return new_relay
-
-    def filter_snapshot(self, node_id=None):
-        catalog = flt.export_catalog()
-        nodes = []
-        for nid, node, kind, _entry in self._all_nodes():
-            if node_id is not None and nid != node_id:
-                continue
-            doc = self._load_filter_document(nid)
-            services = self._filter_services.get(nid) or {}
-            dead = services.get("dead_pair")
-            nodes.append({
-                "id": nid,
-                "kind": kind,
-                "name": node.name(),
-                "revision": node.stage_revision(flt.Stages.RELAY),
-                "document": doc.to_dict(),
-                "responders": node.responders(),
-                "decisions": node.decision_dicts(32),
-                "dead_pair": dead.stats() if dead is not None else None,
-                "error": self._filter_errors.get(nid),
-            })
-        return {"ok": True, "catalog": catalog, "nodes": nodes}
-
-    def get_filter_node(self, node_id):
-        self.node_by_id(node_id)
-        return self.filter_snapshot(node_id)
-
-    def _filter_result(self, node_id, node, document):
-        return {
-            "ok": True,
-            "id": node_id,
-            "revision": node.stage_revision(flt.Stages.RELAY),
-            "document": document.to_dict(),
-        }
-
-    def set_filter_node(self, node_id, data):
-        _nid, node, _kind, _entry = self.node_by_id(node_id)
-        if not isinstance(data, dict):
-            raise TypeError("filter update must be an object")
-        expected = data.get("revision")
-        if expected is not None:
-            try:
-                expected = int(expected)
-            except Exception:
-                raise ValueError("revision must be an integer")
-            if expected != node.stage_revision(flt.Stages.RELAY):
-                raise ValueError("stale filter revision")
-        raw_doc = data.get("document", data)
-        document = flt.NodeFilterDocument.from_dict(raw_doc)
-        # Compile before replacing the file or active plan.
-        self._build_relay_policy(document)
-        for _name, policy in document.responders:
-            policy.validate_for(flt.Events.MESSAGE, effects=(flt.ActionKind.REPLY,))
-        self._filter_store(node_id).save(document)
-        self._apply_node_filters(node_id, node, document)
-        self._filter_errors.pop(node_id, None)
-        return self._filter_result(node_id, node, document)
-
-    def clear_filter_node(self, node_id):
-        _nid, node, _kind, _entry = self.node_by_id(node_id)
-        document = flt.NodeFilterDocument()
-        self._filter_store(node_id).save(document)
-        self._apply_node_filters(node_id, node, document)
-        return self._filter_result(node_id, node, document)
-
-    def _all_nodes(self):
-        if self.repeater is not None:
-            return [("repeater", self.repeater, "repeater", self.state.get("repeater") or {})]
-        return []
-
-    def node_by_id(self, node_id):
-        node_id = str(node_id or "")
-        if node_id != "repeater" or self.repeater is None:
-            raise KeyError("unknown node %r" % (node_id,))
-        return "repeater", self.repeater, "repeater", self.state.get("repeater") or {}
-
-    # -- observers / rings -------------------------------------------------------
-
-    def _register_observers(self):
-        if self._observers_registered:
+    def _register_outcome_listener(self):
+        if self._outcome_sub is not None:
             return
-        self._observers_registered = True
-        for node_id, node, kind, _entry in self._all_nodes():
-            def on_path(ctx, _id=node_id):
-                self._emit_event("path", {"node_id": _id, "peer": util.hex_value((ctx.source or {}).get("peer"))})
+        register = self.app.listen if self.app is not None else mesh.listen
+        try:
+            self._outcome_sub = register(
+                flt.Events.PACKET_OUTCOME,
+                lambda ctx: self._capture_outcome(ctx.source),
+            )
+        except Exception:
+            self._outcome_sub = None
 
-            def on_response(ctx, _id=node_id):
-                self._capture_response(_id, ctx.source)
+    def _load_document(self):
+        try:
+            doc = self.filter_store.load()
+            compiled = doc.compile()
+            self.filter_error = None
+        except Exception as exc:
+            self.filter_error = str(exc) or type(exc).__name__
+            doc = flt.RelayFilterDocument()
+            compiled = doc.compile()
+        self._install_document(doc, compiled)
+        self.filter_revision += 1
 
-            def on_trace(ctx, _id=node_id):
-                self._capture_trace(_id, ctx.source)
-
-            for event, fn in (
-                (flt.Events.PATH, on_path),
-                (flt.Events.RESPONSE, on_response),
-                (flt.Events.TRACE, on_trace),
-            ):
+    def _install_document(self, doc, compiled):
+        self.document = doc
+        if self.repeater is not None:
+            self.repeater.runtime.set_filter_channels(compiled["channels"])
+            old_handle = self._relay_handle
+            if compiled["active"]:
+                self._relay_handle = self.repeater.set_policy(
+                    flt.Stages.RELAY, compiled["policy"]
+                )
+            else:
+                self._relay_handle = None
                 try:
-                    node.listen(event, fn)
+                    self.repeater.remove_policy(flt.Stages.RELAY)
                 except Exception:
                     pass
-        register = self.app.listen if self.app is not None else mesh.listen
-        every = self.app.every if self.app is not None else mesh.every
-        try:
-            register(flt.Events.DEVICE_RX, lambda ctx: self._capture_packet(ctx.source, "rx"))
-            register(flt.Events.DEVICE_TX, lambda ctx: self._capture_packet(ctx.source, "tx"))
-            register(flt.Events.DEVICE_ADVERT, lambda ctx: self._capture_advert(ctx.source))
-        except Exception:
-            pass
-        try:
-            every(5, self.sample_history)
-        except Exception:
-            pass
+            if old_handle is not None:
+                try:
+                    old_handle.close()
+                except Exception:
+                    pass
+            self._advert_limiter = compiled["advert_limiter"]
+            self._dead_pair = compiled["dead_pair"]
+        self._prune_counters()
 
-    def _emit_event(self, etype, data):
-        return self.events.emit(etype, data)
+    def _prune_counters(self):
+        keep = {}
+        for rule in self.document.rules:
+            keep[rule.id] = int(self._rule_hits.get(rule.id, 0))
+        self._rule_hits = keep
 
-    def events_after(self, seq, limit=64):
-        return self.events.after(seq, limit, latest=True)
+    def _check_revision(self, data):
+        if "revision" not in data or data.get("revision") is None:
+            return None
+        revision = data.get("revision")
+        if isinstance(revision, bool) or not isinstance(revision, int):
+            raise ValueError("revision must be an integer")
+        if revision != self.filter_revision:
+            raise ValueError("stale filter revision")
+        return revision
 
-    def _capture_response(self, node_id, obj):
+    def _save_document(self, doc, revision=None):
+        if revision is not None and revision != self.filter_revision:
+            raise ValueError("stale filter revision")
+        compiled = doc.compile()
+        self.filter_store.save(doc)
+        self._install_document(doc, compiled)
+        self.filter_revision += 1
+        self.filter_error = None
+        return self.filter_snapshot()
+
+    def _public_document(self):
+        doc = self.document
+        return {
+            "version": flt.RELAY_FILTER_VERSION,
+            "rules_enabled": doc.rules_enabled,
+            "monitor": doc.monitor,
+            "rules": [rule.to_dict() for rule in doc.rules],
+            "services": {
+                "advert_limiter": dict(doc.services["advert_limiter"]),
+                "dead_pair": dict(doc.services["dead_pair"]),
+            },
+        }
+
+    def filter_snapshot(self):
+        doc = self.document
+        now_ms = None
+        if self.repeater is not None:
+            now_ms = self.repeater.runtime.now_ms
+        advert_state = {"tracked": 0}
+        if self._advert_limiter is not None:
+            try:
+                advert_state = self._advert_limiter.stats(now_ms)
+            except Exception:
+                advert_state = {"tracked": 0}
+        dead_state = None
+        if self._dead_pair is not None:
+            try:
+                dead_state = self._dead_pair.stats(now_ms)
+            except Exception:
+                dead_state = None
+        regions = []
+        if self.repeater is not None:
+            try:
+                regions = [name for name, _key in self.repeater.regions_list]
+            except Exception:
+                regions = []
+        return {
+            "ok": True,
+            "revision": self.filter_revision,
+            "document": self._public_document(),
+            "channels": [channel.public_dict() for channel in doc.channels],
+            "stats": {
+                "rules": {
+                    rule.id: int(self._rule_hits.get(rule.id, 0))
+                    for rule in doc.rules
+                },
+                "services": {
+                    "advert_limiter": {
+                        "drops": int(self._service_hits.get("advert_limiter", 0)),
+                        "tracked": int(advert_state.get("tracked", 0) or 0),
+                    },
+                    "dead_pair": {
+                        "drops": int(self._service_hits.get("dead_pair", 0)),
+                        "state": dead_state,
+                    },
+                },
+            },
+            "regions": regions,
+            "limits": {
+                "rules": flt.MAX_RULES,
+                "channels": flt.MAX_RELAY_CHANNELS,
+            },
+            "error": self.filter_error,
+        }
+
+    # -- mutations: filters ---------------------------------------------------
+
+    def _document_from_request(self, data):
+        raw = data.get("document")
+        if not isinstance(raw, dict):
+            raise TypeError("document must be an object")
+        for key in raw:
+            if key not in ("version", "rules_enabled", "monitor", "rules", "services"):
+                raise ValueError("unknown filter document key: %s" % key)
+        merged = {
+            "version": raw.get("version", flt.RELAY_FILTER_VERSION),
+            "rules_enabled": raw.get("rules_enabled", True),
+            "monitor": raw.get("monitor", False),
+            "rules": raw.get("rules", []),
+            "services": raw.get("services", {}),
+            "channels": [channel.to_dict() for channel in self.document.channels],
+        }
+        return flt.RelayFilterDocument.from_dict(merged)
+
+    def set_filters(self, data):
+        revision = self._check_revision(data)
+        doc = self._document_from_request(data)
+        return self._save_document(doc, revision)
+
+    def reset_filters(self, data):
+        revision = self._check_revision(data)
+        self._save_document(flt.RelayFilterDocument(), revision)
+        self._rule_hits = {}
+        self._service_hits = {"advert_limiter": 0, "dead_pair": 0}
+        return self.filter_snapshot()
+
+    def reset_filter_stats(self, data):
+        self._rule_hits = {rule.id: 0 for rule in self.document.rules}
+        self._service_hits = {"advert_limiter": 0, "dead_pair": 0}
+        return self.filter_snapshot()
+
+    def add_filter_channel(self, data):
+        revision = self._check_revision(data)
+        channel = flt.RelayChannel.from_dict(
+            {"name": data.get("name"), "key": data.get("key")}
+        )
+        channels = []
+        replaced = False
+        for existing in self.document.channels:
+            if existing.name == channel.name:
+                channels.append(channel)
+                replaced = True
+            else:
+                channels.append(existing)
+        if not replaced:
+            channels.append(channel)
+        doc = flt.RelayFilterDocument(
+            self.document.rules_enabled,
+            self.document.monitor,
+            self.document.rules,
+            self.document.services,
+            channels,
+        )
+        return self._save_document(doc, revision)
+
+    def remove_filter_channel(self, data):
+        revision = self._check_revision(data)
+        name = data.get("name")
+        if not isinstance(name, str) or not name:
+            raise ValueError("channel name is required")
+        channels = []
+        found = False
+        for channel in self.document.channels:
+            if channel.name == name:
+                found = True
+            else:
+                channels.append(channel)
+        if not found:
+            raise KeyError("unknown channel %r" % (name,))
+        doc = flt.RelayFilterDocument(
+            self.document.rules_enabled,
+            self.document.monitor,
+            self.document.rules,
+            self.document.services,
+            channels,
+        )
+        return self._save_document(doc, revision)
+
+    # -- packet outcome log ---------------------------------------------------
+
+    def _capture_outcome(self, record):
         try:
-            if not isinstance(obj, dict) or obj.get("kind") != "path_discovery":
-                return
-            peer = util.hex_value(obj.get("peer"))
+            if self.repeater is not None and record.get("node_pubkey"):
+                if str(record.get("node_pubkey")) != util.hex_value(self.repeater.pubkey):
+                    return
+            self._packet_seq += 1
+            rules = {rule.id: rule.name for rule in self.document.rules}
+            decisions = []
+            for item in record.get("decisions") or []:
+                if not isinstance(item, dict):
+                    continue
+                rule_id = item.get("rule_id") or ""
+                source = item.get("source") or ""
+                stage = item.get("stage") or ""
+                if not rule_id:
+                    continue
+                name = rules.get(rule_id)
+                if name is not None:
+                    self._rule_hits[rule_id] = int(self._rule_hits.get(rule_id, 0)) + 1
+                elif source == "adaptive":
+                    name = _service_name(rule_id)
+                    if rule_id in self._service_hits:
+                        self._service_hits[rule_id] = int(self._service_hits[rule_id]) + 1
+                else:
+                    name = rule_id
+                decisions.append(
+                    {
+                        "stage": stage,
+                        "rule_id": rule_id,
+                        "name": name,
+                        "kind": item.get("kind") or "",
+                        "verdict": item.get("verdict") or "",
+                        "source": source,
+                        "enforce": bool(item.get("enforce", True)),
+                        "reason": item.get("reason") or "",
+                    }
+                )
             item = {
-                "node_id": node_id,
-                "peer": peer,
-                "tag": int(obj.get("tag", 0) or 0),
-                "data_hex": util.hex_value(obj.get("data")),
-                "in_path": mesh.format_path(obj.get("in_path"), ((int(obj.get("in_path_len_enc", 0) or 0) >> 6) + 1)),
-                "in_path_hex": util.hex_value(obj.get("in_path")),
-                "in_path_len_enc": int(obj.get("in_path_len_enc", 0) or 0),
-                "time": clock.iso(),
-            }
-            contact = None
-            for _nid, node, _k, _e in self._all_nodes():
-                if _nid == node_id:
-                    try:
-                        contact = node.contact_find(bytes.fromhex(peer.lower()))
-                    except Exception:
-                        contact = None
-                    break
-            if contact is not None:
-                item["out_path"] = mesh.format_path(contact.out_path, ((int(contact.out_path_len) >> 6) + 1) if contact.out_path_len != 0xFF else 1)
-                item["out_path_hex"] = util.hex_value(contact.out_path)
-                item["out_path_len"] = int(contact.out_path_len)
-            self.path_discoveries[node_id + ":" + peer] = item
-            self._emit_event("path_discovery", item)
-        except Exception:
-            pass
-
-    def _capture_trace(self, node_id, obj):
-        try:
-            if not isinstance(obj, dict):
-                return
-            hashes = bytes(obj.get("path_hashes", obj.get("data", b"")) or b"")
-            snrs = []
-            for b in bytes(obj.get("path_snrs", b"") or b""):
-                snrs.append(((b - 256) if b > 127 else b) / 4.0)
-            item = {
-                "node_id": node_id,
-                "tag": int(obj.get("tag", 0) or 0),
-                "auth": int(obj.get("auth", 0) or 0),
-                "flags": int(obj.get("flags", 0) or 0),
-                "path_hashes_hex": util.hex_value(hashes),
-                "path_snrs": snrs,
-                "final_snr": float(obj.get("snr", 0.0) or 0.0),
-                "final_snr_q4": int(obj.get("final_snr_q4", 0) or 0),
-                "rssi": int(obj.get("rssi", 0) or 0),
-                "time": clock.iso(),
-            }
-            util.ring_append(self.traces, item, MAX_TRACES)
-            self._emit_event("trace", item)
-        except Exception:
-            pass
-
-    def _capture_packet(self, pkt, direction):
-        try:
-            self._pkt_seq += 1
-            origin = getattr(pkt, "origin", None)
-            origin_id = ""
-            if origin is not None:
-                for nid, node, _k, _e in self._all_nodes():
-                    if node is origin:
-                        origin_id = nid
-                        break
-            raw = bytes(getattr(pkt, "raw", b"") or b"")
-            item = {
-                "seq": self._pkt_seq,
-                "key": "%s:%d" % (self.boot_id, self._pkt_seq),
-                "direction": direction,
-                "origin_id": origin_id,
-                "route": int(getattr(pkt, "route", 0) or 0),
-                "route_name": ("Flood" if getattr(pkt, "is_flood", False) else "Direct"),
-                "payload_type": int(getattr(pkt, "payload_type", 0) or 0),
-                "payload_type_name": getattr(pkt, "payload_type_name", "") or "",
-                "payload_len": int(getattr(pkt, "payload_len", 0) or 0),
-                "header": int(raw[0]) if raw else 0,
-                "snr": float(getattr(pkt, "snr", 0.0) or 0.0),
-                "rssi": int(getattr(pkt, "rssi", 0) or 0),
-                "hops": int(getattr(pkt, "hops", 0) or 0),
-                "path": mesh.format_path(getattr(pkt, "path", b""), getattr(pkt, "path_hash_size", 1)),
-                "path_hex": util.hex_value(getattr(pkt, "path", b"")),
-                "path_hash_size": int(getattr(pkt, "path_hash_size", 1) or 1),
-                "channel_hash": getattr(pkt, "channel_hash", None),
-                "src_hash": getattr(pkt, "src_hash", None),
-                "packet_hash": util.hex_value(getattr(pkt, "packet_hash", b""))[:16],
-                "flags": int(getattr(pkt, "flags", 0) or 0),
-                "forwarded": bool(getattr(pkt, "forwarded", False)),
-                "dropped": bool(getattr(pkt, "dropped", False)),
-                "timestamp_ms": int(clock.now_seconds()) * 1000,
-                "payload_hex": util.hex_value(getattr(pkt, "payload", b""))[:384],
-                "raw_hex": util.hex_value(raw)[:384],
+                "seq": self._packet_seq,
+                "time": record.get("time") or clock.iso(),
+                "time_s": int(clock.now_seconds()),
+                "type": int(record.get("payload_type", 0) or 0),
+                "type_name": record.get("payload_type_name") or "",
+                "route": record.get("route_name") or "",
+                "hops": int(record.get("hops", 0) or 0),
+                "snr": float(record.get("snr", 0.0) or 0.0),
+                "rssi": int(record.get("rssi", 0) or 0),
+                "length": int(record.get("length", 0) or 0),
+                "channel": record.get("channel") or "",
+                "sender": record.get("sender") or "",
+                "text": _clip_text(record.get("text") or "", MAX_TEXT_CHARS),
+                "outcome": record.get("outcome") or "local",
+                "decisions": decisions,
             }
             util.ring_append(self.packets, item, MAX_PACKETS)
-            self._emit_event("packet", item)
         except Exception:
             pass
 
-    def _capture_advert(self, adv):
-        try:
-            if not isinstance(adv, dict):
-                return
-            item = {
-                "pubkey": util.hex_value(adv.get("pubkey")),
-                "name": adv.get("name", "") or "",
-                "adv_type": int(adv.get("adv_type", 0) or 0),
-                "timestamp": int(adv.get("timestamp", 0) or 0),
-                "lat": float(adv.get("lat", 0.0) or 0.0),
-                "lon": float(adv.get("lon", 0.0) or 0.0),
-                "snr": float(adv.get("snr", 0.0) or 0.0),
-                "rssi": int(adv.get("rssi", 0) or 0),
-                "verified": bool(adv.get("verified", False)),
-                "time": clock.iso(),
-            }
-            util.ring_append(self.adverts, item, MAX_ADVERTS)
-            self._emit_event("advert", item)
-        except Exception:
-            pass
+    def _packet_snapshot(self, query):
+        after_raw = query.get("after")
+        after = None
+        if after_raw is not None and after_raw != "":
+            try:
+                after = int(after_raw)
+            except Exception:
+                raise ValueError("after must be an integer")
+        items = list(self.packets)
+        if after is not None:
+            items = [item for item in items if int(item.get("seq", 0)) > after]
+        return {
+            "ok": True,
+            "seq": self._packet_seq,
+            "packets": items,
+        }
 
-    def sample_history(self):
-        try:
-            totals = {"rx_total": 0, "tx_total": 0, "rx_forwarded": 0}
-            for _nid, node, _k, _e in self._all_nodes():
-                stats = node.stats() or {}
-                for key in totals:
-                    totals[key] += int(stats.get(key, 0) or 0)
-            item = {
-                "time": clock.iso(),
-                "uptime_s": int(clock.uptime_seconds()),
-                "rx_total": totals["rx_total"],
-                "tx_total": totals["tx_total"],
-                "rx_forwarded": totals["rx_forwarded"],
-            }
-            util.ring_append(self.history, item, MAX_HISTORY)
-            return item
-        except Exception:
-            return None
+    # -- station summary ------------------------------------------------------
 
-    # -- snapshot ------------------------------------------------------------
-
-    def _stats_dict(self, node):
-        return nodeadmin.stats_dict(node)
-
-    def _contact_dict(self, contact):
-        return nodeadmin.contact_dict(contact)
-
-    def _node_snapshot(self, node_id, node, kind, entry, compact=False):
-        entry = entry or {}
+    def _admin_password_is_default(self):
+        node = self.repeater
         if node is None:
-            snap = {
-                "id": node_id,
-                "kind": "repeater",
-                "config_name": entry.get("config_name") or node_id,
+            return False
+        try:
+            return bool(node.check_admin_password("password"))
+        except Exception:
+            return False
+
+    def _repeater_summary(self):
+        if self.repeater is None:
+            return {
+                "live": False,
                 "name": "",
                 "pubkey": "",
-                "live": False,
-                "pending": False,
                 "status": "unavailable",
-                "stats": {},
                 "errors": [],
+                "stats": {},
+                "admin_password_is_default": False,
             }
-            if not compact:
-                snap["regions"] = []
-                snap["neighbors"] = []
-                snap["acl_clients"] = []
-            return snap
-        contacts = []
-        contact_by_pub = {}
-        neighbors = []
-        acl = []
-        regions = []
-        if not compact:
-            contacts, contact_by_pub = nodeadmin.contacts_snapshot(
-                node, MAX_CONTACTS_SHOWN
-            )
-            neighbors = nodeadmin.neighbors_snapshot(node, contact_by_pub)
-            try:
-                for client in node.acl_clients():
-                    pub = util.hex_value(client.get("pubkey"))
-                    known = contact_by_pub.get(pub)
-                    acl.append(
-                        {
-                            "pubkey": pub,
-                            "name": known.name if known else "",
-                            "permissions": int(client.get("permissions", 0) or 0),
-                            "shared_login": bool(client.get("shared_login", False)),
-                            "last_activity": int(client.get("last_activity", 0) or 0),
-                            "last_timestamp": int(client.get("last_timestamp", 0) or 0),
-                            "out_path_len": int(client.get("out_path_len", 0xFF)),
-                        }
-                    )
-            except Exception:
-                acl = []
-            regions = nodeadmin.regions_snapshot(node)
-        pos = node.position()
-        snap = {
-            "id": node_id,
-            "kind": "repeater",
-            "config_name": entry.get("config_name") or "",
-            "position": list(pos),
-            "latitude": pos[0],
-            "longitude": pos[1],
-            "status": "repeater core",
-            "owner_info": node.owner_info() or "",
-        }
-        snap.update(nodeadmin.node_fields(node))
-        if not compact:
-            snap["regions"] = regions
-            snap["neighbors"] = neighbors
-            snap["acl_clients"] = acl
-            snap["contacts"] = contacts
-        try:
-            snap["advert_interval_s"] = int(node.advert_interval())
-            snap["flood_advert_interval_s"] = int(node.flood_advert_interval())
-        except Exception:
-            snap["advert_interval_s"] = 0
-            snap["flood_advert_interval_s"] = 0
-        return snap
-
-    def snapshot(self, compact=False):
-        if not self.history:
-            self.sample_history()
-        rpt_entry = self.state.get("repeater") or {}
-        repeater_snap = self._node_snapshot(
-            "repeater", self.repeater, "repeater", rpt_entry, compact
-        )
-        repeater_snap["enabled"] = repeater_snap.get("live", False)
-        device_errors = system.recent_errors(self.app)
-        needs_setup = (
-            not bool(self.state.get("setup_done"))
-            and repeater_snap.get("name") in ("", rpt_entry.get("config_name") or "repeater")
-        )
+        node = self.repeater
         return {
-            "app": {"id": APP_ID, "name": APP_NAME, "version": APP_VERSION, "port": self.port},
-            "device": self.auth_snapshot(
-                reboot_required=self.reboot_required,
-                uptime_s=clock.uptime_seconds(),
-                epoch=int(clock.now_seconds()),
-                boot_id=self.boot_id,
-                port=self.port,
-                webui_port=self.port,
-                needs_setup=bool(needs_setup),
-                event_seq=self.events.seq,
-            ),
-            "compact": bool(compact),
-            "nodes": [repeater_snap],
-            "counts": {
-                "packets": len(self.packets),
-                "adverts": len(self.adverts),
-                "traces": len(self.traces),
-                "events": self.events.seq,
-            },
-            "history": list(self.history[-MAX_HISTORY:]),
-            "adverts": list(self.adverts[-16:]),
-            "traces": list(self.traces[-16:]),
-            "path_discoveries": list(self.path_discoveries.values())[-16:],
-            "device_errors": device_errors,
-            "features": {"sse": True, "polling": True, "local_nodes": True},
+            "live": True,
+            "name": node.name(),
+            "pubkey": util.hex_value(node.pubkey),
+            "status": "repeater core",
+            "errors": system.error_dicts(node.errors()),
+            "stats": nodeadmin.stats_dict(node),
+            "admin_password_is_default": self._admin_password_is_default(),
         }
-
-    # -- mutations: repeater ---------------------------------------------------------
 
     def apply_repeater(self, data):
         node = self.repeater
-        name = http.want_str(data, "name", max_len=31, allow_empty=False)
-        if name is not None:
+        if node is None:
+            raise ValueError("repeater node is unavailable")
+        if not isinstance(data, dict):
+            raise TypeError("repeater update must be an object")
+        for key in data:
+            if key not in ("name", "admin_password"):
+                raise ValueError("unknown repeater key: %s" % key)
+        if not data:
+            raise ValueError("no repeater fields to update")
+        if "name" in data:
+            name = http.want_str(data, "name", max_len=31, allow_empty=False)
+            if name is None:
+                raise ValueError("name is required")
             node.name(name)
-        lat = http.want_float(data, "latitude", min=-90.0, max=90.0)
-        lon = http.want_float(data, "longitude", min=-180.0, max=180.0)
-        if lat is not None or lon is not None:
-            cur_lat, cur_lon = node.position()
-            node.set_position(lat if lat is not None else cur_lat, lon if lon is not None else cur_lon)
-        for key, setter, max_len in (
-            ("owner_info", node.owner_info, 120),
-            ("guest_password", node.guest_password, 15),
-            ("read_only_password", node.read_only_password, 15),
-        ):
-            value = http.want_str(data, key, max_len=max_len)
-            if value is not None:
-                setter(value)
-        checks = (
-            ("allow_read_only", node.allow_read_only, None, None, "bool"),
-            ("repeat", node.repeat, None, None, "bool"),
-            ("advert_loc_policy", node.advert_loc_policy, 0, 2, "int"),
-            ("advert_interval_s", node.advert_interval, 0, None, "int"),
-            ("flood_advert_interval_s", node.flood_advert_interval, 0, None, "int"),
-            ("path_hash_mode", node.path_hash_mode, 0, 2, "int"),
-            ("multi_acks", node.multi_acks, None, None, "bool"),
-        )
-        for key, setter, lo, hi, kind in checks:
-            value = http.want_bool(data, key) if kind == "bool" else http.want_int(data, key, min=lo, max=hi)
-            if value is not None:
-                setter(value)
-        admin_pw = data.get("admin_password")
-        if admin_pw:
-            if not isinstance(admin_pw, str):
-                raise ValueError("admin_password must be a string")
-            node.admin_password(admin_pw)
-        return {"ok": True, "reboot_required": False}
+        if "admin_password" in data:
+            password = data.get("admin_password")
+            if not isinstance(password, str) or not password:
+                raise ValueError("admin password must be a non-empty string")
+            if len(password) > 64:
+                raise ValueError("admin password must be at most 64 characters")
+            node.admin_password(password)
+        return {
+            "ok": True,
+            "name": node.name(),
+            "admin_password_is_default": self._admin_password_is_default(),
+        }
 
-    # -- setup / clock -----------------------------------------------------------------
-
-    def sync_clock(self):
-        if asyncio is None:
-            raise ValueError("asyncio unavailable on this port")
-        try:
-            loop = asyncio.get_running_loop()
-        except Exception:
-            try:
-                loop = asyncio.get_event_loop()
-            except Exception:
-                raise ValueError("no running event loop for NTP sync")
-        task = loop.create_task(net.sync_time())
-        return {"ok": True, "started": True, "task": str(task)}
-
-    def apply_setup(self, data):
-        result = {"ok": True, "reboot_required": False}
-        repeater_data = data.get("repeater") if isinstance(data.get("repeater"), dict) else data
-        if repeater_data:
-            result = self.apply_repeater(dict(repeater_data))
-        self.state["setup_done"] = True
-        self.save()
-        result["ok"] = True
-        return result
-
-    # -- mutations: per-node mesh -------------------------------------------------------
-
-    def _node_regions(self, node_id, data):
-        _nid, node, _k, _e = self.node_by_id(node_id)
-        action = str(data.get("action") or "add").lower()
-        name = http.want_str(data, "name", max_len=31, allow_empty=False)
-        if name is None:
-            raise ValueError("name is required")
-        if action == "add":
-            psk_hex = data.get("psk_hex")
-            if psk_hex:
-                node.add_region(name, psk=util.hex_bytes(psk_hex, "psk_hex"))
-            else:
-                node.add_region(name)
-        elif action == "remove":
-            node.remove_region(name)
-        else:
-            raise ValueError("action must be add or remove")
-        return {"ok": True, "reboot_required": False}
-
-    def _node_contacts(self, node_id, data):
-        _nid, node, _kind, _e = self.node_by_id(node_id)
-        action = str(data.get("action") or "add").lower()
-        if action == "remove":
-            ref = data.get("pubkey") or data.get("ref") or data.get("name")
-            if ref is None:
-                raise ValueError("pubkey or name is required")
-            resolved = ref
-            if isinstance(ref, str) and len(ref.strip()) == 64:
-                try:
-                    resolved = bytes.fromhex(ref.strip())
-                except Exception:
-                    pass
-            if not node.remove_contact(resolved):
-                raise KeyError("unknown contact %r" % (ref,))
-            return {"ok": True, "reboot_required": False}
-        if action != "add":
-            raise ValueError("action must be add or remove")
-        name = http.want_str(data, "name", max_len=31, allow_empty=False)
-        if name is None:
-            raise ValueError("name is required")
-        pubkey_hex = http.want_str(data, "pubkey", max_len=128, allow_empty=False)
-        if pubkey_hex is None:
-            raise ValueError("pubkey must be 64 hex characters")
-        pubkey = util.hex_bytes(
-            pubkey_hex, "pubkey", length=32, error="pubkey must be 64 hex characters"
-        )
-        node.add_contact(
-            name,
-            pubkey,
-            type=http.want_int(data, "type", default=1, min=0, max=15),
-            flags=http.want_int(data, "flags", default=0, min=0, max=255),
-        )
-        return {"ok": True, "reboot_required": False}
-
-    def _node_neighbor_remove(self, node_id, data):
-        _nid, node, _k, _e = self.node_by_id(node_id)
-        ref = data.get("pubkey") or data.get("ref") or data.get("name")
-        if ref is None:
-            raise ValueError("pubkey is required")
-        if not node.remove_neighbor(ref):
-            raise KeyError("unknown neighbor %r" % (ref,))
-        return {"ok": True, "reboot_required": False}
-
-    def _node_acl_remove(self, node_id, data):
-        _nid, node, kind, _e = self.node_by_id(node_id)
-        if kind != "repeater":
-            raise ValueError("ACL clients are only available on the repeater")
-        ref = data.get("pubkey") or data.get("ref")
-        if ref is None:
-            raise ValueError("pubkey is required")
-        if not node.remove_acl_client(ref):
-            raise KeyError("unknown ACL client %r" % (ref,))
-        return {"ok": True, "reboot_required": False}
-
-    def _node_command(self, node_id, data):
-        _nid, node, _k, _e = self.node_by_id(node_id)
-        line = http.want_str(data, "line", max_len=512, allow_empty=False)
-        if line is None:
-            raise ValueError("line is required")
-        out = node.run_command(line, role="owner")
-        if isinstance(out, bytes):
-            out = out.decode("utf-8", "replace")
-        return {"ok": True, "output": str(out or "")[:8192]}
-
-    def _node_discover(self, node_id, data):
-        _nid, node, kind, _e = self.node_by_id(node_id)
-        if kind != "repeater" or not hasattr(node, "discover_neighbors"):
-            raise ValueError("neighbour discovery is only available on the repeater")
-        node.discover_neighbors()
-        return {"ok": True, "node_id": node_id}
-
-    def _node_advert(self, node_id, data):
-        _nid, node, _k, _e = self.node_by_id(node_id)
+    def send_advert(self, data):
+        node = self.repeater
+        if node is None:
+            raise ValueError("repeater node is unavailable")
+        if not isinstance(data, dict):
+            raise TypeError("advert request must be an object")
         mode = str(data.get("mode") or "flood").lower()
         if mode in ("zero", "zero_hop", "zero-hop", "local"):
             flood = False
         elif mode in ("flood", ""):
             flood = True
         else:
-            raise ValueError("mode must be flood or zero_hop")
+            raise ValueError("mode must be zero or flood")
         result = node.send_advert(flood=flood)
-        return {"ok": True, "node_id": node_id, "flood": flood, "success": bool(getattr(result, "success", True))}
+        return {
+            "ok": True,
+            "flood": flood,
+            "success": bool(getattr(result, "success", True)),
+        }
 
-    def send_advert(self, data):
-        target = data.get("target") or data.get("node_id") or "repeater"
-        return self._node_advert(target, data)
+    def snapshot(self):
+        return {
+            "app": {
+                "id": APP_ID,
+                "name": APP_NAME,
+                "version": APP_VERSION,
+                "port": self.port,
+            },
+            "device": self.auth_snapshot(
+                reboot_required=False,
+                uptime_s=clock.uptime_seconds(),
+                epoch=int(clock.now_seconds()),
+                boot_id=self.boot_id,
+                port=self.port,
+                webui_port=self.port,
+            ),
+            "repeater": self._repeater_summary(),
+            "device_errors": system.recent_errors(self.app),
+            "filter_error": self.filter_error,
+            "packets": {"seq": self._packet_seq, "count": len(self.packets)},
+        }
 
-    def _node_trace(self, node_id, data):
-        _nid, node, _k, _e = self.node_by_id(node_id)
-        hash_size = http.want_int(data, "hash_size", default=1, min=1, max=4)
-        if hash_size not in (1, 2, 4):
-            raise ValueError("hash_size must be 1, 2 or 4")
-        hops = data.get("hops") or []
-        if not isinstance(hops, list) or not hops:
-            raise ValueError("hops must be a non-empty list")
-        path = bytearray()
-        for hop in hops:
-            if isinstance(hop, dict):
-                hop = hop.get("pubkey") or hop.get("prefix") or hop.get("hex")
-            if not isinstance(hop, str):
-                raise ValueError("each hop must be a pubkey or hex prefix string")
-            text = hop.strip().lower()
-            try:
-                raw = bytes.fromhex(text)
-            except Exception:
-                contact = node.contact(hop)
-                if contact is None:
-                    raise ValueError("unknown trace hop %r" % (hop,))
-                raw = bytes(contact.pubkey)
-            if len(raw) > hash_size:
-                raw = raw[:hash_size]
-            if len(raw) != hash_size:
-                raise ValueError("each trace hop needs at least %d byte(s) of hex" % hash_size)
-            path.extend(raw)
-        result = node.send_trace(bytes(path), hash_size=hash_size)
-        return {"ok": True, "success": bool(result.success), "tag": int(result.tag), "timeout_ms": int(result.timeout_ms), "path": mesh.format_path(bytes(path), hash_size)}
-
-    # -- messages ---------------------------------------------------------------
+    def state_response(self, query):
+        return self.snapshot()
 
     # -- HTTP dispatch ----------------------------------------------------------
 
-    def state_response(self, query):
-        compact = query.get("compact") in ("1", "true", "yes")
-        return self.snapshot(compact)
-
     def handle_api(self, method, path_only, query, body, headers):
-        """Route one app request. Returns (status, content_type, body_bytes)."""
+        try:
+            return self._handle_api(method, path_only, query, body)
+        except TypeError as exc:
+            raise ValueError(str(exc))
+
+    def _handle_api(self, method, path_only, query, body):
         if method == "GET" and path_only == "/api/packets":
-            return http.json_response(200, self._list_packets(query))
-        if method == "GET" and path_only == "/api/events":
-            since = int(query.get("since", 0) or 0)
-            return web.sse_payload(self.events_after, since)
+            return http.json_response(200, self._packet_snapshot(query))
         if method == "GET" and path_only == "/api/filters":
             return http.json_response(200, self.filter_snapshot())
-        if method == "GET" and path_only == "/api/filters/catalog":
-            return http.json_response(200, flt.export_catalog())
-        if method == "GET" and path_only.startswith("/api/filters/nodes/"):
-            node_id = path_only[len("/api/filters/nodes/"):]
-            return http.json_response(200, self.get_filter_node(node_id))
-        if path_only.startswith("/api/"):
-            data = http.parse_json_body(body) if method in ("POST", "PUT", "PATCH") else {}
-            return self._dispatch_post(method, path_only, data)
+        if method == "POST" and path_only == "/api/repeater":
+            data = http.parse_json_body(body)
+            return http.json_response(200, self.apply_repeater(data))
+        if method == "POST" and path_only == "/api/advert":
+            data = http.parse_json_body(body) if body else {}
+            return http.json_response(200, self.send_advert(data))
+        if method == "PUT" and path_only == "/api/filters":
+            data = http.parse_json_body(body)
+            return http.json_response(200, self.set_filters(data))
+        if method == "POST" and path_only == "/api/filters/reset":
+            data = http.parse_json_body(body) if body else {}
+            return http.json_response(200, self.reset_filters(data))
+        if method == "POST" and path_only == "/api/filters/stats/reset":
+            data = http.parse_json_body(body) if body else {}
+            return http.json_response(200, self.reset_filter_stats(data))
+        if method == "POST" and path_only == "/api/filters/channels":
+            data = http.parse_json_body(body)
+            return http.json_response(200, self.add_filter_channel(data))
+        if method == "DELETE" and path_only == "/api/filters/channels":
+            data = http.parse_json_body(body) if body else {}
+            return http.json_response(200, self.remove_filter_channel(data))
         return http.json_response(404, {"error": "not found: " + path_only})
 
-    def _list_packets(self, query):
-        try:
-            limit = int(query.get("limit", MAX_PACKETS) or MAX_PACKETS)
-        except Exception:
-            limit = MAX_PACKETS
-        limit = max(1, min(limit, MAX_PACKETS))
-        return {"ok": True, "packets": list(self.packets[-limit:])}
 
-    def _dispatch_post(self, method, path, data):
-        parts = [p for p in path.strip("/").split("/") if p]
-        if len(parts) == 4 and parts[:3] == ["api", "filters", "nodes"]:
-            node_id = parts[3]
-            if method in ("POST", "PUT", "PATCH"):
-                return http.json_response(200, self.set_filter_node(node_id, data))
-            if method == "DELETE":
-                return http.json_response(200, self.clear_filter_node(node_id))
-            return http.json_response(405, {"error": "method not allowed"})
-        if len(parts) == 5 and parts[:3] == ["api", "filters", "nodes"] and parts[4] == "decisions":
-            _nid, node, _kind, _entry = self.node_by_id(parts[3])
-            if method == "DELETE":
-                node.clear_decisions()
-                return http.json_response(200, {"ok": True})
-            return http.json_response(200, {"ok": True, "decisions": node.decision_dicts(32)})
-        if method != "POST":
-            return http.json_response(404, {"error": "not found: " + path})
-        if len(parts) == 4 and parts[0] == "api" and parts[1] == "nodes":
-            node_id, action = parts[2], parts[3]
-            if action == "regions":
-                return http.json_response(200, self._node_regions(node_id, data))
-            if action == "contacts":
-                return http.json_response(200, self._node_contacts(node_id, data))
-            if action == "command":
-                return http.json_response(200, self._node_command(node_id, data))
-            if action == "advert":
-                return http.json_response(200, self._node_advert(node_id, data))
-            if action == "discover":
-                return http.json_response(200, self._node_discover(node_id, data))
-            if action == "trace":
-                return http.json_response(200, self._node_trace(node_id, data))
-        if len(parts) == 5 and parts[0] == "api" and parts[1] == "nodes" and parts[3] == "neighbors" and parts[4] == "remove":
-            return http.json_response(200, self._node_neighbor_remove(parts[2], data))
-        if len(parts) == 5 and parts[0] == "api" and parts[1] == "nodes" and parts[3] == "acl" and parts[4] == "remove":
-            return http.json_response(200, self._node_acl_remove(parts[2], data))
-        routes = {
-            "/api/repeater": self.apply_repeater,
-            "/api/clock/sync": lambda d: self.sync_clock(),
-            "/api/setup": self.apply_setup,
-            "/api/advert": self.send_advert,
-        }
-        if path in routes:
-            return http.json_response(200, routes[path](data))
-        return http.json_response(404, {"error": "not found: " + path})
-
-
-def make_repeater(state_path=None, reset_fn=None, port=REPEATER_PORT, asset_dir=None, app=None):
-    """Load desired state and build the live repeater node."""
-    path = state_path or _state_path(app)
+def make_repeater(config_root=None, reset_fn=None, port=REPEATER_PORT,
+                  asset_dir=None, app=None):
+    """Load filter state and build the live repeater node."""
     manager = RepeaterManager(
-        _load_state(path), path, reset_fn, port, asset_dir=asset_dir, app=app
+        config_root, reset_fn, port, asset_dir=asset_dir, app=app
     )
     manager.build_nodes()
     return manager
@@ -936,14 +554,7 @@ def make_repeater(state_path=None, reset_fn=None, port=REPEATER_PORT, asset_dir=
 
 
 async def handle_client(manager, reader, writer):
-    await web.app_client(
-        manager,
-        reader,
-        writer,
-        max_body=MAX_BODY,
-        events_after=manager.events_after,
-        reboot_delay_ms=1000,
-    )
+    await web.app_client(manager, reader, writer, max_body=MAX_BODY)
 
 
 async def start_web(manager):

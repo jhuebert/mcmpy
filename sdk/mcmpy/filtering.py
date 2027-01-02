@@ -5,6 +5,7 @@ caller-supplied facts. Evaluation returns a decision without changing radio or
 learned state. MicroPython ``re`` is the pattern engine.
 """
 
+import hashlib
 import time
 
 try:
@@ -118,6 +119,7 @@ class Events:
     CONTROL = 13
     COMMAND = 14
     DECISION = 15
+    PACKET_OUTCOME = 16
 
     NAMES = {
         DEVICE_RX: "device.rx",
@@ -135,6 +137,7 @@ class Events:
         CONTROL: "control",
         COMMAND: "command",
         DECISION: "decision",
+        PACKET_OUTCOME: "packet.outcome",
     }
     ALL = tuple(NAMES)
     IDS = _name_ids(NAMES)
@@ -252,6 +255,9 @@ class Field:
     PACKET_ORIGIN = 52
     PACKET_PAYLOAD = 53
     MESSAGE_DATA = 54
+    PACKET_HASH = 55
+    PACKET_PATH_HASH_SIZE = 56
+    PACKET_PATH_BYTES = 57
 
     NAMES = {
         PAYLOAD_TYPE: "packet.payload_type",
@@ -308,6 +314,9 @@ class Field:
         PACKET_ORIGIN: "packet.origin",
         PACKET_PAYLOAD: "packet.payload",
         MESSAGE_DATA: "message.data",
+        PACKET_HASH: "packet.hash",
+        PACKET_PATH_HASH_SIZE: "packet.path_hash_size",
+        PACKET_PATH_BYTES: "packet.path_bytes",
     }
     ALL = tuple(NAMES)
     IDS = _name_ids(NAMES)
@@ -371,7 +380,7 @@ _BUILTIN_FIELD_GROUPS = (
         (
             Field.PAYLOAD_TYPE, Field.ROUTE, Field.HOPS, Field.LENGTH,
             Field.SNR, Field.RSSI, Field.CHANNEL_HASH, Field.SRC_HASH,
-            Field.PAYLOAD_VERSION,
+            Field.PAYLOAD_VERSION, Field.PACKET_PATH_HASH_SIZE,
         ),
         ValueType.NUMBER,
         _PACKET_EVENTS,
@@ -379,7 +388,10 @@ _BUILTIN_FIELD_GROUPS = (
     ((Field.PATH, Field.REGION), ValueType.STRING, _PACKET_EVENTS),
     ((Field.IS_GROUP, Field.IS_FLOOD), ValueType.BOOLEAN, _PACKET_EVENTS),
     (
-        (Field.PACKET_ORIGIN, Field.PACKET_PAYLOAD),
+        (
+            Field.PACKET_ORIGIN, Field.PACKET_PAYLOAD, Field.PACKET_HASH,
+            Field.PACKET_PATH_BYTES,
+        ),
         ValueType.BYTES,
         _PACKET_EVENTS,
     ),
@@ -631,6 +643,9 @@ EVENT_DESCRIPTORS = {
     Events.DECISION: Descriptor(
         Events.DECISION, "decision", "node", source="Decision"
     ),
+    Events.PACKET_OUTCOME: Descriptor(
+        Events.PACKET_OUTCOME, "packet.outcome", "device", source="dict"
+    ),
 }
 
 STAGE_DESCRIPTORS = {
@@ -801,6 +816,18 @@ class Facts:
             facts.set(Field.REGION, region)
         try:
             facts.set(Field.PACKET_PAYLOAD, bytes(pkt.payload))
+        except Exception:
+            pass
+        try:
+            facts.set(Field.PACKET_HASH, bytes(pkt.packet_hash))
+        except Exception:
+            pass
+        try:
+            facts.set(Field.PACKET_PATH_HASH_SIZE, int(pkt.path_hash_size))
+        except Exception:
+            pass
+        try:
+            facts.set(Field.PACKET_PATH_BYTES, bytes(pkt.path))
         except Exception:
             pass
         if pkt.payload_type == PAYLOAD_ADVERT and len(pkt.payload) >= 32:
@@ -1141,6 +1168,106 @@ class ValueMatch:
         return out
 
 
+class PathMatch:
+    """Match a slide of adjacent path hashes on a flood packet."""
+
+    __slots__ = ("hashes", "anchor")
+
+    ANCHORS = ("any", "first", "last", "whole")
+
+    def __init__(self, hashes, anchor="any"):
+        if anchor not in self.ANCHORS:
+            raise ValueError("unsupported path anchor: %r" % (anchor,))
+        if not isinstance(hashes, (list, tuple)) or not hashes or len(hashes) > 4:
+            raise ValueError("path match needs 1 to 4 hashes")
+        checked = []
+        for item in hashes:
+            if not isinstance(item, (bytes, bytearray)):
+                raise TypeError("path hash must be bytes")
+            item = bytes(item)
+            if not item or len(item) > 4:
+                raise ValueError("path hash must be 1 to 4 bytes")
+            checked.append(item)
+        self.hashes = checked
+        self.anchor = anchor
+
+    def validate_for(self, event, catalog=None, state_catalog=None):
+        cat = catalog or DEFAULT_FIELDS
+        if not cat.allowed_on(Field.PACKET_PATH_BYTES, event):
+            raise ValueError("path match is not available on %s" % event)
+        return self
+
+    def evaluate(self, facts):
+        flooded = facts.get(Field.IS_FLOOD)
+        path = facts.get(Field.PACKET_PATH_BYTES)
+        hsize = facts.get(Field.PACKET_PATH_HASH_SIZE)
+        if flooded is MISSING or path is MISSING or hsize is MISSING:
+            return _Outcome(MatchResult.UNKNOWN)
+        if flooded is not True:
+            return _Outcome(MatchResult.FALSE)
+        hsize = int(hsize)
+        if hsize < 1 or hsize > 4:
+            return _Outcome(MatchResult.FALSE)
+        path = bytes(path)
+        count = len(path) // hsize
+        need = len(self.hashes)
+        if count == 0 or need > count:
+            return _Outcome(MatchResult.FALSE)
+        if self.anchor == "first":
+            starts = (0,)
+        elif self.anchor == "last":
+            starts = (count - need,)
+        elif self.anchor == "whole":
+            if count != need:
+                return _Outcome(MatchResult.FALSE)
+            starts = (0,)
+        else:
+            starts = range(0, count - need + 1)
+        for start in starts:
+            matched = True
+            for idx in range(need):
+                token = path[(start + idx) * hsize : (start + idx + 1) * hsize]
+                entry = self.hashes[idx]
+                cmp_len = len(entry) if len(entry) < hsize else hsize
+                if token[:cmp_len] != entry[:cmp_len]:
+                    matched = False
+                    break
+            if matched:
+                return _Outcome(MatchResult.TRUE)
+        return _Outcome(MatchResult.FALSE)
+
+    @classmethod
+    def from_dict(cls, data):
+        if not isinstance(data, dict):
+            raise TypeError("path match must be an object")
+        for key in data:
+            if key not in ("hashes", "anchor"):
+                raise ValueError("unknown path match key: %s" % key)
+        raw = data.get("hashes")
+        if not isinstance(raw, list):
+            raise ValueError("path match hashes must be a list")
+        hashes = []
+        for item in raw:
+            if not isinstance(item, str):
+                raise TypeError("path hash must be a hex string")
+            text = item.strip()
+            if not text or len(text) % 2 or len(text) > 8:
+                raise ValueError("path hash must be 1 to 4 bytes of hex")
+            try:
+                hashes.append(bytes.fromhex(text))
+            except Exception:
+                raise ValueError("path hash must be hex")
+        return cls(hashes, data.get("anchor", "any"))
+
+    def to_dict(self):
+        return {
+            "path": {
+                "hashes": [item.hex().upper() for item in self.hashes],
+                "anchor": self.anchor,
+            }
+        }
+
+
 class Predicate:
     """Custom runtime-only condition backed by a Python callable.
 
@@ -1284,6 +1411,10 @@ def condition_from_dict(data, catalog=None):
         if len(data) != 1:
             raise ValueError("invalid not condition")
         return Not(condition_from_dict(data["not"], catalog))
+    if "path" in data:
+        if len(data) != 1:
+            raise ValueError("invalid path condition")
+        return PathMatch.from_dict(data["path"])
     return ValueMatch.from_dict(data, catalog=catalog)
 
 
@@ -1292,6 +1423,8 @@ def condition_fields(condition):
     fields = set()
     if isinstance(condition, ValueMatch):
         fields.add(condition.field)
+    elif isinstance(condition, PathMatch):
+        fields.update((Field.IS_FLOOD, Field.PACKET_PATH_BYTES, Field.PACKET_PATH_HASH_SIZE))
     elif isinstance(condition, (All, Any)):
         for item in condition.items:
             fields.update(condition_fields(item))
@@ -1550,9 +1683,13 @@ class Action:
 
 
 class Rule:
-    __slots__ = ("id", "enabled", "when", "then")
+    __slots__ = (
+        "id", "enabled", "when", "then", "probability", "throttle_s",
+        "_throttle_last_ms", "_throttle_seen",
+    )
 
-    def __init__(self, rule_id, when, then, enabled=True):
+    def __init__(self, rule_id, when, then, enabled=True, probability=100,
+                 throttle_s=0):
         if not isinstance(rule_id, str) or not rule_id:
             raise ValueError("rule id must be a non-empty string")
         if len(rule_id) > 64:
@@ -1563,6 +1700,14 @@ class Rule:
             raise TypeError("when must be a condition")
         if not isinstance(then, Action):
             raise TypeError("then must be an Action")
+        if isinstance(probability, bool) or not isinstance(probability, int):
+            raise TypeError("probability must be an integer")
+        if probability < 1 or probability > 100:
+            raise ValueError("probability must be 1..100")
+        if isinstance(throttle_s, bool) or not isinstance(throttle_s, int):
+            raise TypeError("throttle_s must be an integer")
+        if throttle_s < 0 or throttle_s > 65535:
+            raise ValueError("throttle_s must be 0..65535")
         labels = _collect_captures(when)
         unique = {}
         for label in labels:
@@ -1577,12 +1722,16 @@ class Rule:
         self.enabled = enabled
         self.when = when
         self.then = then
+        self.probability = probability
+        self.throttle_s = throttle_s
+        self._throttle_last_ms = None
+        self._throttle_seen = False
 
     @classmethod
     def from_dict(cls, data, catalog=None, state_catalog=None):
         if not isinstance(data, dict):
             raise TypeError("rule must be an object")
-        allowed = ("id", "enabled", "when", "then")
+        allowed = ("id", "enabled", "when", "then", "probability", "throttle_s")
         for key in data:
             if key not in allowed:
                 raise ValueError("unknown rule key: %s" % key)
@@ -1590,7 +1739,14 @@ class Rule:
             raise ValueError("rule needs when and then")
         when = condition_from_dict(data["when"], catalog)
         then = Action.from_dict(data["then"], catalog, state_catalog)
-        return cls(data.get("id"), when, then, data.get("enabled", True))
+        return cls(
+            data.get("id"),
+            when,
+            then,
+            data.get("enabled", True),
+            data.get("probability", 100),
+            data.get("throttle_s", 0),
+        )
 
     def validate_for(self, context, catalog=None, state_catalog=None, effects=None):
         if hasattr(self.when, "validate_for"):
@@ -1599,12 +1755,17 @@ class Rule:
         return self
 
     def to_dict(self, catalog=None, state_catalog=None):
-        return {
+        out = {
             "id": self.id,
             "enabled": self.enabled,
             "when": self.when.to_dict(),
             "then": self.then.to_dict(catalog, state_catalog),
         }
+        if self.probability != 100:
+            out["probability"] = self.probability
+        if self.throttle_s:
+            out["throttle_s"] = self.throttle_s
+        return out
 
 
 class FilterPolicy:
@@ -1682,8 +1843,10 @@ class FilterPolicy:
             rule.validate_for(context, self._catalog, self._state_catalog, effects=effects)
         return self
 
-    def evaluate(self, facts):
-        return FilterPlan([self], default=self.default, mode=self.mode).evaluate(facts)
+    def evaluate(self, facts, now_ms=None):
+        return FilterPlan([self], default=self.default, mode=self.mode).evaluate(
+            facts, now_ms=now_ms
+        )
 
 
 class Decision:
@@ -1757,6 +1920,43 @@ def _evaluate_rule(rule, facts):
     return outcome, _diff_us(started, _now_us()), None
 
 
+def _rule_probability_decides(rule, facts):
+    if rule.probability >= 100:
+        return True
+    packet_hash = facts.get(Field.PACKET_HASH)
+    if packet_hash is MISSING:
+        packet_hash = b""
+    x = 2166136261
+    for ch in rule.id:
+        code = ch if isinstance(ch, int) else ord(ch)
+        x = ((x ^ (code & 0xFF)) * 16777619) & 0xFFFFFFFF
+    for byte in bytes(packet_hash):
+        x = ((x ^ byte) * 16777619) & 0xFFFFFFFF
+    return (x % 100) < rule.probability
+
+
+def _rule_throttle_decides(rule, now_ms):
+    limit = rule.throttle_s
+    if limit <= 0:
+        return True
+    if (
+        rule._throttle_seen
+        and now_ms - rule._throttle_last_ms < limit * 1000
+    ):
+        return True
+    rule._throttle_last_ms = now_ms
+    rule._throttle_seen = True
+    return False
+
+
+def _rule_gates_admit(rule, facts, now_ms):
+    if not _rule_probability_decides(rule, facts):
+        return False
+    if not _rule_throttle_decides(rule, now_ms):
+        return False
+    return True
+
+
 def _update_stat(stats, key, elapsed, matched):
     stat = stats.get(key)
     if stat is None:
@@ -1821,7 +2021,9 @@ class FilterPlan:
                 if rule.id not in self.stats:
                     self.stats[rule.id] = [0, 0, 0, 0]
 
-    def evaluate(self, facts):
+    def evaluate(self, facts, now_ms=None):
+        if now_ms is None:
+            now_ms = _ticks_ms()
         decision = Decision()
         decision.default = self.default
         for source_name, source_mode, rule in self.entries:
@@ -1832,6 +2034,8 @@ class FilterPlan:
                 decision.errors.append(error)
                 continue
             matched = outcome.result == MatchResult.TRUE
+            if matched and not _rule_gates_admit(rule, facts, now_ms):
+                matched = False
             _update_stat(self.stats, rule.id, elapsed, matched)
             if not matched:
                 continue
@@ -1982,6 +2186,8 @@ class StagePolicy:
                 continue
             key = rule.id if name is None else "%s:%s" % (name, rule.id)
             matched = outcome.result == MatchResult.TRUE
+            if matched and not _rule_gates_admit(rule, facts, now_ms):
+                matched = False
             _update_stat(self.stats, key, elapsed, matched)
             if not matched:
                 continue
@@ -2233,6 +2439,15 @@ class AdvertLimiter:
         recent.append(now)
         self._seen.put(key, recent, now_ms=now)
 
+    def stats(self, now_ms=None):
+        now = _ticks_ms() if now_ms is None else now_ms
+        active = 0
+        for _key, stamps in self._seen.items(now_ms=now):
+            cutoff = now - self.window_ms
+            if any(stamp > cutoff for stamp in stamps):
+                active += 1
+        return {"tracked": active}
+
     def clear(self):
         self._seen.clear()
 
@@ -2431,139 +2646,568 @@ def _bool_setting(mapping, key, label):
     return value
 
 
-def _number_setting(mapping, key, label, default, minimum=None, positive=False):
-    value = mapping.get(key, default)
-    if not _is_number(value):
-        raise ValueError("%s.%s must be a number" % (label, key))
-    if positive:
-        if value <= 0:
-            raise ValueError("%s.%s must be > 0" % (label, key))
-    elif minimum is not None and value < minimum:
-        raise ValueError("%s.%s must be >= %s" % (label, key, minimum))
-    return value
+RELAY_FILTER_VERSION = 1
+MAX_RELAY_CHANNELS = 32
+MAX_RELAY_PATTERN_LEN = 128
 
 
-class NodeFilterDocument:
-    """Per-node user policy document used by apps such as WebUI.
+def _relay_hex_bytes(value, max_bytes, label, exact=None):
+    if not isinstance(value, str):
+        raise TypeError("%s must be a hex string" % label)
+    text = value.strip()
+    if not text or len(text) % 2 or len(text) > max_bytes * 2:
+        raise ValueError("%s must be 1 to %d bytes of hex" % (label, max_bytes))
+    if exact is not None and len(text) != exact * 2:
+        raise ValueError("%s must be %d byte(s) of hex" % (label, exact))
+    try:
+        return bytes.fromhex(text)
+    except Exception:
+        raise ValueError("%s must be hex" % label)
 
-    Contains an optional relay operator policy, ordered responder policies and
-    service settings. Static built-in guards are supplied by the app when it
-    compiles the runtime plan and are never stored in this document.
-    """
 
-    __slots__ = ("relay", "responders", "settings")
+def _relay_interval(value, label, integer=False, minimum=None, maximum=None):
+    if value is None:
+        return None
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise ValueError("%s must be [low, high]" % label)
+    lo, hi = value[0], value[1]
+    if lo is None and hi is None:
+        return None
+    out = []
+    for item in (lo, hi):
+        if item is None:
+            out.append(None)
+            continue
+        if isinstance(item, bool) or not _is_number(item):
+            raise TypeError("%s endpoints must be numbers or null" % label)
+        if integer and not isinstance(item, int):
+            raise TypeError("%s endpoints must be integers or null" % label)
+        if minimum is not None and item < minimum:
+            raise ValueError("%s must be >= %s" % (label, minimum))
+        if maximum is not None and item > maximum:
+            raise ValueError("%s must be <= %s" % (label, maximum))
+        out.append(item)
+    if out[0] is not None and out[1] is not None and out[0] > out[1]:
+        raise ValueError("%s low must not exceed high" % label)
+    return out
 
-    def __init__(self, relay=None, responders=None, settings=None):
-        self.relay = relay if relay is not None else FilterPolicy(default=DefaultAction.FORWARD)
-        self.responders = []
-        for item in responders or []:
-            if not isinstance(item, (list, tuple)) or len(item) != 2:
-                raise TypeError("responder entry must be (name, FilterPolicy)")
-            self.responders.append((item[0], item[1]))
-        self.settings = dict(settings or {})
+
+def _relay_string_list(value, label, max_len=64, max_items=64):
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise ValueError("%s must be a list" % label)
+    out = []
+    seen = {}
+    for item in value:
+        if not isinstance(item, str) or not item:
+            raise ValueError("%s entries must be non-empty strings" % label)
+        if len(item) > max_len:
+            raise ValueError("%s entry is too long" % label)
+        if item not in seen:
+            out.append(item)
+            seen[item] = True
+    if len(out) > max_items:
+        raise ValueError("too many %s entries" % label)
+    return out
+
+
+def _normalize_relay_match(data):
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise TypeError("rule match must be an object")
+    _check_keys(
+        data,
+        (
+            "types", "route", "hops", "length", "snr", "rssi", "src",
+            "path", "path_sizes", "channels", "channel_hash", "regions",
+            "sender", "text",
+        ),
+        "rule match",
+    )
+    out = {}
+    types = _relay_string_list(data.get("types"), "match.types", max_items=32)
+    if types:
+        checked = []
+        for name in types:
+            if name not in _PAYLOAD_TYPE_IDS:
+                raise ValueError("unknown payload type: %s" % name)
+            checked.append(name)
+        out["types"] = checked
+    route = data.get("route")
+    if route is not None and route != "" and route != "any":
+        if route not in ("flood", "direct"):
+            raise ValueError("route must be any, flood or direct")
+        out["route"] = route
+    hops = _relay_interval(data.get("hops"), "match.hops", integer=True, minimum=0, maximum=63)
+    if hops is not None:
+        out["hops"] = hops
+    length = _relay_interval(data.get("length"), "match.length", integer=True, minimum=0, maximum=65535)
+    if length is not None:
+        out["length"] = length
+    snr = _relay_interval(data.get("snr"), "match.snr", minimum=-200, maximum=200)
+    if snr is not None:
+        out["snr"] = snr
+    rssi = _relay_interval(data.get("rssi"), "match.rssi", integer=True, minimum=-32768, maximum=32767)
+    if rssi is not None:
+        out["rssi"] = rssi
+    src = data.get("src")
+    if src:
+        if not isinstance(src, list) or len(src) > 4:
+            raise ValueError("match.src must contain 1 to 4 hex bytes")
+        checked = []
+        for item in src:
+            checked.append(_relay_hex_bytes(item, 1, "match.src entry", exact=1).hex().upper())
+        out["src"] = checked
+    path = data.get("path")
+    if path:
+        if not isinstance(path, dict):
+            raise TypeError("match.path must be an object")
+        _check_keys(path, ("hashes", "anchor"), "match.path")
+        hashes = path.get("hashes")
+        if not isinstance(hashes, list) or not hashes or len(hashes) > 4:
+            raise ValueError("match.path.hashes must contain 1 to 4 entries")
+        anchor = path.get("anchor", "any")
+        if anchor not in PathMatch.ANCHORS:
+            raise ValueError("unsupported path anchor: %r" % (anchor,))
+        checked = []
+        for item in hashes:
+            checked.append(_relay_hex_bytes(item, 4, "match.path hash").hex().upper())
+        out["path"] = {"hashes": checked, "anchor": anchor}
+    path_sizes = data.get("path_sizes")
+    if path_sizes:
+        if not isinstance(path_sizes, list):
+            raise ValueError("match.path_sizes must be a list")
+        sizes = []
+        for item in path_sizes:
+            if isinstance(item, bool) or not isinstance(item, int):
+                raise TypeError("match.path_sizes entries must be integers")
+            if item < 1 or item > 4:
+                raise ValueError("match.path_sizes entries must be 1..4")
+            if item not in sizes:
+                sizes.append(item)
+        if sizes:
+            out["path_sizes"] = sizes
+    channels = _relay_string_list(data.get("channels"), "match.channels", max_len=31, max_items=MAX_RELAY_CHANNELS)
+    if channels:
+        out["channels"] = channels
+    chash = data.get("channel_hash")
+    if chash is not None:
+        if isinstance(chash, str) and chash.strip():
+            try:
+                chash = int(chash.strip(), 0)
+            except Exception:
+                raise ValueError("match.channel_hash must be 0..255")
+        if isinstance(chash, bool) or not isinstance(chash, int):
+            raise TypeError("match.channel_hash must be an integer")
+        if chash < 0 or chash > 255:
+            raise ValueError("match.channel_hash must be 0..255")
+        out["channel_hash"] = chash
+    regions = _relay_string_list(data.get("regions"), "match.regions", max_len=31, max_items=32)
+    if regions:
+        out["regions"] = regions
+    for key, label in (("sender", "match.sender"), ("text", "match.text")):
+        pattern = data.get(key)
+        if pattern is None or pattern == "":
+            continue
+        if not isinstance(pattern, str):
+            raise TypeError("%s must be a string" % label)
+        if len(pattern) > MAX_RELAY_PATTERN_LEN:
+            raise ValueError("%s is too long" % label)
+        try:
+            re.compile(pattern)
+        except Exception as exc:
+            raise ValueError("invalid %s regex: %s" % (label, exc))
+        out[key] = pattern
+    return out
+
+
+class RelayChannel:
+    """One keyed channel used by relay content rules and decryption."""
+
+    __slots__ = ("name", "psk", "derived", "hash")
+
+    def __init__(self, name, psk=None):
+        if not isinstance(name, str) or not name:
+            raise ValueError("channel name must be a non-empty string")
+        if len(name) > 31:
+            raise ValueError("channel name is too long")
+        self.name = name
+        if psk is None:
+            if not name.startswith("#"):
+                raise ValueError("channel %s requires a key" % name)
+            psk_bytes = hashlib.sha256(name.encode("utf-8")).digest()[:16]
+            self.derived = True
+        else:
+            psk_bytes = bytes(psk)
+            if len(psk_bytes) not in (16, 32):
+                raise ValueError("channel key must be 16 or 32 bytes")
+            self.derived = False
+        self.psk = psk_bytes
+        self.hash = hashlib.sha256(psk_bytes).digest()[0]
+
+    @classmethod
+    def from_dict(cls, data):
+        _mapping(data, "channel")
+        _check_keys(data, ("name", "key"), "channel")
+        name = data.get("name")
+        if not isinstance(name, str) or not name:
+            raise ValueError("channel name must be a non-empty string")
+        key = data.get("key")
+        if key is None or key == "":
+            return cls(name, None)
+        psk = _relay_hex_bytes(key, 32, "channel key")
+        if len(psk) not in (16, 32):
+            raise ValueError("channel key must be 16 or 32 bytes")
+        return cls(name, psk)
+
+    def to_dict(self):
+        out = {"name": self.name}
+        if not self.derived:
+            out["key"] = self.psk.hex().upper()
+        return out
+
+    def public_dict(self):
+        return {
+            "name": self.name,
+            "hash": self.hash,
+            "derived": self.derived,
+        }
+
+
+class RelayRule:
+    """One user-facing ordered relay filter rule."""
+
+    __slots__ = ("id", "name", "enabled", "action", "match", "probability", "throttle_s")
+
+    def __init__(self, rule_id, name, action, match=None, enabled=True,
+                 probability=100, throttle_s=0):
+        if not isinstance(rule_id, str) or not rule_id or len(rule_id) > 64:
+            raise ValueError("rule id must be a non-empty string up to 64 chars")
+        if not isinstance(name, str) or not name or len(name) > 64:
+            raise ValueError("rule name must be a non-empty string up to 64 chars")
+        if action not in ("drop", "allow"):
+            raise ValueError("rule action must be drop or allow")
+        if not isinstance(enabled, bool):
+            raise TypeError("enabled must be a boolean")
+        if isinstance(probability, bool) or not isinstance(probability, int):
+            raise TypeError("probability must be an integer")
+        if probability < 1 or probability > 100:
+            raise ValueError("probability must be 1..100")
+        if isinstance(throttle_s, bool) or not isinstance(throttle_s, int):
+            raise TypeError("throttle_s must be an integer")
+        if throttle_s < 0 or throttle_s > 65535:
+            raise ValueError("throttle_s must be 0..65535")
+        self.id = rule_id
+        self.name = name
+        self.enabled = enabled
+        self.action = action
+        self.match = _normalize_relay_match(match)
+        self.probability = probability
+        self.throttle_s = throttle_s
+
+    @classmethod
+    def from_dict(cls, data):
+        _mapping(data, "rule")
+        _check_keys(
+            data,
+            ("id", "name", "enabled", "action", "match", "probability", "throttle_s"),
+            "rule",
+        )
+        if "id" not in data or "name" not in data or "action" not in data:
+            raise ValueError("rule needs id, name and action")
+        return cls(
+            data.get("id"),
+            data.get("name"),
+            data.get("action"),
+            data.get("match"),
+            data.get("enabled", True),
+            data.get("probability", 100),
+            data.get("throttle_s", 0),
+        )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "name": self.name,
+            "enabled": self.enabled,
+            "action": self.action,
+            "match": self.match,
+            "probability": self.probability,
+            "throttle_s": self.throttle_s,
+        }
+
+    def to_rule(self):
+        match = self.match
+        conditions = []
+        if match.get("types"):
+            conditions.append(
+                ValueMatch(
+                    Field.PAYLOAD_TYPE,
+                    Operator.IN,
+                    [_PAYLOAD_TYPE_IDS[name] for name in match["types"]],
+                )
+            )
+        route = match.get("route")
+        if route == "flood":
+            conditions.append(
+                ValueMatch(
+                    Field.ROUTE,
+                    Operator.IN,
+                    [ROUTE_FLOOD, ROUTE_TRANSPORT_FLOOD],
+                )
+            )
+        elif route == "direct":
+            conditions.append(
+                ValueMatch(
+                    Field.ROUTE,
+                    Operator.IN,
+                    [ROUTE_DIRECT, ROUTE_TRANSPORT_DIRECT],
+                )
+            )
+        for key, field in (
+            ("hops", Field.HOPS),
+            ("length", Field.LENGTH),
+            ("snr", Field.SNR),
+            ("rssi", Field.RSSI),
+        ):
+            interval = match.get(key)
+            if interval is not None:
+                conditions.append(ValueMatch(field, Operator.INTERVAL, list(interval)))
+        if match.get("src"):
+            conditions.append(
+                ValueMatch(
+                    Field.SRC_HASH,
+                    Operator.IN,
+                    [int(item, 16) for item in match["src"]],
+                )
+            )
+        path = match.get("path")
+        if path:
+            conditions.append(
+                PathMatch(
+                    [bytes.fromhex(item) for item in path["hashes"]],
+                    path.get("anchor", "any"),
+                )
+            )
+        if match.get("path_sizes"):
+            conditions.append(
+                ValueMatch(
+                    Field.PACKET_PATH_HASH_SIZE,
+                    Operator.IN,
+                    list(match["path_sizes"]),
+                )
+            )
+        if match.get("channels"):
+            conditions.append(
+                ValueMatch(Field.CHANNEL, Operator.IN, list(match["channels"]))
+            )
+        if match.get("channel_hash") is not None:
+            conditions.append(
+                ValueMatch(
+                    Field.CHANNEL_HASH,
+                    Operator.IS,
+                    int(match["channel_hash"]),
+                )
+            )
+        if match.get("regions"):
+            conditions.append(
+                ValueMatch(Field.REGION, Operator.IN, list(match["regions"]))
+            )
+        if match.get("sender"):
+            conditions.append(
+                ValueMatch(Field.SENDER, Operator.REGEX, match["sender"])
+            )
+        if match.get("text"):
+            conditions.append(
+                ValueMatch(Field.TEXT, Operator.REGEX, match["text"])
+            )
+        if not conditions:
+            when = ValueMatch(Field.IS_FLOOD, Operator.IN, [True, False])
+        elif len(conditions) == 1:
+            when = conditions[0]
+        else:
+            when = All(conditions)
+        action_kind = (
+            ActionKind.DROP if self.action == "drop" else ActionKind.FORWARD
+        )
+        return Rule(
+            self.id,
+            when,
+            Action(action_kind, reason=self.name),
+            enabled=self.enabled,
+            probability=self.probability,
+            throttle_s=self.throttle_s,
+        )
+
+
+def _normalize_relay_services(services):
+    out = {
+        "advert_limiter": {"enabled": False, "hours": 0},
+        "dead_pair": {"enabled": False},
+    }
+    if services is None:
+        return out
+    _mapping(services, "services")
+    _check_keys(services, ("advert_limiter", "dead_pair"), "relay filter service")
+    advert = services.get("advert_limiter")
+    if advert is not None:
+        _mapping(advert, "services.advert_limiter")
+        _check_keys(advert, ("enabled", "hours"), "services.advert_limiter")
+        enabled = _bool_setting(advert, "enabled", "services.advert_limiter")
+        hours = advert.get("hours", 0)
+        if isinstance(hours, bool) or not isinstance(hours, int):
+            raise TypeError("services.advert_limiter.hours must be an integer")
+        if hours < 0 or hours > 65535:
+            raise ValueError("services.advert_limiter.hours must be 0..65535")
+        if enabled and hours < 1:
+            raise ValueError("services.advert_limiter.hours must be >= 1 when enabled")
+        out["advert_limiter"] = {"enabled": enabled, "hours": hours}
+    dead = services.get("dead_pair")
+    if dead is not None:
+        _mapping(dead, "services.dead_pair")
+        _check_keys(dead, ("enabled",), "services.dead_pair")
+        out["dead_pair"] = {
+            "enabled": _bool_setting(dead, "enabled", "services.dead_pair")
+        }
+    return out
+
+
+class RelayFilterDocument:
+    """Single-repeater filter rules, automatic protections and channel keys."""
+
+    __slots__ = ("rules_enabled", "monitor", "rules", "services", "channels")
+
+    def __init__(self, rules_enabled=True, monitor=False, rules=None,
+                 services=None, channels=None):
+        if not isinstance(rules_enabled, bool):
+            raise TypeError("rules_enabled must be a boolean")
+        if not isinstance(monitor, bool):
+            raise TypeError("monitor must be a boolean")
+        self.rules_enabled = rules_enabled
+        self.monitor = monitor
+        self.rules = []
+        for item in rules or []:
+            if not isinstance(item, RelayRule):
+                raise TypeError("rules must contain RelayRule objects")
+            self.rules.append(item)
+        self.services = _normalize_relay_services(services)
+        self.channels = []
+        for item in channels or []:
+            if not isinstance(item, RelayChannel):
+                raise TypeError("channels must contain RelayChannel objects")
+            self.channels.append(item)
         self.validate()
 
     def validate(self):
-        if not isinstance(self.relay, FilterPolicy):
-            raise TypeError("relay must be a FilterPolicy")
-        self.relay.validate_for(Stages.RELAY)
-        names = set()
-        if len(self.responders) > 16:
-            raise ValueError("too many responders")
-        for name, policy in self.responders:
-            if not isinstance(name, str) or not name or len(name) > 64:
-                raise ValueError("responder name must be a non-empty string")
-            if name in names:
-                raise ValueError("duplicate responder name: %s" % name)
-            names.add(name)
-            if not isinstance(policy, FilterPolicy):
-                raise TypeError("responder must be a FilterPolicy")
-            policy.validate_for(Events.MESSAGE, effects=(ActionKind.REPLY,))
-            for rule in policy.rules:
-                if rule.then.kind != ActionKind.REPLY:
-                    raise ValueError("responder rules must use reply actions")
-        self._validate_settings()
+        if len(self.rules) > MAX_RULES:
+            raise ValueError("too many rules: %d" % len(self.rules))
+        if len(self.channels) > MAX_RELAY_CHANNELS:
+            raise ValueError("too many channels: %d" % len(self.channels))
+        channel_names = {}
+        for channel in self.channels:
+            if channel.name in channel_names:
+                raise ValueError("duplicate channel name: %s" % channel.name)
+            channel_names[channel.name] = True
+        seen = {}
+        for rule in self.rules:
+            if rule.id in seen:
+                raise ValueError("duplicate rule id: %s" % rule.id)
+            seen[rule.id] = True
+            for name in rule.match.get("channels", []) or []:
+                if name not in channel_names:
+                    raise ValueError(
+                        "rule %s references unknown channel: %s"
+                        % (rule.id, name)
+                    )
         return self
-
-    def _validate_settings(self):
-        _check_keys(self.settings, ("advert_limiter", "spam", "dead_pair"), "filter setting")
-        advert = self.settings.get("advert_limiter")
-        if advert is not None:
-            _mapping(advert, "advert_limiter")
-            _check_keys(advert, ("enabled", "limit", "window_ms"), "advert_limiter")
-            _bool_setting(advert, "enabled", "advert_limiter")
-            _number_setting(advert, "limit", "advert_limiter", 4, minimum=1)
-            _number_setting(advert, "window_ms", "advert_limiter", 60000, minimum=1)
-        spam = self.settings.get("spam")
-        if spam is not None:
-            _mapping(spam, "spam")
-            _check_keys(
-                spam,
-                ("enabled", "enforce", "threshold", "window_ms", "warmup_ms", "signals"),
-                "spam",
-            )
-            _bool_setting(spam, "enabled", "spam")
-            _bool_setting(spam, "enforce", "spam")
-            _number_setting(spam, "threshold", "spam", 100, positive=True)
-            _number_setting(spam, "window_ms", "spam", 60000, minimum=0)
-            _number_setting(spam, "warmup_ms", "spam", 5000, minimum=0)
-            signals = spam.get("signals", [])
-            if not isinstance(signals, list):
-                raise TypeError("spam.signals must be a list")
-            for sig in signals:
-                if not isinstance(sig, dict) or not isinstance(sig.get("name"), str):
-                    raise ValueError("spam signal needs a name")
-                _number_setting(sig, "weight", "spam signal", 0, minimum=0)
-                _number_setting(sig, "cap", "spam signal", 0, minimum=0)
-        dead = self.settings.get("dead_pair")
-        if dead is not None:
-            _mapping(dead, "dead_pair")
-            _check_keys(
-                dead, ("enabled", "ttl_ms", "probe_interval_ms"), "dead_pair"
-            )
-            _bool_setting(dead, "enabled", "dead_pair")
-            _number_setting(dead, "ttl_ms", "dead_pair", 30000, minimum=1)
-            _number_setting(
-                dead, "probe_interval_ms", "dead_pair", 5000, minimum=1
-            )
 
     @classmethod
     def from_dict(cls, data, catalog=None, state_catalog=None):
         if data is None:
             return cls()
         if not isinstance(data, dict):
-            raise TypeError("node filter document must be an object")
-        for key in data:
-            if key not in ("relay", "responders", "settings"):
-                raise ValueError("unknown node filter key: %s" % key)
-        relay_data = data.get("relay")
-        relay = (
-            FilterPolicy.from_dict(relay_data, catalog, state_catalog)
-            if relay_data is not None
-            else FilterPolicy(default=DefaultAction.FORWARD)
+            raise TypeError("relay filter document must be an object")
+        _check_keys(
+            data,
+            ("version", "rules_enabled", "monitor", "rules", "services", "channels"),
+            "relay filter",
         )
-        responders = []
-        for item in data.get("responders", []) or []:
-            if not isinstance(item, dict):
-                raise TypeError("responder entry must be an object")
-            for key in item:
-                if key not in ("name", "policy"):
-                    raise ValueError("unknown responder entry key: %s" % key)
-            if "name" not in item or "policy" not in item:
-                raise ValueError("responder entry needs name and policy")
-            policy = FilterPolicy.from_dict(item["policy"], catalog, state_catalog)
-            responders.append((item["name"], policy))
-        settings = data.get("settings", {}) or {}
-        return cls(relay, responders, settings)
+        version = data.get("version", RELAY_FILTER_VERSION)
+        if version != RELAY_FILTER_VERSION:
+            raise ValueError("unsupported relay filter version: %r" % (version,))
+        channels = []
+        raw_channels = data.get("channels", []) or []
+        if not isinstance(raw_channels, list):
+            raise ValueError("channels must be a list")
+        for item in raw_channels:
+            channels.append(
+                item if isinstance(item, RelayChannel) else RelayChannel.from_dict(item)
+            )
+        rules = []
+        raw_rules = data.get("rules", []) or []
+        if not isinstance(raw_rules, list):
+            raise ValueError("rules must be a list")
+        for item in raw_rules:
+            rules.append(item if isinstance(item, RelayRule) else RelayRule.from_dict(item))
+        return cls(
+            data.get("rules_enabled", True),
+            data.get("monitor", False),
+            rules,
+            data.get("services"),
+            channels,
+        )
 
     def to_dict(self):
         return {
-            "relay": self.relay.to_dict(),
-            "responders": [
-                {"name": name, "policy": policy.to_dict()}
-                for name, policy in self.responders
-            ],
-            "settings": self.settings,
+            "version": RELAY_FILTER_VERSION,
+            "rules_enabled": self.rules_enabled,
+            "monitor": self.monitor,
+            "rules": [rule.to_dict() for rule in self.rules],
+            "services": {
+                "advert_limiter": dict(self.services["advert_limiter"]),
+                "dead_pair": dict(self.services["dead_pair"]),
+            },
+            "channels": [channel.to_dict() for channel in self.channels],
+        }
+
+    def compile(self):
+        rule_objs = [rule.to_rule() for rule in self.rules]
+        policy = FilterPolicy(
+            enabled=self.rules_enabled,
+            default=DefaultAction.FORWARD,
+            mode=Mode.SHADOW if self.monitor else Mode.ENFORCE,
+            rules=rule_objs,
+        )
+        operator = ("rules", policy) if rule_objs else None
+        adaptive = []
+        advert_limiter = None
+        dead_pair = None
+        advert = self.services.get("advert_limiter") or {}
+        if advert.get("enabled"):
+            hours = int(advert.get("hours") or 0)
+            advert_limiter = AdvertLimiter(
+                limit=1,
+                window_ms=hours * 3600000,
+                name="advert_limiter",
+            )
+            adaptive.append(("advert_limiter", advert_limiter))
+        dead = self.services.get("dead_pair") or {}
+        if dead.get("enabled"):
+            dead_pair = DeadPairFilter()
+            adaptive.append(("dead_pair", dead_pair))
+        relay = RelayPolicy(operator=operator, adaptive=adaptive)
+        relay.validate_for(Stages.RELAY)
+        active = bool(adaptive) or (
+            self.rules_enabled and any(rule.enabled for rule in self.rules)
+        )
+        return {
+            "policy": relay,
+            "active": active,
+            "advert_limiter": advert_limiter,
+            "dead_pair": dead_pair,
+            "channels": [(channel.name, channel.psk) for channel in self.channels],
         }
 
     @classmethod
@@ -2648,11 +3292,14 @@ __all__ = [
     "Events",
     "EVENT_DESCRIPTORS",
     "Field",
-    "NodeFilterDocument",
+    "PathMatch",
     "Predicate",
     "QuietHoursCheck",
     "RateLimitCheck",
+    "RelayChannel",
+    "RelayFilterDocument",
     "RelayPolicy",
+    "RelayRule",
     "SpamFilter",
     "StagePolicy",
     "Stages",

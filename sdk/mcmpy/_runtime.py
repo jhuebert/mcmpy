@@ -20,7 +20,9 @@ from ._constants import (
     ROUTE_DIRECT,
     ROUTE_FLOOD,
     ROUTE_TRANSPORT_FLOOD,
+    RX_FLAG_DROPPED_GATE,
     RX_FLAG_DUPLICATE,
+    RX_FLAG_FORWARDED,
     RX_FLAG_TRANSIT,
     STAT_NAMES,
     VERSION,
@@ -179,12 +181,15 @@ class Runtime(_events._HandlerDispatch):
         self._stage_policies = {}  # stage -> [revision, StagePolicy]
         self._stage_revision = 0
         self._pending_observations = {}
+        self._pending_decisions = {}
+        self._outcome_listeners = []
         self._filter_records = []
         self._state_fns = {}
         self._providers = []
         self._responders = []
         self._regions = {}  # region name -> 16-byte key (used for Packet.region)
         self._channel_psk_cache = None
+        self._filter_channels = None
         self._on_dirty = None
         self._name_changed = None
         self._forwarding_enabled = True
@@ -356,6 +361,8 @@ class Runtime(_events._HandlerDispatch):
         if self._listeners:
             rx_mask = _ALL_RX_MASK
             tx_enabled = True
+        elif self._outcome_listeners:
+            rx_mask = _ALL_RX_MASK
         for _stage, entry in self._stage_policies.items():
             if getattr(entry[1], "adaptive", None):
                 rx_mask = _ALL_RX_MASK
@@ -475,6 +482,50 @@ class Runtime(_events._HandlerDispatch):
             pass
         else:
             self._sync_event_mask()
+
+    def add_outcome_listener(self, fn):
+        if fn not in self._outcome_listeners:
+            self._outcome_listeners.append(fn)
+            self._sync_event_mask()
+        return fn
+
+    def remove_outcome_listener(self, fn):
+        try:
+            self._outcome_listeners.remove(fn)
+        except ValueError:
+            pass
+        else:
+            self._sync_event_mask()
+
+    def set_filter_channels(self, channels):
+        """Configure channel keys used only for relay-stage decryption."""
+        if channels is None:
+            self._filter_channels = None
+            return
+        entries = []
+        for item in channels:
+            if isinstance(item, dict):
+                name = item.get("name")
+                psk = item.get("key", item.get("psk"))
+            elif isinstance(item, (list, tuple)) and len(item) == 2:
+                name, psk = item
+            else:
+                raise TypeError("filter channel must be (name, psk)")
+            if not isinstance(name, str) or not name:
+                raise ValueError("filter channel name is required")
+            if isinstance(psk, str):
+                psk = bytes.fromhex(psk)
+            psk = bytes(psk or b"")
+            if not psk or len(psk) > 32:
+                raise ValueError("filter channel key must be 1 to 32 bytes")
+            entries.append(
+                (
+                    name,
+                    _channel_secret32(psk),
+                    hashlib.sha256(psk).digest()[0],
+                )
+            )
+        self._filter_channels = entries
 
     def _on_tx(self, frame, airtime_ms):
         if self._tx_hook is not None:
@@ -637,6 +688,90 @@ class Runtime(_events._HandlerDispatch):
             except Exception as exc:
                 self._log_error("filter_commit", exc)
 
+    def _stash_pending_decision(self, pkt, decision):
+        key = (pkt.packet_hash, pkt.timestamp_ms)
+        items = self._pending_decisions.get(key)
+        if items is None:
+            if len(self._pending_decisions) >= 256:
+                try:
+                    first = next(iter(self._pending_decisions))
+                    del self._pending_decisions[first]
+                except Exception:
+                    pass
+            items = []
+            self._pending_decisions[key] = items
+        items.append(decision)
+
+    def _take_pending_decisions(self, pkt):
+        if not self._pending_decisions:
+            return []
+        return self._pending_decisions.pop(
+            (pkt.packet_hash, pkt.timestamp_ms), []
+        )
+
+    @staticmethod
+    def _outcome_name(flags, decisions):
+        for decision in decisions:
+            if decision.verdict == _flt.Verdict.DROP and decision.enforce:
+                return "blocked"
+        if flags & RX_FLAG_DROPPED_GATE:
+            return "blocked"
+        if flags & RX_FLAG_DUPLICATE:
+            return "duplicate"
+        if flags & RX_FLAG_FORWARDED:
+            return "forwarded"
+        if flags & RX_FLAG_TRANSIT:
+            return "transit"
+        return "local"
+
+    def _emit_packet_outcome(self, pkt, flags, decisions):
+        view = pkt
+        if not (flags & RX_FLAG_DROPPED_GATE):
+            try:
+                view = self._packet_view(
+                    pkt.raw, pkt.snr_q4, pkt.rssi, pkt.timestamp_ms,
+                    decrypt=True, flags=pkt.flags, detail=pkt.detail,
+                    for_filter=True,
+                )
+            except Exception:
+                view = pkt
+        decision_dicts = []
+        for decision in decisions:
+            try:
+                decision_dicts.append(decision.to_dict())
+            except Exception:
+                pass
+        record = {
+            "node": self.name,
+            "node_pubkey": bytes(self.pubkey).hex().upper(),
+            "direction": "rx",
+            "timestamp_ms": pkt.timestamp_ms,
+            "time": _clock.iso(),
+            "payload_type": pkt.payload_type,
+            "payload_type_name": pkt.payload_type_name,
+            "route": pkt.route,
+            "route_name": "flood" if pkt.is_flood else "direct",
+            "hops": pkt.hops,
+            "path_hash_size": pkt.path_hash_size,
+            "length": len(pkt.raw),
+            "payload_len": pkt.payload_len,
+            "snr": pkt.snr,
+            "rssi": int(pkt.rssi),
+            "flags": int(flags),
+            "packet_hash": bytes(pkt.packet_hash).hex().upper(),
+            "channel": view.channel,
+            "sender": view.sender,
+            "text": view.text,
+            "region": view.region,
+            "outcome": self._outcome_name(flags, decisions),
+            "decisions": decision_dicts,
+        }
+        for listener in list(self._outcome_listeners):
+            try:
+                listener(record)
+            except Exception as exc:
+                self._log_error("outcome_listener", exc)
+
     def _dispatch_event(self, ev):
         etype, flags, route, payload_type, snr_q4, rssi, ts, detail, raw = ev
         if etype == EVENT_RX or etype == EVENT_TX:
@@ -646,7 +781,10 @@ class Runtime(_events._HandlerDispatch):
                 self._log_error("packet", exc)
                 return
             if etype == EVENT_RX:
+                decisions = self._take_pending_decisions(pkt)
                 self._resolve_pending_observations(pkt, flags)
+                if self._outcome_listeners:
+                    self._emit_packet_outcome(pkt, flags, decisions)
             if etype == EVENT_RX and (flags & 0x02):
                 # Stage-dropped packets are not delivered to app handlers.
                 return
@@ -810,6 +948,9 @@ class Runtime(_events._HandlerDispatch):
         except Exception:
             pass
         self._pending_observations = {}
+        self._pending_decisions = {}
+        self._outcome_listeners = []
+        self._filter_channels = None
         self._channel_psk_cache = None
         self._channel_cache = {}
         self._companion_session = None
@@ -833,30 +974,45 @@ class Runtime(_events._HandlerDispatch):
             self._channel_psk_cache = cache
         return self._channel_psk_cache
 
-    def _decrypt_group_fields(self, pkt):
+    def _node_channel_entries(self):
+        psks = self._channel_psks()
+        # Preserve channel-store order for deterministic key-collision matches.
+        try:
+            listed = self.backend.channels()
+        except Exception:
+            listed = [(name, None) for name in psks]
+        entries = []
+        for name, chash in listed:
+            if not name:
+                continue
+            psk = psks.get(name)
+            if psk is None:
+                continue
+            if chash is None:
+                try:
+                    found = self.backend.channel_find(name)
+                except Exception:
+                    found = None
+                if found is None:
+                    continue
+                chash = found[1]
+            entries.append((name, _channel_secret32(psk), chash))
+        return entries
+
+    def _decrypt_group_fields(self, pkt, for_filter=False):
         if not pkt.is_group or not pkt.is_flood:
             return None, None, None
         chash = pkt.channel_hash
         if chash is None or len(pkt.payload) < 2:
             return None, None, None
         enc = pkt.payload[1:]
-        psks = self._channel_psks()
-        # Preserve channel-store order for deterministic key-collision matches.
-        try:
-            order = [name for name, _h in self.backend.channels() if name]
-        except Exception:
-            order = list(psks.keys())
-        for name in order:
-            psk = psks.get(name)
-            if psk is None:
+        if for_filter and self._filter_channels is not None:
+            entries = self._filter_channels
+        else:
+            entries = self._node_channel_entries()
+        for name, secret, channel_hash in entries:
+            if channel_hash != chash:
                 continue
-            try:
-                found = self.backend.channel_find(name)
-            except Exception:
-                found = None
-            if found is None or found[1] != chash:
-                continue
-            secret = _channel_secret32(psk)
             dec = self.backend.mac_then_decrypt(secret, enc)
             if dec is None:
                 continue
@@ -878,6 +1034,14 @@ class Runtime(_events._HandlerDispatch):
         return None, None, None
 
     def _resolve_region(self, pkt):
+        if pkt.route == ROUTE_FLOOD:
+            return "unscoped"
+        if pkt.route == ROUTE_TRANSPORT_FLOOD and len(pkt.transport) >= 2:
+            try:
+                if struct.unpack_from("<H", pkt.transport, 0)[0] == 0:
+                    return "unscoped"
+            except Exception:
+                pass
         if not self._regions or len(pkt.transport) != 4:
             return None
         try:
@@ -901,11 +1065,14 @@ class Runtime(_events._HandlerDispatch):
                 return name
         return None
 
-    def _packet_view(self, raw, snr_q4, rssi, timestamp_ms, decrypt=True, flags=0, detail=0):
+    def _packet_view(self, raw, snr_q4, rssi, timestamp_ms, decrypt=True, flags=0, detail=0,
+                     for_filter=False):
         base = Packet(raw, snr_q4, rssi, timestamp_ms, flags, detail)
         channel = sender = text = None
         if decrypt:
-            channel, sender, text = self._decrypt_group_fields(base)
+            channel, sender, text = self._decrypt_group_fields(
+                base, for_filter=for_filter
+            )
         region = self._resolve_region(base)
         if channel is None and sender is None and text is None and region is None:
             return base
@@ -1007,12 +1174,15 @@ class Runtime(_events._HandlerDispatch):
         view = self._packet_view(
             pkt.raw, pkt.snr_q4, pkt.rssi, pkt.timestamp_ms,
             decrypt=decrypt, flags=pkt.flags, detail=pkt.detail,
+            for_filter=(stage == _flt.Stages.RELAY),
         )
         facts = self._add_node_facts(_flt.Facts.from_packet(view))
         facts = self._apply_providers(stage, view, facts)
         policy = entry[1]
         decision = policy.evaluate(facts, now_ms)
         self._record_decision(decision, now_ms)
+        if self._outcome_listeners:
+            self._stash_pending_decision(view, decision)
         if decision.observations and decision.enforce and decision.verdict != _flt.Verdict.DROP:
             key = (view.packet_hash, view.timestamp_ms)
             items = self._pending_observations.get(key)
