@@ -14,12 +14,14 @@
   var lastErrorSignature = "";
 
   var ui = {
-    page: "filters",
+    page: "repeater",
     search: "",
     paused: false
   };
 
   var ICONS = {
+    radio: '<circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9.2 9.2 0 0 0 0 13M18.5 5.5a9.2 9.2 0 0 1 0 13"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
     shield: '<path d="M12 3 4.5 6v6c0 4.4 3 7.7 7.5 9 4.5-1.3 7.5-4.6 7.5-9V6L12 3Z"/><path d="m9 12 2 2 4-4"/>',
     activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -199,8 +201,108 @@
     if (!S) return;
     if (!force && isEditing()) return;
     if (ui.page === "packets") renderPackets();
-    else renderFilters();
+    else if (ui.page === "filters") renderFilters();
+    else renderRepeater();
     updateChrome();
+  }
+
+  // -- repeater page -----------------------------------------------------------
+
+  function renderRepeater() {
+    var rep = (S && S.repeater) || {};
+    var live = !!rep.live;
+    var disabled = live ? "" : " disabled";
+    var pubkey = rep.pubkey || "";
+    var statusBadge = live ? badge("Live on station", "ok") : badge("Repeater unavailable", "danger");
+    var identity = '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Identity</h2>' +
+      '<p class="mc-panel-sub">Repeater name and public key shared with the mesh.</p></div>' + statusBadge + "</div>" +
+      '<form class="repeater-form" data-form="repeater-name" novalidate>' +
+      '<div class="mc-field"><label for="repeaterName">Node name</label>' +
+      '<input id="repeaterName" maxlength="31" value="' + esc(rep.name || "") + '"' + disabled + "></div>" +
+      '<button type="submit" class="mc-btn mc-btn-primary"' + disabled + ">" + icon("check") + "Save name</button></form>" +
+      '<div class="repeater-pubkey"><span class="mc-eyebrow">Public key</span>' +
+      (pubkey ? '<div class="mc-copy-row"><code class="mc-mono">' + esc(pubkey) + "</code>" +
+        '<button type="button" class="mc-icon-btn" data-mc-copy="' + esc(pubkey) + '" data-mc-copy-label="Public key copied" title="Copy public key" aria-label="Copy public key">' + icon("copy") + "</button></div>" :
+        '<span class="mc-muted">Unavailable</span>') + "</div></section>";
+    var defaultWarning = rep.admin_password_is_default ?
+      '<div class="mc-banner mc-banner-warn">' + icon("alert-triangle") +
+      '<div class="mc-banner-body"><strong>Default admin password is still active</strong>' +
+      "<span>Set a new repeater admin password before exposing this station.</span></div></div>" : "";
+    var password = '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Admin password</h2>' +
+      '<p class="mc-panel-sub">Used by MeshCore clients for owner commands. It is stored as a hash and never shown after saving.</p></div></div>' +
+      defaultWarning +
+      '<form class="repeater-form" data-form="repeater-password" novalidate>' +
+      '<div class="mc-field"><label for="repeaterAdminNew">New admin password</label>' +
+      '<input id="repeaterAdminNew" type="password" maxlength="64" autocomplete="new-password" placeholder="Enter new password"' + disabled + "></div>" +
+      '<div class="mc-field"><label for="repeaterAdminConfirm">Confirm password</label>' +
+      '<input id="repeaterAdminConfirm" type="password" maxlength="64" autocomplete="new-password" placeholder="Repeat new password"' + disabled + "></div>" +
+      '<button type="submit" class="mc-btn mc-btn-primary"' + disabled + ">" + icon("key") + "Set password</button></form></section>";
+    var adverts = '<section class="mc-panel"><div class="mc-panel-head"><div><h2 class="mc-panel-title">Manual adverts</h2>' +
+      '<p class="mc-panel-sub">Send a one-off advert from this repeater. Periodic advert scheduling belongs to a MeshCore client.</p></div></div>' +
+      '<div class="mc-form-actions">' +
+      '<button type="button" class="mc-btn" data-action="send-advert" data-mode="zero"' + disabled + ">" + icon("radio") + "Send zero-hop advert</button>" +
+      '<button type="button" class="mc-btn" data-action="send-advert" data-mode="flood"' + disabled + ">" + icon("radio") + "Send flood advert</button></div></section>";
+    $("view").innerHTML = pageHead("Station basics", "Repeater",
+      "Name, public key, admin access and manual adverts for this repeater.") +
+      renderAttention() +
+      '<div class="repeater-stack">' + identity + password + adverts + "</div>";
+    hydrateIcons($("view"));
+  }
+
+  function saveRepeaterName(form) {
+    var input = form.querySelector("#repeaterName");
+    var name = input.value.trim();
+    if (!name) {
+      toast("Enter a repeater name.", true);
+      input.focus();
+      return;
+    }
+    api("/api/repeater", { name: name }, "POST").then(function () {
+      return loadState().then(function () {
+        renderCurrent(true);
+        toast("Repeater name saved");
+      });
+    }).catch(function (err) {
+      toast((err && err.message) || "Could not save repeater name", true);
+      loadState().then(function () { renderCurrent(true); }).catch(function () {});
+    });
+  }
+
+  function saveRepeaterPassword(form) {
+    var pwInput = form.querySelector("#repeaterAdminNew");
+    var confirmInput = form.querySelector("#repeaterAdminConfirm");
+    var password = pwInput.value;
+    if (!password) {
+      toast("Enter a new admin password.", true);
+      pwInput.focus();
+      return;
+    }
+    if (password !== confirmInput.value) {
+      toast("The two passwords do not match.", true);
+      confirmInput.focus();
+      return;
+    }
+    api("/api/repeater", { admin_password: password }, "POST").then(function () {
+      return loadState().then(function () {
+        renderCurrent(true);
+        toast("Admin password updated");
+      });
+    }).catch(function (err) {
+      toast((err && err.message) || "Could not update admin password", true);
+    });
+  }
+
+  function sendAdvert(mode) {
+    var label = mode === "zero" ? "Zero-hop advert" : "Flood advert";
+    api("/api/advert", { mode: mode }, "POST").then(function (doc) {
+      if (doc && doc.success === false) {
+        toast(label + " send failed", true);
+        return;
+      }
+      toast(label + " sent");
+    }).catch(function (err) {
+      toast((err && err.message) || "Could not send advert", true);
+    });
   }
 
   // -- filter document helpers -------------------------------------------------
@@ -924,7 +1026,7 @@
       if (!appActive) return;
       return Promise.all([loadState(), loadFilters()]).then(function () {
         if (!appActive) return;
-        if (ui.page === "filters") {
+        if (ui.page === "filters" || ui.page === "repeater") {
           if (!isEditing()) renderCurrent(true);
           else updateChrome();
         } else {
@@ -953,8 +1055,8 @@
   }
   function applyRoute(force) {
     var parts = parseHash();
-    var page = parts[0] || "filters";
-    if (page !== "filters" && page !== "packets") page = "filters";
+    var page = parts[0] || "repeater";
+    if (page !== "repeater" && page !== "filters" && page !== "packets") page = "repeater";
     var changed = ui.page !== page;
     ui.page = page;
     if (location.hash !== "#/" + page) {
@@ -974,6 +1076,7 @@
   }
   function handleAction(action, el) {
     if (!action) return;
+    if (action === "send-advert") { sendAdvert(el.getAttribute("data-mode") || "flood"); return; }
     if (action === "add-rule") { openRuleDialog(null, null); return; }
     if (action === "edit-rule") {
       var editIndex = parseInt(el.getAttribute("data-index"), 10);
@@ -1053,12 +1156,13 @@
       mount: "#mcNav",
       brand: {
         app: "Repeater",
-        subtitle: "Filters and packets",
-        href: "#/filters",
+        subtitle: "Station, filters and packets",
+        href: "#/repeater",
         ariaLabel: "mcmpy Repeater home"
       },
       label: "Primary navigation",
       items: [
+        { id: "repeater", label: "Repeater", href: "#/repeater", icon: iconSvg("radio") },
         { id: "filters", label: "Filters", href: "#/filters", icon: iconSvg("shield") },
         { id: "packets", label: "Packets", href: "#/packets", icon: iconSvg("activity") }
       ]
@@ -1088,9 +1192,21 @@
     });
     document.addEventListener("submit", function (event) {
       var form = event.target;
-      if (!form || !form.matches || !form.matches('form[data-form="add-channel"]')) return;
-      event.preventDefault();
-      saveChannelForm(form);
+      if (!form || !form.matches) return;
+      if (form.matches('form[data-form="add-channel"]')) {
+        event.preventDefault();
+        saveChannelForm(form);
+        return;
+      }
+      if (form.matches('form[data-form="repeater-name"]')) {
+        event.preventDefault();
+        saveRepeaterName(form);
+        return;
+      }
+      if (form.matches('form[data-form="repeater-password"]')) {
+        event.preventDefault();
+        saveRepeaterPassword(form);
+      }
     });
     window.addEventListener("hashchange", function () { applyRoute(false); });
   }
@@ -1120,7 +1236,7 @@
         eyebrow: "Protected station",
         title: "Sign in to continue",
         description: "Enter the shared web password configured in manager mode.",
-        note: { label: "REPEATER FILTERS", text: "Relay rules, automatic protections and the packet outcome log." }
+        note: { label: "REPEATER", text: "Station basics, relay rules and the packet outcome log." }
       },
       onEnter: async function () {
         appActive = true;

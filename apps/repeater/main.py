@@ -398,6 +398,15 @@ class RepeaterManager(web.WebApp):
 
     # -- station summary ------------------------------------------------------
 
+    def _admin_password_is_default(self):
+        node = self.repeater
+        if node is None:
+            return False
+        try:
+            return bool(node.check_admin_password("password"))
+        except Exception:
+            return False
+
     def _repeater_summary(self):
         if self.repeater is None:
             return {
@@ -407,6 +416,7 @@ class RepeaterManager(web.WebApp):
                 "status": "unavailable",
                 "errors": [],
                 "stats": {},
+                "admin_password_is_default": False,
             }
         node = self.repeater
         return {
@@ -416,6 +426,56 @@ class RepeaterManager(web.WebApp):
             "status": "repeater core",
             "errors": system.error_dicts(node.errors()),
             "stats": nodeadmin.stats_dict(node),
+            "admin_password_is_default": self._admin_password_is_default(),
+        }
+
+    def apply_repeater(self, data):
+        node = self.repeater
+        if node is None:
+            raise ValueError("repeater node is unavailable")
+        if not isinstance(data, dict):
+            raise TypeError("repeater update must be an object")
+        for key in data:
+            if key not in ("name", "admin_password"):
+                raise ValueError("unknown repeater key: %s" % key)
+        if not data:
+            raise ValueError("no repeater fields to update")
+        if "name" in data:
+            name = http.want_str(data, "name", max_len=31, allow_empty=False)
+            if name is None:
+                raise ValueError("name is required")
+            node.name(name)
+        if "admin_password" in data:
+            password = data.get("admin_password")
+            if not isinstance(password, str) or not password:
+                raise ValueError("admin password must be a non-empty string")
+            if len(password) > 64:
+                raise ValueError("admin password must be at most 64 characters")
+            node.admin_password(password)
+        return {
+            "ok": True,
+            "name": node.name(),
+            "admin_password_is_default": self._admin_password_is_default(),
+        }
+
+    def send_advert(self, data):
+        node = self.repeater
+        if node is None:
+            raise ValueError("repeater node is unavailable")
+        if not isinstance(data, dict):
+            raise TypeError("advert request must be an object")
+        mode = str(data.get("mode") or "flood").lower()
+        if mode in ("zero", "zero_hop", "zero-hop", "local"):
+            flood = False
+        elif mode in ("flood", ""):
+            flood = True
+        else:
+            raise ValueError("mode must be zero or flood")
+        result = node.send_advert(flood=flood)
+        return {
+            "ok": True,
+            "flood": flood,
+            "success": bool(getattr(result, "success", True)),
         }
 
     def snapshot(self):
@@ -456,6 +516,12 @@ class RepeaterManager(web.WebApp):
             return http.json_response(200, self._packet_snapshot(query))
         if method == "GET" and path_only == "/api/filters":
             return http.json_response(200, self.filter_snapshot())
+        if method == "POST" and path_only == "/api/repeater":
+            data = http.parse_json_body(body)
+            return http.json_response(200, self.apply_repeater(data))
+        if method == "POST" and path_only == "/api/advert":
+            data = http.parse_json_body(body) if body else {}
+            return http.json_response(200, self.send_advert(data))
         if method == "PUT" and path_only == "/api/filters":
             data = http.parse_json_body(body)
             return http.json_response(200, self.set_filters(data))

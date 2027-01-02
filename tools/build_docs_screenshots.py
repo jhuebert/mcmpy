@@ -10,7 +10,7 @@ Requires Chrome or Chromium. Set CHROME_BIN to choose a browser binary.
 
 Usage:
     tools/build_docs_screenshots.py
-    tools/build_docs_screenshots.py --only manager/apps repeater/filters
+    tools/build_docs_screenshots.py --only manager/apps repeater/repeater
     tools/build_docs_screenshots.py --list
 """
 
@@ -85,6 +85,14 @@ SHOTS = (
         "budget": 16000,
     },
     {
+        "name": "repeater/repeater",
+        "kind": "repeater",
+        "query": {"view": "repeater"},
+        "width": 1440,
+        "height": 1000,
+        "budget": 16000,
+    },
+    {
         "name": "repeater/filters",
         "kind": "repeater",
         "query": {"view": "filters"},
@@ -107,6 +115,7 @@ APP_VIEWS = {
         "companions": "#/companions",
     },
     "repeater": {
+        "repeater": "#/repeater",
         "filters": "#/filters",
         "packets": "#/packets",
     },
@@ -156,7 +165,7 @@ def manager_page(index_html, query):
 
 
 def _app_bootstrap(kind, view):
-    default_hash = "#/companions" if kind == "companions" else "#/filters"
+    default_hash = "#/companions" if kind == "companions" else "#/repeater"
     target_hash = APP_VIEWS[kind].get(view, default_hash)
     return """
 <script>
@@ -174,7 +183,7 @@ def _app_bootstrap(kind, view):
 
 
 def app_page(kind, index_html, query):
-    default_view = "companions" if kind == "companions" else "filters"
+    default_view = "companions" if kind == "companions" else "repeater"
     view = (query.get("view") or [default_view])[0]
     marker = '<script src="/app.js"></script>'
     if marker not in index_html:

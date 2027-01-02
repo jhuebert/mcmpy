@@ -5,12 +5,19 @@ console. Enabling the app always owns the device's single `Repeater` node,
 because relay filtering needs that node's forwarding stage. The offline web UI
 listens on port `8000` and uses the shared WiFi settings from manager mode.
 
-Standard repeater configuration belongs to MeshCore clients: identity,
-position, forwarding, advert schedule, regions, neighbours, ACL and passwords.
-This app owns only what clients do not configure elsewhere: relay rules,
-automatic protections, filter channel keys and the local packet outcome log.
+Standard repeater configuration belongs to MeshCore clients: position,
+forwarding, advert schedule, regions, neighbours and ACL. This app owns the
+basic station setup that is useful on first run (name, public key, admin
+password and manual adverts) plus relay rules, automatic protections, filter
+channel keys and the local packet outcome log.
 
 ## Screenshots
+
+### Repeater
+
+<p align="center">
+  <img src="../../docs/images/repeater/repeater.png" alt="Repeater page with name, public key, admin password and manual adverts" width="760">
+</p>
 
 ### Filters
 
@@ -26,6 +33,9 @@ automatic protections, filter channel keys and the local packet outcome log.
 
 ## What it covers
 
+- **Repeater**: node name, read-only public key with copy, admin password
+  change (write-only) and manual zero-hop or flood advert buttons. Each field
+  or action saves immediately.
 - **Filters**: manual rules checked top to bottom, first match wins, with drop
   and allow actions, an apply switch and monitor-only mode. The rule editor
   covers payload types, route, hop, length, SNR and RSSI ranges, path hash
@@ -71,7 +81,10 @@ password set, the app runs in open access. WiFi credentials and mode come from
 
 The app exposes a small single-repeater API:
 
-- `GET /api/state`: station summary, errors and packet count
+- `GET /api/state`: station summary, name, public key, admin default flag,
+  errors and packet count
+- `POST /api/repeater`: partial name or admin password update
+- `POST /api/advert`: send a zero-hop or flood advert
 - `GET /api/packets[?after=N]`: incremental packet outcome log
 - `GET /api/filters`: document, revision, channels, regions and counters
 - `PUT /api/filters`: replace the document with an expected `revision`

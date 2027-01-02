@@ -77,7 +77,18 @@ assert status == 200, body
 state = json.loads(body)
 assert state["app"]["id"] == "repeater" and state["device"]["port"] == 8000
 assert state["repeater"]["live"] is True and "nodes" not in state
+assert state["repeater"]["admin_password_is_default"] is True
 assert state["packets"]["seq"] == 0
+
+status, ctype, body = dispatch("POST", "/api/repeater", {"name": "Smoke Repeater"})[:3]
+assert status == 200 and json.loads(body)["name"] == "Smoke Repeater", body
+status, ctype, body = dispatch("POST", "/api/repeater", {"admin_password": "smoke-admin"})[:3]
+assert status == 200 and json.loads(body)["admin_password_is_default"] is False, body
+assert b"smoke-admin" not in dispatch("GET", "/api/state")[2]
+for mode in ("zero", "flood"):
+    status, ctype, body = dispatch("POST", "/api/advert", {"mode": mode})[:3]
+    assert status == 200 and json.loads(body)["flood"] is (mode == "flood"), body
+assert dispatch("POST", "/api/advert", {"mode": "bad"})[0] == 400
 
 status, ctype, body = dispatch("GET", "/api/filters")[:3]
 assert status == 200, body
@@ -125,7 +136,6 @@ assert packets["packets"][0]["decisions"][0]["name"] == "Drop raw"
 
 for method, path in (
     ("GET", "/api/events"),
-    ("POST", "/api/repeater"),
     ("POST", "/api/setup"),
     ("GET", "/api/backup"),
 ):

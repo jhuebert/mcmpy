@@ -393,8 +393,9 @@ The Companions app manages multiple companions, BLE selection, TCP endpoints
 in `8101-8199` and manual adverts. Complete app backup and restore live in
 manager mode. Day-to-day companion
 use belongs in a MeshCore client connected over TCP or BLE. The Repeater app
-owns relay filter rules, automatic protections, filter channel keys and a
-bounded packet outcome log. Standard repeater configuration belongs in a
+covers basic station setup (name, public key, admin password and manual
+adverts) plus relay filter rules, automatic protections, filter channel keys
+and a bounded packet outcome log. Other repeater configuration belongs in a
 MeshCore client. Shared LoRa radio settings are managed only in manager mode
 and apply to nodes from all apps.
 The Bots app runs named local channel bots with ordered regex rules, reply substitutions, pacing
@@ -559,8 +560,8 @@ AI Chat app. Sign in again because cookies are scoped to the host.
 
 - Change the default setup AP passphrase and set a manager password on every
   device you deploy.
-- Change the default repeater admin password (`password`) through a MeshCore
-  client.
+- Change the default repeater admin password (`password`) on the Repeater
+  page or through a MeshCore client.
 - Change the default companion BLE pairing PIN (`123456`) if you use BLE
   companion access on a crowded device.
 - App backups contain secrets. Treat backup zips like passwords.

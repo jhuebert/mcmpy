@@ -116,7 +116,7 @@ app format, `AppContext`, packaging tool and authoring guidance.
 
 | App | What it does |
 |---|---|
-| [`apps/repeater/`](apps/repeater/README.md) | Repeater filters and packet outcome log on `8000`; standard station config stays in MeshCore clients |
+| [`apps/repeater/`](apps/repeater/README.md) | Repeater basics, filters and packet outcome log on `8000`; other station config stays in MeshCore clients |
 | [`apps/companions/`](apps/companions/README.md) | Companion manager on `8100` for multiple companions, TCP/BLE endpoints and adverts |
 | [`apps/bot/`](apps/bot/README.md) | Named local channel bots with regex rules, reply substitutions, pacing and a web UI on `8200` |
 | [`apps/bbs/`](apps/bbs/README.md) | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console on `8300` |

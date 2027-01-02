@@ -786,14 +786,15 @@ The former monolithic WebUI is split into two standalone premier apps that
 share one radio and one manager-owned web password:
 
 - **`apps/repeater/`** (app id `repeater`, port `8000`) always owns the single
-  Repeater node. It provides **Filters** (ordered relay rules with the full
-  fork predicate surface, monitor-only mode, per-rule match counts, advert
-  limiter, dead-pair backoff and filter-owned channel keys) and **Packets** (a
-  slim bounded RAM log of received frames with outcome and matched rule or
-  service). Standard repeater configuration such as identity, forwarding,
-  adverts, regions, neighbours, ACL and passwords belongs to MeshCore clients.
-  Restart and Return to manager are in the profile menu. App backup and restore
-  live in manager mode.
+  Repeater node. It provides **Repeater** (name, public key, admin password
+  change and manual zero-hop and flood adverts), **Filters** (ordered relay
+  rules with the full fork predicate surface, monitor-only mode, per-rule
+  match counts, advert limiter, dead-pair backoff and filter-owned channel
+  keys) and **Packets** (a slim bounded RAM log of received frames with
+  outcome and matched rule or service). Other repeater configuration such as
+  position, forwarding, advert schedule, regions, neighbours and ACL belongs
+  to MeshCore clients. Restart and Return to manager are in the profile menu.
+  App backup and restore live in manager mode.
 - **`apps/companions/`** (app id `companions`, port `8100`) is a focused
   companion manager for multiple Companion nodes. It provides **Companions**
   (companion cards with add/edit/remove, endpoint ports in `8101-8199`,
@@ -827,7 +828,8 @@ and apply to every node; app snapshots and UIs carry no radio configuration.
 
 The JSON APIs are pure request dispatch on `RepeaterManager` and
 `CompanionsManager`. The Repeater app exposes `GET/POST/DELETE /api/session`,
-`GET /api/state`, `GET /api/packets[?after=N]`, `GET/PUT /api/filters`,
+`GET /api/state`, `POST /api/repeater`, `POST /api/advert`,
+`GET /api/packets[?after=N]`, `GET/PUT /api/filters`,
 `POST /api/filters/reset`, `POST /api/filters/stats/reset`,
 `POST/DELETE /api/filters/channels`, `/api/reboot` and `/api/manager`. The
 Companions app exposes `GET/POST/DELETE /api/session`, `GET /api/state`,

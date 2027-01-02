@@ -27,7 +27,8 @@
         "rx_forwarded": 612,
         "tx_total": 498
       },
-      "errors": []
+      "errors": [],
+      "admin_password_is_default": false
     },
     "device_errors": [],
     "filter_error": null,
@@ -254,8 +255,12 @@
           "enabled": true,
           "action": "drop",
           "match": {
-            "types": ["grp_txt"],
-            "channels": ["Public"],
+            "types": [
+              "grp_txt"
+            ],
+            "channels": [
+              "Public"
+            ],
             "text": "buy|sale|promo"
           },
           "probability": 100,
@@ -268,8 +273,14 @@
           "action": "drop",
           "match": {
             "route": "flood",
-            "hops": [4, null],
-            "length": [80, null]
+            "hops": [
+              4,
+              null
+            ],
+            "length": [
+              80,
+              null
+            ]
           },
           "probability": 100,
           "throttle_s": 0
@@ -280,8 +291,12 @@
           "enabled": false,
           "action": "allow",
           "match": {
-            "channels": ["#pnw"],
-            "regions": ["#pnw"],
+            "channels": [
+              "#pnw"
+            ],
+            "regions": [
+              "#pnw"
+            ],
             "sender": "^Weather"
           },
           "probability": 100,
@@ -289,18 +304,38 @@
         }
       ],
       "services": {
-        "advert_limiter": {"enabled": true, "hours": 24},
-        "dead_pair": {"enabled": true}
+        "advert_limiter": {
+          "enabled": true,
+          "hours": 24
+        },
+        "dead_pair": {
+          "enabled": true
+        }
       }
     },
     "channels": [
-      {"name": "Public", "hash": 43, "derived": false},
-      {"name": "#pnw", "hash": 112, "derived": true}
+      {
+        "name": "Public",
+        "hash": 43,
+        "derived": false
+      },
+      {
+        "name": "#pnw",
+        "hash": 112,
+        "derived": true
+      }
     ],
     "stats": {
-      "rules": {"r1": 14, "r2": 3, "r3": 0},
+      "rules": {
+        "r1": 14,
+        "r2": 3,
+        "r3": 0
+      },
       "services": {
-        "advert_limiter": {"drops": 6, "tracked": 4},
+        "advert_limiter": {
+          "drops": 6,
+          "tracked": 4
+        },
         "dead_pair": {
           "drops": 2,
           "state": {
@@ -312,8 +347,14 @@
         }
       }
     },
-    "regions": ["#pnw", "#seattle"],
-    "limits": {"rules": 128, "channels": 32},
+    "regions": [
+      "#pnw",
+      "#seattle"
+    ],
+    "limits": {
+      "rules": 128,
+      "channels": 32
+    },
     "error": null
   }
 }

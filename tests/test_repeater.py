@@ -126,6 +126,9 @@ class RepeaterAppTests(unittest.TestCase):
             b"McmpyUI",
             b"/api/filters",
             b"/api/packets",
+            b"/api/repeater",
+            b"/api/advert",
+            b"#/repeater",
             b"McmpyUI.authFlow",
             b"data-form",
             b"rule-dialog",
@@ -136,7 +139,6 @@ class RepeaterAppTests(unittest.TestCase):
             b"/api/radio",
             b"/api/events",
             b"/api/setup",
-            b"/api/repeater",
             b"Advanced console",
             b"node selector",
             b"X-Mcmpy-Password",
@@ -154,6 +156,7 @@ class RepeaterAppTests(unittest.TestCase):
         self.assertEqual(doc["device"]["port"], 8000)
         self.assertTrue(doc["repeater"]["live"])
         self.assertEqual(doc["repeater"]["name"], "repeater")
+        self.assertTrue(doc["repeater"]["admin_password_is_default"])
         self.assertNotIn("nodes", doc)
         self.assertNotIn("features", doc)
         self.assertNotIn("needs_setup", doc["device"])
@@ -359,11 +362,44 @@ class RepeaterAppTests(unittest.TestCase):
         self.assertIsNone(reset["error"])
         self.assertIsNone(self.state()["filter_error"])
 
+    def test_basic_repeater_config_and_manual_adverts(self):
+        result = self.json_call("POST", "/api/repeater", {"name": "Hilltop"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["name"], "Hilltop")
+        self.assertTrue(result["admin_password_is_default"])
+        state = self.state()
+        self.assertEqual(state["repeater"]["name"], "Hilltop")
+        pub = state["repeater"]["pubkey"]
+        self.assertEqual(len(pub), 64)
+        self.assertNotIn("admin_password", state["repeater"])
+        self.assertNotIn("admin_password_hash", state["repeater"])
+        self.json_call("POST", "/api/repeater", {"name": ""}, expect=400)
+        self.json_call("POST", "/api/repeater", {"name": "x" * 32}, expect=400)
+        self.json_call("POST", "/api/repeater", {"guest_password": "no"}, expect=400)
+        self.json_call("POST", "/api/repeater", {}, expect=400)
+        changed = self.json_call(
+            "POST", "/api/repeater", {"admin_password": "new-secret"}
+        )
+        self.assertFalse(changed["admin_password_is_default"])
+        self.assertTrue(self.mgr.repeater.check_admin_password("new-secret"))
+        self.assertFalse(self.mgr.repeater.check_admin_password("password"))
+        self.assertNotIn("admin_password", changed)
+        self.assertNotIn(b"new-secret", self.dispatch("GET", "/api/state")[2])
+        self.json_call("POST", "/api/repeater", {"admin_password": ""}, expect=400)
+        self.json_call("POST", "/api/repeater", {"admin_password": 1}, expect=400)
+        self.json_call(
+            "POST", "/api/repeater", {"admin_password": "x" * 65}, expect=400
+        )
+        for mode in ("zero", "flood"):
+            sent = self.json_call("POST", "/api/advert", {"mode": mode})
+            self.assertTrue(sent["ok"])
+            self.assertEqual(sent["flood"], mode == "flood")
+            self.assertIn("success", sent)
+        self.json_call("POST", "/api/advert", {"mode": "bad"}, expect=400)
+
     def test_removed_surfaces_and_http_lifecycle(self):
         for method, path in (
-            ("POST", "/api/repeater"),
             ("POST", "/api/setup"),
-            ("POST", "/api/advert"),
             ("POST", "/api/clock/sync"),
             ("GET", "/api/events"),
             ("GET", "/api/filters/catalog"),

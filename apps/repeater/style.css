@@ -3,6 +3,23 @@
 .attention-list { margin-bottom: 20px; }
 .panel-help { color: var(--mc-ink-2); font-size: 12.5px; line-height: 1.55; }
 
+/* Repeater page --------------------------------------------------------- */
+.repeater-stack { display: grid; gap: 18px; }
+.repeater-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.repeater-form .mc-field { flex: 1 1 200px; min-width: 0; }
+.repeater-pubkey {
+  display: grid;
+  gap: 7px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--mc-line);
+}
+.repeater-pubkey .mc-copy-row code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 1.55;
+}
 /* Filters page ---------------------------------------------------------- */
 .rules-toolbar {
   display: flex;

@@ -65,7 +65,7 @@ so browsers revalidate unchanged assets with `If-None-Match` and receive
 | App | Port | Use |
 |---|---:|---|
 | [`companions/`](companions/README.md) | `8100` | Companion manager for multiple companions, BLE selection, TCP ports and adverts |
-| [`repeater/`](repeater/README.md) | `8000` | Repeater relay filters, automatic protections, filter channel keys and packet outcome log |
+| [`repeater/`](repeater/README.md) | `8000` | Repeater basics, relay filters, automatic protections, filter channel keys and packet outcome log |
 | [`bot/`](bot/README.md) | `8200` | Named local channel bots with regex rules, reply substitutions, pacing and a web UI |
 | [`bbs/`](bbs/README.md) | `8300` | Direct-message BBS with accounts, rooms, Mail, blocking, moderation and an operator web console |
 | [`observer/`](observer/README.md) | `8400` | Receive-only MeshCore observer with six MQTT/WebSocket uplinks, a web UI and passive neighbour publication |
